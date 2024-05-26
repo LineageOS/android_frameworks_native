@@ -1551,6 +1551,7 @@ private:
 
     bool mLayerCachingEnabled = false;
     bool mBackpressureGpuComposition = false;
+    bool mDisableHwcBackpressure = false;
 
     LayerTracing mLayerTracing;
     std::optional<TransactionTracing> mTransactionTracing;
