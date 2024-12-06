@@ -178,6 +178,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(force_slower_follower_gpu_composition_platform);
     DUMP_ACONFIG_FLAG(frame_rate_category_mrr);
     DUMP_ACONFIG_FLAG(graphite_renderengine);
+    DUMP_ACONFIG_FLAG(layer_caching_geometry_changes);
     DUMP_ACONFIG_FLAG(local_tonemap_screenshots);
     DUMP_ACONFIG_FLAG(modeset_multi_display);
     DUMP_ACONFIG_FLAG(no_vsyncs_on_screen_off);
@@ -289,6 +290,7 @@ FLAG_MANAGER_ACONFIG_FLAG(force_slower_follower_gpu_composition_platform,
                           "debug.sf.force_slower_follower_gpu_composition_platform");
 FLAG_MANAGER_ACONFIG_FLAG(frame_rate_category_mrr, "debug.sf.frame_rate_category_mrr")
 FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine, "debug.renderengine.graphite")
+FLAG_MANAGER_ACONFIG_FLAG(layer_caching_geometry_changes, "")
 FLAG_MANAGER_ACONFIG_FLAG(local_tonemap_screenshots, "debug.sf.local_tonemap_screenshots");
 FLAG_MANAGER_ACONFIG_FLAG(modeset_multi_display, "");
 FLAG_MANAGER_ACONFIG_FLAG(no_vsyncs_on_screen_off, "debug.sf.no_vsyncs_on_screen_off")

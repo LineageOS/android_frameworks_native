@@ -105,6 +105,7 @@ public:
     bool frame_rate_category_mrr() const;
     bool graphite_renderengine() const;
     bool idle_screen_refresh_rate_timeout() const;
+    bool layer_caching_geometry_changes() const;
     bool local_tonemap_screenshots() const;
     bool luts_api() const;
     bool modeset_multi_display() const;

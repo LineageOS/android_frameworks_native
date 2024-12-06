@@ -19,6 +19,7 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include <android-base/properties.h>
+#include <common/FlagManager.h>
 #include <common/trace.h>
 #include <compositionengine/LayerFECompositionState.h>
 #include <compositionengine/impl/OutputLayerCompositionState.h>
@@ -105,7 +106,13 @@ void Planner::plan(
                    [](const auto& layer) { return layer.first; });
 
     std::vector<LayerId> currentLayerIds;
+
     for (auto layer : layers) {
+        // Clear overrideInfo for ALL layers. The Flattener will re-apply it only
+        // to layers that remain in the caching subset. This prevents ghosting/lag
+        // when a moving layer or overlapping layer is omitted from caching.
+        layer->editState().overrideInfo = {};
+
         if (mCursorExempt &&
             layer->getLayerFE().getCompositionState()->compositionType == Composition::CURSOR) {
             continue;
@@ -113,8 +120,8 @@ void Planner::plan(
 
         LayerId id = layer->getLayerFE().getSequence();
         if (const auto layerEntry = mPreviousLayers.find(id); layerEntry != mPreviousLayers.end()) {
-            // Track changes from previous info
             LayerState& state = layerEntry->second;
+
             ftl::Flags<LayerStateField> differences = state.update(layer);
             if (differences.get() == 0) {
                 state.incrementFramesSinceBufferUpdate();
@@ -128,12 +135,27 @@ void Planner::plan(
                     state.incrementFramesSinceBufferUpdate();
                 }
             }
+
+            bool isMoving = false;
+            if (FlagManager::getInstance().layer_caching_geometry_changes() &&
+                differences.test(LayerStateField::VisibleRegion)) {
+                isMoving = true;
+            }
+
+            state.setIsMoving(isMoving);
+            if (isMoving) {
+                // Force the layer to be ACTIVE. This prevents the Flattener from caching it,
+                // ensuring it renders natively at 60/120fps. Because it remains in mCurrentLayers,
+                // it acts as a Z-order barrier, keeping background and foreground separate!
+                state.resetFramesSinceBufferUpdate();
+            }
         } else {
             LayerState state(layer);
             ALOGV("Added layer %s", state.getName().c_str());
             mPreviousLayers.emplace(std::make_pair(id, std::move(state)));
         }
 
+        // ALWAYS include the layer in currentLayerIds to preserve Z-order!
         currentLayerIds.emplace_back(id);
 
         if (const auto found = removedLayers.find(id); found != removedLayers.end()) {
@@ -144,11 +166,8 @@ void Planner::plan(
     mCurrentLayers.clear();
     mCurrentLayers.reserve(currentLayerIds.size());
     std::transform(currentLayerIds.cbegin(), currentLayerIds.cend(),
-                   std::back_inserter(mCurrentLayers), [this](LayerId id) {
-                       LayerState* state = &mPreviousLayers.at(id);
-                       state->getOutputLayer()->editState().overrideInfo = {};
-                       return state;
-                   });
+                   std::back_inserter(mCurrentLayers),
+                   [this](LayerId id) { return &mPreviousLayers.at(id); });
 
     const NonBufferHash hash = getNonBufferHash(mCurrentLayers);
     mFlattenedHash =

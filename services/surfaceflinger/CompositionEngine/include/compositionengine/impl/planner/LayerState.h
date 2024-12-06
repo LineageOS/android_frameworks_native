@@ -288,7 +288,12 @@ public:
     friend bool operator==(const LayerState& lhs, const LayerState& rhs);
     friend bool operator!=(const LayerState& lhs, const LayerState& rhs) { return !(lhs == rhs); }
 
+    void setIsMoving(bool moving) { mIsMoving = moving; }
+    bool isMoving() const { return mIsMoving; }
+
 private:
+    bool mIsMoving = false;
+
     compositionengine::OutputLayer* mOutputLayer = nullptr;
 
     OutputLayerState<LayerId, LayerStateField::Id> mId{
