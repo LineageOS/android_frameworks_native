@@ -1849,10 +1849,18 @@ void IPCThreadState::logExtendedError() {
             break;
     }
 
-    ALOGE_IF(ee.command != BR_OK,
-             "Binder transaction failure. id: %d, cmd: %s (%d), error: %d (%s%s)", ee.id,
-             getReturnString(ee.command), ee.command, ee.param, strerror(bErrno),
-             extraErrorString);
+    if (ee.command != BR_OK) {
+        ALOGE("Binder transaction failure. id: %d, cmd: %s (%d), error: %d (%s%s)", ee.id,
+              getReturnString(ee.command), ee.command, ee.param, strerror(bErrno),
+              extraErrorString);
+
+        // -EINVAL is treated as serious misuse of the binder APIs
+        // Some versions of the kernel driver may return -EINVAL with BR_DEAD_REPLY
+        // which is not a violation.
+        LOG_ALWAYS_FATAL_IF(ee.param == -EINVAL && ee.command != BR_DEAD_REPLY,
+                            "BAD: Incorrect usage of binder APIs. See the logs for more "
+                            "details.");
+    }
 }
 
 void IPCThreadState::freeBuffer(const uint8_t* data, size_t /*dataSize*/,
