@@ -494,6 +494,14 @@ interface ISurfaceComposer {
     void unregisterShader(IBinder token);
 
     /**
+     * Sets debug display mode constraints.
+     * Use "null" string to clear the constraints.
+     *
+     * Requires root or android.permission.HARDWARE_TEST.
+     */
+     void setDebugDisplayModeConstraints(in @nullable @utf8InCpp String constraints);
+
+    /**
      * Sends a power boost to the composer. This function is asynchronous.
      *
      * boostId
