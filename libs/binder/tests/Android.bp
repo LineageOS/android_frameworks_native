@@ -34,10 +34,7 @@ cc_defaults {
         "-Wsign-compare",
         "-Wunused-result",
         "-Wzero-as-null-pointer-constant",
-    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER"), {
-        true: ["-DLIBBINDER_BINDER_OBSERVER"],
-        default: [],
-    }) + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
+    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
         true: ["-DLIBBINDER_BINDER_OBSERVER_V2"],
         false: [],
         default: [],

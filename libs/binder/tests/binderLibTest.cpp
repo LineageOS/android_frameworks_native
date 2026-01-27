@@ -2585,8 +2585,7 @@ bool runCommandGetInt(const std::string& command, int& outputValue) {
 }
 
 // Ensure that this works only for non-recovery android
-#if defined(LIBBINDER_BINDER_OBSERVER) && defined(__ANDROID__) && \
-        !defined(__ANDROID_RECOVERY__) && defined(BINDER_WITH_KERNEL_IPC)
+#if defined(__ANDROID__) && !defined(__ANDROID_RECOVERY__) && defined(BINDER_WITH_KERNEL_IPC)
 constexpr bool kEnableBinderObserver = true;
 #else
 constexpr bool kEnableBinderObserver = false;
