@@ -858,7 +858,7 @@ std::optional<TimePoint> VSyncPredictor::VsyncTimeline::nextAnticipatedVSyncTime
         // on whether we skipped the frame (onFrameMissed) or not (onFrameBegin) we apply a
         // different fixup if we are violating the minFramePeriod.
         // There is no need to shift the vsync timeline again.
-        if (vsyncTime - missedVsync.vsync.ns() < minFramePeriodOpt->ns()) {
+        if (minFramePeriodOpt && vsyncTime - missedVsync.vsync.ns() < minFramePeriodOpt->ns()) {
             vsyncTime += missedVsync.fixup.ns();
             SFTRACE_FORMAT_INSTANT("lastFrameMissed");
         }
