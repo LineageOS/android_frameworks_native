@@ -5555,6 +5555,9 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
             }
             mBufferCountTracker.increment(resolvedState.layerId);
         }
+        if (resolvedState.state.what & layer_state_t::eRenderCommandBufferFrameIdChanged) {
+            mBufferCountTracker.increment(resolvedState.layerId);
+        }
         if (resolvedState.state.what & layer_state_t::eReparent) {
             resolvedState.parentId = getLayerIdFromSurfaceControl(
                     resolvedState.state.getParentSurfaceControlForChild());

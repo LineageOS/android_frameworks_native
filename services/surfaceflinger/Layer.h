@@ -578,6 +578,7 @@ private:
     uint64_t getPendingBufferId();
     nsecs_t getAcquireSignalTime();
     void gatherBufferInfoRenderCommandBuffer();
+    void recordDropFrameStats();
 };
 
 std::ostream& operator<<(std::ostream& stream, const Layer::FrameRate& rate);
