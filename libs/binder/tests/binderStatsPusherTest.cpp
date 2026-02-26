@@ -154,6 +154,7 @@ struct ExpectedSingleSecondStats {
     int64_t cpuTimeCount = 0;
     int64_t cpuTimeSumMicros = 0;
     int64_t cpuTimeSumSquaredMicros = 0;
+    bool isBlockingMainThread = false;
     std::vector<int64_t> rawLatencies = {};
 };
 
@@ -170,6 +171,7 @@ os::binder::SingleSecondBinderStats createExpectedSingleSecondBinderStats(
     stats.cpuTimeCount = p.cpuTimeCount;
     stats.cpuTimeMicrosSum = p.cpuTimeSumMicros;
     stats.cpuTimeMicrosSquaredSum = p.cpuTimeSumSquaredMicros;
+    stats.isBlockingMainThread = p.isBlockingMainThread;
     return stats;
 }
 
@@ -234,6 +236,7 @@ MATCHER_P(SingleSecondBinderStatsEq, expectedStats, "") {
     return arg.clientUid == expectedStats.clientUid &&
             arg.interfaceDescriptor == expectedStats.interfaceDescriptor &&
             arg.aidlMethod == expectedStats.aidlMethod &&
+            arg.isBlockingMainThread == expectedStats.isBlockingMainThread &&
             arg.durationCount == expectedStats.durationCount &&
             arg.callCount == expectedStats.callCount &&
             arg.durationMicrosSum == expectedStats.durationMicrosSum &&
@@ -467,6 +470,7 @@ TEST_F(BinderStatsPusherTest, AggregateSpamSecondWatermark) {
                  .interfaceDescriptor = data[0].interfaceDescriptor,
                  .aidlMethod = data[0].aidlMethodName,
                  .callCount = totalCalls,
+                 .isBlockingMainThread = false,
                  .rawLatencies = rawLatencies});
         EXPECT_CALL(*mockStatsService,
                     reportSecondGranularityStats(UnorderedElementsAre(
@@ -656,6 +660,7 @@ TEST_F(BinderStatsPusherTest, AggregateSpamForDifferentMethodsSimultaneously) {
                  .aidlMethod = String16("MethodName9"),
                  .callCount = totalCalls1,
                  .durationSumMicros = totalDurationMicros1,
+                 .isBlockingMainThread = false,
                  .callDurationSumSquaredMicros = durationSumSquaredMicros1,
                  .rawLatencies = rawLatencies1});
         auto expectedStats2 = createExpectedSingleSecondStatsWithHistogram(
@@ -665,6 +670,7 @@ TEST_F(BinderStatsPusherTest, AggregateSpamForDifferentMethodsSimultaneously) {
                  .callCount = totalCalls2,
                  .durationSumMicros = totalDurationMicros2,
                  .callDurationSumSquaredMicros = durationSumSquaredMicros2,
+                 .isBlockingMainThread = false,
                  .rawLatencies = rawLatencies2});
         EXPECT_CALL(*mockStatsService,
                     reportSecondGranularityStats(UnorderedElementsAre(SingleSecondBinderStatsEq(
@@ -838,6 +844,7 @@ TEST_F(BinderStatsPusherTest, DataNotDroppedWhenPushIsSkippedThenSucceeds) {
                  .aidlMethod = String16(""),
                  .callCount = 15,
                  .durationSumMicros = totalDurationMicros,
+                 .isBlockingMainThread = false,
                  .callDurationSumSquaredMicros = durationSumSquaredMicros});
         EXPECT_CALL(*mockServiceManager, checkService(String16("binder_stats_consumer")))
                 .WillOnce(Return(IInterface::asBinder(mockStatsService)));
@@ -863,9 +870,9 @@ TEST_F(BinderStatsPusherTest, DataNotDroppedWhenPushIsSkippedThenSucceeds) {
 
 TEST_F(BinderStatsPusherTest, sizeOfStruct) {
 #ifdef __LP64__
-    EXPECT_EQ(sizeof(android::BinderCallData), 48);
+    EXPECT_EQ(sizeof(android::BinderCallData), 56);
 #else
-    EXPECT_EQ(sizeof(android::BinderCallData), 36);
+    EXPECT_EQ(sizeof(android::BinderCallData), 40);
 #endif
 }
 
@@ -928,6 +935,7 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyOneSecondLatency) {
                  .callCount = 15,
                  .durationSumMicros = totalDurationMicros,
                  .callDurationSumSquaredMicros = durationSumSquaredMicros,
+                 .isBlockingMainThread = false,
                  .rawLatencies = rawLatencies});
         EXPECT_CALL(*mockStatsService,
                     reportSecondGranularityStats(UnorderedElementsAre(
@@ -1066,6 +1074,7 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyWithCpu) {
                  .callDurationSumSquaredMicros = durationSumSquaredMicros,
                  .cpuTimeCount = 15,
                  .cpuTimeSumMicros = totalCpuTimeMicros,
+                 .isBlockingMainThread = false,
                  .cpuTimeSumSquaredMicros = totalcpuTimeSumSquaredMicros,
                  .rawLatencies = rawLatencies});
         EXPECT_CALL(*mockStatsService,
@@ -1146,6 +1155,7 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyMultipleSeconds) {
                  .aidlMethod = data[0].aidlMethodName,
                  .callCount = totalCalls1,
                  .durationSumMicros = totalDurationMicros1,
+                 .isBlockingMainThread = false,
                  .callDurationSumSquaredMicros = durationSumSquaredMicros1});
         auto expectedStats2 = createExpectedSingleSecondStatsWithHistogram(
                 {.clientUid = data[0].senderUid,
@@ -1153,6 +1163,7 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyMultipleSeconds) {
                  .aidlMethod = data[0].aidlMethodName,
                  .callCount = totalCalls2,
                  .durationSumMicros = totalDurationMicros2,
+                 .isBlockingMainThread = false,
                  .callDurationSumSquaredMicros = durationSumSquaredMicros2});
         EXPECT_CALL(*mockStatsService,
                     reportSecondGranularityStats(UnorderedElementsAre(SingleSecondBinderStatsEq(
@@ -1246,6 +1257,7 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyMultipleSecondsV2) {
              .callCount = totalCalls1,
              .durationSumMicros = totalDurationMicros1,
              .callDurationSumSquaredMicros = durationSumSquaredMicros1,
+             .isBlockingMainThread = false,
              .rawLatencies = rawLatencies1});
     auto expectedStats2 = createExpectedSingleSecondStatsWithHistogram(
             {.clientUid = data[0].senderUid,
@@ -1254,6 +1266,7 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyMultipleSecondsV2) {
              .callCount = totalCalls2,
              .durationSumMicros = totalDurationMicros2,
              .callDurationSumSquaredMicros = durationSumSquaredMicros2,
+             .isBlockingMainThread = false,
              .rawLatencies = rawLatencies2});
 
     EXPECT_CALL(*mockStatsService,
@@ -1332,4 +1345,69 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyWithHistogramV2) {
     EXPECT_CALL(*mockStatsService, localBinder()).Times(1);
 
     BinderStatsPusherHelper::doPush(pusher, data, currentTimeSec);
+}
+
+TEST_F(BinderStatsPusherTest, AggregateSeparateByMainThread) {
+    if (!kBinderObserverV2Enabled) {
+        GTEST_SKIP() << "This test is for Binder Observer V2 only.";
+    }
+
+    std::vector<BinderCallData> data;
+    int64_t callTimeNanos = 2'000'000'000LL;
+
+    // Call from main thread
+    data.push_back(BinderCallData{
+            .startTimeNanos = callTimeNanos,
+            .endTimeNanos = callTimeNanos + 1000,
+            .interfaceDescriptor = String16("IMainThread"),
+            .aidlMethodName = String16("Method1"),
+            .transactionCode = 1,
+            .senderUid = 3001,
+            .isBlockingMainThread = true,
+    });
+
+    // Call NOT from main thread
+    data.push_back(BinderCallData{
+            .startTimeNanos = callTimeNanos,
+            .endTimeNanos = callTimeNanos + 2000,
+            .interfaceDescriptor = String16("IMainThread"),
+            .aidlMethodName = String16("Method1"),
+            .transactionCode = 1,
+            .senderUid = 3001,
+            .isBlockingMainThread = false,
+    });
+
+    std::vector<int64_t> rawLatencies1 = {1};
+    std::vector<int64_t> rawLatencies2 = {2};
+
+    auto expectedStatsMain = createExpectedSingleSecondStatsWithHistogram(
+            {.clientUid = 3001,
+             .interfaceDescriptor = String16("IMainThread"),
+             .aidlMethod = String16("Method1"),
+             .callCount = 1,
+             .durationSumMicros = 1,
+             .isBlockingMainThread = true,
+             .callDurationSumSquaredMicros = 1,
+             .rawLatencies = rawLatencies1});
+    auto expectedStatsNotMain = createExpectedSingleSecondStatsWithHistogram(
+            {.clientUid = 3001,
+             .interfaceDescriptor = String16("IMainThread"),
+             .aidlMethod = String16("Method1"),
+             .callCount = 1,
+             .durationSumMicros = 2,
+             .isBlockingMainThread = false,
+             .callDurationSumSquaredMicros = 4,
+             .rawLatencies = rawLatencies2});
+
+    EXPECT_CALL(*mockStatsService,
+                reportSecondGranularityStats(UnorderedElementsAre(SingleSecondBinderStatsEq(
+                                                                          expectedStatsMain),
+                                                                  SingleSecondBinderStatsEq(
+                                                                          expectedStatsNotMain)),
+                                             _))
+            .Times(1);
+
+    EXPECT_CALL(*mockStatsService, localBinder()).Times(1);
+
+    BinderStatsPusherHelper::doPush(pusher, data, 0);
 }

@@ -91,9 +91,6 @@ static size_t pad_size(size_t s) {
     return PAD_SIZE_UNSAFE(s);
 }
 
-// Note: must be kept in sync with android/os/StrictMode.java's PENALTY_GATHER
-#define STRICT_MODE_PENALTY_GATHER (1 << 31)
-
 namespace android {
 
 using namespace android::binder::impl;
@@ -1134,7 +1131,7 @@ status_t Parcel::writeInterfaceToken(const char16_t* str, size_t len) {
     if (auto* kernelFields = maybeKernelFields()) {
 #ifdef BINDER_WITH_KERNEL_IPC
         const IPCThreadState* threadState = IPCThreadState::self();
-        writeInt32(threadState->getStrictModePolicy() | STRICT_MODE_PENALTY_GATHER);
+        writeInt32(threadState->getStrictModePolicy() | IPCThreadState::STRICT_MODE_PENALTY_GATHER);
         updateWorkSourceRequestHeaderPosition();
         writeInt32(threadState->shouldPropagateWorkSource() ? threadState->getCallingWorkSourceUid()
                                                             : IPCThreadState::kUnsetWorkSource);
@@ -1212,8 +1209,13 @@ bool Parcel::enforceInterface(const char16_t* interface,
             // Not only does disk/network usage not impact the caller, but
             // there's no way to communicate back violations anyway.
             threadState->setStrictModePolicy(0);
+            // Unsetting STRICT_MODE_BINDER_HINT_MAIN_THREAD as this is a one way call
+            // and cannot block the client's main thread.
+            threadState->setClientStrictModePolicy(
+                    strictPolicy & ~IPCThreadState::STRICT_MODE_BINDER_HINT_MAIN_THREAD);
         } else {
             threadState->setStrictModePolicy(strictPolicy);
+            threadState->setClientStrictModePolicy(strictPolicy);
         }
         // WorkSource.
         updateWorkSourceRequestHeaderPosition();

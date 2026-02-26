@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+#include <android_os_binder_flags.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <binder/IPCThreadState.h>
 #include <utils/Errors.h>
 #include <codecvt>
 #include <locale>
@@ -106,6 +108,7 @@ protected:
         ON_CALL(*mEnv, hashString8(kProcessOffsetToken)).WillByDefault(Return(5678));
         ON_CALL(*mEnv, hashString8(kAidlOffsetToken)).WillByDefault(Return(6789));
         ON_CALL(*mEnv, hashString8(kCpuOffsetToken)).WillByDefault(Return(7891));
+        ON_CALL(*mEnv, hashString8("system_server")).WillByDefault(Return(306)); // process hash
     }
 
     // Configure mEnv so that the created config will be enabled/disabled (if possible)
@@ -552,6 +555,45 @@ TEST_F(BinderObserverConfigTest, BinderObserverCpuTimeNanosCorrect) {
 
     // cpuTimeNanos should be exactly 1ms and 2 ns (1000002 ns).
     EXPECT_EQ(item->cpuTimeNanos, 1000002);
+}
+
+TEST_F(BinderObserverConfigTest, DetectsBlockingMainThreadFromHints) {
+    if (!android::os::binder::flags::binder_stats_v3()) {
+        GTEST_SKIP() << "Main thread detection is disabled by flag";
+    }
+    EXPECT_CALL(*mEnv, getUid()).WillRepeatedly(Return(1000));
+    EXPECT_CALL(*mEnv, getProcessName()).WillRepeatedly(Return("system_server"));
+    EXPECT_CALL(*mEnv, getSystemServerSharding(false))
+            .WillRepeatedly(Return(kMonitorEverythingSharding));
+
+    std::unique_ptr<BinderObserverConfig> config = createConfig(mEnv);
+    BinderObserver observer(std::move(config));
+
+    // Set the hint in IPCThreadState
+    IPCThreadState::self()->setClientStrictModePolicy(
+            IPCThreadState::STRICT_MODE_BINDER_HINT_MAIN_THREAD);
+
+    std::shared_ptr<BinderStatsSpscQueue> queue;
+    BinderObserver::CallInfo callInfo;
+    callInfo.trackingInfo = {.trackSpam = true, .trackLatency = true, .trackCpu = false};
+    callInfo.callingUid = 1000;
+    callInfo.interfaceDescriptor = String16("test");
+    callInfo.aidlMethodName = String16("method");
+
+    observer.onEndTransaction(queue, callInfo);
+    observer.onEndTransaction(queue, callInfo);
+
+    ASSERT_NE(nullptr, queue);
+    auto item = queue->tryPop();
+    ASSERT_TRUE(item.has_value());
+    EXPECT_TRUE(item->isBlockingMainThread);
+
+    // Reset hints and check again
+    IPCThreadState::self()->setClientStrictModePolicy(0);
+    observer.onEndTransaction(queue, callInfo);
+    item = queue->tryPop();
+    ASSERT_TRUE(item.has_value());
+    EXPECT_FALSE(item->isBlockingMainThread);
 }
 
 } // namespace android

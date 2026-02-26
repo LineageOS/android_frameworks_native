@@ -39,3 +39,17 @@ TEST(BinderIPCThreadStateTest, PccAuditTestLogPccTransactionNoService) {
     fakeSM->addService(android::String16("pcc_sandbox_native"), nullptr);
     EXPECT_FALSE(android::IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
 }
+
+TEST(BinderIPCThreadStateTest, ClientStrictModePolicy) {
+    android::IPCThreadState* state = android::IPCThreadState::self();
+
+    // Test setting policy
+    int32_t policyWithMainThread = android::IPCThreadState::STRICT_MODE_BINDER_HINT_MAIN_THREAD;
+    state->setClientStrictModePolicy(policyWithMainThread);
+    EXPECT_EQ(state->getClientStrictModePolicy(), policyWithMainThread);
+
+    // Test combination
+    int32_t combinedPolicy = policyWithMainThread | 12345;
+    state->setClientStrictModePolicy(combinedPolicy);
+    EXPECT_EQ(state->getClientStrictModePolicy(), combinedPolicy);
+}
