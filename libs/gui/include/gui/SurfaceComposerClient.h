@@ -938,6 +938,8 @@ public:
 
         void setDisplayFlags(const sp<IBinder>& token, uint32_t flags);
 
+        void setDisplayExclusionMask(const sp<IBinder>& token, uint32_t mask);
+
         /* setDisplayProjection() defines the projection of layer stacks
          * to a given display.
          *

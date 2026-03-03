@@ -1160,15 +1160,16 @@ private:
     // region of all screens presenting this layer stack.
     void invalidateLayerStack(const LayerFilter& layerFilter, const Region& dirty);
 
-    LayerFilter makeLayerFilterForDisplay(DisplayIdVariant displayId, ui::LayerStack layerStack)
-            REQUIRES(mStateLock) {
+    LayerFilter makeLayerFilterForDisplay(DisplayIdVariant displayId, ui::LayerStack layerStack,
+                                          uint32_t exclusionMask = 0) REQUIRES(mStateLock) {
         return {.layerStack = layerStack,
                 .toInternalDisplay =
                         asPhysicalDisplayId(displayId)
                                 .and_then(display::getPhysicalDisplay(mPhysicalDisplays))
                                 .transform(&display::PhysicalDisplay::isInternal)
                                 .value_or(false),
-                .skipScreenshot = false};
+                .skipScreenshot = false,
+                .filterMask = exclusionMask};
     }
 
     ui::Size findLargestFramebufferSizeLocked() const REQUIRES(mStateLock);

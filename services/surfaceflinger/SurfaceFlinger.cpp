@@ -4451,8 +4451,8 @@ sp<DisplayDevice> SurfaceFlinger::setupNewDisplayDeviceInternal(
             compositionengine::Output::ColorProfile{defaultColorMode, defaultDataSpace,
                                                     RenderIntent::COLORIMETRIC});
 
-    display->setLayerFilter(
-            makeLayerFilterForDisplay(display->getDisplayIdVariant(), state.layerStack));
+    display->setLayerFilter(makeLayerFilterForDisplay(display->getDisplayIdVariant(),
+                                                      state.layerStack, state.exclusionMask));
     display->setProjection(state.orientation, state.layerStackSpaceRect,
                            state.orientedDisplaySpaceRect);
     display->setDisplayName(state.displayName);
@@ -4710,9 +4710,11 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
     }
 
     if (const auto display = getDisplayDeviceLocked(displayToken)) {
-        if (currentState.layerStack != drawingState.layerStack) {
+        if (currentState.layerStack != drawingState.layerStack ||
+            currentState.exclusionMask != drawingState.exclusionMask) {
             display->setLayerFilter(makeLayerFilterForDisplay(display->getDisplayIdVariant(),
-                                                              currentState.layerStack));
+                                                              currentState.layerStack,
+                                                              currentState.exclusionMask));
         }
         if (currentState.flags != drawingState.flags) {
             auto prevOptimizationPolicy = display->getOptimizationPolicy();
@@ -5883,6 +5885,12 @@ uint32_t SurfaceFlinger::setDisplayStateLocked(const DisplayState& s) {
         }
         if (state.height != s.height) {
             state.height = s.height;
+            flags |= eDisplayTransactionNeeded;
+        }
+    }
+    if (what & DisplayState::eExclusionMaskChanged) {
+        if (state.exclusionMask != s.exclusionMask) {
+            state.exclusionMask = s.exclusionMask;
             flags |= eDisplayTransactionNeeded;
         }
     }

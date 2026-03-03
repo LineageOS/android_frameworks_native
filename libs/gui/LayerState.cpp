@@ -510,6 +510,7 @@ status_t DisplayState::write(Parcel& output) const {
     SAFE_PARCEL(output.write, orientedDisplaySpaceRect);
     SAFE_PARCEL(output.writeUint32, width);
     SAFE_PARCEL(output.writeUint32, height);
+    SAFE_PARCEL(output.writeUint32, exclusionMask);
     return NO_ERROR;
 }
 
@@ -530,6 +531,7 @@ status_t DisplayState::read(const Parcel& input) {
     SAFE_PARCEL(input.read, orientedDisplaySpaceRect);
     SAFE_PARCEL(input.readUint32, &width);
     SAFE_PARCEL(input.readUint32, &height);
+    SAFE_PARCEL(input.readUint32, &exclusionMask);
     return NO_ERROR;
 }
 
@@ -557,6 +559,10 @@ void DisplayState::merge(const DisplayState& other) {
         width = other.width;
         height = other.height;
     }
+    if (other.what & eExclusionMaskChanged) {
+        what |= eExclusionMaskChanged;
+        exclusionMask = other.exclusionMask;
+    }
 }
 
 void DisplayState::sanitize(int32_t permissions) {
@@ -576,6 +582,12 @@ void DisplayState::sanitize(int32_t permissions) {
         if (!(permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER)) {
             what &= ~DisplayState::eSurfaceChanged;
             ALOGE("Stripped attempt to set eSurfaceChanged in sanitize");
+        }
+    }
+    if (what & DisplayState::eExclusionMaskChanged) {
+        if (!(permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER)) {
+            what &= ~DisplayState::eExclusionMaskChanged;
+            ALOGE("Stripped attempt to set eExclusionMaskChanged in sanitize");
         }
     }
 }

@@ -345,6 +345,7 @@ struct DisplayDeviceState {
     Fps requestedRefreshRate;
     hardware::graphics::composer::hal::PowerMode initialPowerMode{
             hardware::graphics::composer::hal::PowerMode::OFF};
+    uint32_t exclusionMask = 0;
 
     static int32_t getNextSequenceId() { return sNextSequenceId++; }
 

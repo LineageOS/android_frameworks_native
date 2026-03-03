@@ -2495,6 +2495,13 @@ void SurfaceComposerClient::Transaction::setDisplayFlags(const sp<IBinder>& toke
     s.what |= DisplayState::eFlagsChanged;
 }
 
+void SurfaceComposerClient::Transaction::setDisplayExclusionMask(const sp<IBinder>& token,
+                                                                 uint32_t mask) {
+    DisplayState& s(getDisplayState(token));
+    s.exclusionMask = mask;
+    s.what |= DisplayState::eExclusionMaskChanged;
+}
+
 void SurfaceComposerClient::Transaction::setDisplayProjection(const sp<IBinder>& token,
                                                               ui::Rotation orientation,
                                                               const Rect& layerStackRect,

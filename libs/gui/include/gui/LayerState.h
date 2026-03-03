@@ -582,6 +582,7 @@ struct DisplayState {
         eDisplayProjectionChanged = 0x04,
         eDisplaySizeChanged = 0x08,
         eFlagsChanged = 0x10,
+        eExclusionMaskChanged = 0x20,
 
         eAllChanged = ~0u
     };
@@ -628,6 +629,8 @@ struct DisplayState {
     //
     uint32_t width = 0;
     uint32_t height = 0;
+
+    uint32_t exclusionMask = 0;
 
     // For virtual displays, this is the sink surface into which the virtual display is rendered.
     view::Surface surface;
