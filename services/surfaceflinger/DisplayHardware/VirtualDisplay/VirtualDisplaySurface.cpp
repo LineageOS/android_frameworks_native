@@ -32,7 +32,6 @@
 #include <ui/GraphicBuffer.h>
 #include <utils/Errors.h>
 #include <utils/Trace.h>
-#include "../../Utils/Dumper.h"
 
 #include <cstdint>
 #include <mutex>
@@ -42,6 +41,8 @@
 
 #include "DisplayHardware/HWComposer.h"
 #include "DisplayHardware/HwcSlotTracker.h"
+#include "MutexUtils.h"
+#include "Utils/Dumper.h"
 #include "compositionengine/DisplaySurface.h"
 
 #include "SinkSurfaceHelper.h"
@@ -97,6 +98,8 @@ void VirtualDisplaySurface::onFirstRef() {
     mRendererListener =
             sp<RenderConsumerListener>::make(sp<VirtualDisplaySurface>::fromExisting(this));
     mRendererConsumer->setFrameAvailableListener(mRendererListener);
+    mRendererConsumer->setBufferFreedListener(
+            wp<BufferItemConsumer::BufferFreedListener>::fromExisting(this));
     mRendererConsumer->setName(String8(mName + "-RenderBQ"));
 
     mSinkSurfaceDataFuture = mSinkHelper->connectSinkSurface();
@@ -451,6 +454,16 @@ const sp<Fence>& VirtualDisplaySurface::getClientTargetAcquireFence() const {
             : Fence::NO_FENCE;
 }
 
+void VirtualDisplaySurface::onBufferFreed(const sp<GraphicBuffer>& graphicBuffer)
+        NO_THREAD_SAFETY_ANALYSIS {
+    std::scoped_lock _l(mMutex);
+    onBufferFreedLocked(graphicBuffer);
+}
+
+void VirtualDisplaySurface::onBufferFreedLocked(const sp<GraphicBuffer>& buffer) {
+    mSlotTracker.remove(buffer);
+}
+
 void VirtualDisplaySurface::onRenderFrameAvailable() {
     ATRACE_CALL();
 
@@ -461,7 +474,11 @@ void VirtualDisplaySurface::onRenderFrameAvailable() {
     BufferItem item;
     status_t ret = mRendererConsumer->acquireBuffer(&item,
                                                     /*presentWhen*/ -1,
-                                                    /*waitForFence*/ false);
+                                                    /*waitForFence*/ false,
+                                                    [&](const sp<GraphicBuffer>& buffer) {
+                                                        ASSERT_MUTEX(mMutex);
+                                                        onBufferFreedLocked(buffer);
+                                                    });
     if (ret != NO_ERROR) {
         ALOGE("%s: Failed to acquire the buffer queued to the render surface. Status: %d", __func__,
               ret);
@@ -479,7 +496,11 @@ void VirtualDisplaySurface::onRenderFrameAvailable() {
     }
     FrameInfo& frameInfo = *mCurrentFrame;
 
-    ret = mRendererConsumer->detachBuffer(item.mGraphicBuffer);
+    ret = mRendererConsumer->detachBuffer(item.mGraphicBuffer,
+                                          [&](const sp<GraphicBuffer>& buffer) {
+                                              ASSERT_MUTEX(mMutex);
+                                              onBufferFreedLocked(buffer);
+                                          });
     if (ret != NO_ERROR) {
         ALOGE("%s: Failed to detach the buffer queued to the render surface. Status: %d", __func__,
               ret);

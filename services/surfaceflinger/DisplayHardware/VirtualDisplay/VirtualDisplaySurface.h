@@ -18,7 +18,7 @@
 
 #include <android/data_space.h>
 #include <compositionengine/DisplaySurface.h>
-#include <gui/BufferItem.h>
+#include <gui/BufferItemConsumer.h>
 #include <gui/Surface.h>
 #include <system/graphics.h>
 #include <ui/DisplayId.h>
@@ -36,7 +36,6 @@
 
 namespace android {
 
-class BufferItemConsumer;
 class Fence;
 class GraphicBuffer;
 class HWComposer;
@@ -84,7 +83,8 @@ class Surface;
  * We try to reuse buffers dequeued from the Sink BQ as often as possible to avoid having to send
  * new buffers over IPC to the application too frequently.
  */
-class VirtualDisplaySurface : public compositionengine::DisplaySurface {
+class VirtualDisplaySurface : public compositionengine::DisplaySurface,
+                              public BufferItemConsumer::BufferFreedListener {
 public:
     VirtualDisplaySurface(HWComposer& hwComposer, VirtualDisplayIdVariant displayId,
                           const std::string& name, uid_t creatorUid,
@@ -104,6 +104,9 @@ public:
     virtual void resizeBuffers(const ui::Size&) override;
     virtual const sp<Fence>& getClientTargetAcquireFence() const override;
     virtual bool supportsCompositionStrategyPrediction() const override { return false; }
+
+    // BufferFreedListener interface
+    void onBufferFreed(const sp<GraphicBuffer>& graphicBuffer) override;
 
 private:
     class RenderConsumerListener;
@@ -134,6 +137,8 @@ private:
     void applyResizeLocked(const ui::Size& size) REQUIRES(mMutex);
 
     void prepareSurfacesLocked() REQUIRES(mMutex);
+
+    void onBufferFreedLocked(const sp<GraphicBuffer>& buffer) REQUIRES(mMutex);
 
     void onRenderFrameAvailable();
 
