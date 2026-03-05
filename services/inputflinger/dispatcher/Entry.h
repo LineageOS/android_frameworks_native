@@ -20,6 +20,7 @@
 #include "InputTargetFlags.h"
 #include "trace/EventTrackerInterface.h"
 
+#include <android/os/FocusDirection.h>
 #include <ftl/flags.h>
 #include <gui/InputApplication.h>
 #include <input/Input.h>
@@ -89,9 +90,10 @@ struct FocusEntry : EventEntry {
     sp<IBinder> connectionToken;
     bool hasFocus;
     std::string reason;
+    android::os::FocusDirection direction;
 
     FocusEntry(int32_t id, nsecs_t eventTime, sp<IBinder> connectionToken, bool hasFocus,
-               const std::string& reason);
+               const std::string& reason, android::os::FocusDirection direction);
     std::string getDescription() const override;
 };
 

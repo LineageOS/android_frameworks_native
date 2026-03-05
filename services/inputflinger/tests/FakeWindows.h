@@ -92,7 +92,8 @@ public:
 
     void consumeKeyEvent(const ::testing::Matcher<KeyEvent>& matcher);
 
-    void consumeFocusEvent(bool hasFocus, bool inTouchMode);
+    void consumeFocusEvent(bool hasFocus,
+                           std::optional<android::os::FocusDirection> direction = std::nullopt);
     void consumeCaptureEvent(bool hasCapture);
 
     void consumeDragEvent(bool isExiting, float x, float y);
@@ -359,7 +360,14 @@ public:
     inline void consumeFocusEvent(bool hasFocus, bool inTouchMode = true) {
         ASSERT_NE(mInputReceiver, nullptr)
                 << "Cannot consume events from a window with no receiver";
-        mInputReceiver->consumeFocusEvent(hasFocus, inTouchMode);
+        mInputReceiver->consumeFocusEvent(hasFocus, std::nullopt);
+    }
+
+    inline void consumeFocusEventWithDirection(
+            bool hasFocus, std::optional<android::os::FocusDirection> direction) {
+        ASSERT_NE(mInputReceiver, nullptr)
+                << "Cannot consume events from a window with no receiver";
+        mInputReceiver->consumeFocusEvent(hasFocus, direction);
     }
 
     inline void consumeCaptureEvent(bool hasCapture) {

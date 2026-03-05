@@ -21,6 +21,7 @@
 #include <optional>
 
 #include <android/gui/FocusRequest.h>
+#include <android/os/FocusDirection.h>
 #include <binder/Binder.h>
 #include <ftl/expected.h>
 #include <gui/WindowInfo.h>
@@ -58,6 +59,7 @@ public:
         ui::LogicalDisplayId displayId;
         std::string reason;
         std::string tokenName;
+        android::os::FocusDirection direction;
     };
     std::vector<FocusResolver::FocusChanges> setInputWindows(
             const std::flat_map<ui::LogicalDisplayId,
@@ -115,10 +117,9 @@ private:
     // in the event logs.
     std::flat_map<ui::LogicalDisplayId /* displayId */, Focusability> mLastFocusResultByDisplay;
 
-    std::vector<FocusResolver::FocusChanges> updateFocusedWindow(ui::LogicalDisplayId displayId,
-                                                                 const std::string& reason,
-                                                                 const sp<IBinder>& token,
-                                                                 const std::string& tokenName = "");
+    std::vector<FocusResolver::FocusChanges> updateFocusedWindow(
+            ui::LogicalDisplayId displayId, const std::string& reason, const sp<IBinder>& token,
+            android::os::FocusDirection direction, const std::string& tokenName = "");
     std::optional<android::gui::FocusRequest> getFocusRequest(ui::LogicalDisplayId displayId);
 
     std::string dumpFocusedWindows() const;

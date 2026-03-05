@@ -179,7 +179,8 @@ void FakeInputReceiver::consumeKeyEvent(const ::testing::Matcher<KeyEvent>& matc
     ASSERT_THAT(*keyEvent, matcher);
 }
 
-void FakeInputReceiver::consumeFocusEvent(bool hasFocus, bool inTouchMode) {
+void FakeInputReceiver::consumeFocusEvent(bool hasFocus,
+                                          std::optional<android::os::FocusDirection> direction) {
     std::unique_ptr<InputEvent> event = consume(CONSUME_TIMEOUT_EVENT_EXPECTED);
     ASSERT_NE(nullptr, event) << mName.c_str() << ": consumer should have returned non-NULL event.";
     ASSERT_EQ(InputEventType::FOCUS, event->getType()) << "Instead of FocusEvent, got " << *event;
@@ -189,6 +190,9 @@ void FakeInputReceiver::consumeFocusEvent(bool hasFocus, bool inTouchMode) {
 
     FocusEvent& focusEvent = static_cast<FocusEvent&>(*event);
     EXPECT_EQ(hasFocus, focusEvent.getHasFocus());
+    if (direction.has_value()) {
+        EXPECT_EQ(direction.value(), focusEvent.getDirection());
+    }
 }
 
 void FakeInputReceiver::consumeCaptureEvent(bool hasCapture) {

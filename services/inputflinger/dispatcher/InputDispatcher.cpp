@@ -1869,10 +1869,11 @@ bool InputDispatcher::dispatchDeviceResetLocked(nsecs_t currentTime,
 }
 
 void InputDispatcher::enqueueFocusEventLocked(const sp<IBinder>& windowToken, bool hasFocus,
-                                              const std::string& reason) {
+                                              const std::string& reason,
+                                              android::os::FocusDirection direction) {
     std::unique_ptr<FocusEntry> focusEntry =
             std::make_unique<FocusEntry>(mIdGenerator.nextId(), now(), windowToken, hasFocus,
-                                         reason);
+                                         reason, direction);
 
     // This event should go to the front of the queue, but behind all other focus events
     // Find the last focus event, and insert right after it
@@ -4132,7 +4133,8 @@ void InputDispatcher::startDispatchCycleLocked(nsecs_t currentTime,
                 const FocusEntry& focusEntry = static_cast<const FocusEntry&>(eventEntry);
                 status = connection->inputPublisher.publishFocusEvent(dispatchEntry->seq,
                                                                       focusEntry.id,
-                                                                      focusEntry.hasFocus);
+                                                                      focusEntry.hasFocus,
+                                                                      focusEntry.direction);
                 break;
             }
 
@@ -7488,11 +7490,13 @@ void InputDispatcher::onFocusChangedLocked(
         CancellationOptions options(CancellationOptions::Mode::CANCEL_NON_POINTER_EVENTS,
                                    "focus left window", resolvedWindow, traceTracker);
         synthesizeCancellationEventsForWindowLocked(options);
-        enqueueFocusEventLocked(changes.oldFocus, /*hasFocus=*/false, changes.reason);
+        enqueueFocusEventLocked(changes.oldFocus, /*hasFocus=*/false, changes.reason,
+                                changes.direction);
     }
     if (changes.newFocus) {
         resetNoFocusedWindowTimeoutLocked();
-        enqueueFocusEventLocked(changes.newFocus, /*hasFocus=*/true, changes.reason);
+        enqueueFocusEventLocked(changes.newFocus, /*hasFocus=*/true, changes.reason,
+                                changes.direction);
     }
 
     if (mFocusedDisplayId == changes.displayId) {

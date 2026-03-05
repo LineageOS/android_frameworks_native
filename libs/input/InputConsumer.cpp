@@ -87,7 +87,8 @@ void initializeKeyEvent(KeyEvent& event, const InputMessage& msg) {
 }
 
 void initializeFocusEvent(FocusEvent& event, const InputMessage& msg) {
-    event.initialize(msg.body.focus.eventId, msg.body.focus.hasFocus);
+    event.initialize(msg.body.focus.eventId, msg.body.focus.hasFocus,
+                     static_cast<android::os::FocusDirection>(msg.body.focus.direction));
 }
 
 void initializeCaptureEvent(CaptureEvent& event, const InputMessage& msg) {

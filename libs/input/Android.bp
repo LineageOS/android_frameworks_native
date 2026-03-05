@@ -27,6 +27,7 @@ package {
 filegroup {
     name: "inputconstants_aidl",
     srcs: [
+        "android/os/FocusDirection.aidl",
         "android/os/IInputConstants.aidl",
         "android/os/InputConfig.aidl",
         "android/os/InputEventInjectionResult.aidl",
@@ -35,6 +36,11 @@ filegroup {
         "android/os/PointerCaptureMode.aidl",
         "android/os/PointerIconType.aidl",
     ],
+}
+
+aidl_library {
+    name: "libinput_aidl_constants",
+    hdrs: [":inputconstants_aidl"],
 }
 
 /////////////////////////////////////////////////

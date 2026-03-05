@@ -204,7 +204,10 @@ cc_library_static {
 
     aidl: {
         export_aidl_headers: true,
-        libs: ["libgui_aidl_library"],
+        libs: [
+            "libgui_aidl_library",
+            "libinput_aidl_constants",
+        ],
     },
 
     include_dirs: [

@@ -61,6 +61,7 @@ using android::gui::FocusRequest;
 using android::gui::TouchOcclusionMode;
 using android::gui::WindowInfo;
 using android::gui::WindowInfoHandle;
+using android::os::FocusDirection;
 using android::os::InputEventInjectionResult;
 using android::os::InputEventInjectionSync;
 
@@ -260,6 +261,7 @@ protected:
         request.windowName = window->getName();
         request.timestamp = systemTime(SYSTEM_TIME_MONOTONIC);
         request.displayId = window->getInfo()->displayId.val();
+        request.direction = FocusDirection::BACKWARD;
         mDispatcher->setFocusedWindow(request);
     }
 };
@@ -8751,6 +8753,23 @@ TEST_F(InputDispatcherTest, SetFocusedWindow) {
     // Focused window should receive event.
     windowSecond->consumeKeyDown(ui::LogicalDisplayId::INVALID);
     windowTop->assertNoEvents();
+}
+
+TEST_F(InputDispatcherTest, SetFocusedWindow_ReceivesFocusEventWithDirection) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
+                                                             ui::LogicalDisplayId::DEFAULT);
+
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+
+    FocusRequest request;
+    request.token = window->getToken();
+    request.displayId = ui::LogicalDisplayId::DEFAULT.val();
+    const FocusDirection direction = FocusDirection::DOWN;
+    request.direction = direction;
+    mDispatcher->setFocusedWindow(request);
+
+    window->consumeFocusEventWithDirection(true, direction);
 }
 
 TEST_F(InputDispatcherTest, SetFocusedWindow_DropRequestInvalidChannel) {
