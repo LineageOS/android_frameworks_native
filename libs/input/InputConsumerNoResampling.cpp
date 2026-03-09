@@ -72,7 +72,7 @@ std::unique_ptr<CaptureEvent> createCaptureEvent(const InputMessage& msg) {
 std::unique_ptr<DragEvent> createDragEvent(const InputMessage& msg) {
     std::unique_ptr<DragEvent> event = std::make_unique<DragEvent>();
     event->initialize(msg.body.drag.eventId, msg.body.drag.x, msg.body.drag.y,
-                      msg.body.drag.isExiting);
+                      msg.body.drag.isExiting, msg.body.drag.source, msg.body.drag.metaState);
     return event;
 }
 

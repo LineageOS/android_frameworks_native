@@ -94,7 +94,9 @@ public:
 
     void consumeFocusEvent(bool hasFocus, bool inTouchMode);
     void consumeCaptureEvent(bool hasCapture);
+
     void consumeDragEvent(bool isExiting, float x, float y);
+    void consumeDragEvent(const ::testing::Matcher<DragEvent>& matcher);
     void consumeTouchModeEvent(bool inTouchMode);
 
     void assertNoEvents(std::chrono::milliseconds timeout);
@@ -371,6 +373,11 @@ public:
 
     inline void consumeDragEvent(bool isExiting, float x, float y) {
         mInputReceiver->consumeDragEvent(isExiting, x, y);
+    }
+
+    inline void consumeDragEvent(const ::testing::Matcher<DragEvent>& matcher) {
+        ASSERT_NE(mInputReceiver, nullptr);
+        mInputReceiver->consumeDragEvent(matcher);
     }
 
     inline void consumeTouchModeEvent(bool inTouchMode) {

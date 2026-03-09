@@ -1341,12 +1341,14 @@ void CaptureEvent::initialize(const CaptureEvent& from) {
 
 // --- DragEvent ---
 
-void DragEvent::initialize(int32_t id, float x, float y, bool isExiting) {
-    InputEvent::initialize(id, ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID, AINPUT_SOURCE_UNKNOWN,
+void DragEvent::initialize(int32_t id, float x, float y, bool isExiting, uint32_t source,
+                           int32_t metaState) {
+    InputEvent::initialize(id, ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID, source,
                            ui::LogicalDisplayId::INVALID, INVALID_HMAC);
     mIsExiting = isExiting;
     mX = x;
     mY = y;
+    mMetaState = metaState;
 }
 
 void DragEvent::initialize(const DragEvent& from) {
@@ -1354,6 +1356,7 @@ void DragEvent::initialize(const DragEvent& from) {
     mIsExiting = from.mIsExiting;
     mX = from.mX;
     mY = from.mY;
+    mMetaState = from.mMetaState;
 }
 
 // --- TouchModeEvent ---

@@ -2313,12 +2313,12 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
 }
 
 void InputDispatcher::enqueueDragEventLocked(const sp<WindowInfoHandle>& windowHandle,
-                                             bool isExiting, const int32_t rawX,
-                                             const int32_t rawY) {
+                                             bool isExiting, const int32_t rawX, const int32_t rawY,
+                                             const uint32_t inputSource, const int32_t metaState) {
     const vec2 xy = windowHandle->getInfo()->transform.transform(vec2(rawX, rawY));
     std::unique_ptr<DragEntry> dragEntry =
             std::make_unique<DragEntry>(mIdGenerator.nextId(), now(), windowHandle->getToken(),
-                                        isExiting, xy.x, xy.y);
+                                        isExiting, xy.x, xy.y, inputSource, metaState);
 
     enqueueInboundEventLocked(std::move(dragEntry));
 }
@@ -2993,7 +2993,8 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
     return targets;
 }
 
-void InputDispatcher::finishDragAndDrop(ui::LogicalDisplayId displayId, float x, float y) {
+void InputDispatcher::finishDragAndDrop(ui::LogicalDisplayId displayId, float x, float y,
+                                        int32_t metaState) {
     // Prevent stylus interceptor windows from affecting drag and drop behavior for now, until we
     // have an explicit reason to support it.
     constexpr bool isStylus = false;
@@ -3005,10 +3006,10 @@ void InputDispatcher::finishDragAndDrop(ui::LogicalDisplayId displayId, float x,
 
     if (dropWindow) {
         vec2 local = dropWindow->getInfo()->transform.transform(x, y);
-        sendDropWindowCommandLocked(dropWindow->getToken(), local, raw);
+        sendDropWindowCommandLocked(dropWindow->getToken(), local, raw, metaState);
     } else {
         ALOGW("No window found when drop.");
-        sendDropWindowCommandLocked(nullptr, {0, 0}, raw);
+        sendDropWindowCommandLocked(nullptr, {0, 0}, raw, metaState);
     }
     mDragState.reset();
 }
@@ -3025,6 +3026,14 @@ void InputDispatcher::addDragEventLocked(const MotionEntry& entry) {
         mDragState->isStylusButtonDownAtStart =
                 (entry.buttonState & AMOTION_EVENT_BUTTON_STYLUS_PRIMARY) != 0;
     }
+
+    // Update DragState with input source and meta state from the current MotionEntry.
+    // This ensures that the DragEvents sent to the application reflect the most
+    // recent modifier key state and input source associated with the drag pointer's
+    // movement. While the input source is unlikely to change mid-drag, updating it
+    // consistently with the meta state provides a current snapshot.
+    mDragState->inputSource = entry.source;
+    mDragState->metaState = entry.metaState;
 
     // Find the pointer index by id.
     int32_t pointerIndex = 0;
@@ -3049,7 +3058,7 @@ void InputDispatcher::addDragEventLocked(const MotionEntry& entry) {
             bool isStylusButtonDown =
                     (entry.buttonState & AMOTION_EVENT_BUTTON_STYLUS_PRIMARY) != 0;
             if (mDragState->isStylusButtonDownAtStart && !isStylusButtonDown) {
-                finishDragAndDrop(entry.displayId, x, y);
+                finishDragAndDrop(entry.displayId, x, y, mDragState->metaState);
                 return;
             }
 
@@ -3065,13 +3074,14 @@ void InputDispatcher::addDragEventLocked(const MotionEntry& entry) {
                 !haveSameToken(hoverWindowHandle, mDragState->dragHoverWindowHandle)) {
                 if (mDragState->dragHoverWindowHandle != nullptr) {
                     enqueueDragEventLocked(mDragState->dragHoverWindowHandle, /*isExiting=*/true, x,
-                                           y);
+                                           y, mDragState->inputSource, mDragState->metaState);
                 }
                 mDragState->dragHoverWindowHandle = hoverWindowHandle;
             }
             // enqueue drag location if needed.
             if (hoverWindowHandle != nullptr) {
-                enqueueDragEventLocked(hoverWindowHandle, /*isExiting=*/false, x, y);
+                enqueueDragEventLocked(hoverWindowHandle, /*isExiting=*/false, x, y,
+                                       mDragState->inputSource, mDragState->metaState);
             }
             break;
         }
@@ -3083,11 +3093,12 @@ void InputDispatcher::addDragEventLocked(const MotionEntry& entry) {
             // The drag pointer is up.
             [[fallthrough]];
         case AMOTION_EVENT_ACTION_UP:
-            finishDragAndDrop(entry.displayId, x, y);
+            finishDragAndDrop(entry.displayId, x, y, mDragState->metaState);
             break;
         case AMOTION_EVENT_ACTION_CANCEL: {
             ALOGD("Receiving cancel when drag and drop.");
-            sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0}, /*rawLocation=*/{0, 0});
+            sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0}, /*rawLocation=*/{0, 0},
+                                        mDragState->metaState);
             mDragState.reset();
             break;
         }
@@ -4020,7 +4031,9 @@ void InputDispatcher::startDispatchCycleLocked(nsecs_t currentTime,
                 status = connection->inputPublisher.publishDragEvent(dispatchEntry->seq,
                                                                      dragEntry.id, dragEntry.x,
                                                                      dragEntry.y,
-                                                                     dragEntry.isExiting);
+                                                                     dragEntry.isExiting,
+                                                                     dragEntry.source,
+                                                                     dragEntry.metaState);
                 break;
             }
 
@@ -4401,7 +4414,7 @@ void InputDispatcher::synthesizeCancellationEventsForConnectionLocked(
                                   << ": Canceling drag and drop because the pointers for the drag "
                                      "window are being canceled.";
                         sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0},
-                                                    /*rawLocation=*/{0, 0});
+                                                    /*rawLocation=*/{0, 0}, mDragState->metaState);
                         mDragState.reset();
                     }
                     mTouchStates
@@ -5766,15 +5779,16 @@ void InputDispatcher::setInputWindowsLocked(
             synthesizeCancellationEventsForWindowLocked(cancellationOption);
         }
 
-        // If drag window is gone, it would receive a cancel event and broadcast the DRAG_END. We
-        // could just clear the state here.
-        if (mDragState && mDragState->dragWindow->getInfo()->displayId == displayId &&
-            std::find(windowHandles.begin(), windowHandles.end(), mDragState->dragWindow) ==
-                    windowHandles.end()) {
-            ALOGI("Drag window went away: %s", mDragState->dragWindow->getName().c_str());
-            sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0}, /*rawLocation=*/{0, 0});
-            mDragState.reset();
-        }
+    // If drag window is gone, it would receive a cancel event and broadcast the DRAG_END. We
+    // could just clear the state here.
+    if (mDragState && mDragState->dragWindow->getInfo()->displayId == displayId &&
+        std::find(windowHandles.begin(), windowHandles.end(), mDragState->dragWindow) ==
+                windowHandles.end()) {
+        ALOGI("Drag window went away: %s", mDragState->dragWindow->getName().c_str());
+        sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0}, /*rawLocation=*/{0, 0},
+                                    mDragState->metaState);
+        mDragState.reset();
+    }
 
         // Release information for windows that are no longer present.
         // This ensures that unused input channels are released promptly.
@@ -6797,10 +6811,10 @@ void InputDispatcher::sendFocusChangedCommandLocked(const sp<IBinder>& oldToken,
 }
 
 void InputDispatcher::sendDropWindowCommandLocked(const sp<IBinder>& token, vec2 location,
-                                                  vec2 rawLocation) {
-    auto command = [this, token, location, rawLocation]() REQUIRES(mLock) {
+                                                  vec2 rawLocation, int32_t metaState) {
+    auto command = [this, token, location, rawLocation, metaState]() REQUIRES(mLock) {
         scoped_unlock unlock(mLock);
-        mPolicy.notifyDropWindow(token, location, rawLocation);
+        mPolicy.notifyDropWindow(token, location, rawLocation, metaState);
     };
     postCommandLocked(std::move(command));
 }

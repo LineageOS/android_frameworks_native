@@ -778,9 +778,11 @@ void InputPublisherAndConsumerNoResamplingTest::publishAndConsumeDragEvent() {
     constexpr bool isExiting = false;
     constexpr float x = 10;
     constexpr float y = 15;
+    constexpr uint32_t source = AINPUT_SOURCE_MOUSE;
+    constexpr int32_t metaState = AMETA_ALT_ON;
     const nsecs_t publishTime = systemTime(SYSTEM_TIME_MONOTONIC);
 
-    status = mPublisher->publishDragEvent(seq, eventId, x, y, isExiting);
+    status = mPublisher->publishDragEvent(seq, eventId, x, y, isExiting, source, metaState);
     ASSERT_EQ(OK, status) << "publisher publishDragEvent should return OK";
 
     std::optional<std::unique_ptr<DragEvent>> optEvent = mDragEvents.popWithTimeout(TIMEOUT);
@@ -792,6 +794,8 @@ void InputPublisherAndConsumerNoResamplingTest::publishAndConsumeDragEvent() {
     EXPECT_EQ(isExiting, dragEvent.isExiting());
     EXPECT_EQ(x, dragEvent.getX());
     EXPECT_EQ(y, dragEvent.getY());
+    EXPECT_EQ(source, dragEvent.getSource());
+    EXPECT_EQ(metaState, dragEvent.getMetaState());
 
     verifyFinishedSignal(*mPublisher, seq, publishTime);
 }

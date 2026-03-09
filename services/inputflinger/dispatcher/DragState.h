@@ -39,6 +39,10 @@ struct DragState {
     bool isStartDrag = false;
     // Indicate if the stylus button is down at the start of the drag.
     bool isStylusButtonDownAtStart = false;
+    // The source of the device that started the drag.
+    uint32_t inputSource = AINPUT_SOURCE_UNKNOWN;
+    // The meta key state at the start of the drag.
+    int32_t metaState = AMETA_NONE;
     // Indicate which device started this drag and drop.
     const DeviceId deviceId;
     // Indicate which pointer id is tracked by the drag and drop.

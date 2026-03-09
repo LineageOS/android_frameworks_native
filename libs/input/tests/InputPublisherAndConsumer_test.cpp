@@ -508,9 +508,11 @@ void InputPublisherAndConsumerTest::publishAndConsumeDragEvent() {
     constexpr bool isExiting = false;
     constexpr float x = 10;
     constexpr float y = 15;
+    constexpr uint32_t source = AINPUT_SOURCE_MOUSE;
+    constexpr int32_t metaState = AMETA_ALT_ON;
     const nsecs_t publishTime = systemTime(SYSTEM_TIME_MONOTONIC);
 
-    status = mPublisher->publishDragEvent(seq, eventId, x, y, isExiting);
+    status = mPublisher->publishDragEvent(seq, eventId, x, y, isExiting, source, metaState);
     ASSERT_EQ(OK, status) << "publisher publishDragEvent should return OK";
 
     uint32_t consumeSeq;
@@ -529,6 +531,8 @@ void InputPublisherAndConsumerTest::publishAndConsumeDragEvent() {
     EXPECT_EQ(isExiting, dragEvent.isExiting());
     EXPECT_EQ(x, dragEvent.getX());
     EXPECT_EQ(y, dragEvent.getY());
+    EXPECT_EQ(source, dragEvent.getSource());
+    EXPECT_EQ(metaState, dragEvent.getMetaState());
 
     status = mConsumer->sendFinishedSignal(seq, true);
     ASSERT_EQ(OK, status) << "consumer sendFinishedSignal should return OK";

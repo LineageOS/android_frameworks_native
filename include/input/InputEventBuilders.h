@@ -525,6 +525,11 @@ public:
         return *this;
     }
 
+    MotionEventBuilder& metaState(int32_t metaState) {
+        mMetaState = metaState;
+        return *this;
+    }
+
     MotionEvent build() const {
         std::vector<PointerProperties> pointerProperties;
         std::vector<PointerCoords> pointerCoords;
@@ -544,7 +549,7 @@ public:
 
         MotionEvent event;
         event.initialize(InputEvent::nextId(), mDeviceId, mSource, mDisplayId, INVALID_HMAC,
-                         mAction, mActionButton, mFlags, /*edgeFlags=*/0, AMETA_NONE, mButtonState,
+                         mAction, mActionButton, mFlags, /*edgeFlags=*/0, mMetaState, mButtonState,
                          MotionClassification::NONE, mTransform,
                          /*xPrecision=*/0, /*yPrecision=*/0, xCursorPosition, yCursorPosition,
                          mRawTransform, mDownTime, mEventTime, mPointers.size(),
@@ -556,6 +561,7 @@ private:
     int32_t mAction;
     int32_t mDeviceId{DEFAULT_DEVICE_ID};
     int32_t mSource;
+    int32_t mMetaState{AMETA_NONE};
     nsecs_t mDownTime;
     nsecs_t mEventTime;
     ui::LogicalDisplayId mDisplayId{ui::LogicalDisplayId::DEFAULT};

@@ -67,6 +67,11 @@ public:
         return *this;
     }
 
+    MotionArgsBuilder& metaState(int32_t metaState) {
+        mMetaState = metaState;
+        return *this;
+    }
+
     MotionArgsBuilder& policyFlags(int32_t policyFlags) {
         mPolicyFlags = policyFlags;
         return *this;
@@ -136,7 +141,7 @@ public:
                 mAction,
                 mActionButton,
                 mFlags,
-                AMETA_NONE,
+                mMetaState,
                 mButtonState,
                 mClassification,
                 static_cast<uint32_t>(mPointers.size()),
@@ -163,6 +168,7 @@ private:
     int32_t mActionButton{0};
     int32_t mButtonState{0};
     int32_t mFlags{0};
+    int32_t mMetaState{0};
     MotionClassification mClassification{MotionClassification::NONE};
     float mRawXCursorPosition{AMOTION_EVENT_INVALID_CURSOR_POSITION};
     float mRawYCursorPosition{AMOTION_EVENT_INVALID_CURSOR_POSITION};

@@ -36,6 +36,7 @@
 #include <android-base/thread_annotations.h>
 #include <binder/IBinder.h>
 #include <dispatcher/Entry.h>
+#include <gmock/gmock.h>
 #include <gui/PidUid.h>
 #include <gui/WindowInfo.h>
 #include <input/BlockingQueue.h>
@@ -77,6 +78,7 @@ public:
         sp<IBinder> token;
         vec2 location;
         vec2 rawLocation;
+        int32_t metaState;
     };
 
     void assertFilterInputEventWasCalled(const NotifyKeyArgs& args);
@@ -113,7 +115,7 @@ public:
     void assertSetPointerCaptureNotCalled();
     void assertNotifyDropWindowWasCalled(const InputDispatcherInterface& dispatcher,
                                          const sp<IBinder>& targetToken, vec2 location,
-                                         vec2 rawLocation);
+                                         vec2 rawLocation, int32_t metaState);
     void assertNotifyInputChannelBrokenWasCalled(const sp<IBinder>& token);
     std::chrono::nanoseconds getKeyWaitingForEventsTimeout() override;
     void setStaleEventTimeout(std::chrono::nanoseconds timeout);
@@ -239,7 +241,8 @@ private:
     bool isStaleEvent(nsecs_t currentTime, nsecs_t eventTime) override;
     void onPointerDownOutsideFocus(const sp<IBinder>& newToken) override;
     void setPointerCapture(const PointerCaptureRequest& request) override;
-    void notifyDropWindow(const sp<IBinder>& token, vec2 location, vec2 rawLocation) override;
+    void notifyDropWindow(const sp<IBinder>& token, vec2 location, vec2 rawLocation,
+                          int32_t metaState) override;
     void notifyDeviceInteraction(int32_t deviceId, nsecs_t timestamp,
                                  const std::set<gui::Uid>& uids) override;
     void notifyFocusedDisplayChanged(ui::LogicalDisplayId displayId) override;

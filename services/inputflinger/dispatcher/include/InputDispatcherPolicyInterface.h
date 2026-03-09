@@ -173,8 +173,16 @@ public:
      */
     virtual void setPointerCapture(const PointerCaptureRequest&) = 0;
 
-    /* Notifies the system that a window has been dropped on. */
-    virtual void notifyDropWindow(const sp<IBinder>& token, vec2 location, vec2 rawLocation) = 0;
+    /*
+     * Notifies the system that a window has been dropped on.
+     *
+     * MetaState passed as an argument is the state of the modifier keys at the exact moment of
+     * the drop. This is passed explicitly because meta keys can change during a drag operation.
+     * Omitting it could result in processing the drop with a stale state captured at the start of
+     * the drag.
+     */
+    virtual void notifyDropWindow(const sp<IBinder>& token, vec2 location, vec2 rawLocation,
+                                  int32_t metaState) = 0;
 
     /* Notifies the policy that there was an input device interaction with apps. */
     virtual void notifyDeviceInteraction(DeviceId deviceId, nsecs_t timestamp,

@@ -1137,13 +1137,17 @@ public:
 
     inline float getY() const { return mY; }
 
-    void initialize(int32_t id, float x, float y, bool isExiting);
+    inline int32_t getMetaState() const { return mMetaState; }
+
+    void initialize(int32_t id, float x, float y, bool isExiting, uint32_t source,
+                    int32_t metaState);
 
     void initialize(const DragEvent& from);
 
 protected:
     bool mIsExiting;
     float mX, mY;
+    int32_t mMetaState;
 };
 
 /*

@@ -95,6 +95,8 @@ void TestInputMessageAlignment() {
   CHECK_OFFSET(InputMessage::Body::Drag, y, 8);
   CHECK_OFFSET(InputMessage::Body::Drag, isExiting, 12);
   CHECK_OFFSET(InputMessage::Body::Drag, empty, 13);
+  CHECK_OFFSET(InputMessage::Body::Drag, source, 16);
+  CHECK_OFFSET(InputMessage::Body::Drag, metaState, 20);
 
   CHECK_OFFSET(InputMessage::Body::Finished, handled, 0);
   CHECK_OFFSET(InputMessage::Body::Finished, empty, 1);
@@ -124,7 +126,7 @@ void TestBodySize() {
     static_assert(sizeof(InputMessage::Body::Finished) == 16);
     static_assert(sizeof(InputMessage::Body::Focus) == 8);
     static_assert(sizeof(InputMessage::Body::Capture) == 8);
-    static_assert(sizeof(InputMessage::Body::Drag) == 16);
+    static_assert(sizeof(InputMessage::Body::Drag) == 24);
     static_assert(sizeof(InputMessage::Body::TouchMode) == 8);
     // Timeline
     static_assert(GraphicsTimeline::SIZE == 2);
