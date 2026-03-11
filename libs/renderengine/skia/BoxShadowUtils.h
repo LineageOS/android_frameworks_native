@@ -17,6 +17,7 @@ public:
                     const sk_sp<SkColorFilter>& colorTransform);
 
 private:
+    sk_sp<SkImage> mBlurLUT;
     RuntimeEffectManager& mManager;
 };
 
