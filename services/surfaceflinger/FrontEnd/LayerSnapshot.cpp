@@ -199,12 +199,12 @@ bool LayerSnapshot::hasBoxShadowSettings() const {
 }
 
 bool LayerSnapshot::hasEffect() const {
-    return fillsColor() || drawShadows() || hasBlur() || hasBorderSettings() ||
-            hasBoxShadowSettings() || postProcessShader;
+    return drawShadows() || hasBlur() || hasBorderSettings() || hasBoxShadowSettings() ||
+            postProcessShader;
 }
 
 bool LayerSnapshot::hasSomethingToDraw() const {
-    return hasEffect() || hasBufferOrSidebandStream() || renderCommandBufferFrameId;
+    return fillsColor() || hasEffect() || hasBufferOrSidebandStream() || renderCommandBufferFrameId;
 }
 
 bool LayerSnapshot::isContentOpaque() const {
