@@ -56,6 +56,8 @@ public:
         NotReadyBarrier,
         // Transaction has an unsignaled fence but can be applied if it's the only transaction
         NotReadyUnsignaled,
+        // Transaction has unmet conditions specifically because of an unsignaled fence.
+        NotReadyUnsignaledDisallowed,
     };
     using TransactionFilter = std::function<TransactionReadiness(const TransactionFlushState&)>;
 

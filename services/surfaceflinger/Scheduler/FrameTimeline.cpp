@@ -242,6 +242,20 @@ FrameTimelineEvent::PresentType toProto(FramePresentMetadata presentMetadata) {
     }
 }
 
+FrameTimelineEvent::ActualSurfaceFrameStart::LatchedFenceState toProto(
+        LatchedFenceState latchedFenceState) {
+    switch (latchedFenceState) {
+        case LatchedFenceState::LatchedSignaled:
+            return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_SIGNALED;
+        case LatchedFenceState::LatchedUnsignaled:
+            return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_UNSIGNALED;
+        case LatchedFenceState::DelayLatchFenceUnsignaled:
+            return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_DELAYED_LATCH_UNSIGNALED;
+        case LatchedFenceState::Unset:
+            return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_UNKNOWN;
+    }
+}
+
 FrameTimelineEvent::PredictionType toProto(PredictionState predictionState) {
     switch (predictionState) {
         case PredictionState::Valid:
@@ -447,7 +461,7 @@ SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, pid_t own
                            std::shared_ptr<TimeStats> timeStats,
                            JankClassificationThresholds thresholds,
                            TraceCookieCounter* traceCookieCounter, bool isBuffer, GameMode gameMode,
-                           int32_t systemContentPriority)
+                           int32_t systemContentPriority, LatchedFenceState latchedFenceState)
       : mToken(frameTimelineInfo.vsyncId),
         mInputEventId(frameTimelineInfo.inputEventId),
         mVsyncResyncedJitter(frameTimelineInfo.vsyncResyncedJitterNanos),
@@ -466,7 +480,8 @@ SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, pid_t own
         mTraceCookieCounter(*traceCookieCounter),
         mIsBuffer(isBuffer),
         mGameMode(gameMode),
-        mSystemContentPriority(systemContentPriority) {}
+        mSystemContentPriority(systemContentPriority),
+        mLatchedFenceState(latchedFenceState) {}
 
 void SurfaceFrame::setActualStartTime(nsecs_t actualStartTime) {
     std::scoped_lock lock(mMutex);
@@ -1238,6 +1253,7 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, bool useBootTimeClock
         actualSurfaceFrameStartEvent->set_vsync_resynced_jitter_millis(mVsyncResyncedJitter / 1e6f);
         actualSurfaceFrameStartEvent->set_jank_severity_score(mJankScore);
         actualSurfaceFrameStartEvent->set_jank_severity_type(toProto(mJankSeverity));
+        actualSurfaceFrameStartEvent->set_latched_fence_state(toProto(mLatchedFenceState));
     });
 
     if (traced) {
@@ -1349,14 +1365,15 @@ void FrameTimeline::registerDataSource() {
 std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
         const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid, uid_t ownerUid, int32_t layerId,
         std::string layerName, std::string debugName, bool isBuffer, GameMode gameMode,
-        int32_t systemContentPriority) {
+        int32_t systemContentPriority, LatchedFenceState latchedFenceState) {
     SFTRACE_CALL();
     if (frameTimelineInfo.vsyncId == FrameTimelineInfo::INVALID_VSYNC_ID) {
         return std::make_shared<SurfaceFrame>(frameTimelineInfo, ownerPid, ownerUid, layerId,
                                               std::move(layerName), std::move(debugName),
                                               PredictionState::None, TimelineItem(), mTimeStats,
                                               mJankClassificationThresholds, &mTraceCookieCounter,
-                                              isBuffer, gameMode, systemContentPriority);
+                                              isBuffer, gameMode, systemContentPriority,
+                                              latchedFenceState);
     }
     std::optional<TimelineItem> predictions =
             mTokenManager.getPredictionsForToken(frameTimelineInfo.vsyncId);
@@ -1366,13 +1383,14 @@ std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
                                               PredictionState::Valid, std::move(*predictions),
                                               mTimeStats, mJankClassificationThresholds,
                                               &mTraceCookieCounter, isBuffer, gameMode,
-                                              systemContentPriority);
+                                              systemContentPriority, latchedFenceState);
     }
     return std::make_shared<SurfaceFrame>(frameTimelineInfo, ownerPid, ownerUid, layerId,
                                           std::move(layerName), std::move(debugName),
                                           PredictionState::Expired, TimelineItem(), mTimeStats,
                                           mJankClassificationThresholds, &mTraceCookieCounter,
-                                          isBuffer, gameMode, systemContentPriority);
+                                          isBuffer, gameMode, systemContentPriority,
+                                          latchedFenceState);
 }
 
 FrameTimeline::DisplayFrame::DisplayFrame(std::shared_ptr<TimeStats> timeStats,
@@ -1732,6 +1750,17 @@ void FrameTimeline::DisplayFrame::onPresent(nsecs_t signalTime,
     for (auto& surfaceFrame : mSurfaceFrames) {
         surfaceFrame->onPresent(signalTime, mJankType.legacy(), mJankType.experimental(),
                                 mRefreshRate, mRenderRate, deadlineDelta, displayPresentJitter);
+        if (surfaceFrame->getLatchedFenceState() == LatchedFenceState::LatchedUnsignaled &&
+            mJankType.value() == JankType::None) {
+            mLatchedUnsignaledCount++;
+            mAddressableUnsignaledLatchCount++;
+        } else if (surfaceFrame->getLatchedFenceState() ==
+                   LatchedFenceState::DelayLatchFenceUnsignaled) {
+            const nsecs_t acquireFenceTime = surfaceFrame->getActuals().endTime;
+            if (signalTime - acquireFenceTime >= surfaceFrame->getRenderRate().getPeriodNsecs()) {
+                mAddressableUnsignaledLatchCount++;
+            }
+        }
     }
 }
 
@@ -1855,6 +1884,8 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, bool 
                     jankTypeBitmaskToProto(JankType::Dropped));
             actualDisplayFrameStartEvent->set_present_type_experimental(
                     FrameTimelineEvent::PRESENT_DROPPED);
+            actualDisplayFrameStartEvent->set_latched_unsignaled_count(0);
+            actualDisplayFrameStartEvent->set_addressable_unsignaled_latch_count(0);
         });
 
         if (traced) {
@@ -1919,6 +1950,9 @@ void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, bool use
         actualDisplayFrameStartEvent->set_jank_debug_metadata(mJankDebugMetadata);
         actualDisplayFrameStartEvent->set_jank_severity_score(mJankScore);
         actualDisplayFrameStartEvent->set_jank_severity_type(toProto(mJankSeverity));
+        actualDisplayFrameStartEvent->set_latched_unsignaled_count(mLatchedUnsignaledCount);
+        actualDisplayFrameStartEvent->set_addressable_unsignaled_latch_count(
+                mAddressableUnsignaledLatchCount);
     });
 
     if (traced) {
@@ -2188,6 +2222,8 @@ void FrameTimeline::DisplayFrame::dump(std::string& result, nsecs_t baseTime) co
     StringAppendF(&result, "Present delta %% refreshrate: %10f\n",
                   std::chrono::duration<double, Period>(deltaToVsync).count());
     StringAppendF(&result, "Jank Debug Metadata: %10f\n", mJankDebugMetadata);
+    StringAppendF(&result, "Latched Unsignaled: %u\n", mLatchedUnsignaledCount);
+    StringAppendF(&result, "Addressable Unsignaled Latch: %u\n", mAddressableUnsignaledLatchCount);
     dumpTable<Period>(result, mSurfaceFlingerPredictions, mSurfaceFlingerActuals, "",
                       mPredictionState, baseTime);
     StringAppendF(&result, "\n");
