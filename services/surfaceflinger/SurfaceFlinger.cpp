@@ -237,7 +237,6 @@ namespace {
 
 static constexpr int FOUR_K_WIDTH = 3840;
 static constexpr int FOUR_K_HEIGHT = 2160;
-
 // TODO(b/141333600): Consolidate with DisplayMode::Builder::getDefaultDensity.
 constexpr float FALLBACK_DENSITY = ACONFIGURATION_DENSITY_TV;
 
@@ -412,6 +411,14 @@ void invokeScreenCaptureError(const status_t status,
     captureListener->onScreenCaptureCompleted(captureResults);
 }
 
+gui::Uid getFilterUidFromContentAccessPolicy(
+        gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy, gui::Uid ownerUid) {
+    if (contentAccessPolicy == gui::ISurfaceComposer::ContentAccessPolicy::SameUid) {
+        return ownerUid;
+    }
+    return gui::Uid::INVALID;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -420,6 +427,8 @@ const String16 sHardwareTest("android.permission.HARDWARE_TEST");
 const String16 sAccessSurfaceFlinger("android.permission.ACCESS_SURFACE_FLINGER");
 const String16 sRotateSurfaceFlinger("android.permission.ROTATE_SURFACE_FLINGER");
 const String16 sReadFramebuffer("android.permission.READ_FRAME_BUFFER");
+const String16 sCaptureVideoOutput("android.permission.CAPTURE_VIDEO_OUTPUT");
+const String16 sCaptureSecureVideoOutput("android.permission.CAPTURE_SECURE_VIDEO_OUTPUT");
 const String16 sControlDisplayBrightness("android.permission.CONTROL_DISPLAY_BRIGHTNESS");
 const String16 sObservePictureProfiles("android.permission.OBSERVE_PICTURE_PROFILES");
 const String16 sDump("android.permission.DUMP");
@@ -636,17 +645,49 @@ void SurfaceFlinger::run() {
 
 sp<IBinder> SurfaceFlinger::createVirtualDisplay(
         const std::string& displayName, bool isSecure,
-        gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy, const std::string& uniqueId,
+        gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy,
+        gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy, const std::string& uniqueId,
         uid_t ownerUid, float requestedRefreshRate) {
-    (void)ownerUid;
-
-    // SurfaceComposerAIDL checks for some permissions, but adding an additional check here.
-    // This is to ensure that only root, system, and graphics can request to create a secure
-    // display. Secure displays can show secure content so we add an additional restriction on it.
+    const int pid = IPCThreadState::self()->getCallingPid();
     const uid_t uid = IPCThreadState::self()->getCallingUid();
-    if (isSecure && uid != AID_ROOT && uid != AID_GRAPHICS && uid != AID_SYSTEM) {
-        ALOGE("Only privileged processes can create a secure display");
-        return nullptr;
+    const bool isPrivileged = uid == AID_ROOT || uid == AID_GRAPHICS || uid == AID_SYSTEM;
+    const bool hasCapturePermission =
+            PermissionCache::checkPermission(sReadFramebuffer, pid, uid) ||
+            PermissionCache::checkPermission(sCaptureVideoOutput, pid, uid) ||
+            PermissionCache::checkPermission(sCaptureSecureVideoOutput, pid, uid);
+
+    if (FlagManager::getInstance().virtual_display_content_filtering()) {
+        // SurfaceComposerAIDL checks for some permissions, but adding an additional check here.
+        // This is to ensure that only root, system, graphics, and process with capture permissions
+        // can request to create a secure display. Secure displays can show secure content so we add
+        // an additional restriction on it.
+        if (!isPrivileged) {
+            if (isSecure) {
+                ALOGE("Only privileged processes can create a secure display");
+                return nullptr;
+            }
+
+            if (ownerUid != uid) {
+                ALOGW("Only privileged processes can override the owner UID of a virtual display.");
+                ownerUid = uid;
+            }
+
+            if (!hasCapturePermission &&
+                contentAccessPolicy == gui::ISurfaceComposer::ContentAccessPolicy::AllUids) {
+                ALOGE("Only privileged processes can create a virtual display that includes "
+                      "content from all UIDs.");
+                return nullptr;
+            }
+        }
+    } else {
+        // SurfaceComposerAIDL checks for some permissions, but adding an additional check here.
+        // This is to ensure that only root, system, and graphics can request to create a secure
+        // display. Secure displays can show secure content so we add an additional restriction
+        // on it.
+        if (isSecure && !isPrivileged) {
+            ALOGE("Only privileged processes can create a secure display");
+            return nullptr;
+        }
     }
 
     ALOGD("Creating virtual display: %s", displayName.c_str());
@@ -679,6 +720,8 @@ sp<IBinder> SurfaceFlinger::createVirtualDisplay(
     state.displayName = displayName;
     state.uniqueId = uniqueId;
     state.requestedRefreshRate = Fps::fromValue(requestedRefreshRate);
+    state.ownerUid = gui::Uid{static_cast<unsigned int>(ownerUid)};
+    state.contentAccessPolicy = contentAccessPolicy;
     mCurrentState.displays.emplace_or_replace(token, state);
     return token;
 }
@@ -4443,8 +4486,11 @@ sp<DisplayDevice> SurfaceFlinger::setupNewDisplayDeviceInternal(
             compositionengine::Output::ColorProfile{defaultColorMode, defaultDataSpace,
                                                     RenderIntent::COLORIMETRIC});
 
-    display->setLayerFilter(makeLayerFilterForDisplay(display->getDisplayIdVariant(),
-                                                      state.layerStack, state.exclusionMask));
+    display->setLayerFilter(
+            makeLayerFilterForDisplay(display->getDisplayIdVariant(), state.layerStack,
+                                      state.exclusionMask,
+                                      getFilterUidFromContentAccessPolicy(state.contentAccessPolicy,
+                                                                          state.ownerUid)));
     display->setProjection(state.orientation, state.layerStackSpaceRect,
                            state.orientedDisplaySpaceRect);
     display->setDisplayName(state.displayName);
@@ -4726,10 +4772,14 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
 
     if (const auto display = getDisplayDeviceLocked(displayToken)) {
         if (currentState.layerStack != drawingState.layerStack ||
-            currentState.exclusionMask != drawingState.exclusionMask) {
-            display->setLayerFilter(makeLayerFilterForDisplay(display->getDisplayIdVariant(),
-                                                              currentState.layerStack,
-                                                              currentState.exclusionMask));
+            currentState.exclusionMask != drawingState.exclusionMask ||
+            currentState.contentAccessPolicy != drawingState.contentAccessPolicy ||
+            currentState.ownerUid != drawingState.ownerUid) {
+            display->setLayerFilter(makeLayerFilterForDisplay(
+                    display->getDisplayIdVariant(), currentState.layerStack,
+                    currentState.exclusionMask,
+                    getFilterUidFromContentAccessPolicy(currentState.contentAccessPolicy,
+                                                        currentState.ownerUid)));
         }
         if (currentState.flags != drawingState.flags) {
             auto prevOptimizationPolicy = display->getOptimizationPolicy();
@@ -10011,14 +10061,16 @@ binder::Status SurfaceComposerAIDL::createConnection(sp<gui::ISurfaceComposerCli
 
 binder::Status SurfaceComposerAIDL::createVirtualDisplay(
         const std::string& displayName, bool isSecure,
-        gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy, const std::string& uniqueId,
+        gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy,
+        gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy, const std::string& uniqueId,
         int32_t ownerUid, float requestedRefreshRate, sp<IBinder>* outDisplay) {
     status_t status = checkAccessPermission();
     if (status != OK) {
         return binderStatusFromStatusT(status);
     }
     *outDisplay = mFlinger->createVirtualDisplay(displayName, isSecure, optimizationPolicy,
-                                                 uniqueId, ownerUid, requestedRefreshRate);
+                                                 contentAccessPolicy, uniqueId, ownerUid,
+                                                 requestedRefreshRate);
     return binder::Status::ok();
 }
 

@@ -131,6 +131,7 @@ LayerSnapshot::LayerSnapshot(const RequestedLayerState& state,
     inputInfo.ownerPid = gui::Pid{state.ownerPid};
     uid = state.ownerUid;
     pid = state.ownerPid;
+    outputFilter.filterUid = uid;
     permissions = state.ownerPermissions;
     changes = RequestedLayerState::Changes::Created;
     clientChanges.reset();

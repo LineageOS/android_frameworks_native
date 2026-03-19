@@ -196,6 +196,13 @@ void ComposerServiceAIDL::composerServiceDied() {
     mDeathObserver = nullptr;
 }
 
+/*static*/ void ComposerServiceAIDL::setComposerServiceForTesting(
+        const sp<gui::ISurfaceComposer>& service) {
+    ComposerServiceAIDL& instance = ComposerServiceAIDL::getInstance();
+    std::scoped_lock lock(instance.mMutex);
+    instance.mComposerService = service;
+}
+
 class DefaultComposerClient : public Singleton<DefaultComposerClient> {
     Mutex mLock;
     sp<SurfaceComposerClient> mClient;
@@ -1280,14 +1287,19 @@ void SurfaceComposerClient::Transaction::enableDebugLogCallPoints() {
 sp<IBinder> SurfaceComposerClient::createVirtualDisplay(const std::string& displayName,
                                                         bool isSecure, bool optimizeForPower,
                                                         const std::string& uniqueId, uid_t ownerUid,
+                                                        bool includeContentFromAllUids,
                                                         float requestedRefreshRate) {
     const gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy = optimizeForPower
             ? gui::ISurfaceComposer::OptimizationPolicy::optimizeForPower
             : gui::ISurfaceComposer::OptimizationPolicy::optimizeForPerformance;
+    const gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy = includeContentFromAllUids
+            ? gui::ISurfaceComposer::ContentAccessPolicy::AllUids
+            : gui::ISurfaceComposer::ContentAccessPolicy::SameUid;
     sp<IBinder> display = nullptr;
     binder::Status status =
             ComposerServiceAIDL::getComposerService()->createVirtualDisplay(displayName, isSecure,
                                                                             optimizationPolicy,
+                                                                            contentAccessPolicy,
                                                                             uniqueId, ownerUid,
                                                                             requestedRefreshRate,
                                                                             &display);

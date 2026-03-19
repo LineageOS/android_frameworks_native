@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <common/FlagManager.h>
+#include <gui/PidUid.h>
 #include <ui/LayerStack.h>
 
 namespace android {
@@ -38,6 +40,9 @@ struct LayerFilter {
     // that is set when the display is created.
     uint32_t filterMask = 0;
 
+    // When filterUid is set, only the layers from the same uid get included in the output.
+    gui::Uid filterUid = gui::Uid::INVALID;
+
     // Returns true if a layer with the given filter can be rendered on the output
     // (display, screenshot, etc.) described by this filter.
     bool includes(LayerFilter other) const {
@@ -49,13 +54,24 @@ struct LayerFilter {
         if ((filterMask & other.filterMask) != 0) {
             return false;
         }
+
+        if (FlagManager::getInstance().virtual_display_content_filtering() &&
+            filterUid != gui::Uid::INVALID && other.filterUid != gui::Uid::INVALID &&
+            other.filterUid != filterUid) {
+            return false;
+        }
         return !(skipScreenshot && other.skipScreenshot);
     }
 };
 
 inline bool operator==(LayerFilter lhs, LayerFilter rhs) {
-    return lhs.layerStack == rhs.layerStack && lhs.toInternalDisplay == rhs.toInternalDisplay &&
-            lhs.filterMask == rhs.filterMask;
+    if (FlagManager::getInstance().virtual_display_content_filtering()) {
+        return lhs.layerStack == rhs.layerStack && lhs.toInternalDisplay == rhs.toInternalDisplay &&
+                lhs.filterMask == rhs.filterMask && lhs.filterUid == rhs.filterUid;
+    } else {
+        return lhs.layerStack == rhs.layerStack && lhs.toInternalDisplay == rhs.toInternalDisplay &&
+                lhs.filterMask == rhs.filterMask;
+    }
 }
 
 } // namespace android
