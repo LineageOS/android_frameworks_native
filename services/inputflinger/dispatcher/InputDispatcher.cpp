@@ -947,7 +947,6 @@ InputDispatcher::InputDispatcher(
         mPolicy(policy),
 
         mLooper(sp<Looper>::make(false)),
-        mPendingEvent(nullptr),
         mLastDropReason(DropReason::NOT_DROPPED),
         mIdGenerator(IdGenerator::Source::INPUT_DISPATCHER),
         mWindowInfosVsyncId(-1),
@@ -991,7 +990,6 @@ InputDispatcher::~InputDispatcher() {
     std::scoped_lock _l(mLock);
 
     resetKeyRepeatLocked();
-    releasePendingEventLocked();
     drainInboundQueueLocked();
 #if defined(__ANDROID__)
     SurfaceComposerClient::getDefault()->removeWindowInfosListener(mWindowInfoListener);
@@ -1260,49 +1258,45 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
     }
 
     // Ready to start a new event.
-    // If we don't already have a pending event, go grab one.
-    if (!mPendingEvent) {
-        if (mInboundQueue.empty()) {
-            // Legacy behaviour: only synthesize repeats if the queue is completely empty.
-            // It's not clear whether that's intentional.
-            // TODO(b/493759313): add a unit test for this and figure out why it is so.
-            nextWakeupTime = std::min(nextWakeupTime, processKeyRepeatLocked(currentTime));
-        }
-        if (mInboundQueue.empty()) {
-            // No pending event, and nothing in the inbound queue. Therefore, nothing to do here.
-            return;
-        }
-
-        // Inbound queue has at least one entry.
-        mPendingEvent = mInboundQueue.front();
-        mInboundQueue.pop_front();
-        traceInboundQueueLengthLocked();
-
-        // Poke user activity for this event.
-        if (mPendingEvent->policyFlags & POLICY_FLAG_PASS_TO_USER) {
-            pokeUserActivityLocked(*mPendingEvent);
-        }
+    if (mInboundQueue.empty()) {
+        // Legacy behaviour: only synthesize repeats if the queue is completely empty.
+        // It's not clear whether that's intentional.
+        // TODO(b/493759313): add a unit test for this and figure out why it is so.
+        nextWakeupTime = std::min(nextWakeupTime, processKeyRepeatLocked(currentTime));
+    }
+    if (mInboundQueue.empty()) {
+        // No pending event, and nothing in the inbound queue. Therefore, nothing to do here.
+        return;
     }
 
+    // Inbound queue has at least one entry.
+    std::shared_ptr<const EventEntry> pendingEvent = mInboundQueue.front();
     // Now we have an event to dispatch.
     // All events are eventually dequeued and processed this way, even if we intend to drop them.
-    ALOG_ASSERT(mPendingEvent != nullptr);
+    LOG_ALWAYS_FATAL_IF(pendingEvent == nullptr);
+
+    // Poke user activity for this event, but only once.
+    if (!pendingEvent->dispatchInProgress &&
+        (pendingEvent->policyFlags & POLICY_FLAG_PASS_TO_USER)) {
+        pokeUserActivityLocked(*pendingEvent);
+    }
+
     bool done = false;
     DropReason dropReason = DropReason::NOT_DROPPED;
-    if (!(mPendingEvent->policyFlags & POLICY_FLAG_PASS_TO_USER)) {
+    if (!(pendingEvent->policyFlags & POLICY_FLAG_PASS_TO_USER)) {
         dropReason = DropReason::POLICY;
     } else if (!mDispatchEnabled) {
         dropReason = DropReason::DISABLED;
     }
 
-    if (mNextUnblockedEvent == mPendingEvent) {
+    if (mNextUnblockedEvent == pendingEvent) {
         mNextUnblockedEvent = nullptr;
     }
 
-    switch (mPendingEvent->type) {
+    switch (pendingEvent->type) {
         case EventEntry::Type::DEVICE_RESET: {
             const DeviceResetEntry& typedEntry =
-                    static_cast<const DeviceResetEntry&>(*mPendingEvent);
+                    static_cast<const DeviceResetEntry&>(*pendingEvent);
             done = dispatchDeviceResetLocked(currentTime, typedEntry);
             dropReason = DropReason::NOT_DROPPED; // device resets are never dropped
             break;
@@ -1310,7 +1304,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::FOCUS: {
             std::shared_ptr<const FocusEntry> typedEntry =
-                    std::static_pointer_cast<const FocusEntry>(mPendingEvent);
+                    std::static_pointer_cast<const FocusEntry>(pendingEvent);
             dispatchFocusLocked(currentTime, typedEntry);
             done = true;
             dropReason = DropReason::NOT_DROPPED; // focus events are never dropped
@@ -1318,7 +1312,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
         }
 
         case EventEntry::Type::TOUCH_MODE_CHANGED: {
-            const auto typedEntry = std::static_pointer_cast<const TouchModeEntry>(mPendingEvent);
+            const auto typedEntry = std::static_pointer_cast<const TouchModeEntry>(pendingEvent);
             dispatchTouchModeChangeLocked(currentTime, typedEntry);
             done = true;
             dropReason = DropReason::NOT_DROPPED; // touch mode events are never dropped
@@ -1327,7 +1321,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::POINTER_CAPTURE_CHANGED: {
             const auto typedEntry =
-                    std::static_pointer_cast<const PointerCaptureChangedEntry>(mPendingEvent);
+                    std::static_pointer_cast<const PointerCaptureChangedEntry>(pendingEvent);
             dispatchPointerCaptureChangedLocked(currentTime, typedEntry, dropReason);
             done = true;
             break;
@@ -1335,7 +1329,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::DRAG: {
             std::shared_ptr<const DragEntry> typedEntry =
-                    std::static_pointer_cast<const DragEntry>(mPendingEvent);
+                    std::static_pointer_cast<const DragEntry>(pendingEvent);
             dispatchDragLocked(currentTime, typedEntry);
             done = true;
             break;
@@ -1343,7 +1337,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::KEY: {
             std::shared_ptr<const KeyEntry> keyEntry =
-                    std::static_pointer_cast<const KeyEntry>(mPendingEvent);
+                    std::static_pointer_cast<const KeyEntry>(pendingEvent);
             if (dropReason == DropReason::NOT_DROPPED && isStaleEvent(currentTime, *keyEntry)) {
                 dropReason = DropReason::STALE;
             }
@@ -1356,7 +1350,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::MOTION: {
             std::shared_ptr<const MotionEntry> motionEntry =
-                    std::static_pointer_cast<const MotionEntry>(mPendingEvent);
+                    std::static_pointer_cast<const MotionEntry>(pendingEvent);
             if (dropReason == DropReason::NOT_DROPPED && isStaleEvent(currentTime, *motionEntry)) {
                 // The event is stale. However, only drop stale events if there isn't an ongoing
                 // gesture. That would allow us to complete the processing of the current stroke.
@@ -1377,7 +1371,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::SENSOR: {
             std::shared_ptr<const SensorEntry> sensorEntry =
-                    std::static_pointer_cast<const SensorEntry>(mPendingEvent);
+                    std::static_pointer_cast<const SensorEntry>(pendingEvent);
 
             //  Sensor timestamps use SYSTEM_TIME_BOOTTIME time base, so we can't use
             // 'currentTime' here, get SYSTEM_TIME_BOOTTIME instead.
@@ -1392,18 +1386,20 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
     }
 
     if (done) {
+        mInboundQueue.pop_front();
+        traceInboundQueueLengthLocked();
         if (dropReason != DropReason::NOT_DROPPED) {
-            dropInboundEventLocked(*mPendingEvent, dropReason);
+            dropInboundEventLocked(*pendingEvent, dropReason);
         }
         mLastDropReason = dropReason;
 
         if (mTracer) {
-            if (auto& traceTracker = getTraceTracker(*mPendingEvent); traceTracker != nullptr) {
+            if (auto& traceTracker = getTraceTracker(*pendingEvent); traceTracker != nullptr) {
                 mTracer->eventProcessingComplete(*traceTracker, currentTime);
             }
         }
 
-        releasePendingEventLocked();
+        releaseInboundEventLocked(pendingEvent);
         nextWakeupTime = LLONG_MIN; // force next poll to wake up immediately
     }
 }
@@ -1478,12 +1474,12 @@ bool InputDispatcher::enqueueInboundEventLocked(std::unique_ptr<EventEntry> newE
                 ensureEventTraced(keyEntry);
             }
 
-            // If a new up event comes in, and the pending event with same key code has been asked
+            // If a new up event comes in, and an event with same key code has been asked
             // to try again later because of the policy. We have to reset the intercept key wake up
             // time for it may have been handled in the policy and could be dropped.
-            if (keyEntry.action == AKEY_EVENT_ACTION_UP && mPendingEvent &&
-                mPendingEvent->type == EventEntry::Type::KEY) {
-                const KeyEntry& pendingKey = static_cast<const KeyEntry&>(*mPendingEvent);
+            if (keyEntry.action == AKEY_EVENT_ACTION_UP && mInboundQueue.size() > 1 &&
+                mInboundQueue.front()->type == EventEntry::Type::KEY) {
+                const KeyEntry& pendingKey = static_cast<const KeyEntry&>(*mInboundQueue.front());
                 if (pendingKey.keyCode == keyEntry.keyCode &&
                     pendingKey.interceptKeyResult ==
                             KeyEntry::InterceptKeyResult::TRY_AGAIN_LATER) {
@@ -1735,13 +1731,6 @@ void InputDispatcher::drainInboundQueueLocked() {
     traceInboundQueueLengthLocked();
 }
 
-void InputDispatcher::releasePendingEventLocked() {
-    if (mPendingEvent) {
-        releaseInboundEventLocked(mPendingEvent);
-        mPendingEvent = nullptr;
-    }
-}
-
 void InputDispatcher::releaseInboundEventLocked(std::shared_ptr<const EventEntry> entry) {
     const std::shared_ptr<InjectionState>& injectionState = entry->injectionState;
     if (injectionState && injectionState->injectionResult == InputEventInjectionResult::PENDING) {
@@ -1770,6 +1759,7 @@ nsecs_t InputDispatcher::processKeyRepeatLocked(nsecs_t currentTime) {
         // The repeat timeout has expired. Synthesize a new key repeat event and push it to the
         // inbound queue. Request an immediate wake up to process the newly queued event.
         mInboundQueue.push_back(synthesizeKeyRepeatLocked(currentTime));
+        traceInboundQueueLengthLocked();
         return LLONG_MIN;
     }
 
@@ -1832,13 +1822,6 @@ bool InputDispatcher::dispatchDeviceResetLocked(nsecs_t currentTime,
 
 void InputDispatcher::enqueueFocusEventLocked(const sp<IBinder>& windowToken, bool hasFocus,
                                               const std::string& reason) {
-    if (mPendingEvent != nullptr) {
-        // Move the pending event to the front of the queue. This will give the chance
-        // for the pending event to get dispatched to the newly focused window
-        mInboundQueue.push_front(mPendingEvent);
-        mPendingEvent = nullptr;
-    }
-
     std::unique_ptr<FocusEntry> focusEntry =
             std::make_unique<FocusEntry>(mIdGenerator.nextId(), now(), windowToken, hasFocus,
                                          reason);
@@ -6279,7 +6262,6 @@ void InputDispatcher::resetAndDropEverythingLocked(const char* reason) {
     synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
 
     resetKeyRepeatLocked();
-    releasePendingEventLocked();
     drainInboundQueueLocked();
     resetNoFocusedWindowTimeoutLocked();
 
@@ -6375,17 +6357,6 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
         }
     } else {
         dump += INDENT "RecentQueue: <empty>\n";
-    }
-
-    // Dump event currently being dispatched.
-    if (mPendingEvent) {
-        dump += INDENT "PendingEvent:\n";
-        dump += INDENT2;
-        dump += mPendingEvent->getDescription();
-        dump += StringPrintf(", age=%" PRId64 "ms\n",
-                             ns2ms(currentTime - mPendingEvent->eventTime));
-    } else {
-        dump += INDENT "PendingEvent: <none>\n";
     }
 
     // Dump inbound events from oldest to newest.
@@ -7315,13 +7286,6 @@ void InputDispatcher::disablePointerCaptureForcedLocked() {
     if (!mWindowTokenWithPointerCapture) {
         // No need to send capture changes because no window has capture.
         return;
-    }
-
-    if (mPendingEvent != nullptr) {
-        // Move the pending event to the front of the queue. This will give the chance
-        // for the pending event to be dropped if it is a captured event.
-        mInboundQueue.push_front(mPendingEvent);
-        mPendingEvent = nullptr;
     }
 
     auto entry = std::make_unique<PointerCaptureChangedEntry>(mIdGenerator.nextId(), now(),
