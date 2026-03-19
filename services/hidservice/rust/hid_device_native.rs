@@ -1,0 +1,249 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+//! Representation of a connected human interface device (HID).
+use crate::raw_hid;
+use android_hardware_hid::aidl::android::hardware::hid::{
+    HidDeviceInfo::HidDeviceInfo, HidTransport::HidTransport,
+};
+
+use anyhow::{Error, Result};
+use nix::libc;
+use std::fs::OpenOptions;
+use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::unix::fs::OpenOptionsExt;
+
+#[cfg(test)]
+use mockall::automock;
+
+/// Container for raw data returned by hidraw ioctls.
+pub struct RawHidData {
+    pub info: raw_hid::HidrawDevinfo,
+    pub report_desc: [u8; raw_hid::HID_MAX_DESCRIPTOR_SIZE],
+    pub report_desc_size: i32,
+    pub name: [u8; 256],
+    pub phys: [u8; 256],
+    pub uniq: [u8; 256],
+}
+
+#[cfg_attr(test, automock)]
+pub trait HidrawDataReader {
+    /// Reads all raw HID information from the given file descriptor.
+    fn read_raw_data<'a>(&self, borrowed_fd: BorrowedFd<'a>) -> Result<RawHidData>;
+}
+
+pub struct IoctlHidrawReader;
+
+impl HidrawDataReader for IoctlHidrawReader {
+    fn read_raw_data(&self, borrowed_fd: BorrowedFd) -> Result<RawHidData> {
+        let mut report_desc_size = 0i32;
+        let mut raw_device_info = raw_hid::HidrawDevinfo::default();
+        let mut name_buffer = [0u8; 256];
+        let mut physaddr_buffer = [0u8; 256];
+        let mut uniq_buffer = [0u8; 256];
+
+        // SAFETY:
+        // All buffers are initialized to their maximum expected sizes.
+        // Also, `borrowed_fd` lives the entire scope of this function as does its file
+        // which is open and valid, making `fd` safe to pass into these functions.
+        unsafe {
+            let fd = borrowed_fd.as_raw_fd();
+            raw_hid::read_report_desc_size(fd, &mut report_desc_size).map_err(|e| {
+                log::error!("Failed to read report descriptor size: {:?}", e);
+                Error::msg(e)
+            })?;
+
+            let report_desc_size = if report_desc_size <= 0
+                || report_desc_size > raw_hid::HID_MAX_DESCRIPTOR_SIZE as i32
+            {
+                return Err(Error::msg(format!(
+                    "report descriptor size reported invalid size {}. Should be greater than 0 and less than {}",
+                    report_desc_size,
+                    raw_hid::HID_MAX_DESCRIPTOR_SIZE
+                )));
+            } else {
+                report_desc_size
+            };
+
+            let mut desc = raw_hid::HidrawReportDescriptor {
+                size: report_desc_size as u32,
+                value: [0u8; raw_hid::HID_MAX_DESCRIPTOR_SIZE],
+            };
+            raw_hid::read_report_desc(fd, &mut desc).map_err(|e| {
+                log::error!("Failed to read report descriptor: {:?}", e);
+                Error::msg(e)
+            })?;
+
+            raw_hid::read_device_info(fd, &mut raw_device_info).map_err(|e| {
+                log::error!("Failed to read device info: {:?}", e);
+                Error::msg(e)
+            })?;
+            raw_hid::read_device_physical_address(fd, &mut physaddr_buffer).map_err(|e| {
+                log::error!("Failed to read physical address: {:?}", e);
+                Error::msg(e)
+            })?;
+            raw_hid::read_device_name(fd, &mut name_buffer).map_err(|e| {
+                log::error!("Failed to read name: {:?}", e);
+                Error::msg(e)
+            })?;
+            raw_hid::read_device_uniq_id(fd, &mut uniq_buffer).map_err(|e| {
+                log::error!("Failed to read unique ID: {:?}", e);
+                Error::msg(e)
+            })?;
+
+            Ok(RawHidData {
+                info: raw_device_info,
+                report_desc: desc.value,
+                report_desc_size,
+                name: name_buffer,
+                phys: physaddr_buffer,
+                uniq: uniq_buffer,
+            })
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct HidDeviceNative {
+    pub device_info: HidDeviceInfo,
+}
+
+impl HidDeviceNative {
+    /// Create a HidDeviceNative object from a hidraw device path
+    pub fn from_path(path: &str) -> Result<Self> {
+        Self::create_device_from_path(path, &IoctlHidrawReader)
+    }
+
+    pub fn create_device_from_path(path: &str, reader: &dyn HidrawDataReader) -> Result<Self> {
+        match OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(path) {
+            Ok(file) => {
+                // SAFETY:
+                // The fd comes from a file which was successfully opened.
+                let borrowed_fd = unsafe { BorrowedFd::borrow_raw(file.as_raw_fd()) };
+                let raw_data = reader.read_raw_data(borrowed_fd)?;
+                let device_info = Self::process_raw_data(raw_data, path);
+                Ok(HidDeviceNative { device_info })
+            }
+            Err(e) => {
+                log::error!("Unable to open the file {}, found error {}", path, e);
+                Err(Error::msg(e))
+            }
+        }
+    }
+
+    fn process_raw_data(raw: RawHidData, hidraw_path: &str) -> HidDeviceInfo {
+        let transport = match raw.info.bustype {
+            0x03 => HidTransport::USB,
+            0x05 => HidTransport::BLUETOOTH,
+            0x1C => HidTransport::SPI,
+            0x18 => HidTransport::I2C,
+            0x06 => HidTransport::VIRTUAL,
+            _ => HidTransport::UNKNOWN,
+        };
+
+        HidDeviceInfo {
+            vendorId: raw.info.vendor.into(),
+            productId: raw.info.product.into(),
+            physicalAddress: raw_hid::c_buf_to_str(&raw.phys),
+            uniqueId: raw_hid::c_buf_to_str(&raw.uniq),
+            reportDescriptor: raw.report_desc[..raw.report_desc_size as usize].to_vec(),
+            transport,
+            name: raw_hid::c_buf_to_str(&raw.name),
+            hidrawPath: hidraw_path.to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_create_device_from_path_success() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+
+        let mut mock_reader = MockHidrawDataReader::new();
+        mock_reader.expect_read_raw_data().times(1).returning(|_| {
+            let mut name = [0u8; 256];
+            name[..4].copy_from_slice(b"Mock");
+            let mut desc = [0u8; raw_hid::HID_MAX_DESCRIPTOR_SIZE];
+            desc[..3].copy_from_slice(&[0x1, 0x2, 0x3]);
+
+            Ok(RawHidData {
+                info: raw_hid::HidrawDevinfo { bustype: 0x03, vendor: 0x12, product: 0x34 },
+                report_desc: desc,
+                report_desc_size: 3,
+                name,
+                phys: [0u8; 256],
+                uniq: [0u8; 256],
+            })
+        });
+
+        let device =
+            HidDeviceNative::create_device_from_path(file_path.to_str().unwrap(), &mock_reader)
+                .unwrap();
+
+        assert_eq!(device.device_info.name, "Mock");
+        assert_eq!(device.device_info.vendorId, 0x12);
+        assert_eq!(device.device_info.productId, 0x34);
+        assert_eq!(device.device_info.transport, HidTransport::USB);
+        assert_eq!(device.device_info.reportDescriptor, vec![0x1, 0x2, 0x3]);
+        assert_eq!(device.device_info.hidrawPath, file_path.to_str().unwrap());
+    }
+
+    #[test]
+    fn test_process_raw_data_mapping() {
+        let mut name = [0u8; 256];
+        name[..11].copy_from_slice(b"Test Device");
+        let mut phys = [0u8; 256];
+        phys[..7].copy_from_slice(b"usb-123");
+        let mut uniq = [0u8; 256];
+        uniq[..3].copy_from_slice(b"ABC");
+        let mut desc = [0u8; raw_hid::HID_MAX_DESCRIPTOR_SIZE];
+        desc[..2].copy_from_slice(&[0xDE, 0xAD]);
+
+        let raw = RawHidData {
+            info: raw_hid::HidrawDevinfo { bustype: 0x05, vendor: 0xAA, product: 0xBB },
+            report_desc: desc,
+            report_desc_size: 2,
+            name,
+            phys,
+            uniq,
+        };
+
+        let info = HidDeviceNative::process_raw_data(raw, "/dev/hidrawX");
+
+        assert_eq!(info.name, "Test Device");
+        assert_eq!(info.physicalAddress, "usb-123");
+        assert_eq!(info.uniqueId, "ABC");
+        assert_eq!(info.vendorId, 0xAA);
+        assert_eq!(info.productId, 0xBB);
+        assert_eq!(info.transport, HidTransport::BLUETOOTH);
+        assert_eq!(info.reportDescriptor, vec![0xDE, 0xAD]);
+        assert_eq!(info.hidrawPath, "/dev/hidrawX");
+    }
+
+    #[test]
+    fn test_from_path_open_failure() {
+        let mock_reader = MockHidrawDataReader::new();
+        let result = HidDeviceNative::create_device_from_path("/non/existent/path", &mock_reader);
+        assert!(result.is_err());
+    }
+}

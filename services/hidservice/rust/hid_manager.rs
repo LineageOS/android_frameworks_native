@@ -14,16 +14,31 @@
  * limitations under the License.
  */
 
-use android_hardware_hid::aidl::android::hardware::hid::IHidManager::IHidManager;
+use android_hardware_hid::aidl::android::hardware::hid::{
+    HidDeviceInfo::HidDeviceInfo, IHidManager::IHidManagerAsyncServer,
+};
+use async_trait::async_trait;
 use binder::{Interface, Result as BinderResult};
 
+use crate::hid_manager_native::HidManagerNative;
+
 /// The `IHidManager` implementation.
-pub struct HidManager;
+pub struct HidManager {
+    native_manager: HidManagerNative,
+}
+
+impl HidManager {
+    /// Returns an instance of HidManager
+    pub async fn new() -> Self {
+        HidManager { native_manager: HidManagerNative::new().await }
+    }
+}
 
 impl Interface for HidManager {}
 
-impl IHidManager for HidManager {
-    fn getDevices(&self) -> BinderResult<Vec<String>> {
-        Ok(Vec::new())
+#[async_trait]
+impl IHidManagerAsyncServer for HidManager {
+    async fn getDevices(&self) -> BinderResult<Vec<HidDeviceInfo>> {
+        Ok(self.native_manager.get_devices())
     }
 }

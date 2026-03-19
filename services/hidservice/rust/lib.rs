@@ -14,5 +14,10 @@
 
 //! `libhidservice` contains the main part of Native HID Service.
 
+mod device_events_handler;
+mod hid_device_native;
+mod hid_manager_native;
+mod raw_hid;
+
 /// Implements `IHidManager` service
 pub mod hid_manager;
