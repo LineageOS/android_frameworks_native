@@ -5,6 +5,7 @@ package {
     // to get the below license kinds:
     //   SPDX-license-identifier-Apache-2.0
     default_applicable_licenses: ["frameworks_native_license"],
+    default_team: "trendy_team_android_telemetry_client_infra",
 }
 
 vintf_fragment {
@@ -12,33 +13,63 @@ vintf_fragment {
     src: "android.frameworks.stats-service.xml",
 }
 
-cc_library_shared {
-    name: "libstatshidl",
-    srcs: [
-        "StatsAidl.cpp",
-    ],
+cc_defaults {
+    name: "statsaidl_defaults",
     cflags: [
         "-Wall",
         "-Werror",
     ],
+    srcs: [
+        "PullResultReceiver.cpp",
+    ],
     shared_libs: [
-        "android.frameworks.stats-V2-ndk",
+        "android.frameworks.stats-V3-ndk",
+        "libaconfig_storage_read_api_cc",
+        "libandroid",
+        "libbase",
         "libbinder_ndk",
         "libexpresslog",
         "liblog",
+        "libstatspull",
         "libstatssocket",
         "libutils",
+    ],
+    static_libs: [
+        "stats_hal_flags_lib_cc",
+    ],
+    local_include_dirs: [
+        "include/stats",
+    ],
+}
+
+cc_library_shared {
+    name: "libstatshidl",
+    defaults: ["statsaidl_defaults"],
+    srcs: [
+        "StatsAidl.cpp",
     ],
     export_include_dirs: [
         "include/",
     ],
     export_shared_lib_headers: [
-        "android.frameworks.stats-V2-ndk",
-    ],
-    local_include_dirs: [
-        "include/stats",
+        "android.frameworks.stats-V3-ndk",
     ],
     vintf_fragment_modules: [
         "android.frameworks.stats-service.xml",
+    ],
+}
+
+cc_test {
+    name: "libstatshidl_test",
+    defaults: ["statsaidl_defaults"],
+    srcs: [
+        "StatsAidlTest.cpp",
+    ],
+    static_libs: [
+        "libgmock",
+        "libgtest",
+    ],
+    cflags: [
+        "-Wno-error=deprecated-declarations",
     ],
 }
