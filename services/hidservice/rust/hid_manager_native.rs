@@ -26,6 +26,8 @@ use ueventd::device_node::watcher::Watcher;
 #[cfg(test)]
 use mockall::automock;
 
+use std::any::Any;
+
 #[cfg_attr(test, automock)]
 pub trait HidDeviceNativeFactory {
     fn create_from_path(&self, path: &str) -> Result<HidDeviceNative>;
@@ -37,11 +39,19 @@ impl HidDeviceNativeFactory for DeviceFactory {
         HidDeviceNative::from_path(path)
     }
 }
+/// Trait for native HID device listeners.
+#[cfg_attr(test, automock)]
+pub trait HidDeviceNativeListener: Any + Send + Sync + 'static {
+    fn on_device_added(&self, info: &HidDeviceInfo);
+    fn on_device_removed(&self, info: &HidDeviceInfo);
+    fn equals(&self, other: &dyn HidDeviceNativeListener) -> bool;
+}
 
 #[derive(Clone)]
 pub struct HidManagerNative {
     hidraw_devices: Arc<Mutex<HashMap<String, HidDeviceNative>>>,
     factory: Arc<dyn HidDeviceNativeFactory + Send + Sync>,
+    listeners: Arc<Mutex<Vec<Arc<dyn HidDeviceNativeListener>>>>,
 }
 
 impl HidManagerNative {
@@ -50,6 +60,7 @@ impl HidManagerNative {
         let instance = HidManagerNative {
             hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
             factory: Arc::new(DeviceFactory),
+            listeners: Arc::new(Mutex::new(Vec::new())),
         };
 
         // TODO: b/496259912 - Investigate SysfsWatcher and monitoring /sys/class/hidraw
@@ -71,6 +82,21 @@ impl HidManagerNative {
         let node_map = self.hidraw_devices.lock().unwrap();
         node_map.values().map(|native_dev| native_dev.device_info.clone()).collect()
     }
+
+    pub fn register_listener(&self, listener: Arc<dyn HidDeviceNativeListener>) {
+        self.listeners.lock().unwrap().push(listener);
+    }
+
+    pub fn unregister_listener(&self, listener: &Arc<dyn HidDeviceNativeListener>) {
+        let mut listeners = self.listeners.lock().unwrap();
+        let target: &dyn HidDeviceNativeListener = listener.as_ref();
+        listeners.retain(|l| !l.equals(target));
+    }
+
+    #[cfg(test)]
+    pub fn get_listener_count(&self) -> usize {
+        self.listeners.lock().unwrap().len()
+    }
 }
 
 impl DeviceEventCallback for HidManagerNative {
@@ -78,7 +104,11 @@ impl DeviceEventCallback for HidManagerNative {
         match self.factory.create_from_path(devnode_str) {
             Ok(dev) => {
                 log::info!("Created new device from path : {}", devnode_str);
-                self.hidraw_devices.lock().unwrap().insert(devnode_str.to_string(), dev);
+                self.hidraw_devices.lock().unwrap().insert(devnode_str.to_string(), dev.clone());
+                let listeners = self.listeners.lock().unwrap().clone();
+                for listener in listeners {
+                    listener.on_device_added(&dev.device_info);
+                }
             }
             Err(e) => {
                 log::error!("Failed to create device at location {}: {}", devnode_str, e)
@@ -87,10 +117,17 @@ impl DeviceEventCallback for HidManagerNative {
     }
 
     fn on_device_removed(&mut self, devnode_str: &str) {
-        if self.hidraw_devices.lock().unwrap().remove(devnode_str).is_none() {
+        let dev = self.hidraw_devices.lock().unwrap().remove(devnode_str);
+        if let Some(dev) = dev {
+            log::info!("Removed device from path: {}", devnode_str);
+
+            let listeners = self.listeners.lock().unwrap().clone();
+            for listener in listeners.iter() {
+                listener.on_device_removed(&dev.device_info);
+            }
+        } else {
             log::warn!("Tried to remove non-existent device at path: {}", devnode_str);
         }
-        log::info!("Removed device from path : {}", devnode_str);
     }
 }
 
@@ -130,6 +167,7 @@ mod tests {
         let mut manager = HidManagerNative {
             hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
             factory: Arc::new(mock_factory),
+            listeners: Arc::new(Mutex::new(Vec::new())),
         };
 
         manager.on_device_added(path);
@@ -154,6 +192,7 @@ mod tests {
         let mut manager = HidManagerNative {
             hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
             factory: Arc::new(mock_factory),
+            listeners: Arc::new(Mutex::new(Vec::new())),
         };
 
         manager.on_device_added(path);
@@ -171,6 +210,7 @@ mod tests {
         let mut manager = HidManagerNative {
             hidraw_devices: Arc::new(Mutex::new(devices)),
             factory: Arc::new(mock_factory),
+            listeners: Arc::new(Mutex::new(Vec::new())),
         };
 
         assert_eq!(manager.get_devices().len(), 1);
@@ -178,5 +218,59 @@ mod tests {
         manager.on_device_removed(path);
 
         assert!(manager.get_devices().is_empty());
+    }
+
+    #[test]
+    fn test_register_unregister_listener() {
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let mut mock_listener = MockHidDeviceNativeListener::new();
+        // unregister_listener calls equals, so set expectation for it
+        mock_listener.expect_equals().returning(|_| true);
+
+        let listener: Arc<dyn HidDeviceNativeListener> = Arc::new(mock_listener);
+
+        manager.register_listener(listener.clone());
+        assert_eq!(manager.listeners.lock().unwrap().len(), 1);
+
+        manager.unregister_listener(&listener);
+        assert_eq!(manager.listeners.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn test_listener_notification_on_add_remove() {
+        let mut mock_factory = MockHidDeviceNativeFactory::new();
+        let path = "/dev/hidraw0";
+        let device = create_fake_device("test_dev", path);
+        let device_clone = device.clone();
+
+        mock_factory
+            .expect_create_from_path()
+            .with(mockall::predicate::eq(path))
+            .times(1)
+            .returning(move |_| Ok(device_clone.clone()));
+
+        let mut manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
+            factory: Arc::new(mock_factory),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let mut mock_listener = MockHidDeviceNativeListener::new();
+        mock_listener.expect_on_device_added().times(1).returning(|_| ());
+        mock_listener.expect_on_device_removed().times(1).returning(|_| ());
+
+        let listener: Arc<dyn HidDeviceNativeListener> = Arc::new(mock_listener);
+        manager.register_listener(listener.clone());
+
+        // Test notification on add
+        manager.on_device_added(path);
+
+        // Test notification on remove
+        manager.on_device_removed(path);
     }
 }
