@@ -78,7 +78,7 @@ public:
 
 private:
     std::vector<ftl::Future<FenceResult>> mFenceFutureList;
-    sp<Fence> mFence;
+    sp<Fence> mFence = Fence::NO_FENCE;
 };
 
 } // namespace android

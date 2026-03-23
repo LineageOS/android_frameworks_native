@@ -66,6 +66,7 @@ public:
                 (const HwcLayerDebugState&), (override));
     MOCK_METHOD(const HwcLayerDebugState&, getLastHwcState,
                 (), (const, override));
+    MOCK_CONST_METHOD0(hasPreviousBuffer, bool());
 };
 
 } // namespace android::compositionengine::mock

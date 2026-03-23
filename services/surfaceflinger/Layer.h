@@ -280,6 +280,7 @@ public:
     // last presented buffer. Also keeps track of the layerstack in a list of previous
     // layerstacks that have been presented.
     void prepareReleaseCallbacks(ftl::Future<FenceResult>, ui::LayerStack layerStack);
+    void onPresented(ui::LayerStack layerStack);
 
     void setWasClientComposed(const sp<Fence>& fence) {
         mLastClientCompositionFence = fence;
@@ -378,6 +379,11 @@ public:
     const std::string& getName() const { return mName; }
 
     virtual uid_t getOwnerUid() const { return mOwnerUid; }
+
+    // Returns true if there is a previous buffer
+    bool hasPreviousBuffer() const {
+        return mPreviousReleaseCallbackId != ReleaseCallbackId::INVALID_ID;
+    }
 
     // Used to check if mUsedVsyncIdForRefreshRateSelection should be expired when it stop updating.
     nsecs_t mMaxTimeForUseVsyncId = 0;
