@@ -195,7 +195,7 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     layerSettings.name = mSnapshot->name;
     layerSettings.luts = mSnapshot->luts ? mSnapshot->luts : targetSettings.luts;
 
-    layerSettings.renderCommandBuffer = mSnapshot->renderCommandBuffer;
+    layerSettings.renderCommandBufferConsumer = mSnapshot->renderCommandBufferConsumer;
     layerSettings.renderResourceCache = mSnapshot->renderResourceCache;
     layerSettings.renderCommandBufferFrameId = mSnapshot->renderCommandBufferFrameId;
 

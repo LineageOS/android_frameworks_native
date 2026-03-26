@@ -54,8 +54,7 @@ RenderCommandBufferProducer::RenderCommandBufferProducer() {
         LOG_ALWAYS_FATAL("Failed to create shared memory region for RenderCommandBufferProducer");
     }
     mRenderRegion = new ((void*)mRenderRegion) IpcRenderRegion();
-    if (!mRenderRegion->mUploadBuf.initMagicMapping(mAshmemFdRenderRegion,
-                                                    offsetof(IpcRenderRegion, mUploadBuf))) {
+    if (!mRenderRegion->init(mAshmemFdRenderRegion)) {
         LOG_ALWAYS_FATAL(
                 "Failed to initialize MagicRingBuffer mapping for RenderCommandBufferProducer");
     }
@@ -70,14 +69,25 @@ int RenderCommandBufferProducer::getFd() {
     return mAshmemFdRenderRegion;
 }
 
-RenderCommandBuffer* RenderCommandBufferProducer::startRecording() {
-    RenderCommandBuffer* buffer = &mRenderRegion->mCommandBuffers.getWriteSlot();
-    buffer->mRegion = mRenderRegion;
-    buffer->reset();
-    return buffer;
+bool RenderCommandBufferProducer::startRecording(int width, int height) {
+    uint64_t frameId = mRenderRegion->mProducerFrameId + 1;
+    IPCRenderCommandFrame* frame = mRenderRegion->mCmds.reserve<IPCRenderCommandFrame>();
+    if (!frame) {
+        return false;
+    }
+    frame->frameId = frameId;
+    frame->mRecordingList = &frame->mDrawingOps;
+    frame->mDrawingOps.clear();
+    frame->mPreDrawOps.clear();
+    frame->mPostDrawOps.clear();
+    frame->mWidth = width;
+    frame->mHeight = height;
+    return true;
 }
-void RenderCommandBufferProducer::finishRecordingAndPostFrame() {
-    mRenderRegion->mCommandBuffers.pushBack();
+
+void RenderCommandBufferProducer::endRecording() {
+    mRenderRegion->mCmds.commit();
+    mRenderRegion->mProducerFrameId++;
 }
 
 status_t RenderCommandBufferProducer::writeToParcel(Parcel* parcel) const {

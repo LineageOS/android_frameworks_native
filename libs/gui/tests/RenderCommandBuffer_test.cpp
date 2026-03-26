@@ -57,16 +57,23 @@ TEST(RenderCommandBufferTest, AllocAndPushOp) {
     auto bufferOriginal = std::make_unique<RenderCommandBuffer>();
     ASSERT_NE(nullptr, bufferOriginal.get());
 
-    auto* opOriginal = bufferOriginal->allocAligned<IPCRenderBufferOp>();
+    auto* frameOriginal = bufferOriginal->reserve<IPCRenderCommandFrame>();
+    ASSERT_NE(nullptr, frameOriginal);
+
+    auto* opOriginal = bufferOriginal->append<IPCRenderBufferOp>();
     ASSERT_NE(nullptr, opOriginal);
 
     opOriginal->type = 1;
-    bufferOriginal->pushOp(opOriginal);
+    frameOriginal->mDrawingOps.pushBack(opOriginal);
+
+    bufferOriginal->commit();
 
     auto bufferCopy = std::make_unique<RenderCommandBuffer>();
     memcpy(bufferCopy.get(), bufferOriginal.get(), sizeof(RenderCommandBuffer));
 
-    IPCRenderBufferOp* opCopy = bufferCopy->getOps();
+    auto* frameCopy = static_cast<IPCRenderCommandFrame*>(bufferCopy->peek());
+    ASSERT_NE(nullptr, frameCopy);
+    IPCRenderBufferOp* opCopy = frameCopy->mDrawingOps.mHead.get();
     ASSERT_NE(nullptr, opCopy);
     // the copy should have different address but same value
     ASSERT_NE(opOriginal, opCopy);
@@ -77,27 +84,34 @@ TEST(RenderCommandBufferTest, PushMultipleOps) {
     auto bufferOriginal = std::make_unique<RenderCommandBuffer>();
     ASSERT_NE(nullptr, bufferOriginal.get());
 
+    auto* frameOriginal = bufferOriginal->reserve<IPCRenderCommandFrame>();
+    ASSERT_NE(nullptr, frameOriginal);
+
     constexpr unsigned int opCount = 3;
     IPCRenderBufferOp* opsOriginal[opCount];
 
     for (unsigned int i = 0; i < opCount; i++) {
-        opsOriginal[i] = bufferOriginal->allocAligned<IPCRenderBufferOp>();
+        opsOriginal[i] = bufferOriginal->append<IPCRenderBufferOp>();
         ASSERT_NE(nullptr, opsOriginal[i]);
         opsOriginal[i]->type = i;
-        bufferOriginal->pushOp(opsOriginal[i]);
+        frameOriginal->mDrawingOps.pushBack(opsOriginal[i]);
     }
+
+    bufferOriginal->commit();
 
     auto bufferCopy = std::make_unique<RenderCommandBuffer>();
     memcpy(bufferCopy.get(), bufferOriginal.get(), sizeof(RenderCommandBuffer));
 
-    IPCRenderBufferOp* opCopy = bufferCopy->getOps();
+    auto* frameCopy = static_cast<IPCRenderCommandFrame*>(bufferCopy->peek());
+    ASSERT_NE(nullptr, frameCopy);
+    IPCRenderBufferOp* opCopy = frameCopy->mDrawingOps.mHead.get();
     for (unsigned int i = 0; i < opCount; i++) {
         const auto* opOriginal = opsOriginal[i];
         ASSERT_NE(nullptr, opCopy);
         // the copy should have different address but same value
         ASSERT_NE(opOriginal, opCopy);
         ASSERT_EQ(opOriginal->type, opCopy->type);
-        opCopy = opCopy->next;
+        opCopy = opCopy->next.get();
     }
     ASSERT_EQ(nullptr, opCopy);
 }
@@ -110,12 +124,15 @@ TEST(RenderCommandBufferTest, PushMultipleOpsWithData) {
         RSpan<int> data;
     };
 
+    auto* frameOriginal = bufferOriginal->reserve<IPCRenderCommandFrame>();
+    ASSERT_NE(nullptr, frameOriginal);
+
     constexpr unsigned int opCount = 3;
     TestOp* opsOriginal[opCount];
     std::vector<std::vector<int>> testData(opCount);
 
     for (unsigned int i = 0; i < opCount; i++) {
-        TestOp* op = bufferOriginal->allocAligned<TestOp>();
+        TestOp* op = bufferOriginal->append<TestOp>();
         ASSERT_NE(nullptr, op);
         opsOriginal[i] = op;
 
@@ -127,14 +144,18 @@ TEST(RenderCommandBufferTest, PushMultipleOpsWithData) {
             td[j] = i * 10 + j;
         }
 
-        ASSERT_TRUE(SetRSpan(op->data, bufferOriginal.get(), td.data(), td.size()));
-        bufferOriginal->pushOp(op);
+        ASSERT_TRUE(SetRSpan(op->data, *bufferOriginal, td.data(), td.size()));
+        frameOriginal->mDrawingOps.pushBack(op);
     }
+
+    bufferOriginal->commit();
 
     auto bufferCopy = std::make_unique<RenderCommandBuffer>();
     memcpy(bufferCopy.get(), bufferOriginal.get(), sizeof(RenderCommandBuffer));
 
-    IPCRenderBufferOp* opCopy = bufferCopy->getOps();
+    auto* frameCopy = static_cast<IPCRenderCommandFrame*>(bufferCopy->peek());
+    ASSERT_NE(nullptr, frameCopy);
+    IPCRenderBufferOp* opCopy = frameCopy->mDrawingOps.mHead.get();
     for (unsigned int i = 0; i < opCount; i++) {
         const auto* opOriginal = opsOriginal[i];
         ASSERT_NE(nullptr, opCopy);
@@ -145,7 +166,7 @@ TEST(RenderCommandBufferTest, PushMultipleOpsWithData) {
         std::vector<int>& td = testData[i];
         ASSERT_EQ(td.size(), testOpCopy->data.size);
         ASSERT_EQ(0, memcmp(td.data(), testOpCopy->data.data.get(), td.size() * sizeof(int)));
-        opCopy = opCopy->next;
+        opCopy = opCopy->next.get();
     }
     ASSERT_EQ(nullptr, opCopy);
 }

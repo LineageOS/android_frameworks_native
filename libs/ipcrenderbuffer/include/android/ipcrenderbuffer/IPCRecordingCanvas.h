@@ -52,8 +52,7 @@ class IPCRecordingCanvas : public SkCanvasVirtualEnforcer<SkNoDrawCanvas> {
 public:
     explicit IPCRecordingCanvas(IPCClientResourceCache& resourceCache);
 
-    bool canRecord();
-    void startRecording();
+    bool startRecording(int width, int height);
     void endRecording();
 
     sk_sp<SkSurface> onNewSurface(const SkImageInfo&, const SkSurfaceProps&) override;
@@ -112,22 +111,39 @@ public:
     void beginRenderTarget(uint64_t bufferId);
     void endRenderTarget();
 
-    void storeSize(int width, int height);
+    void uploadBitmap(uint64_t imageId, const SkBitmap& bitmap);
+    void freeBitmap(uint64_t imageId);
 
     std::shared_ptr<RenderCommandBufferProducer> getRenderCommandBufferProducer() {
         return mRenderCommandBufferProducer;
     }
 
-    RenderCommandBuffer* getRenderCommandBuffer() { return mCurrentRenderCommandBuffer; }
+    enum Mode {
+        // All drawing commands to go into mOffscreenCmds
+        MODE_OFFSCREEN,
+
+        // All drawing commands go into mMainCmds
+        MODE_MAIN,
+    };
+
+    void setRecordingMode(Mode mode) {
+        IPCRenderCommandFrame* frame = mRenderCommandBufferProducer->getRenderRegion()
+                                               ->mCmds.getCurrent<IPCRenderCommandFrame>();
+        if (mode == MODE_OFFSCREEN) {
+            frame->mRecordingList = &frame->mPreDrawOps;
+        } else {
+            frame->mRecordingList = &frame->mDrawingOps;
+        }
+    }
 
 private:
+    RenderCommandBuffer& getCmdBuffer() {
+        return mRenderCommandBufferProducer->getRenderRegion()->mCmds;
+    }
     typedef SkCanvasVirtualEnforcer<SkNoDrawCanvas> INHERITED;
     std::shared_ptr<RenderCommandBufferProducer> mRenderCommandBufferProducer;
     IPCClientResourceCache& mResourceCache;
-    RenderCommandBuffer* mCurrentRenderCommandBuffer = nullptr;
-
-    int mWidth = 0;
-    int mHeight = 0;
+    bool mIsRecording = false;
 };
 
 } // namespace android

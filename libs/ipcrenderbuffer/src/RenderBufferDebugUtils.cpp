@@ -22,15 +22,15 @@
 
 namespace android {
 
-std::string opToString(IPCRenderBufferOp* op) {
+std::string opToString(const IPCRenderBufferOp* op) {
     switch (op->type) {
         case TYPE_SAVE: {
-            SaveOp* co = (SaveOp*)op;
+            const SaveOp* co = (const SaveOp*)op;
             return co->toString();
             break;
         }
         case TYPE_RESTORE: {
-            RestoreOp* co = (RestoreOp*)op;
+            const RestoreOp* co = (const RestoreOp*)op;
             return co->toString();
             break;
         }
@@ -45,42 +45,42 @@ std::string opToString(IPCRenderBufferOp* op) {
             break;
         }
         case TYPE_CONCAT: {
-            ConcatOp* co = (ConcatOp*)op;
+            const ConcatOp* co = (const ConcatOp*)op;
             return co->toString();
             break;
         }
         case TYPE_SETMATRIX: {
-            SetMatrixOp* co = (SetMatrixOp*)op;
+            const SetMatrixOp* co = (const SetMatrixOp*)op;
             return co->toString();
             break;
         }
         case TYPE_SCALE: {
-            ScaleOp* co = (ScaleOp*)op;
+            const ScaleOp* co = (const ScaleOp*)op;
             return co->toString();
             break;
         }
         case TYPE_TRANSLATE: {
-            TranslateOp* co = (TranslateOp*)op;
+            const TranslateOp* co = (const TranslateOp*)op;
             return co->toString();
             break;
         }
         case TYPE_CLIPPATH: {
-            ClipPathOp* co = (ClipPathOp*)op;
+            const ClipPathOp* co = (const ClipPathOp*)op;
             return co->toString();
             break;
         }
         case TYPE_CLIPRECT: {
-            ClipRectOp* co = (ClipRectOp*)op;
+            const ClipRectOp* co = (const ClipRectOp*)op;
             return co->toString();
             break;
         }
         case TYPE_CLIPRRECT: {
-            ClipRRectOp* co = (ClipRRectOp*)op;
+            const ClipRRectOp* co = (const ClipRRectOp*)op;
             return co->toString();
             break;
         }
         case TYPE_CLIPREGION: {
-            ClipRegionOp* co = (ClipRegionOp*)op;
+            const ClipRegionOp* co = (const ClipRegionOp*)op;
             return co->toString();
             break;
         }
@@ -95,7 +95,7 @@ std::string opToString(IPCRenderBufferOp* op) {
             break;
         }
         case TYPE_DRAWPAINT: {
-            DrawPaintOp* co = (DrawPaintOp*)op;
+            const DrawPaintOp* co = (const DrawPaintOp*)op;
             return co->toString();
             break;
         }
@@ -105,12 +105,12 @@ std::string opToString(IPCRenderBufferOp* op) {
             break;
         }
         case TYPE_DRAWPATH: {
-            DrawPathOp* co = (DrawPathOp*)op;
+            const DrawPathOp* co = (const DrawPathOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWRECT: {
-            DrawRectOp* co = (DrawRectOp*)op;
+            const DrawRectOp* co = (const DrawRectOp*)op;
             return co->toString();
             break;
         }
@@ -120,17 +120,17 @@ std::string opToString(IPCRenderBufferOp* op) {
             break;
         }
         case TYPE_DRAWOVAL: {
-            DrawOvalOp* co = (DrawOvalOp*)op;
+            const DrawOvalOp* co = (const DrawOvalOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWARC: {
-            DrawArcOp* co = (DrawArcOp*)op;
+            const DrawArcOp* co = (const DrawArcOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWRRECT: {
-            DrawRRectOp* co = (DrawRRectOp*)op;
+            const DrawRRectOp* co = (const DrawRRectOp*)op;
             return co->toString();
             break;
         }
@@ -150,57 +150,72 @@ std::string opToString(IPCRenderBufferOp* op) {
             break;
         }
         case TYPE_DRAWIMAGE: {
-            DrawImageOp* co = (DrawImageOp*)op;
+            const DrawImageOp* co = (const DrawImageOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWIMAGERECT: {
-            DrawImageRectOp* co = (DrawImageRectOp*)op;
+            const DrawImageRectOp* co = (const DrawImageRectOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWTEXTBLOB: {
-            DrawTextBlobOp* co = (DrawTextBlobOp*)op;
+            const DrawTextBlobOp* co = (const DrawTextBlobOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWPATCH: {
-            DrawPatchOp* co = (DrawPatchOp*)op;
+            const DrawPatchOp* co = (const DrawPatchOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWPOINTS: {
-            DrawPointsOp* co = (DrawPointsOp*)op;
+            const DrawPointsOp* co = (const DrawPointsOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWVERTICES: {
-            DrawVerticesOp* co = (DrawVerticesOp*)op;
+            const DrawVerticesOp* co = (const DrawVerticesOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWSKMESH: {
-            DrawSkMeshOp* co = (DrawSkMeshOp*)op;
+            const DrawSkMeshOp* co = (const DrawSkMeshOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWATLAS: {
-            DrawAtlasOp* co = (DrawAtlasOp*)op;
+            const DrawAtlasOp* co = (const DrawAtlasOp*)op;
             return co->toString();
             break;
         }
         case TYPE_DRAWPROXYSURFACECONTROL: {
-            DrawProxySurfaceControlOp* co = (DrawProxySurfaceControlOp*)op;
+            const DrawProxySurfaceControlOp* co = (const DrawProxySurfaceControlOp*)op;
             return co->toString();
             break;
         }
         case TYPE_BEGINRENDERTARGET: {
-            BeginRenderTargetOp* co = (BeginRenderTargetOp*)op;
+            const BeginRenderTargetOp* co = (const BeginRenderTargetOp*)op;
             return co->toString();
             break;
         }
         case TYPE_ENDRENDERTARGET: {
-            BeginRenderTargetOp* co = (BeginRenderTargetOp*)op;
+            const BeginRenderTargetOp* co = (const BeginRenderTargetOp*)op;
+            return co->toString();
+            break;
+        }
+        case TYPE_UPLOADBITMAP: {
+            const UploadBitmap* co = (const UploadBitmap*)op;
+            return co->toString();
+            break;
+        }
+        case TYPE_FREEBITMAP: {
+            const FreeBitmap* co = (const FreeBitmap*)op;
+            return co->toString();
+            break;
+        }
+        case TYPE_UPLOADTYPEFACE: {
+            const UploadTypeface* co = (const UploadTypeface*)op;
             return co->toString();
             break;
         }
@@ -300,6 +315,12 @@ std::string opTypeToString(uint32_t type) {
             return "TYPE_BEGINRENDERTARGET";
         case TYPE_ENDRENDERTARGET:
             return "TYPE_ENDRENDERTARGET";
+        case TYPE_UPLOADBITMAP:
+            return "TYPE_UPLOADBITMAP";
+        case TYPE_FREEBITMAP:
+            return "TYPE_FREEBITMAP";
+        case TYPE_UPLOADTYPEFACE:
+            return "TYPE_UPLOADTYPEFACE";
         default:
             return "Unknown op type " + std::to_string(type);
     }

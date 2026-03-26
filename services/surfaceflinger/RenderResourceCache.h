@@ -25,7 +25,6 @@ struct IPCServerResourceCache;
 
 namespace gui {
 struct GraphicBuffersRegisterInfo;
-struct GraphicBuffersUnregisterInfo;
 } // namespace gui
 } // namespace android
 
@@ -37,7 +36,6 @@ public:
     ~RenderResourceCache() override;
 
     void queueRegisterGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info);
-    void queueUnregisterGraphicBuffers(const gui::GraphicBuffersUnregisterInfo& info);
 
     void processPendingOperations();
 

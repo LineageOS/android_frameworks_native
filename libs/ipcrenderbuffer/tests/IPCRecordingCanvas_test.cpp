@@ -162,11 +162,15 @@ protected:
 
 public:
     void renderWithIPCCanvas(const std::function<void(SkCanvas*)>& doDraw) {
-        mIPCRecordingCanvas.startRecording();
+        auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
+        uint64_t frameId = producer->getProducerFrameId() + 1;
+
+        mIPCRecordingCanvas.startRecording(512, 512);
         doDraw(&mIPCRecordingCanvas);
         mIPCRecordingCanvas.endRecording();
-        renderCommandBufferToCanvas(&mServerCache, mRenderCommandBufferConsumer.getCurrentBuffer(),
-                                    mIPCCanvasBackend.canvas, [&](int) {});
+        renderCommandBufferToCanvas(
+                &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {},
+                frameId);
     }
 
     bool compareRendering(const std::function<void(SkCanvas*)>& doDraw, const char* testName) {
@@ -451,15 +455,16 @@ TEST_F(IPCRecordingCanvasTest, RenderTarget) {
     mClientCache.bitmaps[imageId] = IPCClientBitmap{bufferId};
 
     // Record
-    mIPCRecordingCanvas.startRecording();
+    mIPCRecordingCanvas.startRecording(0, 0);
     mIPCRecordingCanvas.beginRenderTarget(bufferId);
     mIPCRecordingCanvas.drawColor(SK_ColorRED);
     mIPCRecordingCanvas.endRenderTarget();
     mIPCRecordingCanvas.endRecording();
 
     // Replay
-    renderCommandBufferToCanvas(&mServerCache, mRenderCommandBufferConsumer.getCurrentBuffer(),
-                                mIPCCanvasBackend.canvas, [&](int) {});
+    renderCommandBufferToCanvas(
+            &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {},
+            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId());
 
     // Verify
     sk_sp<SkSurface> expectedSurface =
@@ -549,6 +554,111 @@ TEST_F(IPCRecordingCanvasTest, SaveLayer) {
         c->restore();
     };
     ASSERT_TRUE(compareRendering(drawSaveLayer, "SaveLayer"));
+}
+
+TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
+    auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
+    auto region = producer->getRenderRegion();
+
+    // Frame 1
+
+    mIPCRecordingCanvas.startRecording(512, 512);
+
+    // Simulate an offscreen resource upload or command
+    mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_OFFSCREEN);
+    mIPCRecordingCanvas.drawRect(SkRect::MakeWH(10, 10), SkPaint());
+
+    mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_MAIN);
+    SkPaint p1;
+    p1.setColor(SK_ColorRED);
+    mIPCRecordingCanvas.drawRect(SkRect::MakeWH(512, 512), p1);
+    mIPCRecordingCanvas.endRecording();
+
+    // Frame 2
+
+    mIPCRecordingCanvas.startRecording(512, 512);
+    SkPaint p2;
+    p2.setColor(SK_ColorBLUE);
+    mIPCRecordingCanvas.drawRect(SkRect::MakeWH(512, 512), p2);
+    mIPCRecordingCanvas.endRecording();
+
+    // Render with target FrameId 2
+    renderCommandBufferToCanvas(
+            &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {}, 2);
+
+    // If skipping works correctly, the canvas should be entirely BLUE (Frame 2),
+    // and Frame 1's main render target should have been dropped.
+    // We check the center pixel to ensure it is blue.
+    SoftwareSurfaceAndCanvas expectedCanvas(512, 512);
+    expectedCanvas.canvas->clear(SK_ColorBLUE);
+
+    EXPECT_TRUE(compareSurfaces(expectedCanvas.surface, mIPCCanvasBackend.surface, "FrameSkipping"))
+            << "Canvas did not contain Frame 2's blue color. Frame skipping may have failed.";
+}
+
+TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) {
+    auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
+
+    // 1. Create a bitmap to be uploaded
+    SkBitmap uploadedBitmap;
+    uploadedBitmap.allocN32Pixels(100, 100);
+    uploadedBitmap.eraseColor(SK_ColorRED);
+    sk_sp<SkImage> uploadedImage = uploadedBitmap.asImage();
+    uint32_t uploadImageId = uploadedImage->uniqueID();
+    mClientCache.bitmaps[uploadImageId] = IPCClientBitmap{uploadImageId};
+
+    // 2. Create an offscreen buffer and surface
+    uint64_t offscreenBufferId = 2002;
+    SkImageInfo offscreenInfo = SkImageInfo::MakeN32Premul(100, 100);
+    sk_sp<SkSurface> offscreenSurface = SkSurfaces::Raster(offscreenInfo);
+    sk_sp<SkImage> offscreenImage = offscreenSurface->makeImageSnapshot();
+    uint32_t offscreenImageId = offscreenImage->uniqueID();
+
+    // Register in Client Cache (so canvas can serialize it)
+    mClientCache.bitmaps[offscreenImageId] = IPCClientBitmap{offscreenBufferId};
+    // Register in Server Cache (so renderer can find the surface)
+    mServerCache.bitmaps[offscreenBufferId] =
+            IPCServerBitmap{nullptr, offscreenImage, offscreenSurface};
+
+    // Record frame
+    mIPCRecordingCanvas.startRecording(512, 512);
+    mIPCRecordingCanvas.uploadBitmap(uploadImageId, uploadedBitmap);
+    // Record to offscreen buffer
+    mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_OFFSCREEN);
+    mIPCRecordingCanvas.beginRenderTarget(offscreenBufferId);
+    mIPCRecordingCanvas.drawColor(SK_ColorGREEN);
+    mIPCRecordingCanvas.endRenderTarget();
+
+    // Draw both to main frame
+    mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_MAIN);
+    mIPCRecordingCanvas.drawColor(SK_ColorWHITE);
+    mIPCRecordingCanvas.drawImageRect(uploadedImage.get(), SkRect::MakeXYWH(0, 0, 100, 100),
+                                      SkRect::MakeXYWH(50, 50, 100, 100), SkSamplingOptions(),
+                                      nullptr, SkCanvas::kStrict_SrcRectConstraint);
+    mIPCRecordingCanvas.drawImageRect(offscreenImage.get(), SkRect::MakeXYWH(0, 0, 100, 100),
+                                      SkRect::MakeXYWH(250, 50, 100, 100), SkSamplingOptions(),
+                                      nullptr, SkCanvas::kStrict_SrcRectConstraint);
+    mIPCRecordingCanvas.endRecording();
+
+    // Render with target FrameId 1
+    renderCommandBufferToCanvas(
+            &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {}, 1);
+
+    // Verify
+    SoftwareSurfaceAndCanvas expectedCanvas(512, 512);
+    expectedCanvas.canvas->clear(SK_ColorWHITE);
+
+    SkPaint redPaint;
+    redPaint.setColor(SK_ColorRED);
+    expectedCanvas.canvas->drawRect(SkRect::MakeXYWH(50, 50, 100, 100), redPaint);
+
+    SkPaint greenPaint;
+    greenPaint.setColor(SK_ColorGREEN);
+    expectedCanvas.canvas->drawRect(SkRect::MakeXYWH(250, 50, 100, 100), greenPaint);
+
+    EXPECT_TRUE(compareSurfaces(expectedCanvas.surface, mIPCCanvasBackend.surface,
+                                "FrameDependenciesResolveCorrectly"))
+            << "Canvas did not correctly resolve offscreen render target and uploaded bitmap.";
 }
 
 } // namespace android

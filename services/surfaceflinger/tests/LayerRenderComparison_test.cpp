@@ -96,8 +96,8 @@ public:
             auto& frameId = mRenderCommandFrameIds[layer.get()];
             frameId++;
 
-            canvas->storeSize(bufferWidth, bufferHeight);
-            canvas->startRecording();
+            canvas->startRecording(bufferWidth, bufferHeight);
+
             canvas->drawColor(SkColorSetARGB(color.a, color.r, color.g, color.b), SkBlendMode::kSrc);
             canvas->endRecording();
 
@@ -130,8 +130,7 @@ public:
             auto& frameId = mRenderCommandFrameIds[layer.get()];
             frameId++;
 
-            canvas->storeSize(bufferWidth, bufferHeight);
-            canvas->startRecording();
+            canvas->startRecording(bufferWidth, bufferHeight);
 
             ASSERT_TRUE(bufferWidth % 2 == 0 && bufferHeight % 2 == 0);
             const int32_t halfW = bufferWidth / 2;

@@ -1583,7 +1583,7 @@ void SkiaRenderEngine::drawLayersInternal(
             canvas->clipRRect(roundRectClip, enableAntiAlias);
         }
 
-        if (layer.renderCommandBuffer) {
+        if (layer.renderCommandBufferConsumer) {
             SFTRACE_NAME("RenderCommandBuffer");
             if (layer.renderResourceCache) {
                 for (auto& [id, bitmap] : layer.renderResourceCache->bitmaps) {
@@ -1616,8 +1616,9 @@ void SkiaRenderEngine::drawLayersInternal(
             if (layer.alpha != 1.0f) {
                 canvas->saveLayerAlphaf(nullptr, layer.alpha);
             }
-            renderCommandBufferToCanvas(layer.renderResourceCache.get(),
-                                        layer.renderCommandBuffer.get(), canvas, [&](int) {});
+            renderCommandBufferToCanvas(
+                    layer.renderResourceCache.get(), layer.renderCommandBufferConsumer.get(),
+                    canvas, [&](int) {}, layer.renderCommandBufferFrameId);
             if (layer.alpha != 1.0f) {
                 canvas->restore();
             }

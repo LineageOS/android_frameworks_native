@@ -171,7 +171,7 @@ bool LayerSnapshot::isOpaqueFormat(PixelFormat format) {
 
 bool LayerSnapshot::hasBufferOrSidebandStream() const {
     return ((sidebandStream != nullptr) || (externalTexture != nullptr)) ||
-            (renderCommandBuffer != nullptr);
+            (renderCommandBufferFrameId);
 }
 
 bool LayerSnapshot::drawShadows() const {
@@ -202,7 +202,7 @@ bool LayerSnapshot::hasEffect() const {
 }
 
 bool LayerSnapshot::hasSomethingToDraw() const {
-    return hasEffect() || hasBufferOrSidebandStream() || renderCommandBuffer != nullptr;
+    return hasEffect() || hasBufferOrSidebandStream() || renderCommandBufferFrameId;
 }
 
 bool LayerSnapshot::isContentOpaque() const {
@@ -269,7 +269,7 @@ std::string LayerSnapshot::getIsVisibleReason() const {
     if (sidebandStream != nullptr) reason << " sidebandStream";
     if (externalTexture != nullptr)
         reason << " buffer=" << externalTexture->getId() << " frame=" << frameNumber;
-    if (renderCommandBuffer != nullptr) reason << " renderCommandBuffer";
+    if (renderCommandBufferFrameId) reason << " renderCommandBufferFrameId";
     if (fillsColor()) reason << " color{" << color << "}";
     if (color.a < 1.0f) reason << " alpha=" << color.a;
     if (drawShadows()) reason << " shadowSettings.length=" << shadowSettings.length;
@@ -381,7 +381,7 @@ std::ostream& operator<<(std::ostream& out, const LayerSnapshot& obj) {
 }
 
 FloatRect LayerSnapshot::sourceBounds() const {
-    if (!externalTexture && !renderCommandBuffer) {
+    if (!externalTexture && !renderCommandBufferFrameId) {
         return geomLayerBounds;
     }
     return geomBufferSize.toFloatRect();
@@ -603,7 +603,7 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
         requested.what &
                 (layer_state_t::eRenderCommandBufferChanged |
                  layer_state_t::eRenderCommandBufferFrameIdChanged)) {
-        renderCommandBuffer = requested.renderCommandBuffer;
+        renderCommandBufferConsumer = requested.renderCommandBufferConsumer;
         renderCommandBufferFrameId = requested.renderCommandBufferFrameId;
         geomUsesSourceCrop = hasBufferOrSidebandStream();
     }
@@ -628,7 +628,7 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
                 postProcessEffect && postProcessTarget == layer_state_t::SampleTarget::Behind;
     }
 
-    if (renderCommandBuffer != nullptr) {
+    if (renderCommandBufferFrameId) {
         forceClientComposition = true;
     }
 }

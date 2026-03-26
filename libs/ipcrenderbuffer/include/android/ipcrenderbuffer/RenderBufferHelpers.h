@@ -20,9 +20,9 @@
 
 namespace android {
 void renderOpToCanvas(IPCServerResourceCache* cache, IPCRenderBufferOp* op, SkCanvas* canvas,
-                      const std::function<void(int)>& renderProxyCallback);
-bool renderCommandBufferToCanvas(IPCServerResourceCache* cache, RenderCommandBuffer* buffer,
-                                 SkCanvas* canvas,
-                                 const std::function<void(int)>& renderProxyCallback);
-void resetRenderCommandBufferForReplay(IPCServerResourceCache* cache, RenderCommandBuffer* buffer);
+                      const std::function<void(int)>& renderProxyCallback, uint64_t targetFrameId);
+bool renderCommandBufferToCanvas(IPCServerResourceCache* cache,
+                                 RenderCommandBufferConsumer* consumer, SkCanvas* canvas,
+                                 const std::function<void(int)>& renderProxyCallback,
+                                 uint64_t targetFrameId);
 } // namespace android

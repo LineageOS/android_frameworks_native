@@ -31,12 +31,12 @@ public:
 
     int getFd();
 
-    bool canRecord() { return !mRenderRegion->mCommandBuffers.full(); }
-    RenderCommandBuffer* startRecording();
-    void finishRecordingAndPostFrame();
+    bool startRecording(int width, int height);
+    void endRecording();
 
     status_t writeToParcel(Parcel* parcel) const;
-    uint64_t getFrameNumber() { return mRenderRegion->mCommandBuffers.getHi(); }
+    IpcRenderRegion* getRenderRegion() { return mRenderRegion; }
+    uint64_t getProducerFrameId() { return mRenderRegion->mProducerFrameId; }
 
 private:
     int mAshmemFdRenderRegion;

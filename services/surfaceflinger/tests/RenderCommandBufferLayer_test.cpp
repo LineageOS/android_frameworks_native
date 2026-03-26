@@ -81,8 +81,8 @@ TEST_F(RenderCommandBufferLayerTest, InitialClearIsSkipped) {
     // 3. Top Layer: Single drawing op: clear (0,0,0,0)
     IPCClientResourceCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
-    canvas.storeSize(mLayerWidth, mLayerHeight);
-    canvas.startRecording();
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+
     SkPaint paint;
     paint.setColor(0x00000000);
     paint.setBlendMode(SkBlendMode::kSrc);
@@ -137,8 +137,8 @@ TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferAdvancesOnlyOnFrameIdUpd
 
     IPCClientResourceCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
-    canvas.storeSize(mLayerWidth, mLayerHeight);
-    canvas.startRecording();
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+
     canvas.drawColor(0xFFFF0000, SkBlendMode::kSrc); // Red
     canvas.endRecording();
 
@@ -175,8 +175,8 @@ TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferGeneratesSurfaceStats) {
 
     IPCClientResourceCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
-    canvas.storeSize(mLayerWidth, mLayerHeight);
-    canvas.startRecording();
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+
     canvas.drawColor(0xFFFF0000, SkBlendMode::kSrc);
     canvas.endRecording();
 

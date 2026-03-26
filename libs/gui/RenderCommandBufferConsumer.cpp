@@ -44,24 +44,9 @@ void RenderCommandBufferConsumer::adoptFdCommandBuffer(int fd) {
         LOG_ALWAYS_FATAL("Failed to map shared memory region for RenderCommandBufferConsumer");
     }
 
-    if (!mRenderRegion->mUploadBuf.initMagicMapping(mAshmemFdRenderRegion,
-                                                    offsetof(IpcRenderRegion, mUploadBuf))) {
+    if (!mRenderRegion->init(mAshmemFdRenderRegion)) {
         LOG_ALWAYS_FATAL(
                 "Failed to initialize MagicRingBuffer mapping for RenderCommandBufferConsumer");
-    }
-}
-
-void RenderCommandBufferConsumer::consumerAcquire(uint64_t frameNumber) {
-    while (!mRenderRegion->mCommandBuffers.empty()) {
-        uint64_t lo = mRenderRegion->mCommandBuffers.getLo();
-        uint64_t hi = mRenderRegion->mCommandBuffers.getHi();
-
-        // Skip until we get to the requested frameNumber OR the latest available frame.
-        if (lo + 1 >= frameNumber || lo + 1 == hi) {
-            return;
-        }
-
-        mRenderRegion->mCommandBuffers.popFront();
     }
 }
 

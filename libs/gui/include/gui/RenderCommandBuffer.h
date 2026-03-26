@@ -23,8 +23,6 @@
 #include <string>
 #include "RPointer.h"
 
-constexpr int RENDER_COMMAND_BUFFER_DEFAULT_SIZE = 1024 * 1024;
-
 constexpr bool RENDER_COMMAND_BUFFER_VERBOSE = false;
 
 namespace android {
@@ -34,37 +32,84 @@ struct IPCRenderBufferOp {
     uint32_t type;
 };
 
-struct IPCRenderBufferUploadOp : public MagicRingBufferEntry {
-    uint32_t type;
-};
+template <typename T>
+struct RList {
+    RPointer<T> mTail;
+    RPointer<T> mHead;
 
-template <size_t Size>
-struct IpcArena {
-    IpcArena() { memset(mBytes, 0, sizeof(mBytes)); }
-
-    uint8_t mBytes[Size];
-    size_t mUsed = 0;
-
-    static size_t roundUp(size_t n, size_t m) { return ((n + m - 1) / m) * m; }
-
-    template <typename T>
-    T* allocAligned(size_t count = 1) {
-        size_t aligned = roundUp(mUsed, alignof(T));
-        size_t allocationSize = count * sizeof(T);
-        if (aligned + allocationSize > sizeof(mBytes)) {
-            return nullptr;
+    void pushFront(T* item) {
+        item->next = mHead;
+        mHead = item;
+        if (!mTail) {
+            mTail = item;
         }
-        uint8_t* ptr = mBytes + aligned;
-        mUsed = aligned + allocationSize;
-        return reinterpret_cast<T*>(ptr);
     }
 
-    void resetArena() { mUsed = 0; }
+    void pushBack(T* item) {
+        if (mTail) {
+            mTail->next = item;
+        }
+        if (!mHead) {
+            mHead = item;
+        }
+        mTail = item;
+        item->next = nullptr;
+    }
+
+    void clear() {
+        mTail = nullptr;
+        mHead = nullptr;
+    }
 };
 
-template <typename T, typename A>
-inline bool SetRSpan(RSpan<T>& span, A* allocator, const T* data, size_t count) {
-    span.data = allocator->template allocAligned<T>(count);
+struct IPCRenderCommandFrame : public MagicRingBufferEntry {
+    uint64_t frameId;
+
+    RList<IPCRenderBufferOp> mDrawingOps;
+    // Used for uploads and offscreen rendering
+    RList<IPCRenderBufferOp> mPreDrawOps;
+    // Used for freeing resources
+    RList<IPCRenderBufferOp> mPostDrawOps;
+
+    // used when recording
+    RPointer<RList<IPCRenderBufferOp>> mRecordingList;
+
+    // These are somewhat awkward, and used to achieve compatibility with the buffer based geometry
+    // calculations. Effectively this is the size that the buffer would have been in the normal
+    // rendering mode.
+    int mWidth = 0;
+    int mHeight = 0;
+};
+
+class RenderCommandBuffer : public MagicRingBuffer<16 * 1024 * 1024> {};
+
+struct IpcRenderRegion {
+    // The frame numbers below don't need
+    // to be stored here and are only stored for convenience.
+
+    // This is is only read and written by the producer.
+    // This field increments by one for every frame produced.
+    uint64_t mProducerFrameId = 0;
+
+    // This is only read and written by the consumer.
+    // This field is updated to the frame number of the greatest frame
+    // consumed. It may skip multiple frames per SurfaceFlinger frame
+    // since SurfaceFlinger may skip app frames.
+    uint64_t mConsumerFrameId = 0;
+
+    RenderCommandBuffer mCmds;
+
+    bool init(int shmFd) {
+        if (!mCmds.initMagicMapping(shmFd, offsetof(IpcRenderRegion, mCmds))) {
+            return false;
+        }
+        return true;
+    }
+};
+
+template <typename T>
+inline bool SetRSpan(RSpan<T>& span, RenderCommandBuffer& buf, const T* data, size_t count) {
+    span.data = buf.append<T>(count);
     if (!span.data) {
         return false;
     }
@@ -74,55 +119,5 @@ inline bool SetRSpan(RSpan<T>& span, A* allocator, const T* data, size_t count) 
     }
     return true;
 }
-
-struct IpcRenderRegion;
-
-class RenderCommandBuffer : public IpcArena<RENDER_COMMAND_BUFFER_DEFAULT_SIZE> {
-public:
-    RenderCommandBuffer() {}
-    ~RenderCommandBuffer() {}
-
-    RPointer<IpcRenderRegion> mRegion;
-
-    IPCRenderBufferOp* getOps() { return mHead.get(); }
-
-    // op must be allocated by this RenderCommandBuffer
-    void pushOp(IPCRenderBufferOp* op);
-
-    void reset();
-
-    bool dumpToFile(const char* filename) const;
-    static RenderCommandBuffer* loadFromFile(const char* filename);
-
-    void setFrameSize(int width, int height) {
-        mWidth = width;
-        mHeight = height;
-    }
-
-    void getFrameSize(int& width, int& height) {
-        width = mWidth;
-        height = mHeight;
-    }
-
-    RPointer<IPCRenderBufferOp> mTail;
-    RPointer<IPCRenderBufferOp> mHead;
-    // These are somewhat awkward, and used to achieve compatibility with the buffer based geometry
-    // calculations. Effectively this is the size that the buffer would have been in the normal
-    // rendering mode.
-    int mWidth = 0;
-    int mHeight = 0;
-};
-
-struct IpcRenderRegion {
-    LocklessStaticQueue<RenderCommandBuffer, 4> mCommandBuffers;
-    std::atomic<uint64_t> mFrameNumber;
-
-    MagicRingBuffer<16 * 1024 * 1024> mUploadBuf;
-
-    template <typename T>
-    T* allocAligned(size_t count = 1) {
-        return mUploadBuf.append<T>(count);
-    }
-};
 
 } // namespace android

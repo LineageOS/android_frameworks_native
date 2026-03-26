@@ -1142,8 +1142,8 @@ TEST_P(LayerTypeAndRenderTypeTransactionTest, SetRenderBuffer) {
 
     IPCClientResourceCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
-    canvas.storeSize(layerSize, layerSize);
-    canvas.startRecording();
+    canvas.startRecording(layerSize, layerSize);
+
     canvas.drawColor(0xFFB0E0E6, SkBlendMode::kSrc);
 
     SkPaint paint;
@@ -1186,10 +1186,10 @@ TEST_P(LayerTypeAndRenderTypeTransactionTest, SetRenderBufferWithShader) {
 
     IPCClientResourceCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
-    canvas.storeSize(layerSize, layerSize);
+    canvas.startRecording(layerSize, layerSize);
 
     // Animate over 3 frames
-    canvas.startRecording();
+
     canvas.drawColor(SK_ColorBLACK);
 
     auto [effect, error] = SkRuntimeEffect::MakeForShader(SkString(R"(
@@ -1291,8 +1291,8 @@ TEST_P(LayerTypeAndRenderTypeTransactionTest, RegisterGraphicBuffer) {
 
     // Command recording
     auto canvas = IPCRecordingCanvas(clientCache);
-    canvas.storeSize(width, height);
-    canvas.startRecording();
+    canvas.startRecording(width, height);
+
     canvas.drawImage(image.get(), 0, 0, SkSamplingOptions());
     canvas.endRecording();
 
@@ -1309,12 +1309,6 @@ TEST_P(LayerTypeAndRenderTypeTransactionTest, RegisterGraphicBuffer) {
     // Verify output
     auto shot = getScreenCapture();
     shot->expectBufferMatchesImageFromFile(Rect(0, 0, width, height), "testdata/DrawFractal.png");
-
-    // Unregister the buffer
-    gui::GraphicBuffersUnregisterInfo unregisterInfo;
-    unregisterInfo.renderResourceToken = renderResourceToken;
-    unregisterInfo.bufferIds.push_back(buffer->getId());
-    ComposerService::getComposerService()->unregisterGraphicBuffers(unregisterInfo);
 }
 
 TEST_P(LayerTypeAndRenderTypeTransactionTest, RegisterGraphicBufferRenderTarget) {
@@ -1352,8 +1346,7 @@ TEST_P(LayerTypeAndRenderTypeTransactionTest, RegisterGraphicBufferRenderTarget)
     clientCache.bitmaps[imageId] = IPCClientBitmap{buffer->getId()};
 
     auto canvas = IPCRecordingCanvas(clientCache);
-    canvas.storeSize(width, height);
-    canvas.startRecording();
+    canvas.startRecording(width, height);
 
     // Draw a pretty picture offscreen
     canvas.beginRenderTarget(buffer->getId());
@@ -1386,12 +1379,6 @@ TEST_P(LayerTypeAndRenderTypeTransactionTest, RegisterGraphicBufferRenderTarget)
     auto shot = getScreenCapture();
     shot->expectBufferMatchesImageFromFile(Rect(0, 0, width, height),
                                            "testdata/RegisterGraphicBufferRenderTarget.png");
-
-    // Unregister the buffer
-    gui::GraphicBuffersUnregisterInfo unregisterInfo;
-    unregisterInfo.renderResourceToken = renderResourceToken;
-    unregisterInfo.bufferIds.push_back(buffer->getId());
-    ComposerService::getComposerService()->unregisterGraphicBuffers(unregisterInfo);
 }
 
 TEST_P(LayerTypeAndRenderTypeTransactionTest, CropElevationShadowByParent) {

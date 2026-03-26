@@ -733,10 +733,6 @@ public:
         return NO_ERROR;
     }
 
-    status_t unregisterGraphicBuffers(const gui::GraphicBuffersUnregisterInfo&) override {
-        return NO_ERROR;
-    }
-
 protected:
     IBinder* onAsBinder() override { return nullptr; }
 

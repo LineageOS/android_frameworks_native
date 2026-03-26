@@ -33,7 +33,6 @@
 #include <binder/IBinder.h>
 #include <binder/IInterface.h>
 #include <gui/GraphicBuffersRegisterInfo.h>
-#include <gui/GraphicBuffersUnregisterInfo.h>
 #include <gui/ITransactionCompletedListener.h>
 #include <gui/SpHash.h>
 #include <math/vec4.h>
@@ -124,7 +123,6 @@ public:
      * needed, so that it can release any resources associated with them for
      * out-of-process rendering.
      */
-    virtual status_t unregisterGraphicBuffers(const gui::GraphicBuffersUnregisterInfo& info) = 0;
 };
 
 // ----------------------------------------------------------------------------
