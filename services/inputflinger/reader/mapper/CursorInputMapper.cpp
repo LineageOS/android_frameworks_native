@@ -25,10 +25,10 @@
 #include <com_android_input_flags.h>
 #include <ftl/enum.h>
 #include <input/AccelerationCurve.h>
+#include <utils/Timers.h>
 
 #include "CursorButtonAccumulator.h"
 #include "CursorScrollAccumulator.h"
-#include "PointerControllerInterface.h"
 #include "TouchCursorInputMapperCommon.h"
 
 #include "input/PrintTools.h"
@@ -174,8 +174,7 @@ std::list<NotifyArgs> CursorInputMapper::reconfigure(nsecs_t when,
             (mParameters.mode != Parameters::Mode::NAVIGATION &&
              changes.test(InputReaderConfiguration::Change::POINTER_CAPTURE));
     if (configurePointerCapture) {
-        configureOnPointerCapture(readerConfig);
-        out.push_back(NotifyDeviceResetArgs(getContext()->getNextId(), when, getDeviceId()));
+        out += configureOnPointerCapture(when, readerConfig);
     }
 
     if (!changes.any() || changes.test(InputReaderConfiguration::Change::DISPLAY_INFO) ||
@@ -492,7 +491,8 @@ void CursorInputMapper::configureBasicParams() {
     mHWheelScale = 1.0f;
 }
 
-void CursorInputMapper::configureOnPointerCapture(const InputReaderConfiguration& config) {
+std::list<NotifyArgs> CursorInputMapper::configureOnPointerCapture(
+        nsecs_t when, const InputReaderConfiguration& config) {
     if (config.pointerCaptureRequest.isEnable()) {
         if (mParameters.mode == Parameters::Mode::POINTER) {
             mParameters.mode = Parameters::Mode::POINTER_RELATIVE;
@@ -509,6 +509,7 @@ void CursorInputMapper::configureOnPointerCapture(const InputReaderConfiguration
         }
     }
     bumpGeneration();
+    return {NotifyDeviceResetArgs(getContext()->getNextId(), when, getDeviceId())};
 }
 
 void CursorInputMapper::configureOnChangePointerSpeed(const InputReaderConfiguration& config) {

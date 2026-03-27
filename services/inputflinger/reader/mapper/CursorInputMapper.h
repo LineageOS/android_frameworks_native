@@ -23,6 +23,7 @@
 #include <android/configuration.h>
 #include <input/VelocityControl.h>
 #include <ui/Rotation.h>
+#include <utils/Timers.h>
 
 namespace android {
 
@@ -130,7 +131,8 @@ private:
                                const InputReaderConfiguration& readerConfig);
     void dumpParameters(std::string& dump);
     void configureBasicParams();
-    void configureOnPointerCapture(const InputReaderConfiguration& config);
+    [[nodiscard]] std::list<NotifyArgs> configureOnPointerCapture(
+            nsecs_t when, const InputReaderConfiguration& config);
     void configureOnChangePointerSpeed(const InputReaderConfiguration& config);
     void configureOnChangeDisplayInfo(const InputReaderConfiguration& config);
     void configureOnChangeMouseSettings(const InputReaderConfiguration& config);
