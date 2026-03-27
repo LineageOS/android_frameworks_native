@@ -21,6 +21,7 @@
 #include "InputMapper.h"
 
 #include <android/configuration.h>
+#include <input/Input.h>
 #include <input/VelocityControl.h>
 #include <ui/Rotation.h>
 #include <utils/Timers.h>
@@ -70,6 +71,8 @@ public:
 private:
     // Amount that trackball needs to move in order to generate a key event.
     static const int32_t TRACKBALL_MOVEMENT_THRESHOLD = 6;
+
+    const PointerProperties kPointerProperties = {.id = 0, .toolType = ToolType::MOUSE};
 
     // Immutable configuration parameters.
     struct Parameters {
@@ -138,6 +141,11 @@ private:
     void configureOnChangeMouseSettings(const InputReaderConfiguration& config);
 
     [[nodiscard]] std::list<NotifyArgs> sync(nsecs_t when, nsecs_t readTime);
+
+    NotifyMotionArgs makeMotionArgs(nsecs_t when, nsecs_t readTime, uint32_t policyFlags,
+                                    int32_t action, int32_t actionButton, int32_t metaState,
+                                    int32_t buttonState, const PointerCoords& pointerCoords,
+                                    nsecs_t downTime);
 
     static Parameters computeParameters(const InputDeviceContext& deviceContext);
 };
