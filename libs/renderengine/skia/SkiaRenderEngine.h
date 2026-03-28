@@ -137,6 +137,9 @@ protected:
     SkiaGpuContext* getActiveContext();
 
     bool isProtected() const { return mInProtectedContext; }
+    bool supportsProtectedContextRecovery() const override {
+        return mSupportsProtectedContextRecovery;
+    }
 
     void rdocCaptureNextFrame() override { mRenderDocCaptureNextFrame = true; }
 
@@ -195,6 +198,8 @@ protected:
     };
     CacheManagementPolicy mUnprotectedCachePolicy = CacheManagementPolicy::kUponContextSwitch;
     CacheManagementPolicy mProtectedCachePolicy = CacheManagementPolicy::kUponContextSwitch;
+
+    bool mSupportsProtectedContextRecovery = false;
 
 private:
     virtual SkiaBackend backend() const = 0;

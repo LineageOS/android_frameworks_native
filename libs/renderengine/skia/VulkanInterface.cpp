@@ -248,7 +248,7 @@ void prependToChain(VulkanStruct1* chainStart, VulkanStruct2* ptr) {
 }
 } // namespace
 
-void VulkanInterface::init(bool protectedContent) {
+void VulkanInterface::init(bool protectedContent, bool protectedInterfaceRecoverable) {
     if (isInitialized()) {
         ALOGW("Called init on already initialized VulkanInterface");
         return;
@@ -632,6 +632,7 @@ void VulkanInterface::init(bool protectedContent) {
     // feature pointers already constructed
     mGrGetProc = sGetProc;
     mIsProtected = protectedContent;
+    mIsProtectedInterfaceRecoverable = protectedInterfaceRecoverable;
     // mIsRealtimePriority already initialized by constructor
     // funcs already initialized
 

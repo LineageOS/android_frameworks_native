@@ -40,7 +40,8 @@ public:
     VulkanInterface& operator=(const VulkanInterface&) = delete;
     VulkanInterface& operator=(VulkanInterface&&) = delete;
 
-    void init(bool protectedContent = false);
+    void init(bool protectedContent = false,
+              bool protectedInterfaceRecoverable = false);
     // Returns true and marks this VulkanInterface as "owned" if it is initialized but unused by any
     // RenderEngine instances. Returns false if already owned, indicating that it must not be used
     // by a new RE instance.
@@ -55,6 +56,7 @@ public:
 
     bool isInitialized() const { return mInitialized; }
     bool isProtected() const { return mIsProtected; }
+    bool isProtectedInterfaceRecoverable() const { return mIsProtectedInterfaceRecoverable; }
     bool isRealtimePriority() const { return mIsRealtimePriority; }
 
     uint32_t driverVersion() const { return mPhysicalDeviceProperties.driverVersion; }
@@ -99,6 +101,7 @@ private:
     VkDeviceDeviceMemoryReportCreateInfoEXT mMemoryCallbackInfo = {};
     skgpu::VulkanGetProc mGrGetProc = nullptr;
     bool mIsProtected = false;
+    bool mIsProtectedInterfaceRecoverable = false;
     bool mIsRealtimePriority = false;
 
     VulkanFuncs mFuncs;

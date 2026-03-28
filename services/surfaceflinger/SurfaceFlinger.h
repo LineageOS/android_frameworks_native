@@ -260,6 +260,8 @@ public:
 
     static bool useContextPriority;
 
+    static bool supportsProtectedContextRecovery;
+
     // The data space and pixel format that SurfaceFlinger expects hardware composer
     // to composite efficiently. Meaning under most scenarios, hardware composer
     // will accept layers with the data space and pixel format.

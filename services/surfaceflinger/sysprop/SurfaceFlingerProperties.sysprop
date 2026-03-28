@@ -546,3 +546,13 @@ prop {
     access: Readonly
     prop_name: "ro.surface_flinger.resync_on_choreographer_timeout"
 }
+
+# Allow tearing down and recovering the protected context on implementations where the protected
+# context can be lost due to DRM policy violations.
+prop {
+    api_name: "protected_context_recovery"
+    type: Long
+    scope: Internal
+    access: Readonly
+    prop_name: "ro.surface_flinger.protected_context_recovery"
+}

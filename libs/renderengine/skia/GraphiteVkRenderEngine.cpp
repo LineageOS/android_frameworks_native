@@ -59,6 +59,8 @@ GraphiteVkRenderEngine::GraphiteVkRenderEngine(const RenderEngineCreationArgs& a
     mUnprotectedCachePolicy = CacheManagementPolicy::kClearStaleResourcesPostRender;
     mProtectedCachePolicy = CacheManagementPolicy::kClearStaleResourcesPostRender;
 
+    mSupportsProtectedContextRecovery = args.enableProtectedContextRecovery;
+
     mEnableGpuStats = FlagManager::getInstance().renderengine_gpu_stats() &&
             FlagManager::getInstance().renderengine_gpu_stats_desktop_rollout();
 }

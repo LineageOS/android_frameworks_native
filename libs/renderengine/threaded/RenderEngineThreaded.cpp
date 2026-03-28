@@ -244,6 +244,10 @@ void RenderEngineThreaded::drainOOPRBuffers(const std::vector<OoprLayer>& layers
     mCondition.notify_one();
 }
 
+bool RenderEngineThreaded::supportsProtectedContextRecovery() const {
+    return mRenderEngine->supportsProtectedContextRecovery();
+}
+
 void RenderEngineThreaded::cleanupPostRender() {
     if (canSkipPostRenderCleanup()) {
         return;

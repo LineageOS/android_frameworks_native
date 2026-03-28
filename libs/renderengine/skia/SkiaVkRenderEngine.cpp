@@ -45,7 +45,7 @@ namespace renderengine {
 static skia::VulkanInterface sVulkanInterface;
 static skia::VulkanInterface sProtectedContentVulkanInterface;
 
-static void sSetupVulkanInterface() {
+static void sSetupVulkanInterface(bool protectedInterfaceCanTeardown) {
     if (!sVulkanInterface.isInitialized()) {
         sVulkanInterface.init(false /* no protected content */);
         // We will have to abort if non-protected VkDevice creation fails (then nothing works).
@@ -53,7 +53,8 @@ static void sSetupVulkanInterface() {
                             "Could not initialize Vulkan RenderEngine!");
     }
     if (!sProtectedContentVulkanInterface.isInitialized()) {
-        sProtectedContentVulkanInterface.init(true /* protected content */);
+        sProtectedContentVulkanInterface.init(true, /* protected content */
+                                              protectedInterfaceCanTeardown);
         if (!sProtectedContentVulkanInterface.isInitialized()) {
             ALOGE("Could not initialize protected content Vulkan RenderEngine.");
         }
@@ -116,7 +117,7 @@ SkiaVkRenderEngine::~SkiaVkRenderEngine() {
 }
 
 SkiaRenderEngine::Contexts SkiaVkRenderEngine::createContexts() {
-    sSetupVulkanInterface();
+    sSetupVulkanInterface(mSupportsProtectedContextRecovery);
     // More work would need to be done in order to have multiple RenderEngine instances. In
     // particular, they would not be able to share the same VulkanInterface(s).
     LOG_ALWAYS_FATAL_IF(!sVulkanInterface.takeOwnership(),
