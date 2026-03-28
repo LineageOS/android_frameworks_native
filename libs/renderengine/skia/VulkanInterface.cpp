@@ -248,13 +248,18 @@ void prependToChain(VulkanStruct1* chainStart, VulkanStruct2* ptr) {
 }
 } // namespace
 
-void VulkanInterface::init(bool protectedContent, bool protectedInterfaceRecoverable) {
+void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
     if (isInitialized()) {
         ALOGW("Called init on already initialized VulkanInterface");
         return;
     }
 
     const nsecs_t timeBefore = systemTime();
+
+    const bool protectedContent =
+        options.test(VulkanInterfaceOptions::ProtectedContentEnabled);
+    const bool protectedInterfaceRecoverable =
+        options.test(VulkanInterfaceOptions::ProtectedInterfaceRecoverable);
 
     VK_GET_PROC(EnumerateInstanceVersion);
     uint32_t instanceVersion;
@@ -633,6 +638,7 @@ void VulkanInterface::init(bool protectedContent, bool protectedInterfaceRecover
     mGrGetProc = sGetProc;
     mIsProtected = protectedContent;
     mIsProtectedInterfaceRecoverable = protectedInterfaceRecoverable;
+    mIsProtectedInTeardown = false;
     // mIsRealtimePriority already initialized by constructor
     // funcs already initialized
 
@@ -695,6 +701,11 @@ void VulkanInterface::teardown() {
 
     // Destroy VulkanMemoryTracker after any possibility of other GPU frees causing callbacks.
     mMemoryTracker.reset();
+}
+
+void VulkanInterface::setProtectedInTeardown() {
+     mIsProtectedInTeardown = true;
+     mInitialized = false;
 }
 
 void VulkanInterface::appendVulkanInfoToDump(std::string& result) const {

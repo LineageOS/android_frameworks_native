@@ -71,6 +71,7 @@ public:
                                         ui::Size /* displaySize */) const {
         return true;
     }
+    virtual void clearPreallocatedBuffers(SkiaGpuContext*) {}
 
 private:
     // To avoid downscaling artifacts, we interpolate the blurred fbo with the full composited

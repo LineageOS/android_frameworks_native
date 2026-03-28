@@ -287,6 +287,16 @@ static inline SkPoint3 getSkPoint3(const android::vec3& vector) {
     return SkPoint3::Make(vector.x, vector.y, vector.z);
 }
 
+static inline int getSkiaCacheLimit(ui::Size size, PixelFormat format) {
+    // This cache multiplier was selected based on review of cache sizes relative
+    // to the screen resolution. Looking at the worst case memory needed by blur (~1.5x),
+    // shadows (~1x), and general data structures (e.g. vertex buffers) we selected this as a
+    // conservative default based on that analysis.
+    const float surfaceSizeCacheMultiplier =
+            3.5f * bytesPerPixel(format);
+    return size.width * size.height * surfaceSizeCacheMultiplier;
+}
+
 void trace(sp<Fence> fence) {
     static gui::FenceMonitor sMonitor("RE Completion");
     sMonitor.queueFence(std::move(fence),
@@ -409,6 +419,20 @@ void SkiaRenderEngine::useProtectedContext(bool useProtectedContext) {
             getActiveContext()->resetContextIfApplicable();
         }
     }
+}
+
+void SkiaRenderEngine::abandonProtectedContext() {
+    if (mBlurFilter) {
+        mBlurFilter->clearPreallocatedBuffers(mProtectedContext.get());
+    }
+    mProtectedContext.reset();
+}
+
+void SkiaRenderEngine::setRecoveredProtectedContext(
+        std::unique_ptr<SkiaGpuContext> protectedContext) {
+    // We don't have display info here so we let drawLayersInternal() restore
+    // preallocated buffers.
+    mProtectedContext = std::move(protectedContext);
 }
 
 SkiaGpuContext* SkiaRenderEngine::getActiveContext() {
@@ -1070,10 +1094,14 @@ void SkiaRenderEngine::drawLayersInternal(
                                                  display.physicalDisplay.getSize())) {
             ALOGE("Allocating %s blur surfaces during draw! Preallocation failed, or destination "
                   "size (%dx%d) is bigger than the preallocated size from the last active display "
-                  "size change",
+                  "size change or the protected context was recovered",
                   isProtected() ? "protected" : "unprotected",
                   display.physicalDisplay.getSize().width,
                   display.physicalDisplay.getSize().height);
+            if (mSupportsProtectedContextRecovery) {
+                getActiveContext()->setResourceCacheLimit(
+                        getSkiaCacheLimit(display.physicalDisplay.getSize(), mDefaultPixelFormat));
+            }
             mBlurFilter->preallocateBuffers(getActiveContext(), display.physicalDisplay.getSize());
         }
     }
@@ -1840,12 +1868,7 @@ void SkiaRenderEngine::drawShadow(SkCanvas* canvas,
 }
 
 void SkiaRenderEngine::onActiveDisplaySizeChanged(ui::Size size) {
-    // This cache multiplier was selected based on review of cache sizes relative
-    // to the screen resolution. Looking at the worst case memory needed by blur (~1.5x),
-    // shadows (~1x), and general data structures (e.g. vertex buffers) we selected this as a
-    // conservative default based on that analysis.
-    const float surfaceSizeCacheMultiplier = 3.5f * bytesPerPixel(mDefaultPixelFormat);
-    const int skiaCacheLimit = size.width * size.height * surfaceSizeCacheMultiplier;
+    const int skiaCacheLimit = getSkiaCacheLimit(size, mDefaultPixelFormat);
     if (FlagManager::getInstance().re_powered_off_displays_inform_cache_budgets()) {
         LOG_ALWAYS_FATAL_IF(skiaCacheLimit <= 0,
                             "Invalid skiaCacheLimit (size: %dx%d, bytesPerPixel(%d): %" PRIu32

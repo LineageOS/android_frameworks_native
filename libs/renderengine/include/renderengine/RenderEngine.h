@@ -228,6 +228,8 @@ public:
     virtual bool supportsProtectedContent() const = 0;
     virtual bool supportsProtectedContextRecovery() const = 0;
 
+    virtual bool isProtectedContextInTeardown() const = 0;
+
     // Notify RenderEngine of changes to the dimensions of the active display
     // so that it can configure its internal caches accordingly.
     virtual void onActiveDisplaySizeChanged(ui::Size size) = 0;

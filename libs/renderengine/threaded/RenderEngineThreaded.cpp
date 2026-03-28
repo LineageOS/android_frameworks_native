@@ -248,6 +248,10 @@ bool RenderEngineThreaded::supportsProtectedContextRecovery() const {
     return mRenderEngine->supportsProtectedContextRecovery();
 }
 
+bool RenderEngineThreaded::isProtectedContextInTeardown() const {
+    return mRenderEngine->isProtectedContextInTeardown();
+}
+
 void RenderEngineThreaded::cleanupPostRender() {
     if (canSkipPostRenderCleanup()) {
         return;

@@ -109,12 +109,17 @@ public:
     bool supportsProtectedContent() const override {
         return supportsProtectedContentImpl();
     }
+    bool isProtectedContextInTeardown() const override {
+        return isProtectedContextInTeardownImpl();
+    }
     void ensureContextsCreated();
 
 protected:
     // This is so backends can stop the generic rendering state first before cleaning up
     // backend-specific state. SkiaGpuContexts are invalid after invocation.
     void finishRenderingAndAbandonContexts();
+    void abandonProtectedContext();
+    void setRecoveredProtectedContext(std::unique_ptr<SkiaGpuContext> protectedContext);
 
     // Functions that a given backend (GLES, Vulkan) must implement
     using Contexts = std::pair<unique_ptr<SkiaGpuContext>, unique_ptr<SkiaGpuContext>>;
@@ -140,6 +145,9 @@ protected:
     bool supportsProtectedContextRecovery() const override {
         return mSupportsProtectedContextRecovery;
     }
+    virtual bool isProtectedContextInTeardownImpl() const { return false; }
+    virtual void teardownProtectedContext() {};
+    virtual void recoverProtectedContext() {};
 
     void rdocCaptureNextFrame() override { mRenderDocCaptureNextFrame = true; }
 

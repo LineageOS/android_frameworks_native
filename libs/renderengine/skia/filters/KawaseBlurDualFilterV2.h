@@ -60,6 +60,13 @@ public:
     // It can be enabled for the protected context on GaneshGL for memory savings, as protected
     // memory is extremely limited.
     void preallocateBuffers(SkiaGpuContext* context, ui::Size size) override;
+    void clearPreallocatedBuffers(SkiaGpuContext* context) override {
+        auto& preallocatedTextures =
+                context->supportsProtectedContent() ? mProtectedTextures : mUnprotectedTextures;
+        for (int i = 0; i < kMaxSurfaces; i++) {
+            preallocatedTextures[i] = nullptr;
+        }
+    }
 
 private:
     static constexpr uint64_t kUnprotectedUsageFlags =
