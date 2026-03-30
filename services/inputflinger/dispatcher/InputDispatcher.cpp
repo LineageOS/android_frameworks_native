@@ -6131,7 +6131,8 @@ InputDispatcher::DispatcherTouchState::transferTouchGesture(
     // Find the target touch state and touched window by fromToken.
     auto touchStateWindowAndDisplay = findTouchStateWindowAndDisplay(fromToken);
     if (!touchStateWindowAndDisplay.has_value()) {
-        ALOGD("Touch transfer failed because from window is not being touched.");
+        LOG(INFO) << "Touch transfer failed because fromToken " << fromToken.get()
+                  << " is not being touched. dump: " << dump();
         return std::nullopt;
     }
 
@@ -6150,7 +6151,8 @@ InputDispatcher::DispatcherTouchState::transferTouchGesture(
     const sp<WindowInfoHandle> toWindowHandle =
             mWindowInfos.findWindowHandleOnConnectedDisplays(toToken, displayId);
     if (!toWindowHandle) {
-        ALOGW("Cannot transfer touch because the transfer target window was not found.");
+        LOG(WARNING) << "Cannot transfer touch because the transfer target window " << toToken.get()
+                     << " was not found. dump: " << dump();
         return std::nullopt;
     }
 
@@ -6245,8 +6247,8 @@ bool InputDispatcher::transferTouchOnDisplay(const sp<IBinder>& destChannelToken
         sp<WindowInfoHandle> toWindowHandle =
                 mWindowInfos.findWindowHandle(destChannelToken, displayId);
         if (toWindowHandle == nullptr) {
-            ALOGW("Could not find window associated with token=%p on display %s",
-                  destChannelToken.get(), displayId.toString().c_str());
+            LOG(WARNING) << "Could not find window associated with token=" << destChannelToken.get()
+                         << " on display " << displayId.toString();
             return false;
         }
 
@@ -6541,8 +6543,8 @@ status_t InputDispatcher::pilferPointersLocked(const sp<IBinder>& token) {
     const std::shared_ptr<Connection> requestingConnection =
             mConnectionManager.getConnection(token);
     if (!requestingConnection) {
-        LOG(WARNING)
-                << "Attempted to pilfer pointers from an un-registered channel or invalid token";
+        LOG(WARNING) << "Cannot pilfer pointers: could not find connection for token "
+                     << token.get();
         return BAD_VALUE;
     }
 
@@ -6566,9 +6568,9 @@ InputDispatcher::DispatcherTouchState::pilferPointers(
         const std::unique_ptr<trace::EventTrackerInterface>& traceTracker) {
     auto touchStateWindowAndDisplay = findTouchStateWindowAndDisplay(token);
     if (!touchStateWindowAndDisplay.has_value()) {
-        LOG(WARNING)
-                << "Attempted to pilfer pointers from a channel without any on-going pointer "
-                   "streams. Ignoring.";
+        LOG(WARNING) << "Attempted to pilfer pointers from a channel without any on-going pointer "
+                        "streams. Ignoring request from "
+                     << requestingConnection.getInputChannelName() << ", token = " << token.get();
         return Error(BAD_VALUE);
     }
 
