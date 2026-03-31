@@ -266,9 +266,9 @@ public:
     std::string miniDump() const;
     // Emits a packet for perfetto tracing. The function body will be executed only if tracing is
     // enabled. The displayFrameToken is needed to link the SurfaceFrame to the corresponding
-    // DisplayFrame at the trace processor side. monoBootOffset is the difference
-    // between SYSTEM_TIME_BOOTTIME and SYSTEM_TIME_MONOTONIC.
-    void trace(int64_t displayFrameToken, nsecs_t monoBootOffset,
+    // DisplayFrame at the trace processor side. useBootTimeClock is a boolean indicating if the
+    // boottime clock should be used to avoid drifts.
+    void trace(int64_t displayFrameToken, bool useBootTimeClock,
                bool filterFramesBeforeTraceStarts) const;
 
     // Getter functions used only by FrameTimelineTests and SurfaceFrame internally
@@ -324,9 +324,9 @@ private:
     // Friend class for testing
     friend class android::scheduler::FrameTimelineTest;
 
-    void tracePredictions(int64_t displayFrameToken, nsecs_t monoBootOffset,
+    void tracePredictions(int64_t displayFrameToken, bool useBootTimeClock,
                           bool filterFramesBeforeTraceStarts) const;
-    void traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffset,
+    void traceActuals(int64_t displayFrameToken, bool useBootTimeClock,
                       bool filterFramesBeforeTraceStarts) const;
     void classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                             int32_t displayFrameJankTypeExperimental, const Fps& refreshRate,
@@ -520,9 +520,9 @@ public:
         template <typename Period>
         void dumpAll(std::string& result, nsecs_t baseTime) const;
         // Emits a packet for perfetto tracing. The function body will be executed only if tracing
-        // is enabled. monoBootOffset is the difference between SYSTEM_TIME_BOOTTIME
-        // and SYSTEM_TIME_MONOTONIC.
-        nsecs_t trace(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+        // is enabled. useBootTimeClock is a boolean indicating if the boottime clock should be used
+        // to avoid drifts.
+        nsecs_t trace(pid_t surfaceFlingerPid, bool useBootTimeClock,
                       nsecs_t previousPredictionPresentTime,
                       bool filterFramesBeforeTraceStarts) const;
         // Sets the token, vsyncPeriod, predictions and SF start time.
@@ -563,11 +563,11 @@ public:
     private:
         template <typename Period>
         void dump(std::string& result, nsecs_t baseTime) const;
-        void tracePredictions(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+        void tracePredictions(pid_t surfaceFlingerPid, bool useBootTimeClock,
                               bool filterFramesBeforeTraceStarts) const;
-        void traceActuals(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+        void traceActuals(pid_t surfaceFlingerPid, bool useBootTimeClock,
                           bool filterFramesBeforeTraceStarts) const;
-        void addSkippedFrame(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+        void addSkippedFrame(pid_t surfaceFlingerPid, bool useBootTimeClock,
                              nsecs_t previousActualPresentTime,
                              bool filterFramesBeforeTraceStarts) const;
         void classifyJank(nsecs_t& deadlineDelta, nsecs_t& deltaToVsync,
