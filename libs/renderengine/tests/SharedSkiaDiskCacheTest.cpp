@@ -33,16 +33,11 @@ public:
     /**
      * Access the protected constructor
      */
-    static SharedSkiaDiskCache Make(size_t maxKeySize, size_t maxValueSize, size_t maxTotalSize) {
-        return SharedSkiaDiskCache(maxKeySize, maxValueSize, maxTotalSize);
-    }
-
-    /**
-     * Turn off the cache's ability to save to disk.
-     */
-    static void DisableDiskWrite(SharedSkiaDiskCache& cache) {
-        std::lock_guard lock(cache.mMutex);
-        cache.mDeferredSaveDelayMs = 0;
+    static SharedSkiaDiskCache Make(const std::string& filename, size_t maxKeySize,
+                                    size_t maxValueSize, size_t maxTotalSize,
+                                    uint32_t saveDelayMS) {
+        return SharedSkiaDiskCache(filename.c_str(), maxKeySize, maxValueSize, maxTotalSize,
+                                   saveDelayMS);
     }
 
     /**
@@ -77,6 +72,10 @@ std::string getExternalStorageFolder() {
     return getenv("EXTERNAL_STORAGE");
 }
 
+std::string getCacheFilename() {
+    return getExternalStorageFolder() + "/sharedSkiaDiskCacheTest";
+}
+
 bool folderExist(const std::string& folderName) {
     DIR* dir = opendir(folderName.c_str());
     if (dir) {
@@ -100,10 +99,9 @@ bool clean_up_test_dir() {
         // don't run the test if external storage folder is not available
         return false;
     }
-    std::string cacheFile = getExternalStorageFolder() + "/sharedSkiaDiskCacheTest";
 
     // remove any test files from previous test run
-    if (!deleteFile(cacheFile)) {
+    if (!deleteFile(getCacheFilename())) {
         return false;
     }
     return true;
@@ -159,17 +157,54 @@ constexpr int kTestDataSize = sizeof(uint32_t);
 constexpr int kOneBlobCacheSize =
         kTestKeySize + SHA256_DIGEST_LENGTH + kTestKeySize + kTestDataSize;
 
-// Try using store and load without ever setting the filename - both calls should fail
-TEST(SharedSkiaDiskCacheTest, testNoFilename) {
+// Try using store and load without ever enabling the cache - both calls should fail
+TEST(SharedSkiaDiskCacheTest, testNoEnable) {
     if (!clean_up_test_dir()) {
         return;
     }
 
     SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+            SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                           /* maxKeySize= */ kTestKeySize,
                                            /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* mTotalSize= */ kOneBlobCacheSize);
-    SharedSkiaDiskCacheUtils::DisableDiskWrite(cache);
+                                           /* maxTotalSize= */ kOneBlobCacheSize,
+                                           /* saveDelayMS= */ 0); // disables saves
+
+    // cache.enable() would normally be called here
+
+    uint32_t identity = 1024;
+    bool validationResult = cache.init(&identity, sizeof(identity));
+    ASSERT_FALSE(validationResult); // No prior identity
+
+    check_identity_exists(&cache, /* expectedResult= */ false);
+
+    constexpr uint32_t kKey = 77;
+    constexpr uint32_t kValue = 777;
+    write_to_cache(&cache, kKey, kValue, /* expectedResult= */ false);
+    read_from_cache(&cache, kKey, kValue, /* expectedResult= */ false);
+
+    clean_up_test_dir();
+}
+
+// Try using store and load with an empty filename - both calls should fail
+TEST(SharedSkiaDiskCacheTest, testNoFilename) {
+    if (!clean_up_test_dir()) {
+        return;
+    }
+
+    const std::string kEmptyString;
+    SharedSkiaDiskCache cache =
+            SharedSkiaDiskCacheUtils::Make(kEmptyString,
+                                           /* maxKeySize= */ kTestKeySize,
+                                           /* maxValueSize= */ SHA256_DIGEST_LENGTH,
+                                           /* maxTotalSize= */ kOneBlobCacheSize,
+                                           /* saveDelayMS= */ 0); // disables saves
+
+    cache.enable();
+
+    uint32_t identity = 1024;
+    bool validationResult = cache.init(&identity, sizeof(identity));
+    ASSERT_FALSE(validationResult); // No prior identity
 
     check_identity_exists(&cache, /* expectedResult= */ false);
 
@@ -188,13 +223,13 @@ TEST(SharedSkiaDiskCacheTest, testNoInit) {
     }
 
     SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+            SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                           /* maxKeySize= */ kTestKeySize,
                                            /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* mTotalSize= */ kOneBlobCacheSize);
-    SharedSkiaDiskCacheUtils::DisableDiskWrite(cache);
+                                           /* maxTotalSize= */ kOneBlobCacheSize,
+                                           /* saveDelayMS= */ 0); // disables saves
 
-    std::string cacheFileName = getExternalStorageFolder() + "/sharedSkiaDiskCacheTest";
-    cache.setFilename(cacheFileName.c_str());
+    cache.enable();
 
     check_identity_exists(&cache, /* expectedResult= */ false);
 
@@ -213,13 +248,13 @@ TEST(SharedSkiaDiskCacheTest, testNonexistentFile) {
     }
 
     SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+            SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                           /* maxKeySize= */ kTestKeySize,
                                            /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* mTotalSize= */ kOneBlobCacheSize);
-    SharedSkiaDiskCacheUtils::DisableDiskWrite(cache);
+                                           /* maxTotalSize= */ kOneBlobCacheSize,
+                                           /* saveDelayMS= */ 0); // disables saves
 
-    std::string cacheFileName = getExternalStorageFolder() + "/sharedSkiaDiskCacheTest";
-    cache.setFilename(cacheFileName.c_str());
+    cache.enable();
 
     uint32_t identity = 1024;
     bool validationResult = cache.init(&identity, sizeof(identity));
@@ -241,13 +276,13 @@ TEST(SharedSkiaDiskCacheTest, testStoreLoad) {
     }
 
     SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+            SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                           /* maxKeySize= */ kTestKeySize,
                                            /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* mTotalSize= */ kOneBlobCacheSize);
-    SharedSkiaDiskCacheUtils::DisableDiskWrite(cache);
+                                           /* maxTotalSize= */ kOneBlobCacheSize,
+                                           /* saveDelayMS= */ 0); // disables saves
 
-    std::string cacheFileName = getExternalStorageFolder() + "/sharedSkiaDiskCacheTest";
-    cache.setFilename(cacheFileName.c_str());
+    cache.enable();
 
     uint32_t identity = 1024;
     bool validationResult = cache.init(&identity, sizeof(identity));
@@ -270,7 +305,6 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
         return;
     }
 
-    std::string cacheFileName = getExternalStorageFolder() + "/sharedSkiaDiskCacheTest";
     uint32_t identity = 1024;
 
     constexpr uint32_t kKey = 77;
@@ -282,10 +316,12 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
     // Save in the first cache instance
     {
         SharedSkiaDiskCache cache1 =
-                SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                               /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* mTotalSize= */ kOneBlobCacheSize);
-        cache1.setFilename(cacheFileName.c_str());
+                                               /* maxTotalSize= */ kOneBlobCacheSize,
+                                               /* saveDelayMS= */ 1u);
+        cache1.enable();
 
         bool validationResult = cache1.init(&identity, sizeof(identity));
         ASSERT_FALSE(validationResult); // No prior identity
@@ -301,10 +337,12 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
     // Load in the cache, verify the key/value pair and then modify the value
     {
         SharedSkiaDiskCache cache2 =
-                SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                               /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* mTotalSize= */ flattenedSize);
-        cache2.setFilename(cacheFileName.c_str());
+                                               /* maxTotalSize= */ flattenedSize,
+                                               /* saveDelayMS= */ 1u);
+        cache2.enable();
 
         bool validationResult = cache2.init(&identity, sizeof(identity));
         ASSERT_TRUE(validationResult);
@@ -318,10 +356,12 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
     // Reload the cache and verify the modified value
     {
         SharedSkiaDiskCache cache3 =
-                SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                               /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* mTotalSize= */ flattenedSize);
-        cache3.setFilename(cacheFileName.c_str());
+                                               /* maxTotalSize= */ flattenedSize,
+                                               /* saveDelayMS= */ 1u);
+        cache3.enable();
 
         bool validationResult = cache3.init(&identity, sizeof(identity));
         ASSERT_TRUE(validationResult);
@@ -341,13 +381,13 @@ TEST(SharedSkiaDiskCacheTest, testCacheLimits) {
     }
 
     SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+            SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                           /* maxKeySize= */ kTestKeySize,
                                            /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* mTotalSize= */ kOneBlobCacheSize);
-    SharedSkiaDiskCacheUtils::DisableDiskWrite(cache);
+                                           /* maxTotalSize= */ kOneBlobCacheSize,
+                                           /* saveDelayMS= */ 0); // disables saves
 
-    std::string cacheFileName = getExternalStorageFolder() + "/sharedSkiaDiskCacheTest";
-    cache.setFilename(cacheFileName.c_str());
+    cache.enable();
 
     uint32_t identity = 1024;
     bool validationResult = cache.init(&identity, sizeof(identity));
@@ -390,18 +430,18 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
     const uint32_t kCorrectIdentity = 1024;
     const uint32_t kWrongIdentity = 2048;
 
-    std::string cacheFileName = getExternalStorageFolder() + "/sharedSkiaDiskCacheTest";
-
     size_t flattenedSize;
 
     // Create the cache with the correct identity and save it to disk
     {
         SharedSkiaDiskCache cache1 =
-                SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                               /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* mTotalSize= */ kOneBlobCacheSize);
+                                               /* maxTotalSize= */ kOneBlobCacheSize,
+                                               /* saveDelayMS= */ 1u);
 
-        cache1.setFilename(cacheFileName.c_str());
+        cache1.enable();
 
         bool validationResult = cache1.init(&kCorrectIdentity, sizeof(kCorrectIdentity));
         ASSERT_FALSE(validationResult); // No prior identity
@@ -417,11 +457,13 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
     // Try loading with the incorrect identity - it should fail and empty the cache
     {
         SharedSkiaDiskCache cache2 =
-                SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                               /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* mTotalSize= */ flattenedSize);
+                                               /* maxTotalSize= */ flattenedSize,
+                                               /* saveDelayMS= */ 1u);
 
-        cache2.setFilename(cacheFileName.c_str());
+        cache2.enable();
 
         bool validationResult = cache2.init(&kWrongIdentity, sizeof(kWrongIdentity));
         ASSERT_FALSE(validationResult); // Identity mismatch
@@ -434,11 +476,13 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
     // Reload w/ correct identity and verify contents
     {
         SharedSkiaDiskCache cache3 =
-                SharedSkiaDiskCacheUtils::Make(/* maxKeySize= */ kTestKeySize,
+                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                                               /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* mTotalSize= */ flattenedSize);
+                                               /* maxTotalSize= */ flattenedSize,
+                                               /* saveDelayMS= */ 1u);
 
-        cache3.setFilename(cacheFileName.c_str());
+        cache3.enable();
 
         bool validationResult = cache3.init(&kCorrectIdentity, sizeof(kCorrectIdentity));
         ASSERT_TRUE(validationResult); // Identity match

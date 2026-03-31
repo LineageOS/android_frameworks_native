@@ -16,7 +16,22 @@
 
 #include <gtest/gtest.h>
 
+#include "../skia/SerializedPipelineKeyCache.h"
 #include "../skia/compat/PipelineCallbackHandler.h"
+
+namespace android::uirenderer::skiapipeline {
+
+class SerializedPipelineKeyCacheTestUtils {
+public:
+    static void OverrideSaveDelay(uint32_t delayMS) {
+        SerializedPipelineKeyCache::OverrideSaveDelay(delayMS);
+    }
+};
+
+} // namespace android::uirenderer::skiapipeline
+
+using android::uirenderer::skiapipeline::SerializedPipelineKeyCache;
+using android::uirenderer::skiapipeline::SerializedPipelineKeyCacheTestUtils;
 
 namespace android::renderengine {
 
@@ -254,6 +269,12 @@ private:
 
 void run_test(SkSpan<const Action> actions) {
     std::string log;
+
+    SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(0); // disable writes
+    SerializedPipelineKeyCache::Enable();
+
+    uint32_t identity = 1024;
+    SerializedPipelineKeyCache::Init(&identity, sizeof(identity));
 
     PipelineCallbackHandlerTest handler;
 

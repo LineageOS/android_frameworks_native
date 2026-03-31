@@ -52,14 +52,21 @@ public:
              uint32_t uniqueKeyHash, bool fromPrecompile, sk_sp<SkData> androidStyleKey)
             EXCLUDES(mMutex);
 
-    void report(const char* label, std::string& result) EXCLUDES(mMutex);
+    void report(const char* label, std::string& result) const EXCLUDES(mMutex);
+
+    bool initFromDisk() EXCLUDES(mMutex);
 
 protected:
-    std::mutex mMutex;
+    friend class PipelineCallbackHandlerTestUtils;
+
+    mutable std::mutex mMutex;
 
     void updateEpoch() EXCLUSIVE_LOCKS_REQUIRED(mMutex);
 
     bool maybeSaveCache() EXCLUSIVE_LOCKS_REQUIRED(mMutex);
+
+    void prepopulate(const std::string& label, uint32_t uniqueKeyHash, sk_sp<SkData> serializedKey,
+                     uint32_t epoch);
 
     // This is held as a unique_ptr in 'mMap' to simplify sorting in report() and to provide
     // a stable std::string* for the PipelineKey to use.
@@ -119,7 +126,7 @@ protected:
     static std::vector<const PipelineData*> Gather(const PipelineMap&, uint32_t currentEpoch,
                                                    uint32_t* rebaseEpoch);
 
-    const std::chrono::time_point<std::chrono::steady_clock> mStartTime;
+    std::chrono::time_point<std::chrono::steady_clock> mStartTime;
     PipelineMap mMap GUARDED_BY(mMutex);
     bool mInWarmup GUARDED_BY(mMutex) = false;
     const bool mIsProtected;
@@ -139,8 +146,11 @@ protected:
     uint32_t mEpochOfLastSave GUARDED_BY(mMutex) = 0;
     std::chrono::time_point<std::chrono::steady_clock> mLastEpochUpdateTime GUARDED_BY(mMutex);
 
+    std::vector<SerializedKeyInfo> mKeysFromFile; // filled in by initFromDisk
+
     // Even when 'mPipelineAddedSinceLastSave' is true the next constant will be used to space out
     // saves to reduce disk thrashing.
+    // Note that the SerializedPipelineKeyCache's kDeferredSaveDelaySeconds is currently 4s.
     static constexpr uint32_t kNumEpochsBetweenNewPipelineSaves = 2; // 20s
     // Regardless of whether a new pipeline has been added, the file will be saved after the
     // following number of epochs. This serves to update the usage counts.

@@ -18,6 +18,7 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include "AutoBackendTexture.h"
+#include "SerializedPipelineKeyCache.h"
 #include "ShaderCache.h"
 #include "SkiaRenderEngine.h"
 #include "android-base/unique_fd.h"
@@ -1094,7 +1095,7 @@ void Cache::initializeGaneshDiskCache() {
     }
 }
 
-void Cache::initializeGraphiteDiskCache() {
+void Cache::initializeGraphiteDiskCaches() {
     static bool sGraphiteInitialized = false;
 
     if (!sGraphiteInitialized) {
@@ -1102,6 +1103,8 @@ void Cache::initializeGraphiteDiskCache() {
             auto& cache = uirenderer::skiapipeline::ShaderCache::get(
                     renderengine::RenderEngine::SkiaBackend::Graphite);
             cache.setFilename(kSkiaPersistentPipelinesPath);
+
+            uirenderer::skiapipeline::SerializedPipelineKeyCache::Enable();
         }
         sGraphiteInitialized = true;
     }

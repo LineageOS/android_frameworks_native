@@ -15,6 +15,7 @@
  */
 
 #include "PipelineCallbackHandler.h"
+#include "../SerializedPipelineKeyCache.h"
 
 #include <include/core/SkFourByteTag.h>
 
@@ -27,6 +28,8 @@
 #define SK_BEGIN_REQUIRE_DENSE \
     _Pragma("clang diagnostic push") _Pragma("clang diagnostic error \"-Wpadded\"")
 #define SK_END_REQUIRE_DENSE _Pragma("clang diagnostic pop")
+
+using android::uirenderer::skiapipeline::SerializedPipelineKeyCache;
 
 namespace android::renderengine::skia {
 
@@ -48,14 +51,19 @@ void traceSerializedKey(sk_sp<SkData> data) {
 } // anonymous namespace
 
 PipelineCallbackHandler::PipelineCallbackHandler(bool isProtected, bool storeSerializedKeys)
-      : mStartTime(std::chrono::steady_clock::now()),
-        mIsProtected(isProtected),
-        mStoreSerializedKeys(storeSerializedKeys) {
+      : mIsProtected(isProtected), mStoreSerializedKeys(storeSerializedKeys) {
+    // When the serialized key cache is enabled these four are (re)initialized in initFromDisk
     mCurrentEpoch = 0;
-    mLastEpochUpdateTime = mStartTime;
     mEpochOfLastSave = 0;
-    // TODO(482036727): initialize 'mCurrentEpoch' and 'mEpochOfLastSave' from the cache file
 
+    mStartTime = std::chrono::steady_clock::now();
+    mLastEpochUpdateTime = mStartTime;
+
+    // The Handler's saving delays should be larger than the SerializedPipelineKeyCache' I/O delay.
+    // It wouldn't be the end of the world if this wasn't true but it seems like things could be a
+    // bit weird.
+    static_assert(kNumEpochsBetweenNewPipelineSaves * kSecondsPerEpoch >
+                  SerializedPipelineKeyCache::kDeferredSaveDelaySeconds);
     static_assert(kNumEpochsBetweenUsesSaves > kNumEpochsBetweenNewPipelineSaves);
 }
 
@@ -122,7 +130,47 @@ void PipelineCallbackHandler::add(skgpu::graphite::ContextOptions::PipelineCache
     this->maybeSaveCache();
 }
 
-void PipelineCallbackHandler::report(const char* label, std::string& result) {
+// This method adds Pipelines to the cache (with their epoch) w/out going through
+// Pipeline compilation. This serves to back-date their epoch in the cache.
+//
+// This is only ever called when initializing the cache from disk - right after the initFromDisk
+// call. We should have these invariants:
+//    'mStoreSerializedKeys' should be true.
+//    We should not be in warmup.
+//    All the pipelines should have a serialized key and an epoch earlier than 'mCurrentEpoch'.
+//    There should be nothing in the cache.
+void PipelineCallbackHandler::prepopulate(const std::string& label, uint32_t uniqueKeyHash,
+                                          sk_sp<SkData> serializedKey, uint32_t epoch) {
+    std::lock_guard<std::mutex> guard(mMutex);
+
+    if (!mStoreSerializedKeys || mInWarmup || !serializedKey || epoch > mCurrentEpoch) {
+        ALOGW("Invalid state in prepopulate: %s, %s, %s, epoch %u, mCurrentEpoch %u",
+              mStoreSerializedKeys ? "storing" : "not-storing",
+              mInWarmup ? "in-warm-up" : "not-in-warm-up",
+              serializedKey ? "has-key" : "missing-key", epoch, mCurrentEpoch);
+        return;
+    }
+
+    auto iter = mMap.find(PipelineKey(&label, uniqueKeyHash));
+    if (iter != mMap.end()) {
+        ALOGW("Found pre-existing Pipeline in prepopulate");
+        return;
+    } else {
+        constexpr std::chrono::milliseconds kDefaultCreationTime{0};
+
+        std::unique_ptr<PipelineData> newData =
+                std::make_unique<PipelineData>(label, kDefaultCreationTime,
+                                               std::move(serializedKey),
+                                               epoch, // back dating this Pipeline
+                                               /* fromPrecompile= */ false,
+                                               /* mInWarmup= */ false);
+
+        mMap.emplace(
+                std::make_pair(PipelineKey(&newData->mLabel, uniqueKeyHash), std::move(newData)));
+    }
+}
+
+void PipelineCallbackHandler::report(const char* label, std::string& result) const {
     // The assumption is that we're just doing this very infrequently so we just lock for the
     // entire method.
     std::lock_guard<std::mutex> guard(mMutex);
@@ -436,6 +484,9 @@ bool PipelineCallbackHandler::maybeSaveCache() {
     uint32_t rebaseEpoch = 0;
     std::vector<const PipelineData*> pipelinesToSave = Gather(mMap, mCurrentEpoch, &rebaseEpoch);
 
+    // All the epochs in the blob will be rebased to 'rebaseEpoch'. This means that,
+    // when the Blob is reloaded, all the Pipeline epochs and 'mCurrentEpoch' will
+    // be their values from now minus 'rebaseEpoch'.
     sk_sp<SkData> blob = CreateBlob(pipelinesToSave, mCurrentEpoch, rebaseEpoch);
     if (!blob) {
         return false;
@@ -444,7 +495,31 @@ bool PipelineCallbackHandler::maybeSaveCache() {
     mPipelineAddedSinceLastSave = false;
     mEpochOfLastSave = mCurrentEpoch;
 
-    // TODO(b/482036727): save the blob to the cache here
+    return SerializedPipelineKeyCache::Store(mIsProtected, *blob);
+}
+
+bool PipelineCallbackHandler::initFromDisk() {
+    std::lock_guard<std::mutex> guard(mMutex);
+
+    if (!mStoreSerializedKeys) {
+        return false;
+    }
+
+    sk_sp<SkData> result = SerializedPipelineKeyCache::Load(mIsProtected);
+    if (!result) {
+        return false;
+    }
+
+    uint32_t epochOfSave = 0;
+    if (!UnpackBlob(result.get(), &mKeysFromFile, &epochOfSave)) {
+        return false;
+    }
+
+    mCurrentEpoch = epochOfSave;
+    mEpochOfLastSave = epochOfSave;
+
+    mStartTime = std::chrono::steady_clock::now();
+    mLastEpochUpdateTime = mStartTime;
     return true;
 }
 
