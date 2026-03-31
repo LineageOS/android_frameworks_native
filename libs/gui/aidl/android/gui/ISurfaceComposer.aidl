@@ -442,6 +442,11 @@ interface ISurfaceComposer {
     DisplayModeSpecs getDesiredDisplayModeSpecs(IBinder displayToken);
 
     /**
+    * Indicates whether there is support for multi-display modeset request.
+    */
+    boolean getMultiDisplayModeSetSupport();
+
+    /**
      * Gets whether brightness operations are supported on a display.
      *
      * displayToken

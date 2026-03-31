@@ -607,6 +607,7 @@ private:
                                         const std::vector<gui::DisplayModeSpecs>&,
                                         gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*);
     status_t getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken, gui::DisplayModeSpecs*);
+    status_t getMultiDisplayModeSetSupport(bool* outSupport) const;
     status_t getDisplayBrightnessSupport(const sp<IBinder>& displayToken, bool* outSupport) const;
     status_t setDisplayBrightness(const sp<IBinder>& displayToken,
                                   const gui::DisplayBrightness& brightness);
@@ -1868,6 +1869,7 @@ public:
             gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*) override;
     binder::Status getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
                                               gui::DisplayModeSpecs* outSpecs) override;
+    binder::Status getMultiDisplayModeSetSupport(bool* outSupport) override;
     binder::Status getDisplayBrightnessSupport(const sp<IBinder>& displayToken,
                                                bool* outSupport) override;
     binder::Status setDisplayBrightness(const sp<IBinder>& displayToken,

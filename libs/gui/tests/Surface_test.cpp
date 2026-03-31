@@ -986,6 +986,10 @@ public:
         return binder::Status::ok();
     }
 
+    binder::Status getMultiDisplayModeSetSupport(bool* /*outSupport*/) override {
+        return binder::Status::ok();
+    }
+
     binder::Status getDisplayBrightnessSupport(const sp<IBinder>& /*displayToken*/,
                                                bool* /*outSupport*/) override {
         return binder::Status::ok();

@@ -2274,6 +2274,17 @@ status_t SurfaceFlinger::removeTunnelModeEnabledListener(
     return NO_ERROR;
 }
 
+status_t SurfaceFlinger::getMultiDisplayModeSetSupport(bool* outSupport) const {
+    if (!outSupport) {
+        return BAD_VALUE;
+    }
+
+    *outSupport = FlagManager::getInstance().modeset_multi_display() &&
+            getHwComposer().getComposer()->isDisplayCommandModesetSupported();
+
+    return NO_ERROR;
+}
+
 status_t SurfaceFlinger::getDisplayBrightnessSupport(const sp<IBinder>& displayToken,
                                                      bool* outSupport) const {
     if (!displayToken || !outSupport) {
@@ -10387,6 +10398,11 @@ binder::Status SurfaceComposerAIDL::getDesiredDisplayModeSpecs(const sp<IBinder>
     }
 
     status = mFlinger->getDesiredDisplayModeSpecs(displayToken, outSpecs);
+    return binderStatusFromStatusT(status);
+}
+
+binder::Status SurfaceComposerAIDL::getMultiDisplayModeSetSupport(bool* outSupport) {
+    status_t status = mFlinger->getMultiDisplayModeSetSupport(outSupport);
     return binderStatusFromStatusT(status);
 }
 
