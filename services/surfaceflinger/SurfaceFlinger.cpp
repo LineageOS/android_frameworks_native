@@ -9014,10 +9014,11 @@ void SurfaceFlinger::updateWorkDuration(const sp<DisplayDevice>& display,
 }
 
 status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
-        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& perDisplaySpecs) {
+        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& perDisplaySpecs,
+        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult* result) {
     SFTRACE_CALL();
 
-    if (perDisplaySpecs.empty()) {
+    if (perDisplaySpecs.empty() || !result) {
         return BAD_VALUE;
     }
 
@@ -9064,7 +9065,12 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
         return status;
     });
 
-    return future.get();
+    status_t status = future.get();
+    // TODO(b/460127976): support mode unchanged.
+    *result = status == NO_ERROR
+            ? gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged
+            : gui::BnSurfaceComposer::ModeSpecsUpdateResult::failure;
+    return status;
 }
 
 status_t SurfaceFlinger::getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
@@ -10360,10 +10366,11 @@ binder::Status SurfaceComposerAIDL::removeTunnelModeEnabledListener(
 }
 
 binder::Status SurfaceComposerAIDL::setDesiredDisplayModeSpecs(
-        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& specs) {
+        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& specs,
+        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult* result) {
     status_t status = checkAccessPermission();
     if (status == OK) {
-        status = mFlinger->setDesiredDisplayModeSpecs(applyToken, specs);
+        status = mFlinger->setDesiredDisplayModeSpecs(applyToken, specs, result);
     }
     return binderStatusFromStatusT(status);
 }

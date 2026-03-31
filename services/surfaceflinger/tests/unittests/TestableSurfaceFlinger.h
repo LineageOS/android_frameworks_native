@@ -530,7 +530,8 @@ public:
 
     auto setDesiredDisplayModeSpecs(const gui::DisplayModeSpecs& specs) {
         sp<IBinder> applyToken = sp<BBinder>::make();
-        return mFlinger->setDesiredDisplayModeSpecs(applyToken, {specs});
+        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult result;
+        return mFlinger->setDesiredDisplayModeSpecs(applyToken, {specs}, &result);
     }
 
     void onNewFrontInternalDisplay(const DisplayDevice* oldFrontInternalDisplayPtr,

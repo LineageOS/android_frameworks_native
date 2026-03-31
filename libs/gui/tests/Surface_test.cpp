@@ -976,8 +976,8 @@ public:
     }
 
     binder::Status setDesiredDisplayModeSpecs(
-            const sp<IBinder>& /*applyToken*/,
-            const std::vector<gui::DisplayModeSpecs>&) override {
+            const sp<IBinder>& /*applyToken*/, const std::vector<gui::DisplayModeSpecs>&,
+            gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*) override {
         return binder::Status::ok();
     }
 

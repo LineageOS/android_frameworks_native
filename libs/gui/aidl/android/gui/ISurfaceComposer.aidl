@@ -70,6 +70,12 @@ interface ISurfaceComposer {
         optimizeForPerformance = 1,
     }
 
+    enum ModeSpecsUpdateResult {
+        successModesChanged = 0,
+        successModesUnchanged = 1,
+        failure = 2,
+    }
+
     /**
      * Signal that we're done booting.
      * Requires ACCESS_SURFACE_FLINGER permission
@@ -431,7 +437,7 @@ interface ISurfaceComposer {
      * desiredDisplayModeSpecs
      *     The new desired display mode specs.
      */
-    void setDesiredDisplayModeSpecs(IBinder applyToken, in DisplayModeSpecs[] specs);
+    ModeSpecsUpdateResult setDesiredDisplayModeSpecs(IBinder applyToken, in DisplayModeSpecs[] specs);
 
     DisplayModeSpecs getDesiredDisplayModeSpecs(IBinder displayToken);
 

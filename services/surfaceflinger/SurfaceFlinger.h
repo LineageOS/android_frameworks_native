@@ -604,7 +604,8 @@ private:
     status_t addTunnelModeEnabledListener(const sp<gui::ITunnelModeEnabledListener>& listener);
     status_t removeTunnelModeEnabledListener(const sp<gui::ITunnelModeEnabledListener>& listener);
     status_t setDesiredDisplayModeSpecs(const sp<IBinder>& applyToken,
-                                        const std::vector<gui::DisplayModeSpecs>&);
+                                        const std::vector<gui::DisplayModeSpecs>&,
+                                        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*);
     status_t getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken, gui::DisplayModeSpecs*);
     status_t getDisplayBrightnessSupport(const sp<IBinder>& displayToken, bool* outSupport) const;
     status_t setDisplayBrightness(const sp<IBinder>& displayToken,
@@ -1863,8 +1864,8 @@ public:
     binder::Status removeTunnelModeEnabledListener(
             const sp<gui::ITunnelModeEnabledListener>& listener) override;
     binder::Status setDesiredDisplayModeSpecs(
-            const sp<IBinder>& applyToken,
-            const std::vector<gui::DisplayModeSpecs>&) override;
+            const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>&,
+            gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*) override;
     binder::Status getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
                                               gui::DisplayModeSpecs* outSpecs) override;
     binder::Status getDisplayBrightnessSupport(const sp<IBinder>& displayToken,
