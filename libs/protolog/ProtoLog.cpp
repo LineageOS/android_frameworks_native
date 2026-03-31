@@ -183,6 +183,7 @@ void LogInternal(ProtoLogLevel level, const std::string_view group,
     if (!android_tracing_native_proto_logging()) {
         return;
     }
+
     auto current_boottime_ns = GetBootTimeNanos();
     PERFETTO_DS_TRACE(datasource::gDataSource, ctx) {
         datasource::ProtoLogTlsState* tls_state = static_cast<datasource::ProtoLogTlsState*>(

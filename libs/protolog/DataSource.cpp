@@ -36,8 +36,12 @@
 #include <utils/CallStack.h>
 #include <utils/String8.h>
 
+#include <algorithm>
 #include <condition_variable>
 #include <functional>
+#include <mutex>
+#include <vector>
+
 #include <mutex>
 #include <shared_mutex>
 #include <string>
@@ -61,6 +65,52 @@ uint64_t fnv1a_64(std::string_view str, uint64_t hash = FNV_OFFSET_BASIS) {
 
 namespace android {
 namespace protolog {
+
+int g_next_callback_id = 1;
+struct StartCallbackInfo {
+    int id;
+    OnTracingStartCallback cb;
+};
+struct StopCallbackInfo {
+    int id;
+    OnTracingStopCallback cb;
+};
+std::vector<StartCallbackInfo> g_start_callbacks;
+std::vector<StopCallbackInfo> g_stop_callbacks;
+std::mutex g_callback_mutex;
+
+typedef int CallbackHandle;
+
+CallbackHandle RegisterOnTracingInstanceStartCallback(OnTracingStartCallback cb) {
+    std::lock_guard<std::mutex> lock(g_callback_mutex);
+    CallbackHandle id = g_next_callback_id++;
+    g_start_callbacks.push_back({id, cb});
+    return id;
+}
+
+void UnregisterOnTracingInstanceStartCallback(CallbackHandle handle) {
+    std::lock_guard<std::mutex> lock(g_callback_mutex);
+    auto& vec = g_start_callbacks;
+    vec.erase(std::remove_if(vec.begin(), vec.end(),
+                             [handle](const auto& info) { return info.id == handle; }),
+              vec.end());
+}
+
+CallbackHandle RegisterOnTracingInstanceStopCallback(OnTracingStopCallback cb) {
+    std::lock_guard<std::mutex> lock(g_callback_mutex);
+    CallbackHandle id = g_next_callback_id++;
+    g_stop_callbacks.push_back({id, cb});
+    return id;
+}
+
+void UnregisterOnTracingInstanceStopCallback(CallbackHandle handle) {
+    std::lock_guard<std::mutex> lock(g_callback_mutex);
+    auto& vec = g_stop_callbacks;
+    vec.erase(std::remove_if(vec.begin(), vec.end(),
+                             [handle](const auto& info) { return info.id == handle; }),
+              vec.end());
+}
+
 namespace datasource {
 
 struct PerfettoDs gDataSource = PERFETTO_DS_INIT();
@@ -78,11 +128,23 @@ static void* OnSetupCb(struct PerfettoDsImpl* ds, PerfettoDsInstanceIndex inst_i
 
     InstanceContext* context = new InstanceContext();
     context->inst_id = inst_id;
+    if (ds_config && ds_config_size > 0) {
+        context->config_bytes.assign(static_cast<const uint8_t*>(ds_config),
+                                     static_cast<const uint8_t*>(ds_config) + ds_config_size);
+    }
 
     {
         std::lock_guard<std::shared_mutex> lock(g_config_mutex);
         g_instance_configs[inst_id] = std::move(instance_config);
     }
+
+    {
+        std::lock_guard<std::mutex> lock(g_callback_mutex);
+        for (const auto& info : g_start_callbacks) {
+            info.cb(inst_id, ds_config, ds_config_size);
+        }
+    }
+
     return context;
 }
 
@@ -102,6 +164,14 @@ static void OnDestroyCb(struct PerfettoDsImpl*, void* user_arg, void* instance_s
             ALOGE("Config not found for instance %u in on_destroy_cb!", inst_id);
         }
     }
+
+    {
+        std::lock_guard<std::mutex> lock(g_callback_mutex);
+        for (const auto& info : g_stop_callbacks) {
+            info.cb(inst_id, context->config_bytes.data(), context->config_bytes.size());
+        }
+    }
+
     delete context;
 }
 
