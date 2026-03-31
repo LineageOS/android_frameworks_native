@@ -177,10 +177,9 @@ InputMessage createTimelineMessage(int32_t inputEventId, nsecs_t gpuCompletedTim
 // --- InputConsumerNoResampling ---
 
 InputConsumerNoResampling::InputConsumerNoResampling(
-        const std::shared_ptr<InputChannel>& channel, sp<Looper> looper,
-        InputConsumerCallbacks& callbacks,
+        std::unique_ptr<InputChannel> channel, sp<Looper> looper, InputConsumerCallbacks& callbacks,
         std::function<std::unique_ptr<Resampler>()> resamplerCreator)
-      : mChannel{channel},
+      : mChannel{std::move(channel)},
         mLooper{looper},
         mCallbacks{callbacks},
         mResamplerCreator{std::move(resamplerCreator)},

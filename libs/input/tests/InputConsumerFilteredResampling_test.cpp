@@ -64,9 +64,13 @@ protected:
             mLooper{sp<Looper>::make(/*allowNonCallbacks=*/false)} {
         Looper::setForThread(mLooper);
         mConsumer = std::make_unique<
-                InputConsumerNoResampling>(mClientTestChannel, mLooper, *this, []() {
-            return std::make_unique<FilteredLegacyResampler>(/*minCutoffFreq=*/4.7, /*beta=*/0.01);
-        });
+                InputConsumerNoResampling>(std::make_unique<DelegatedInputChannel>(
+                                                   mClientTestChannel),
+                                           mLooper, *this, []() {
+                                               return std::make_unique<
+                                                       FilteredLegacyResampler>(/*minCutoffFreq=*/
+                                                                                4.7, /*beta=*/0.01);
+                                           });
     }
 
     void invokeLooperCallback() const {
