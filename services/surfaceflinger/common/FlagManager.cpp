@@ -134,7 +134,6 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(enable_color_correction_bugfix);
     DUMP_ACONFIG_FLAG(force_sdr_invalid_hdr_type);
     DUMP_ACONFIG_FLAG(frontend_caching_v0);
-    DUMP_ACONFIG_FLAG(frametimeline_boottime_in_lambda);
     DUMP_ACONFIG_FLAG(get_display_known_vsync_sample_enabled);
     DUMP_ACONFIG_FLAG(graphite_renderengine_preview_rollout);
     DUMP_ACONFIG_FLAG(graphite_renderengine_preview2_rollout);
@@ -288,7 +287,6 @@ FLAG_MANAGER_ACONFIG_FLAG(force_slower_follower_gpu_composition,
 FLAG_MANAGER_ACONFIG_FLAG(force_slower_follower_gpu_composition_platform,
                           "debug.sf.force_slower_follower_gpu_composition_platform");
 FLAG_MANAGER_ACONFIG_FLAG(frame_rate_category_mrr, "debug.sf.frame_rate_category_mrr")
-FLAG_MANAGER_ACONFIG_FLAG(frametimeline_boottime_in_lambda, "");
 FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine, "debug.renderengine.graphite")
 FLAG_MANAGER_ACONFIG_FLAG(local_tonemap_screenshots, "debug.sf.local_tonemap_screenshots");
 FLAG_MANAGER_ACONFIG_FLAG(modeset_multi_display, "");

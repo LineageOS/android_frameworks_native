@@ -1112,7 +1112,7 @@ void SurfaceFrame::onCommitNotComposited(Fps refreshRate, Fps displayFrameRender
                        nullptr);
 }
 
-void SurfaceFrame::tracePredictions(int64_t displayFrameToken, nsecs_t monoBootOffset,
+void SurfaceFrame::tracePredictions(int64_t displayFrameToken, bool useBootTimeClock,
                                     bool filterFramesBeforeTraceStarts) const {
     int64_t expectedTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
@@ -1129,11 +1129,9 @@ void SurfaceFrame::tracePredictions(int64_t displayFrameToken, nsecs_t monoBootO
         std::scoped_lock lock(mMutex);
         auto packet = ctx.NewTracePacket();
         packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-        if (monoBootOffset > 0 &&
-            FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-            monoBootOffset =
-                    systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-        }
+        const nsecs_t monoBootOffset = useBootTimeClock
+                ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
         auto* event = packet->set_frame_timeline_event();
@@ -1154,11 +1152,9 @@ void SurfaceFrame::tracePredictions(int64_t displayFrameToken, nsecs_t monoBootO
             std::scoped_lock lock(mMutex);
             auto packet = ctx.NewTracePacket();
             packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-            if (monoBootOffset > 0 &&
-                FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                monoBootOffset =
-                        systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-            }
+            const nsecs_t monoBootOffset = useBootTimeClock
+                    ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                    : 0;
             packet->set_timestamp(static_cast<uint64_t>(mPredictions.endTime + monoBootOffset));
 
             auto* event = packet->set_frame_timeline_event();
@@ -1169,7 +1165,7 @@ void SurfaceFrame::tracePredictions(int64_t displayFrameToken, nsecs_t monoBootO
     }
 }
 
-void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffset,
+void SurfaceFrame::traceActuals(int64_t displayFrameToken, bool useBootTimeClock,
                                 bool filterFramesBeforeTraceStarts) const {
     int64_t actualTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
@@ -1200,11 +1196,9 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffse
         std::scoped_lock lock(mMutex);
         auto packet = ctx.NewTracePacket();
         packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-        if (monoBootOffset > 0 &&
-            FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-            monoBootOffset =
-                    systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-        }
+        const nsecs_t monoBootOffset = useBootTimeClock
+                ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
         auto* event = packet->set_frame_timeline_event();
@@ -1252,11 +1246,9 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffse
             std::scoped_lock lock(mMutex);
             auto packet = ctx.NewTracePacket();
             packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-            if (monoBootOffset > 0 &&
-                FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                monoBootOffset =
-                        systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-            }
+            const nsecs_t monoBootOffset = useBootTimeClock
+                    ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                    : 0;
             if (mPresentState == PresentState::Dropped) {
                 packet->set_timestamp(static_cast<uint64_t>(mDropTime + monoBootOffset));
             } else {
@@ -1274,7 +1266,7 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, nsecs_t monoBootOffse
 /**
  * TODO(b/178637512): add inputEventId to the perfetto trace.
  */
-void SurfaceFrame::trace(int64_t displayFrameToken, nsecs_t monoBootOffset,
+void SurfaceFrame::trace(int64_t displayFrameToken, bool useBootTimeClock,
                          bool filterFramesBeforeTraceStarts) const {
     if (mToken == FrameTimelineInfo::INVALID_VSYNC_ID ||
         displayFrameToken == FrameTimelineInfo::INVALID_VSYNC_ID) {
@@ -1284,9 +1276,9 @@ void SurfaceFrame::trace(int64_t displayFrameToken, nsecs_t monoBootOffset,
     if (getPredictionState() != PredictionState::Expired) {
         // Expired predictions have zeroed timestamps. This cannot be used in any meaningful way in
         // a trace.
-        tracePredictions(displayFrameToken, monoBootOffset, filterFramesBeforeTraceStarts);
+        tracePredictions(displayFrameToken, useBootTimeClock, filterFramesBeforeTraceStarts);
     }
-    traceActuals(displayFrameToken, monoBootOffset, filterFramesBeforeTraceStarts);
+    traceActuals(displayFrameToken, useBootTimeClock, filterFramesBeforeTraceStarts);
 }
 
 namespace impl {
@@ -1749,7 +1741,7 @@ void FrameTimeline::DisplayFrame::onCommitNotComposited() {
     }
 }
 
-void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, bool useBootTimeClock,
                                                    bool filterFramesBeforeTraceStarts) const {
     int64_t expectedTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
@@ -1765,11 +1757,9 @@ void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, nsec
 
         auto packet = ctx.NewTracePacket();
         packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-        if (monoBootOffset > 0 &&
-            FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-            monoBootOffset =
-                    systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-        }
+        const nsecs_t monoBootOffset = useBootTimeClock
+                ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
         auto* event = packet->set_frame_timeline_event();
@@ -1786,11 +1776,9 @@ void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, nsec
         FrameTimelineDataSource::Trace([&](FrameTimelineDataSource::TraceContext ctx) {
             auto packet = ctx.NewTracePacket();
             packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-            if (monoBootOffset > 0 &&
-                FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                monoBootOffset =
-                        systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-            }
+            const nsecs_t monoBootOffset = useBootTimeClock
+                    ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                    : 0;
             packet->set_timestamp(
                     static_cast<uint64_t>(mSurfaceFlingerPredictions.endTime + monoBootOffset));
 
@@ -1802,7 +1790,7 @@ void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, nsec
     }
 }
 
-void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, bool useBootTimeClock,
                                                   nsecs_t previousPredictionPresentTime,
                                                   bool filterFramesBeforeTraceStarts) const {
     nsecs_t skippedFrameStartTime = 0, skippedFramePresentTime = 0;
@@ -1844,11 +1832,9 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, nsecs
 
             auto packet = ctx.NewTracePacket();
             packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-            if (monoBootOffset > 0 &&
-                FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                monoBootOffset =
-                        systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-            }
+            const nsecs_t monoBootOffset = useBootTimeClock
+                    ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                    : 0;
             packet->set_timestamp(static_cast<uint64_t>(skippedFrameStartTime + monoBootOffset));
 
             auto* event = packet->set_frame_timeline_event();
@@ -1876,11 +1862,9 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, nsecs
             FrameTimelineDataSource::Trace([&](FrameTimelineDataSource::TraceContext ctx) {
                 auto packet = ctx.NewTracePacket();
                 packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-                if (monoBootOffset > 0 &&
-                    FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                    monoBootOffset =
-                            systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-                }
+                const nsecs_t monoBootOffset = useBootTimeClock
+                        ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                        : 0;
                 packet->set_timestamp(
                         static_cast<uint64_t>(skippedFramePresentTime + monoBootOffset));
 
@@ -1893,7 +1877,7 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, nsecs
     }
 }
 
-void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, bool useBootTimeClock,
                                                bool filterFramesBeforeTraceStarts) const {
     int64_t actualTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
@@ -1909,11 +1893,9 @@ void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, nsecs_t 
 
         auto packet = ctx.NewTracePacket();
         packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
-        if (monoBootOffset > 0 &&
-            FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-            monoBootOffset =
-                    systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-        }
+        const nsecs_t monoBootOffset = useBootTimeClock
+                ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
         auto* event = packet->set_frame_timeline_event();
@@ -1949,11 +1931,9 @@ void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, nsecs_t 
                 // this can happen when the display is off and we use a stale fence
                 presentTime = mSurfaceFlingerActuals.startTime + ms2ns(4);
             }
-            if (monoBootOffset > 0 &&
-                FlagManager::getInstance().frametimeline_boottime_in_lambda()) {
-                monoBootOffset =
-                        systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC);
-            }
+            const nsecs_t monoBootOffset = useBootTimeClock
+                    ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
+                    : 0;
             packet->set_timestamp(static_cast<uint64_t>(presentTime + monoBootOffset));
 
             auto* event = packet->set_frame_timeline_event();
@@ -1964,7 +1944,7 @@ void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, nsecs_t 
     }
 }
 
-nsecs_t FrameTimeline::DisplayFrame::trace(pid_t surfaceFlingerPid, nsecs_t monoBootOffset,
+nsecs_t FrameTimeline::DisplayFrame::trace(pid_t surfaceFlingerPid, bool useBootTimeClock,
                                            nsecs_t previousPredictionPresentTime,
                                            bool filterFramesBeforeTraceStarts) const {
     const auto result = (mPredictionState == PredictionState::Valid)
@@ -1985,15 +1965,15 @@ nsecs_t FrameTimeline::DisplayFrame::trace(pid_t surfaceFlingerPid, nsecs_t mono
     if (mPredictionState == PredictionState::Valid) {
         // Expired and unknown predictions have zeroed timestamps. This cannot be used in any
         // meaningful way in a trace.
-        tracePredictions(surfaceFlingerPid, monoBootOffset, filterFramesBeforeTraceStarts);
+        tracePredictions(surfaceFlingerPid, useBootTimeClock, filterFramesBeforeTraceStarts);
     }
-    traceActuals(surfaceFlingerPid, monoBootOffset, filterFramesBeforeTraceStarts);
+    traceActuals(surfaceFlingerPid, useBootTimeClock, filterFramesBeforeTraceStarts);
 
     for (auto& surfaceFrame : mSurfaceFrames) {
-        surfaceFrame->trace(mToken, monoBootOffset, filterFramesBeforeTraceStarts);
+        surfaceFrame->trace(mToken, useBootTimeClock, filterFramesBeforeTraceStarts);
     }
 
-    addSkippedFrame(surfaceFlingerPid, monoBootOffset, previousPredictionPresentTime,
+    addSkippedFrame(surfaceFlingerPid, useBootTimeClock, previousPredictionPresentTime,
                     filterFramesBeforeTraceStarts);
     return result;
 }
@@ -2098,12 +2078,6 @@ void FrameTimeline::flushPendingPresentFences() {
         return;
     }
 
-    // Perfetto is using boottime clock to void drifts when the device goes
-    // to suspend.
-    const auto monoBootOffset = mUseBootTimeClock
-            ? (systemTime(SYSTEM_TIME_BOOTTIME) - systemTime(SYSTEM_TIME_MONOTONIC))
-            : 0;
-
     // Present fences are expected to be signaled in order. Mark all the previous
     // pending fences as errors.
     for (size_t i = 0; i < firstSignaledFence.value(); i++) {
@@ -2113,7 +2087,7 @@ void FrameTimeline::flushPendingPresentFences() {
         displayFrame->onPresent(signalTime, mPreviousPredictionPresentTime,
                                 mPreviousActualPresentTime);
         mPreviousPredictionPresentTime =
-                displayFrame->trace(mSurfaceFlingerPid, monoBootOffset,
+                displayFrame->trace(mSurfaceFlingerPid, mUseBootTimeClock,
                                     mPreviousPredictionPresentTime, mFilterFramesBeforeTraceStarts);
         mPendingPresentFences.erase(mPendingPresentFences.begin());
     }
@@ -2133,7 +2107,7 @@ void FrameTimeline::flushPendingPresentFences() {
                                 mPreviousActualPresentTime);
 
         mPreviousPredictionPresentTime =
-                displayFrame->trace(mSurfaceFlingerPid, monoBootOffset,
+                displayFrame->trace(mSurfaceFlingerPid, mUseBootTimeClock,
                                     mPreviousPredictionPresentTime, mFilterFramesBeforeTraceStarts);
         mPreviousActualPresentTime = signalTime;
 

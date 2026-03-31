@@ -69,7 +69,6 @@ public:
     bool fence_handling() const;
     bool force_sdr_invalid_hdr_type() const;
     bool frontend_caching_v0() const;
-    bool frametimeline_boottime_in_lambda() const;
     bool get_display_known_vsync_sample_enabled() const;
     bool graphite_renderengine_preview_rollout() const;
     bool graphite_renderengine_preview2_rollout() const;
