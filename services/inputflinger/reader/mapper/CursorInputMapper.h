@@ -135,7 +135,7 @@ private:
     void dumpParameters(std::string& dump);
     void configureBasicParams();
     [[nodiscard]] std::list<NotifyArgs> configureOnPointerCapture(
-            nsecs_t when, const InputReaderConfiguration& config);
+            nsecs_t when, const InputReaderConfiguration& config, bool logModeMismatch);
     void configureOnChangePointerSpeed(const InputReaderConfiguration& config);
     void configureOnChangeDisplayInfo(const InputReaderConfiguration& config);
     void configureOnChangeMouseSettings(const InputReaderConfiguration& config);

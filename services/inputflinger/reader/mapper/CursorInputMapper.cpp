@@ -22,6 +22,7 @@
 
 #include <optional>
 
+#include <android-base/logging.h>
 #include <com_android_input_flags.h>
 #include <ftl/enum.h>
 #include <input/AccelerationCurve.h>
@@ -175,7 +176,7 @@ std::list<NotifyArgs> CursorInputMapper::reconfigure(nsecs_t when,
             (mParameters.mode != Parameters::Mode::NAVIGATION &&
              changes.test(InputReaderConfiguration::Change::POINTER_CAPTURE));
     if (configurePointerCapture) {
-        out += configureOnPointerCapture(when, readerConfig);
+        out += configureOnPointerCapture(when, readerConfig, /*logModeMismatch=*/changes.any());
     }
 
     if (!changes.any() || changes.test(InputReaderConfiguration::Change::DISPLAY_INFO) ||
@@ -476,20 +477,24 @@ void CursorInputMapper::configureBasicParams() {
 }
 
 std::list<NotifyArgs> CursorInputMapper::configureOnPointerCapture(
-        nsecs_t when, const InputReaderConfiguration& config) {
+        nsecs_t when, const InputReaderConfiguration& config, bool logModeMismatch) {
     if (config.pointerCaptureRequest.isEnable()) {
         if (mParameters.mode == Parameters::Mode::POINTER) {
             mParameters.mode = Parameters::Mode::POINTER_RELATIVE;
             mSource = AINPUT_SOURCE_MOUSE_RELATIVE;
         } else {
-            ALOGE("Cannot request pointer capture, device is not in MODE_POINTER");
+            LOG_IF(ERROR, logModeMismatch)
+                    << "Cannot request pointer capture; device " << getDeviceId() << " is in mode "
+                    << ftl::enum_string(mParameters.mode) << ", not POINTER";
         }
     } else {
         if (mParameters.mode == Parameters::Mode::POINTER_RELATIVE) {
             mParameters.mode = Parameters::Mode::POINTER;
             mSource = AINPUT_SOURCE_MOUSE;
         } else {
-            ALOGE("Cannot release pointer capture, device is not in MODE_POINTER_RELATIVE");
+            LOG_IF(ERROR, logModeMismatch)
+                    << "Cannot release pointer capture; device " << getDeviceId() << " is in mode "
+                    << ftl::enum_string(mParameters.mode) << ", not POINTER_RELATIVE";
         }
     }
     bumpGeneration();
