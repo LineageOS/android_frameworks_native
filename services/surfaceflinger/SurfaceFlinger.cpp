@@ -9668,11 +9668,7 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
     if (args.rootLayerId || !args.excludeLayerIds.empty() || args.exclusionMask) {
         // Create and update LayerSnapshotBuilder args before iterating through snapshots
         frontend::LayerSnapshotBuilder::Args
-                builderArgs{.root = args.rootLayerId
-                                    ? mLayerHierarchyBuilder
-                                              .getPartialHierarchy(args.rootLayerId.value(),
-                                                                   args.childrenOnly)
-                                    : mLayerHierarchyBuilder.getHierarchy(),
+                defaultArgs{.root = mLayerHierarchyBuilder.getHierarchy(),
                             .layerLifecycleManager = mLayerLifecycleManager,
                             .forceUpdate =
                                     frontend::LayerSnapshotBuilder::ForceUpdateFlags::HIERARCHY,
@@ -9681,16 +9677,21 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
                             .globalShadowSettings = mDrawingState.globalShadowSettings,
                             .supportsBlur = mSupportsBlur,
                             .forceFullDamage = mForceFullDamage,
-                            .excludeLayerIds = std::move(args.excludeLayerIds),
                             .supportedLayerGenericMetadata =
                                     getHwComposer().getSupportedLayerGenericMetadata(),
                             .genericLayerMetadataKeyMap = getGenericLayerMetadataKeyMap(),
                             .skipRoundCornersWhenProtected =
                                     !getRenderEngine().supportsProtectedContent(),
                             .renderResourceCache = mIpcCache.get(),
-                            .exclusionMask = args.exclusionMask,
                             .shaderRegistry = mShaderRegistry.get()};
+
+        frontend::LayerSnapshotBuilder::Args builderArgs = defaultArgs;
+        builderArgs.excludeLayerIds = args.excludeLayerIds;
+        builderArgs.exclusionMask = args.exclusionMask;
+
         if (args.rootLayerId) {
+            builderArgs.root = mLayerHierarchyBuilder.getPartialHierarchy(args.rootLayerId.value(),
+                                                                          args.childrenOnly);
             if (builderArgs.root.hasLayerCycle()) {
                 return base::unexpected(BAD_VALUE);
             }
@@ -9715,15 +9716,7 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
         layers = snapshotLambda(args);
 
         // Reset LayerSnapshotBuilder args after snapshots are obtained
-        // TODO(b/497031946): manually reverting individual fields is error-prone.
-        if (args.rootLayerId) {
-            builderArgs.root = mLayerHierarchyBuilder.getHierarchy();
-            builderArgs.parentCrop.reset();
-        }
-        builderArgs.rootSnapshot.isSecure = false;
-        builderArgs.excludeLayerIds.clear();
-        builderArgs.exclusionMask = 0;
-        mLayerSnapshotBuilder.update(builderArgs);
+        mLayerSnapshotBuilder.update(defaultArgs);
 
     } else {
         layers = snapshotLambda(args);
