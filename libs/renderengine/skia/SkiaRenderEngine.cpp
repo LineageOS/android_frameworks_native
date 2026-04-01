@@ -1362,10 +1362,12 @@ void SkiaRenderEngine::drawLayersInternal(
                 useFakeOutputDataspaceForRuntimeEffect;
 
         // quick abort from drawing the remaining portion of the layer
-        if (layer.skipContentDraw ||
-            (layer.alpha == 0 && !requiresLinearEffect && !layer.disableBlending &&
-             (!displayColorTransform || displayColorTransform->isAlphaUnchanged()))) {
-            continue;
+        if (!layer.renderCommandBufferFrameId) {
+            if (layer.skipContentDraw ||
+                (layer.alpha == 0 && !requiresLinearEffect && !layer.disableBlending &&
+                 (!displayColorTransform || displayColorTransform->isAlphaUnchanged()))) {
+                continue;
+            }
         }
 
         const ui::Dataspace layerDataspace = layer.sourceDataspace;
@@ -1574,7 +1576,8 @@ void SkiaRenderEngine::drawLayersInternal(
             canvas->clipRRect(roundRectClip, enableAntiAlias);
         }
 
-        if (layer.renderCommandBufferConsumer) {
+        if (layer.renderCommandBufferFrameId && layer.renderResourceCache &&
+            layer.renderCommandBufferConsumer) {
             SFTRACE_NAME("RenderCommandBuffer");
             if (layer.renderResourceCache) {
                 for (auto& [id, bitmap] : layer.renderResourceCache->bitmaps) {
@@ -1586,7 +1589,15 @@ void SkiaRenderEngine::drawLayersInternal(
 
                     bool isRenderTarget =
                             bitmap.buffer->getUsage() & GraphicBuffer::USAGE_HW_RENDER;
-                    auto imageTextureRef = getOrCreateBackendTexture(bitmap.buffer, isRenderTarget);
+
+                    std::shared_ptr<AutoBackendTexture::LocalRef> imageTextureRef;
+                    if (bitmap.textureRef) {
+                        imageTextureRef = std::static_pointer_cast<AutoBackendTexture::LocalRef>(
+                                bitmap.textureRef);
+                    } else {
+                        imageTextureRef = getOrCreateBackendTexture(bitmap.buffer, isRenderTarget);
+                        bitmap.textureRef = imageTextureRef;
+                    }
 
                     if (!bitmap.image) {
                         bitmap.image =
