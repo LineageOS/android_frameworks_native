@@ -97,6 +97,39 @@ impl HidManagerNative {
     pub fn get_listener_count(&self) -> usize {
         self.listeners.lock().unwrap().len()
     }
+
+    pub fn open_device(&self, info: &HidDeviceInfo) -> anyhow::Result<()> {
+        let mut devices = self.hidraw_devices.lock().unwrap();
+        let Some(dev) = devices.get_mut(&info.hidrawPath) else {
+            return Err(anyhow::anyhow!(
+                "Couldn't open device. Device not found: {}",
+                info.hidrawPath
+            ));
+        };
+
+        if (dev.device_info.vendorId != info.vendorId)
+            || (dev.device_info.productId != info.productId)
+        {
+            return Err(anyhow::anyhow!(
+                "Device info mismatch for {}: expected {:#x}:{:#x}, found {:#x}:{:#x}",
+                info.hidrawPath,
+                info.vendorId,
+                info.productId,
+                dev.device_info.vendorId,
+                dev.device_info.productId
+            ));
+        }
+        dev.open()
+    }
+
+    pub fn close_device(&self, info: &HidDeviceInfo) -> anyhow::Result<()> {
+        let mut devices = self.hidraw_devices.lock().unwrap();
+        if let Some(dev) = devices.get_mut(&info.hidrawPath) {
+            dev.close()
+        } else {
+            Err(anyhow::anyhow!("Couldn't close device. Device not found: {}", info.hidrawPath))
+        }
+    }
 }
 
 impl DeviceEventCallback for HidManagerNative {
@@ -148,6 +181,7 @@ mod tests {
                 name: name.to_string(),
                 hidrawPath: path.to_string(),
             },
+            open_fd: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -272,5 +306,95 @@ mod tests {
 
         // Test notification on remove
         manager.on_device_removed(path);
+    }
+
+    #[test]
+    fn test_open_close_device_success() {
+        use std::fs::File;
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let device = create_fake_device("test_dev", &path_str);
+        let mut devices = HashMap::new();
+        devices.insert(path_str.clone(), device.clone());
+
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(devices)),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        // Test open_device
+        manager.open_device(&device.device_info).expect("Failed to open device");
+        // Check the device in the manager's map
+        assert!(manager
+            .hidraw_devices
+            .lock()
+            .unwrap()
+            .get(&path_str)
+            .unwrap()
+            .open_fd
+            .lock()
+            .unwrap()
+            .is_some());
+
+        // Test close_device
+        manager.close_device(&device.device_info).expect("Failed to close device");
+        assert!(manager
+            .hidraw_devices
+            .lock()
+            .unwrap()
+            .get(&path_str)
+            .unwrap()
+            .open_fd
+            .lock()
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn test_open_device_info_mismatch() {
+        let path = "/dev/hidraw0";
+        let device = create_fake_device("test_dev", path);
+        let mut devices = HashMap::new();
+        devices.insert(path.to_string(), device.clone());
+
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(devices)),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let mut mismatch_info = device.device_info.clone();
+        mismatch_info.vendorId = 0x9999; // Different vendorId
+
+        let result = manager.open_device(&mismatch_info);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Device info mismatch"));
+    }
+
+    #[test]
+    fn test_open_close_device_not_found() {
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let device_info = HidDeviceInfo {
+            vendorId: 0,
+            productId: 0,
+            physicalAddress: "".to_string(),
+            uniqueId: "".to_string(),
+            reportDescriptor: vec![],
+            transport: HidTransport::USB,
+            name: "".to_string(),
+            hidrawPath: "/dev/nonexistent".to_string(),
+        };
+
+        assert!(manager.open_device(&device_info).is_err());
+        assert!(manager.close_device(&device_info).is_err());
     }
 }

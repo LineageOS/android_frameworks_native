@@ -23,8 +23,9 @@ use android_hardware_hid::aidl::android::hardware::hid::{
 use anyhow::{Error, Result};
 use nix::libc;
 use std::fs::OpenOptions;
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use mockall::automock;
@@ -70,7 +71,8 @@ impl HidrawDataReader for IoctlHidrawReader {
                 || report_desc_size > raw_hid::HID_MAX_DESCRIPTOR_SIZE as i32
             {
                 return Err(Error::msg(format!(
-                    "report descriptor size reported invalid size {}. Should be greater than 0 and less than {}",
+                    "report descriptor size reported invalid size {}. Should be \
+                    greater than 0 and less than {}",
                     report_desc_size,
                     raw_hid::HID_MAX_DESCRIPTOR_SIZE
                 )));
@@ -119,6 +121,7 @@ impl HidrawDataReader for IoctlHidrawReader {
 #[derive(Clone)]
 pub struct HidDeviceNative {
     pub device_info: HidDeviceInfo,
+    pub open_fd: Arc<Mutex<Option<OwnedFd>>>,
 }
 
 impl HidDeviceNative {
@@ -135,7 +138,7 @@ impl HidDeviceNative {
                 let borrowed_fd = unsafe { BorrowedFd::borrow_raw(file.as_raw_fd()) };
                 let raw_data = reader.read_raw_data(borrowed_fd)?;
                 let device_info = Self::process_raw_data(raw_data, path);
-                Ok(HidDeviceNative { device_info })
+                Ok(HidDeviceNative { device_info, open_fd: Arc::new(Mutex::new(None)) })
             }
             Err(e) => {
                 log::error!("Unable to open the file {}, found error {}", path, e);
@@ -164,6 +167,45 @@ impl HidDeviceNative {
             name: raw_hid::c_buf_to_str(&raw.name),
             hidrawPath: hidraw_path.to_string(),
         }
+    }
+
+    pub fn open(&mut self) -> Result<()> {
+        let mut open_fd = self.open_fd.lock().unwrap();
+        if open_fd.is_some() {
+            return Err(Error::msg("Attempted to open a device that was already open."));
+        }
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&self.device_info.hidrawPath)
+        {
+            Ok(file) => {
+                *open_fd = Some(OwnedFd::from(file));
+                Ok(())
+            }
+            Err(e) => {
+                log::error!(
+                    "Error opening device {}, found error {}",
+                    self.device_info.hidrawPath,
+                    e
+                );
+                Err(anyhow::anyhow!(
+                    "Couldn't open device {}, found error {}",
+                    self.device_info.hidrawPath,
+                    e
+                ))
+            }
+        }
+    }
+
+    pub fn close(&mut self) -> Result<()> {
+        let mut open_fd = self.open_fd.lock().unwrap();
+        if open_fd.is_none() {
+            return Err(Error::msg("Attempted to close a device that was not open."));
+        }
+        *open_fd = None;
+        Ok(())
     }
 }
 
@@ -206,6 +248,7 @@ mod tests {
         assert_eq!(device.device_info.transport, HidTransport::USB);
         assert_eq!(device.device_info.reportDescriptor, vec![0x1, 0x2, 0x3]);
         assert_eq!(device.device_info.hidrawPath, file_path.to_str().unwrap());
+        assert!(device.open_fd.lock().unwrap().is_none());
     }
 
     #[test]
@@ -244,6 +287,57 @@ mod tests {
     fn test_from_path_open_failure() {
         let mock_reader = MockHidrawDataReader::new();
         let result = HidDeviceNative::create_device_from_path("/non/existent/path", &mock_reader);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_open_close_success() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+
+        let mut device = HidDeviceNative {
+            device_info: HidDeviceInfo {
+                vendorId: 0x1234,
+                productId: 0x5678,
+                physicalAddress: "fake".to_string(),
+                uniqueId: "fake".to_string(),
+                reportDescriptor: vec![0x01],
+                transport: HidTransport::USB,
+                name: "test".to_string(),
+                hidrawPath: file_path.to_str().unwrap().to_string(),
+            },
+            open_fd: Arc::new(Mutex::new(None)),
+        };
+
+        assert!(device.open_fd.lock().unwrap().is_none());
+
+        // Test open
+        device.open().expect("Failed to open device");
+        assert!(device.open_fd.lock().unwrap().is_some());
+
+        // Test close
+        device.close().expect("Failed to close device");
+        assert!(device.open_fd.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn test_open_failure() {
+        let mut device = HidDeviceNative {
+            device_info: HidDeviceInfo {
+                vendorId: 0x1234,
+                productId: 0x5678,
+                physicalAddress: "fake".to_string(),
+                uniqueId: "fake".to_string(),
+                reportDescriptor: vec![0x01],
+                transport: HidTransport::USB,
+                name: "test".to_string(),
+                hidrawPath: "/non/existent/path".to_string(),
+            },
+            open_fd: Arc::new(Mutex::new(None)),
+        };
+
+        let result = device.open();
         assert!(result.is_err());
     }
 }
