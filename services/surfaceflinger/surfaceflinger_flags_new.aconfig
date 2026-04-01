@@ -574,16 +574,6 @@ flag {
 } # wb_virtualdisplay2
 
 flag {
-  name: "window_blur_kawase2_preallocate_buffers"
-  namespace: "core_graphics"
-  description: "Flag for preallocating buffers for kawase2 window blur"
-  bug: "445059696"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-} # window_blur_kawase2_preallocate_buffers
-
-flag {
   name: "workload_hints_disabled"
   namespace: "window_surfaces"
   description: "Disabled load hints based on SF workload"

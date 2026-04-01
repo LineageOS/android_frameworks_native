@@ -131,7 +131,6 @@ public:
     bool vulkan_renderengine() const;
     bool wb_framebuffersurface2() const;
     bool wb_virtualdisplay2() const;
-    bool window_blur_kawase2_preallocate_buffers() const;
     /// IMPORTANT - please keep alphabetize to reduce merge conflicts
 
     bool follower_arbitrary_refresh_rate_selection_combined() const;
