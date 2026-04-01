@@ -1068,7 +1068,7 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
         (requested.what &
          (layer_state_t::eRenderCommandBufferChanged |
           layer_state_t::eRenderCommandBufferFrameIdChanged))) {
-        snapshot.renderCommandBuffer = requested.renderCommandBuffer;
+        snapshot.renderCommandBufferConsumer = requested.renderCommandBufferConsumer;
         snapshot.renderCommandBufferFrameId = requested.renderCommandBufferFrameId;
     }
 
@@ -1113,8 +1113,8 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
     snapshot.forceClientComposition = snapshot.shadowSettings.length > 0 ||
             snapshot.stretchEffect.hasEffect() || snapshot.edgeExtensionEffect.hasEffect() ||
             snapshot.borderSettings.strokeWidth > 0 ||
-            !snapshot.boxShadowSettings.boxShadows.empty() ||
-            snapshot.renderCommandBuffer != nullptr || hasSmpte2094_50;
+            !snapshot.boxShadowSettings.boxShadows.empty() || snapshot.renderCommandBufferFrameId ||
+            hasSmpte2094_50;
 
     snapshot.contentOpaque = snapshot.isContentOpaque();
     snapshot.isOpaque = snapshot.contentOpaque &&
@@ -1386,7 +1386,7 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
 
     FloatRect parentBounds = parentSnapshot.geomLayerBounds;
     parentBounds = snapshot.localTransform.inverse().transform(parentBounds);
-    snapshot.geomLayerBounds = requested.externalTexture || requested.renderCommandBuffer
+    snapshot.geomLayerBounds = requested.externalTexture || requested.renderCommandBufferFrameId
             ? snapshot.bufferSize.toFloatRect()
             : parentBounds;
     snapshot.geomLayerCrop = parentBounds;

@@ -184,7 +184,11 @@ struct LayerSettings {
     std::shared_ptr<gui::DisplayLuts> luts;
 
     std::shared_ptr<IPCServerResourceCache> renderResourceCache;
-    std::shared_ptr<RenderCommandBuffer> renderCommandBuffer;
+
+    // Currently latched RenderCommandBuffer frameId. Likely possible to
+    // merge this with frameNumber but perhaps easier to keep it separate.
+    uint64_t renderCommandBufferFrameId = 0;
+    std::shared_ptr<RenderCommandBufferConsumer> renderCommandBufferConsumer;
 
     // A raw runtime effect and its uniforms.
     sk_sp<SkRuntimeEffect> postProcessEffect;
@@ -404,8 +408,8 @@ static inline void PrintTo(const LayerSettings& settings, ::std::ostream* os,
         *os << newline << ".luts = ";
         PrintTo(settings.luts, os, currentIndent + 1);
     }
-    if (settings.renderCommandBuffer) {
-        *os << newline << ".renderCommandBuffer = " << settings.renderCommandBuffer.get();
+    if (settings.renderCommandBufferConsumer) {
+        *os << newline << ".renderCommandBuffer = " << settings.renderCommandBufferConsumer.get();
     }
     if (settings.postProcessEffect) {
         *os << newline << ".postProcessEffect = ";

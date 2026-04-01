@@ -72,7 +72,6 @@
 #include <gui/BufferQueue.h>
 #include <gui/DebugEGLImageTracker.h>
 #include <gui/GraphicBuffersRegisterInfo.h>
-#include <gui/GraphicBuffersUnregisterInfo.h>
 #include <gui/IProducerListener.h>
 #include <gui/LayerMetadata.h>
 #include <gui/LayerState.h>
@@ -5750,11 +5749,6 @@ status_t SurfaceFlinger::registerGraphicBuffers(const gui::GraphicBuffersRegiste
     return NO_ERROR;
 }
 
-status_t SurfaceFlinger::unregisterGraphicBuffers(const gui::GraphicBuffersUnregisterInfo& info) {
-    mIpcCache->queueUnregisterGraphicBuffers(info);
-    return NO_ERROR;
-}
-
 bool SurfaceFlinger::applyTransactionState(
         const FrameTimelineInfo& frameTimelineInfo, std::vector<ResolvedComposerState>& states,
         std::vector<DisplayState>& displays, uint32_t flags,
@@ -7127,11 +7121,12 @@ void SurfaceFlinger::dumpRenderCommandBuffers(std::string& result) {
 
     int numDumps = 0;
     mLayerSnapshotBuilder.forEachSnapshot([&](const frontend::LayerSnapshot& snapshot) {
-        if (snapshot.renderCommandBuffer != nullptr) {
+        if (snapshot.renderCommandBufferFrameId) {
             std::string filename_prefix = dump_output_path + std::to_string(numDumps) + "_";
             std::string rcb_filename = filename_prefix + "rcb.dump";
 
-            snapshot.renderCommandBuffer->dumpToFile(rcb_filename.c_str());
+            // TODO(b/498329511): Reimplement RenderCommandBuffer dumping
+            // snapshot.renderCommandBufferConsumer->dumpToFile(rcb_filename.c_str());
 
             dump_output_string << "  Layer: " << snapshot.name
                                << " (sequence: " << snapshot.sequence << ")\n";

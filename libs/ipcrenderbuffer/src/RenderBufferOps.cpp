@@ -36,8 +36,7 @@
 
 namespace android {
 
-void renderOpToCanvas(IPCServerResourceCache* cache, RenderCommandBuffer* buffer,
-                      IPCRenderBufferOp* op, SkCanvas* canvas,
+void renderOpToCanvas(IPCServerResourceCache* cache, const IPCRenderBufferOp* op, SkCanvas* canvas,
                       const std::function<void(int)>& renderProxyCallback,
                       const SkMatrix& initialMatrix = SkMatrix::I(),
                       const SkRect& initialClip = SkRect::MakeEmpty()) {
@@ -235,6 +234,21 @@ void renderOpToCanvas(IPCServerResourceCache* cache, RenderCommandBuffer* buffer
             // Handled by loop
             break;
         }
+        case TYPE_UPLOADBITMAP: {
+            UploadBitmap* co = (UploadBitmap*)op;
+            if (cache) co->execute(*cache);
+            break;
+        }
+        case TYPE_FREEBITMAP: {
+            FreeBitmap* co = (FreeBitmap*)op;
+            if (cache) co->execute(*cache);
+            break;
+        }
+        case TYPE_UPLOADTYPEFACE: {
+            UploadTypeface* co = (UploadTypeface*)op;
+            if (cache) co->execute(*cache);
+            break;
+        }
         default: {
             ALOGE("Unexpected op in RenderCommandBuffer %d", op->type);
             break;
@@ -312,6 +326,9 @@ SkPaint fromShmemPaint(const ShmemPaint& paint, IPCServerResourceCache* serverCa
             if (it == cache->bitmaps.end()) {
                 return nullptr;
             }
+            if (it->second.surface) {
+                return it->second.surface->makeImageSnapshot();
+            }
             return it->second.image;
         };
         reader.setDeserialProcs(procs);
@@ -332,54 +349,30 @@ bool isClear(const IPCRenderBufferOp* op) {
     return false;
 }
 
-bool renderCommandBufferToCanvas(IPCServerResourceCache* cache, RenderCommandBuffer* buffer,
-                                 SkCanvas* canvas,
-                                 const std::function<void(int)>& renderProxyCallback) {
+void renderOps(const RList<IPCRenderBufferOp>* opList, IPCServerResourceCache* cache,
+               SkCanvas* canvas, const std::function<void(int)>& renderProxyCallback,
+               const SkMatrix& rootMatrix, const SkRect& rootClip) {
     bool foundFirstDrawingOp = false;
-
-    if constexpr (DUMP_OPS) {
-        ALOGE("Rendering command buffer");
-    }
-
-    while (auto* baseOp = buffer->mRegion->mUploadBuf.peek()) {
-        auto* op = static_cast<IPCRenderBufferUploadOp*>(baseOp);
-        if (op->type == TYPE_UPLOADBITMAP) {
-            UploadBitmap* uo = static_cast<UploadBitmap*>(op);
-            if (cache) uo->execute(*cache);
-        } else if (op->type == TYPE_UPLOADTYPEFACE) {
-            UploadTypeface* uo = static_cast<UploadTypeface*>(op);
-            if (cache) uo->execute(*cache);
-        } else if (op->type == TYPE_FREEBITMAP) {
-            FreeBitmap* fo = static_cast<FreeBitmap*>(op);
-            if (cache) fo->execute(*cache);
-        }
-        buffer->mRegion->mUploadBuf.pop();
-    }
-
-    SkMatrix rootMatrix = canvas->getTotalMatrix();
-    SkRect rootClip = SkRect::Make(canvas->getDeviceClipBounds());
-
     sk_sp<SkSurface> boundSurface = nullptr;
     bool renderingOffscreenLayer = false;
 
-    for (IPCRenderBufferOp* op = buffer->getOps(); op; op = op->next) {
-
+    for (const IPCRenderBufferOp* childOp = opList->mHead; childOp; childOp = childOp->next) {
         if constexpr (DUMP_OPS) {
-            ALOGE("Rendering op %s", opTypeToString(op->type).c_str());
-            ALOGE("Details %s", opToString(op).c_str());
+            ALOGE("Rendering op %s", opTypeToString(childOp->type).c_str());
+            ALOGE("Details %s", opToString(childOp).c_str());
         }
 
-        if (op->type == TYPE_BEGINRENDERTARGET) {
+        if (childOp->type == TYPE_BEGINRENDERTARGET) {
             if (boundSurface) {
                 if constexpr (DUMP_OPS) {
                     ALOGE("Nesting BeginRenderTargetOp is not supported");
                 }
-                return false;
+                return;
             }
             renderingOffscreenLayer = true;
 
             if (cache) {
-                BeginRenderTargetOp* co = (BeginRenderTargetOp*)op;
+                BeginRenderTargetOp* co = (BeginRenderTargetOp*)childOp;
                 auto it = cache->bitmaps.find(co->bufferId);
                 if (it != cache->bitmaps.end()) {
                     boundSurface = it->second.surface;
@@ -387,23 +380,22 @@ bool renderCommandBufferToCanvas(IPCServerResourceCache* cache, RenderCommandBuf
                     if constexpr (DUMP_OPS) {
                         ALOGE("Failed to acquire buffer surface for %" PRIu64, co->bufferId);
                     }
-                    return false;
+                    return;
                 }
             } else {
                 if constexpr (DUMP_OPS) {
                     ALOGE("IPC cache is null, BeginRenderTargetOp requires a non-null cache");
                 }
-                return false;
+                return;
             }
 
-        } else if (op->type == TYPE_ENDRENDERTARGET) {
+        } else if (childOp->type == TYPE_ENDRENDERTARGET) {
             renderingOffscreenLayer = false;
             if (!boundSurface) {
                 if constexpr (DUMP_OPS) {
-                    ALOGE("Encountered EndRenderTargetOp but no BeginRenderTargetOp was "
-                          "submitted");
+                    ALOGE("Encountered EndRenderTargetOp but no BeginRenderTargetOp was submitted");
                 }
-                return false;
+                return;
             }
             boundSurface = nullptr;
         } else {
@@ -412,10 +404,10 @@ bool renderCommandBufferToCanvas(IPCServerResourceCache* cache, RenderCommandBuf
             // end up clearing whatever is underneath in the OOPR case. However
             // it would be better to just not omit it on the client side.
             if (!renderingOffscreenLayer && !foundFirstDrawingOp) {
-                if (isDrawingOp(op->type)) {
+                if (isDrawingOp(childOp->type)) {
                     foundFirstDrawingOp = true;
                 }
-                if (isClear(op)) {
+                if (isClear(childOp)) {
                     continue;
                 }
             }
@@ -428,18 +420,68 @@ bool renderCommandBufferToCanvas(IPCServerResourceCache* cache, RenderCommandBuf
                 initialMatrix = rootMatrix;
                 initialClip = rootClip;
             }
-            renderOpToCanvas(cache, buffer, op, boundSurface ? boundSurface->getCanvas() : canvas,
+            renderOpToCanvas(cache, childOp, boundSurface ? boundSurface->getCanvas() : canvas,
                              renderProxyCallback, initialMatrix, initialClip);
         }
     }
+
     if constexpr (DUMP_OPS) {
-        ALOGE("Done rendering command buffer");
+        ALOGE("Done rendering command frame");
     }
+}
+
+bool renderCommandBufferToCanvas(IPCServerResourceCache* cache,
+                                 RenderCommandBufferConsumer* consumer, SkCanvas* canvas,
+                                 const std::function<void(int)>& renderProxyCallback,
+                                 uint64_t targetFrameId) {
+    IpcRenderRegion* ipcRegion = consumer->getRenderRegion();
+
+    if constexpr (DUMP_OPS) {
+        ALOGE("Rendering command buffer");
+    }
+
+    SkMatrix rootMatrix = canvas->getTotalMatrix();
+    SkRect rootClip = SkRect::Make(canvas->getDeviceClipBounds());
+
+    // Skip all maincmds frames except for the latest (up to targetFrameId)
+    IPCRenderCommandFrame* frame = nullptr;
+    while (auto* entry = ipcRegion->mCmds.peek()) {
+        IPCRenderCommandFrame* cur = static_cast<IPCRenderCommandFrame*>(entry);
+        if (cur->frameId > targetFrameId) {
+            // Stop, we hit a future frame
+            break;
+        } else if (cur->frameId < targetFrameId) {
+            // Skip this frame we know there will be another frame afterwards otherwise
+            // the client would not send a greater target frame
+
+            // Execute the pre and post draw ops since they may have side effects
+            renderOps(&cur->mPreDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
+            renderOps(&cur->mPostDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
+
+            ipcRegion->mCmds.pop();
+            continue;
+        } else {
+            ipcRegion->mConsumerFrameId = cur->frameId;
+            // We found the target frame
+            frame = cur;
+            break;
+        }
+    }
+
+    if (!frame) return false;
+
+    renderOps(&frame->mPreDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
+    frame->mPreDrawOps.clear();
+
+    renderOps(&frame->mDrawingOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
+
+    renderOps(&frame->mPostDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
+    frame->mPostDrawOps.clear();
 
     return true;
 }
 
-bool toShmemPaint(RenderCommandBuffer* buffer, const SkPaint& paint, ShmemPaint& outPaint,
+bool toShmemPaint(RenderCommandBuffer& region, const SkPaint& paint, ShmemPaint& outPaint,
                   IPCClientResourceCache* clientCache) {
     SkSerialProcs procs;
     procs.fImageCtx = clientCache;
@@ -449,7 +491,7 @@ bool toShmemPaint(RenderCommandBuffer* buffer, const SkPaint& paint, ShmemPaint&
             auto* cache = static_cast<IPCClientResourceCache*>(ctx);
             auto it = cache->bitmaps.find(img->uniqueID());
             if (it != cache->bitmaps.end()) {
-                bufferId = it->second.id;
+                bufferId = it->second.remoteId;
             }
         }
         return SkData::MakeWithCopy(&bufferId, sizeof(bufferId));
@@ -458,7 +500,7 @@ bool toShmemPaint(RenderCommandBuffer* buffer, const SkPaint& paint, ShmemPaint&
     SkPaintPriv::Flatten(paint, writer);
     sk_sp<SkData> data = writer.snapshotAsData();
 
-    if (!SetRSpan(outPaint.data, buffer, (const uint8_t*)nullptr, data->size())) {
+    if (!SetRSpan(outPaint.data, region, (const uint8_t*)nullptr, data->size())) {
         return false;
     }
     if (data->size() > 0) {
@@ -471,6 +513,15 @@ std::string shmemPaintToString(const ShmemPaint& paint) {
     return std::string("ShmemPaint(size=") + std::to_string(paint.data.size) + ")";
 }
 
+template <typename T>
+T* allocOp(RenderCommandBuffer& region) {
+    T* op = region.append<T>();
+    if (op) {
+        region.getCurrent<IPCRenderCommandFrame>()->mRecordingList->pushBack(op);
+    }
+    return op;
+}
+
 #define OP_REQUIRE(expr)                                                                      \
     ({                                                                                        \
         if (!(expr)) {                                                                        \
@@ -478,8 +529,9 @@ std::string shmemPaintToString(const ShmemPaint& paint) {
             return nullptr;                                                                   \
         }                                                                                     \
     })
-SaveOp* SaveOp::Create(RenderCommandBuffer* commandBuffer) {
-    SaveOp* op = commandBuffer->allocAligned<SaveOp>();
+
+SaveOp* SaveOp::Create(RenderCommandBuffer& region) {
+    SaveOp* op = allocOp<SaveOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     return op;
@@ -493,8 +545,8 @@ std::string SaveOp::toString() const {
     return std::string("SaveOp");
 }
 
-RestoreOp* RestoreOp::Create(RenderCommandBuffer* commandBuffer) {
-    RestoreOp* op = commandBuffer->allocAligned<RestoreOp>();
+RestoreOp* RestoreOp::Create(RenderCommandBuffer& region) {
+    RestoreOp* op = allocOp<RestoreOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     return op;
@@ -508,9 +560,9 @@ std::string RestoreOp::toString() const {
     return std::string("RestoreOp");
 }
 
-SaveLayerOp* SaveLayerOp::Create(RenderCommandBuffer* commandBuffer, const SkRect* bounds,
+SaveLayerOp* SaveLayerOp::Create(RenderCommandBuffer& region, const SkRect* bounds,
                                  const SkPaint* paint, IPCClientResourceCache* clientCache) {
-    SaveLayerOp* op = commandBuffer->allocAligned<SaveLayerOp>();
+    SaveLayerOp* op = allocOp<SaveLayerOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     if (bounds) {
@@ -520,7 +572,7 @@ SaveLayerOp* SaveLayerOp::Create(RenderCommandBuffer* commandBuffer, const SkRec
         op->hasBounds = false;
     }
     if (paint) {
-        OP_REQUIRE(toShmemPaint(commandBuffer, *paint, op->paint, clientCache));
+        OP_REQUIRE(toShmemPaint(region, *paint, op->paint, clientCache));
         op->hasPaint = true;
     } else {
         op->hasPaint = false;
@@ -539,8 +591,8 @@ std::string SaveLayerOp::toString() const {
     return std::string("SaveLayerOp");
 }
 
-SaveBehindOp* SaveBehindOp::Create(RenderCommandBuffer* commandBuffer, const SkRect& subset) {
-    SaveBehindOp* op = commandBuffer->allocAligned<SaveBehindOp>();
+SaveBehindOp* SaveBehindOp::Create(RenderCommandBuffer& region, const SkRect& subset) {
+    SaveBehindOp* op = allocOp<SaveBehindOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     if (subset.isEmpty()) {
@@ -559,8 +611,8 @@ std::string SaveBehindOp::toString() const {
     return std::string("SaveBehindOp subset: ") + rectToString(subset);
 }
 
-ConcatOp* ConcatOp::Create(RenderCommandBuffer* commandBuffer, const SkM44& matrix) {
-    ConcatOp* op = commandBuffer->allocAligned<ConcatOp>();
+ConcatOp* ConcatOp::Create(RenderCommandBuffer& region, const SkM44& matrix) {
+    ConcatOp* op = allocOp<ConcatOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     op->matrix = matrix;
@@ -575,8 +627,8 @@ std::string ConcatOp::toString() const {
     return std::string("ConcatOp matrix: ") + skmatrixToString(matrix);
 }
 
-SetMatrixOp* SetMatrixOp::Create(RenderCommandBuffer* commandBuffer, const SkM44& matrix) {
-    SetMatrixOp* op = commandBuffer->allocAligned<SetMatrixOp>();
+SetMatrixOp* SetMatrixOp::Create(RenderCommandBuffer& region, const SkM44& matrix) {
+    SetMatrixOp* op = allocOp<SetMatrixOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     op->matrix = matrix;
@@ -591,8 +643,8 @@ std::string SetMatrixOp::toString() const {
     return std::string("SetMatrixOp matrix: ") + skmatrixToString(matrix);
 }
 
-ScaleOp* ScaleOp::Create(RenderCommandBuffer* commandBuffer, SkScalar sx, SkScalar sy) {
-    ScaleOp* op = commandBuffer->allocAligned<ScaleOp>();
+ScaleOp* ScaleOp::Create(RenderCommandBuffer& region, SkScalar sx, SkScalar sy) {
+    ScaleOp* op = allocOp<ScaleOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     op->sx = sx;
@@ -609,8 +661,8 @@ std::string ScaleOp::toString() const {
             std::to_string(sy);
 }
 
-TranslateOp* TranslateOp::Create(RenderCommandBuffer* commandBuffer, SkScalar dx, SkScalar dy) {
-    TranslateOp* op = commandBuffer->allocAligned<TranslateOp>();
+TranslateOp* TranslateOp::Create(RenderCommandBuffer& region, SkScalar dx, SkScalar dy) {
+    TranslateOp* op = allocOp<TranslateOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     op->dx = dx;
@@ -627,12 +679,12 @@ std::string TranslateOp::toString() const {
             std::to_string(dy);
 }
 
-ClipPathOp* ClipPathOp::Create(RenderCommandBuffer* commandBuffer, const SkPath& path, SkClipOp op,
+ClipPathOp* ClipPathOp::Create(RenderCommandBuffer& region, const SkPath& path, SkClipOp op,
                                bool aa) {
-    ClipPathOp* opData = commandBuffer->allocAligned<ClipPathOp>();
+    ClipPathOp* opData = allocOp<ClipPathOp>(region);
     OP_REQUIRE(opData);
     size_t pathSize = path.writeToMemory(nullptr);
-    OP_REQUIRE(SetRSpan<uint8_t>(opData->pathData, commandBuffer, nullptr, pathSize));
+    OP_REQUIRE(SetRSpan<uint8_t>(opData->pathData, region, nullptr, pathSize));
     path.writeToMemory(opData->pathData.data.get());
     opData->type = kType;
     opData->op = op;
@@ -650,9 +702,9 @@ std::string ClipPathOp::toString() const {
     return "ClipPathOp";
 }
 
-ClipRectOp* ClipRectOp::Create(RenderCommandBuffer* commandBuffer, const SkRect& rect, SkClipOp op,
+ClipRectOp* ClipRectOp::Create(RenderCommandBuffer& region, const SkRect& rect, SkClipOp op,
                                bool aa) {
-    ClipRectOp* opData = commandBuffer->allocAligned<ClipRectOp>();
+    ClipRectOp* opData = allocOp<ClipRectOp>(region);
     OP_REQUIRE(opData);
     opData->type = kType;
     opData->rect = rect;
@@ -670,9 +722,9 @@ std::string ClipRectOp::toString() const {
             std::to_string((int)op) + std::string(" aa: ") + std::to_string(aa);
 }
 
-ClipRRectOp* ClipRRectOp::Create(RenderCommandBuffer* commandBuffer, const SkRRect& rrect,
-                                 SkClipOp op, bool aa) {
-    ClipRRectOp* opData = commandBuffer->allocAligned<ClipRRectOp>();
+ClipRRectOp* ClipRRectOp::Create(RenderCommandBuffer& region, const SkRRect& rrect, SkClipOp op,
+                                 bool aa) {
+    ClipRRectOp* opData = allocOp<ClipRRectOp>(region);
     OP_REQUIRE(opData);
     opData->type = kType;
     opData->rrect = rrect;
@@ -691,8 +743,7 @@ std::string ClipRRectOp::toString() const {
             std::to_string((int)op) + std::string(" aa: ") + std::to_string(aa);
 }
 
-ClipRegionOp* ClipRegionOp::Create(RenderCommandBuffer* commandBuffer, const SkRegion& region,
-                                   SkClipOp op) {
+ClipRegionOp* ClipRegionOp::Create(RenderCommandBuffer& region, const SkRegion& r, SkClipOp op) {
     IPCRENDERBUFFER_UNIMPLEMENTED;
     return nullptr;
 }
@@ -707,8 +758,8 @@ std::string ClipRegionOp::toString() const {
     return "ClipRegionOp";
 }
 
-ClipShaderOp* ClipShaderOp::Create(RenderCommandBuffer* commandBuffer,
-                                   const sk_sp<SkShader>& /*shader*/, SkClipOp op) {
+ClipShaderOp* ClipShaderOp::Create(RenderCommandBuffer& region, const sk_sp<SkShader>& /*shader*/,
+                                   SkClipOp op) {
     IPCRENDERBUFFER_UNIMPLEMENTED;
     return nullptr;
 }
@@ -721,8 +772,8 @@ std::string ClipShaderOp::toString() const {
     return "ClipShaderOp";
 }
 
-ResetClipOp* ResetClipOp::Create(RenderCommandBuffer* commandBuffer) {
-    ResetClipOp* op = commandBuffer->allocAligned<ResetClipOp>();
+ResetClipOp* ResetClipOp::Create(RenderCommandBuffer& region) {
+    ResetClipOp* op = allocOp<ResetClipOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     return op;
@@ -743,11 +794,11 @@ std::string ResetClipOp::toString() const {
     return "ResetClipOp";
 }
 
-DrawPaintOp* DrawPaintOp::Create(RenderCommandBuffer* commandBuffer, const SkPaint& p,
+DrawPaintOp* DrawPaintOp::Create(RenderCommandBuffer& region, const SkPaint& p,
                                  IPCClientResourceCache* clientCache) {
-    DrawPaintOp* op = commandBuffer->allocAligned<DrawPaintOp>();
+    DrawPaintOp* op = allocOp<DrawPaintOp>(region);
     OP_REQUIRE(op);
-    OP_REQUIRE(toShmemPaint(commandBuffer, p, op->paint, clientCache));
+    OP_REQUIRE(toShmemPaint(region, p, op->paint, clientCache));
     op->type = kType;
     return op;
 }
@@ -760,11 +811,11 @@ std::string DrawPaintOp::toString() const {
     return "DrawPaintOp" + shmemPaintToString(paint);
 }
 
-DrawBehindOp* DrawBehindOp::Create(RenderCommandBuffer* commandBuffer, const SkPaint& p,
+DrawBehindOp* DrawBehindOp::Create(RenderCommandBuffer& region, const SkPaint& p,
                                    IPCClientResourceCache* clientCache) {
-    DrawBehindOp* op = commandBuffer->allocAligned<DrawBehindOp>();
+    DrawBehindOp* op = allocOp<DrawBehindOp>(region);
     OP_REQUIRE(op);
-    OP_REQUIRE(toShmemPaint(commandBuffer, p, op->paint, clientCache));
+    OP_REQUIRE(toShmemPaint(region, p, op->paint, clientCache));
     op->type = kType;
     return op;
 }
@@ -776,14 +827,14 @@ std::string DrawBehindOp::toString() const {
     return "DrawBehindOp";
 }
 
-DrawPathOp* DrawPathOp::Create(RenderCommandBuffer* commandBuffer, const SkPath& path,
-                               const SkPaint& p, IPCClientResourceCache* clientCache) {
-    DrawPathOp* op = commandBuffer->allocAligned<DrawPathOp>();
+DrawPathOp* DrawPathOp::Create(RenderCommandBuffer& region, const SkPath& path, const SkPaint& p,
+                               IPCClientResourceCache* clientCache) {
+    DrawPathOp* op = allocOp<DrawPathOp>(region);
     OP_REQUIRE(op);
     size_t pathSize = path.writeToMemory(nullptr);
-    OP_REQUIRE(SetRSpan<uint8_t>(op->pathData, commandBuffer, nullptr, pathSize));
+    OP_REQUIRE(SetRSpan<uint8_t>(op->pathData, region, nullptr, pathSize));
     path.writeToMemory(op->pathData.data.get());
-    OP_REQUIRE(toShmemPaint(commandBuffer, p, op->paint, clientCache));
+    OP_REQUIRE(toShmemPaint(region, p, op->paint, clientCache));
     op->type = kType;
     return op;
 }
@@ -797,12 +848,12 @@ std::string DrawPathOp::toString() const {
     return "DrawPathOp";
 }
 
-DrawRectOp* DrawRectOp::Create(RenderCommandBuffer* commandBuffer, const SkRect& r,
-                               const SkPaint& p, IPCClientResourceCache* clientCache) {
-    DrawRectOp* op = commandBuffer->allocAligned<DrawRectOp>();
+DrawRectOp* DrawRectOp::Create(RenderCommandBuffer& region, const SkRect& r, const SkPaint& p,
+                               IPCClientResourceCache* clientCache) {
+    DrawRectOp* op = allocOp<DrawRectOp>(region);
     OP_REQUIRE(op);
     op->rect = r;
-    OP_REQUIRE(toShmemPaint(commandBuffer, p, op->paint, clientCache));
+    OP_REQUIRE(toShmemPaint(region, p, op->paint, clientCache));
     op->type = kType;
     return op;
 }
@@ -816,14 +867,14 @@ std::string DrawRectOp::toString() const {
             shmemPaintToString(paint);
 }
 
-DrawRegionOp* DrawRegionOp::Create(RenderCommandBuffer* commandBuffer, const SkRegion& r,
-                                   const SkPaint& p, IPCClientResourceCache* clientCache) {
-    DrawRegionOp* op = commandBuffer->allocAligned<DrawRegionOp>();
+DrawRegionOp* DrawRegionOp::Create(RenderCommandBuffer& region, const SkRegion& r, const SkPaint& p,
+                                   IPCClientResourceCache* clientCache) {
+    DrawRegionOp* op = allocOp<DrawRegionOp>(region);
     OP_REQUIRE(op);
     size_t regionSize = r.writeToMemory(nullptr);
-    OP_REQUIRE(SetRSpan<uint8_t>(op->regionData, commandBuffer, nullptr, regionSize));
+    OP_REQUIRE(SetRSpan<uint8_t>(op->regionData, region, nullptr, regionSize));
     r.writeToMemory(op->regionData.data.get());
-    OP_REQUIRE(toShmemPaint(commandBuffer, p, op->paint, clientCache));
+    OP_REQUIRE(toShmemPaint(region, p, op->paint, clientCache));
     op->type = kType;
     return op;
 }
@@ -838,12 +889,12 @@ std::string DrawRegionOp::toString() const {
     return "DrawRegionOp";
 }
 
-DrawOvalOp* DrawOvalOp::Create(RenderCommandBuffer* commandBuffer, const SkRect& o,
-                               const SkPaint& p, IPCClientResourceCache* clientCache) {
-    DrawOvalOp* op = commandBuffer->allocAligned<DrawOvalOp>();
+DrawOvalOp* DrawOvalOp::Create(RenderCommandBuffer& region, const SkRect& o, const SkPaint& p,
+                               IPCClientResourceCache* clientCache) {
+    DrawOvalOp* op = allocOp<DrawOvalOp>(region);
     OP_REQUIRE(op);
     op->oval = o;
-    OP_REQUIRE(toShmemPaint(commandBuffer, p, op->paint, clientCache));
+    OP_REQUIRE(toShmemPaint(region, p, op->paint, clientCache));
     op->type = kType;
     return op;
 }
@@ -855,13 +906,13 @@ std::string DrawOvalOp::toString() const {
     return std::string("DrawOvalOp") + rectToString(oval);
 }
 
-DrawArcOp* DrawArcOp::Create(RenderCommandBuffer* commandBuffer, const SkRect& oval,
-                             SkScalar startAngle, SkScalar sweepAngle, bool useCenter,
-                             const SkPaint& paint, IPCClientResourceCache* clientCache) {
-    DrawArcOp* op = commandBuffer->allocAligned<DrawArcOp>();
+DrawArcOp* DrawArcOp::Create(RenderCommandBuffer& region, const SkRect& oval, SkScalar startAngle,
+                             SkScalar sweepAngle, bool useCenter, const SkPaint& paint,
+                             IPCClientResourceCache* clientCache) {
+    DrawArcOp* op = allocOp<DrawArcOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
-    OP_REQUIRE(toShmemPaint(commandBuffer, paint, op->paint, clientCache));
+    OP_REQUIRE(toShmemPaint(region, paint, op->paint, clientCache));
     op->oval = oval;
     op->startAngle = startAngle;
     op->sweepAngle = sweepAngle;
@@ -878,11 +929,11 @@ std::string DrawArcOp::toString() const {
             std::string(" useCenter: ") + std::to_string(useCenter);
 }
 
-DrawRRectOp* DrawRRectOp::Create(RenderCommandBuffer* commandBuffer, const SkRRect& rr,
-                                 const SkPaint& p, IPCClientResourceCache* clientCache) {
-    DrawRRectOp* op = commandBuffer->allocAligned<DrawRRectOp>();
+DrawRRectOp* DrawRRectOp::Create(RenderCommandBuffer& region, const SkRRect& rr, const SkPaint& p,
+                                 IPCClientResourceCache* clientCache) {
+    DrawRRectOp* op = allocOp<DrawRRectOp>(region);
     OP_REQUIRE(op);
-    OP_REQUIRE(toShmemPaint(commandBuffer, p, op->paint, clientCache));
+    OP_REQUIRE(toShmemPaint(region, p, op->paint, clientCache));
     op->rrect = rr;
     op->type = kType;
     return op;
@@ -895,9 +946,9 @@ std::string DrawRRectOp::toString() const {
     return std::string("DrawRRectOp") + std::string(rrect.dumpToString(false).c_str());
 }
 
-DrawAnnotationOp* DrawAnnotationOp::Create(RenderCommandBuffer* commandBuffer, const SkRect& rect,
+DrawAnnotationOp* DrawAnnotationOp::Create(RenderCommandBuffer& region, const SkRect& rect,
                                            const char* text, SkData* data) {
-    DrawAnnotationOp* op = commandBuffer->allocAligned<DrawAnnotationOp>();
+    DrawAnnotationOp* op = allocOp<DrawAnnotationOp>(region);
     OP_REQUIRE(op);
     IPCRENDERBUFFER_UNIMPLEMENTED;
     op->type = kType;
@@ -911,9 +962,9 @@ std::string DrawAnnotationOp::toString() const {
     return "DrawAnnotationOp";
 }
 
-DrawDrawableOp* DrawDrawableOp::Create(RenderCommandBuffer* commandBuffer, SkDrawable* drawable,
+DrawDrawableOp* DrawDrawableOp::Create(RenderCommandBuffer& region, SkDrawable* drawable,
                                        const SkMatrix* matrix) {
-    DrawDrawableOp* op = commandBuffer->allocAligned<DrawDrawableOp>();
+    DrawDrawableOp* op = allocOp<DrawDrawableOp>(region);
     OP_REQUIRE(op);
     IPCRENDERBUFFER_UNIMPLEMENTED;
     op->type = kType;
@@ -927,9 +978,9 @@ std::string DrawDrawableOp::toString() const {
     return "DrawDrawableOp";
 }
 
-DrawPictureOp* DrawPictureOp::Create(RenderCommandBuffer* commandBuffer, const SkPicture* picture,
+DrawPictureOp* DrawPictureOp::Create(RenderCommandBuffer& region, const SkPicture* picture,
                                      const SkMatrix* matrix, const SkPaint* paint) {
-    DrawPictureOp* op = commandBuffer->allocAligned<DrawPictureOp>();
+    DrawPictureOp* op = allocOp<DrawPictureOp>(region);
     OP_REQUIRE(op);
     IPCRENDERBUFFER_UNIMPLEMENTED;
     op->type = kType;
@@ -943,7 +994,7 @@ std::string DrawPictureOp::toString() const {
     return "DrawPictureOp";
 }
 
-DrawImageOp* DrawImageOp::Create(RenderCommandBuffer* commandBuffer, uint64_t bitmapId, SkScalar x,
+DrawImageOp* DrawImageOp::Create(RenderCommandBuffer& region, uint64_t bitmapId, SkScalar x,
                                  SkScalar y, const SkSamplingOptions& sampling,
                                  const SkPaint* paint, IPCClientResourceCache* clientCache) {
     // SkCanvas::drawImage uses ImageRectOp
@@ -959,11 +1010,11 @@ std::string DrawImageOp::toString() const {
     return "DrawImageOp";
 }
 
-DrawImageRectOp* DrawImageRectOp::Create(RenderCommandBuffer* commandBuffer, uint64_t bitmapId,
+DrawImageRectOp* DrawImageRectOp::Create(RenderCommandBuffer& region, uint64_t bitmapId,
                                          const SkRect& src, const SkRect& dst,
                                          const SkSamplingOptions& sampling, const SkPaint* paint,
                                          SkCanvas::SrcRectConstraint constraint) {
-    DrawImageRectOp* op = commandBuffer->allocAligned<DrawImageRectOp>();
+    DrawImageRectOp* op = allocOp<DrawImageRectOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     op->bitmapId = bitmapId;
@@ -971,7 +1022,7 @@ DrawImageRectOp* DrawImageRectOp::Create(RenderCommandBuffer* commandBuffer, uin
     op->dst = dst;
     op->sampling = sampling;
     if (paint) {
-        OP_REQUIRE(toShmemPaint(commandBuffer, *paint, op->paint, nullptr)); // FIXME: no cache
+        OP_REQUIRE(toShmemPaint(region, *paint, op->paint, nullptr)); // FIXME: no cache
         op->hasPaint = true;
     } else {
         op->hasPaint = false;
@@ -990,20 +1041,22 @@ void DrawImageRectOp::draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache*
     }
     SkPaint p;
     const SkPaint* paintPtr = hasPaint ? &(p = fromShmemPaint(paint, serverCache)) : nullptr;
-    c->drawImageRect(it->second.image, src, dst, sampling, paintPtr, constraint);
+    sk_sp<SkImage> imageToDraw =
+            it->second.surface ? it->second.surface->makeImageSnapshot() : it->second.image;
+    c->drawImageRect(imageToDraw, src, dst, sampling, paintPtr, constraint);
 }
 std::string DrawImageRectOp::toString() const {
     return "DrawImageRectOp";
 }
 
 struct SerializeTypefaceContext {
-    RenderCommandBuffer* commandBuffer;
+    RenderCommandBuffer& region;
     IPCClientResourceCache* cache;
 };
 
 SkSerialReturnType serializeTypeFace(SkTypeface* tf, void* ctx) {
     SerializeTypefaceContext* stc = reinterpret_cast<SerializeTypefaceContext*>(ctx);
-    RenderCommandBuffer* commandBuffer = stc->commandBuffer;
+    RenderCommandBuffer& region = stc->region;
     IPCClientResourceCache* cache = stc->cache;
 
     uint32_t id = tf->uniqueID();
@@ -1011,7 +1064,7 @@ SkSerialReturnType serializeTypeFace(SkTypeface* tf, void* ctx) {
         cache->typefaces.insert(id);
         auto data = tf->serialize(SkTypeface::SerializeBehavior::kDoIncludeData);
         if (data) {
-            UploadTypeface::Create(commandBuffer->mRegion.get(), id, data.get());
+            UploadTypeface::Create(region, id, data.get());
         }
     }
 
@@ -1039,28 +1092,27 @@ sk_sp<SkTypeface> deserializeTypeFace(SkStream& stream, void* ctx) {
     return nullptr;
 }
 
-DrawTextBlobOp* DrawTextBlobOp::Create(RenderCommandBuffer* commandBuffer, const SkTextBlob* blob,
+DrawTextBlobOp* DrawTextBlobOp::Create(RenderCommandBuffer& region, const SkTextBlob* blob,
                                        SkScalar x_in, SkScalar y_in, const SkPaint& p,
                                        IPCClientResourceCache* cache) {
     SkSerialProcs procs;
 
-    DrawTextBlobOp* op = commandBuffer->allocAligned<DrawTextBlobOp>();
-    OP_REQUIRE(op);
-
-    op->type = kType;
-    OP_REQUIRE(toShmemPaint(commandBuffer, p, op->paint, cache));
-    op->x = x_in;
-    op->y = y_in;
-
-    SerializeTypefaceContext ctx = {commandBuffer, cache};
+    SerializeTypefaceContext ctx = {region, cache};
     procs.fTypefaceCtx = &ctx;
     procs.fTypefaceProc = serializeTypeFace;
 
     auto data = blob->serialize(procs);
     OP_REQUIRE(data);
 
-    OP_REQUIRE(SetRSpan<uint8_t>(op->blobData, commandBuffer, (const uint8_t*)data->data(),
-                                 data->size()));
+    DrawTextBlobOp* op = allocOp<DrawTextBlobOp>(region);
+    OP_REQUIRE(op);
+
+    op->type = kType;
+    OP_REQUIRE(toShmemPaint(region, p, op->paint, cache));
+    op->x = x_in;
+    op->y = y_in;
+
+    OP_REQUIRE(SetRSpan<uint8_t>(op->blobData, region, (const uint8_t*)data->data(), data->size()));
 
     return op;
 }
@@ -1080,19 +1132,19 @@ std::string DrawTextBlobOp::toString() const {
     return "DrawTextBlobOp";
 }
 
-DrawPatchOp* DrawPatchOp::Create(RenderCommandBuffer* commandBuffer, const SkPoint inPoints[12],
+DrawPatchOp* DrawPatchOp::Create(RenderCommandBuffer& region, const SkPoint inPoints[12],
                                  const SkColor inColors[4], const SkPoint inTexCoords[4],
                                  SkBlendMode inMode, const SkPaint& inPaint,
                                  IPCClientResourceCache* clientCache) {
-    DrawPatchOp* op = commandBuffer->allocAligned<DrawPatchOp>();
+    DrawPatchOp* op = allocOp<DrawPatchOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     op->mode = inMode;
-    OP_REQUIRE(toShmemPaint(commandBuffer, inPaint, op->paint, clientCache));
+    OP_REQUIRE(toShmemPaint(region, inPaint, op->paint, clientCache));
 
-    OP_REQUIRE(SetRSpan(op->points, commandBuffer, inPoints, 12));
-    OP_REQUIRE(SetRSpan(op->colors, commandBuffer, inColors, 4));
-    OP_REQUIRE(SetRSpan(op->texCoords, commandBuffer, inTexCoords, 4));
+    OP_REQUIRE(SetRSpan(op->points, region, inPoints, 12));
+    OP_REQUIRE(SetRSpan(op->colors, region, inColors, 4));
+    OP_REQUIRE(SetRSpan(op->texCoords, region, inTexCoords, 4));
     return op;
 }
 
@@ -1104,15 +1156,15 @@ std::string DrawPatchOp::toString() const {
     return "DrawPatchOp";
 }
 
-DrawPointsOp* DrawPointsOp::Create(RenderCommandBuffer* commandBuffer, SkCanvas::PointMode mode,
+DrawPointsOp* DrawPointsOp::Create(RenderCommandBuffer& region, SkCanvas::PointMode mode,
                                    size_t count, const SkPoint* points, const SkPaint& paint,
                                    IPCClientResourceCache* clientCache) {
-    DrawPointsOp* op = commandBuffer->allocAligned<DrawPointsOp>();
+    DrawPointsOp* op = allocOp<DrawPointsOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     op->mode = mode;
-    OP_REQUIRE(toShmemPaint(commandBuffer, paint, op->paint, clientCache));
-    OP_REQUIRE(SetRSpan(op->points, commandBuffer, points, count));
+    OP_REQUIRE(toShmemPaint(region, paint, op->paint, clientCache));
+    OP_REQUIRE(SetRSpan(op->points, region, points, count));
     return op;
 }
 
@@ -1123,22 +1175,22 @@ std::string DrawPointsOp::toString() const {
     return "DrawPointsOp";
 }
 
-DrawVerticesOp* DrawVerticesOp::Create(RenderCommandBuffer* commandBuffer,
-                                       const SkVertices* vertices, SkBlendMode mode,
-                                       const SkPaint& paint, IPCClientResourceCache* clientCache) {
+DrawVerticesOp* DrawVerticesOp::Create(RenderCommandBuffer& region, const SkVertices* vertices,
+                                       SkBlendMode mode, const SkPaint& paint,
+                                       IPCClientResourceCache* clientCache) {
     IPCRENDERBUFFER_UNIMPLEMENTED;
     return nullptr;
 
     #if 0
-    DrawVerticesOp* op = commandBuffer->allocAligned<DrawVerticesOp>();
+    DrawVerticesOp* op = allocOp<DrawVerticesOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     op->mode = mode;
-    OP_REQUIRE(toShmemPaint(commandBuffer, paint, op->paint, clientCache));
+    OP_REQUIRE(toShmemPaint(region, paint, op->paint, clientCache));
     SkBinaryWriteBuffer writeBuffer(SkSerialProcs{});
     vertices->priv().encode(writeBuffer);
     auto data = writeBuffer.snapshotAsData();
-    OP_REQUIRE(SetRSpan<uint8_t>(op->verticesData, commandBuffer,
+    OP_REQUIRE(SetRSpan<uint8_t>(op->verticesData, region,
                                  reinterpret_cast<const uint8_t*>(data->data()), data->size()));
     return op;
     #endif
@@ -1165,10 +1217,10 @@ std::string DrawVerticesOp::toString() const {
   }
 };*/
 
-DrawSkMeshOp* DrawSkMeshOp::Create(RenderCommandBuffer* commandBuffer, const SkMesh& mesh,
+DrawSkMeshOp* DrawSkMeshOp::Create(RenderCommandBuffer& region, const SkMesh& mesh,
                                    sk_sp<SkBlender> blender, const SkPaint& paint,
                                    IPCClientResourceCache* clientCache) {
-    DrawSkMeshOp* op = commandBuffer->allocAligned<DrawSkMeshOp>();
+    DrawSkMeshOp* op = allocOp<DrawSkMeshOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     IPCRENDERBUFFER_UNIMPLEMENTED;
@@ -1182,11 +1234,11 @@ std::string DrawSkMeshOp::toString() const {
     return "DrawSkMeshOp";
 }
 
-DrawAtlasOp* DrawAtlasOp::Create(RenderCommandBuffer* commandBuffer, const SkImage* atlas,
+DrawAtlasOp* DrawAtlasOp::Create(RenderCommandBuffer& region, const SkImage* atlas,
                                  const SkRSXform* xform, const SkRect* tex, const SkColor* colors,
                                  int count, SkBlendMode mode, const SkSamplingOptions& sampling,
                                  const SkRect* cull, const SkPaint* paint) {
-    DrawAtlasOp* op = commandBuffer->allocAligned<DrawAtlasOp>();
+    DrawAtlasOp* op = allocOp<DrawAtlasOp>(region);
     OP_REQUIRE(op);
     IPCRENDERBUFFER_UNIMPLEMENTED;
     op->type = kType;
@@ -1200,9 +1252,8 @@ std::string DrawAtlasOp::toString() const {
     return "DrawAtlasOp";
 }
 
-DrawProxySurfaceControlOp* DrawProxySurfaceControlOp::Create(RenderCommandBuffer* commandBuffer,
-                                                             int id) {
-    DrawProxySurfaceControlOp* op = commandBuffer->allocAligned<DrawProxySurfaceControlOp>();
+DrawProxySurfaceControlOp* DrawProxySurfaceControlOp::Create(RenderCommandBuffer& region, int id) {
+    DrawProxySurfaceControlOp* op = allocOp<DrawProxySurfaceControlOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     op->proxyId = id;
@@ -1218,9 +1269,8 @@ std::string DrawProxySurfaceControlOp::toString() const {
     return "DrawProxySurfaceControlOp";
 }
 
-BeginRenderTargetOp* BeginRenderTargetOp::Create(RenderCommandBuffer* commandBuffer,
-                                                 uint64_t bufferId) {
-    BeginRenderTargetOp* op = commandBuffer->allocAligned<BeginRenderTargetOp>();
+BeginRenderTargetOp* BeginRenderTargetOp::Create(RenderCommandBuffer& region, uint64_t bufferId) {
+    BeginRenderTargetOp* op = allocOp<BeginRenderTargetOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     op->bufferId = bufferId;
@@ -1233,8 +1283,8 @@ std::string BeginRenderTargetOp::toString() const {
     return "BeginRenderTargetOp";
 }
 
-EndRenderTargetOp* EndRenderTargetOp::Create(RenderCommandBuffer* commandBuffer) {
-    EndRenderTargetOp* op = commandBuffer->allocAligned<EndRenderTargetOp>();
+EndRenderTargetOp* EndRenderTargetOp::Create(RenderCommandBuffer& region) {
+    EndRenderTargetOp* op = allocOp<EndRenderTargetOp>(region);
     OP_REQUIRE(op);
     op->type = kType;
     return op;
@@ -1246,10 +1296,13 @@ std::string EndRenderTargetOp::toString() const {
     return "EndRenderTargetOp";
 }
 
-UploadBitmap* UploadBitmap::Create(IpcRenderRegion* region, uint64_t imageId,
+UploadBitmap* UploadBitmap::Create(RenderCommandBuffer& region, uint64_t imageId,
                                    const SkBitmap& bitmap) {
-    UploadBitmap* op = region->mUploadBuf.reserve<UploadBitmap>();
+    UploadBitmap* op = region.append<UploadBitmap>();
     OP_REQUIRE(op);
+    IPCRenderCommandFrame* frame = region.getCurrent<IPCRenderCommandFrame>();
+
+    region.getCurrent<IPCRenderCommandFrame>()->mPreDrawOps.pushFront(op);
     op->type = TYPE_UPLOADBITMAP;
     op->imageId = imageId;
     op->width = bitmap.width();
@@ -1261,7 +1314,6 @@ UploadBitmap* UploadBitmap::Create(IpcRenderRegion* region, uint64_t imageId,
     size_t pixelSize = bitmap.computeByteSize();
     OP_REQUIRE(SetRSpan(op->pixels, region, (const uint8_t*)bitmap.getPixels(), pixelSize));
 
-    region->mUploadBuf.commit();
     return op;
 }
 
@@ -1289,12 +1341,12 @@ std::string UploadBitmap::toString() const {
             std::string(" sz=") + std::to_string(pixels.size);
 }
 
-FreeBitmap* FreeBitmap::Create(IpcRenderRegion* region, uint64_t imageId) {
-    FreeBitmap* op = region->mUploadBuf.reserve<FreeBitmap>();
+FreeBitmap* FreeBitmap::Create(RenderCommandBuffer& region, uint64_t imageId) {
+    FreeBitmap* op = region.append<FreeBitmap>();
     OP_REQUIRE(op);
+    region.getCurrent<IPCRenderCommandFrame>()->mPostDrawOps.pushBack(op);
     op->type = TYPE_FREEBITMAP;
     op->imageId = imageId;
-    region->mUploadBuf.commit();
     return op;
 }
 
@@ -1306,14 +1358,15 @@ std::string FreeBitmap::toString() const {
     return std::string("FreeBitmap id=") + std::to_string(imageId);
 }
 
-UploadTypeface* UploadTypeface::Create(IpcRenderRegion* region, uint32_t fontId,
+UploadTypeface* UploadTypeface::Create(RenderCommandBuffer& region, uint32_t fontId,
                                        const SkData* data) {
-    UploadTypeface* op = region->mUploadBuf.reserve<UploadTypeface>();
+    UploadTypeface* op = region.append<UploadTypeface>();
     OP_REQUIRE(op);
+    region.getCurrent<IPCRenderCommandFrame>()->mPreDrawOps.pushFront(op);
+
     op->type = TYPE_UPLOADTYPEFACE;
     op->fontId = fontId;
     OP_REQUIRE(SetRSpan(op->data, region, (const uint8_t*)data->data(), data->size()));
-    region->mUploadBuf.commit();
     return op;
 }
 
@@ -1334,12 +1387,12 @@ std::string UploadTypeface::toString() const {
             std::to_string(data.size);
 }
 
-DrawShadowRecOp* DrawShadowRecOp::Create(RenderCommandBuffer* commandBuffer, const SkPath& path,
+DrawShadowRecOp* DrawShadowRecOp::Create(RenderCommandBuffer& region, const SkPath& path,
                                          const SkDrawShadowRec& rec) {
-    DrawShadowRecOp* op = commandBuffer->allocAligned<DrawShadowRecOp>();
+    DrawShadowRecOp* op = allocOp<DrawShadowRecOp>(region);
     OP_REQUIRE(op);
     size_t pathSize = path.writeToMemory(nullptr);
-    OP_REQUIRE(SetRSpan<uint8_t>(op->pathData, commandBuffer, nullptr, pathSize));
+    OP_REQUIRE(SetRSpan<uint8_t>(op->pathData, region, nullptr, pathSize));
     path.writeToMemory(op->pathData.data.get());
     op->rec = rec;
     op->type = kType;

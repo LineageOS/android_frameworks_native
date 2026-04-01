@@ -38,7 +38,9 @@ struct MagicRingBufferEntry {
 //    - Consumer calls peek() to read data, then pop() to advance mLo.
 template <int64_t N>
 struct MagicRingBuffer {
-    static constexpr int64_t CACHE_LINE_SIZE = 64;
+    // Aligned to typical cache line size to prevent false sharing.
+    static constexpr int64_t CACHE_LINE_SIZE = 128;
+    // Android's maximum supported page size (PRODUCT_MAX_PAGE_SIZE_SUPPORTED).
     static constexpr int64_t PAGE_ALIGNMENT = 16384;
 
     static_assert((N & (N - 1)) == 0, "N must be a power of 2");
@@ -47,7 +49,10 @@ struct MagicRingBuffer {
     MagicRingBuffer() = default;
 
     bool initMagicMapping(int shmFd, off_t structFileOffset = 0) {
-        off_t bytesOffset = structFileOffset + offsetof(MagicRingBuffer, mBytes);
+        // Calculates the relative offset within the shared memory file, as this buffer may be
+        // embedded in a larger allocation.
+        off_t bytesOffset =
+                structFileOffset + static_cast<off_t>(offsetof(MagicRingBuffer, mBytes));
 
         void* result = mmap(mBytes + N, N, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, shmFd,
                             bytesOffset);
@@ -94,6 +99,13 @@ struct MagicRingBuffer {
         return ptr;
     }
 
+    template <typename T>
+        requires std::derived_from<T, MagicRingBufferEntry>
+    T* getCurrent() {
+        int64_t currentHi = mHi.load(std::memory_order_relaxed);
+        return reinterpret_cast<T*>(mBytes + (currentHi % N));
+    }
+
     void commit() {
         int64_t currentHi = mHi.load(std::memory_order_relaxed);
         MagicRingBufferEntry* e = reinterpret_cast<MagicRingBufferEntry*>(mBytes + (currentHi % N));
@@ -124,6 +136,31 @@ struct MagicRingBuffer {
 
         mLo.store(currentLo + align8(e->size), std::memory_order_release);
     }
+
+    class Iterator {
+        MagicRingBuffer* mBuf;
+        int64_t mIndex;
+        int64_t mLimit;
+
+    public:
+        Iterator(MagicRingBuffer* buf)
+              : mBuf(buf),
+                mIndex(buf->mLo.load(std::memory_order_acquire)),
+                mLimit(buf->mHi.load(std::memory_order_acquire)) {}
+
+        MagicRingBufferEntry* get() {
+            if (mIndex + static_cast<int>(sizeof(MagicRingBufferEntry)) > mLimit) return nullptr;
+            auto* e = reinterpret_cast<MagicRingBufferEntry*>(mBuf->mBytes + (mIndex % N));
+            if (mIndex + align8(e->size) > mLimit) return nullptr;
+            return e;
+        }
+
+        void next() {
+            if (auto* e = get()) mIndex += align8(e->size);
+        }
+    };
+
+    Iterator begin() { return Iterator(this); }
 
 private:
     alignas(PAGE_ALIGNMENT) uint8_t mBytes[2 * N];

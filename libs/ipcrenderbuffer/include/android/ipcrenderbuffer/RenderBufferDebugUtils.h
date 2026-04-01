@@ -29,6 +29,6 @@ struct IPCRenderBufferOp;
 std::string rectToString(const SkRect& rect);
 std::string skmatrixToString(const SkM44& matrix);
 std::string shmemPaintToString(const ShmemPaint& paint);
-std::string opToString(IPCRenderBufferOp* op);
+std::string opToString(const IPCRenderBufferOp* op);
 std::string opTypeToString(uint32_t type);
 } // namespace android

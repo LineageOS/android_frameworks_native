@@ -539,7 +539,6 @@ private:
     sp<IBinder> getPhysicalDisplayToken(PhysicalDisplayId displayId) const;
     status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyToken) override;
     status_t registerGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info) override;
-    status_t unregisterGraphicBuffers(const gui::GraphicBuffersUnregisterInfo& info) override;
     void bootFinished();
     status_t getSupportedFrameTimestamps(std::vector<FrameEvent>* outSupported) const;
     sp<IDisplayEventConnection> createDisplayEventConnection(
@@ -1713,7 +1712,7 @@ private:
 
     // The IPC cache is used to manage render resources that are transferred from
     // client processes to SurfaceFlinger. It is populated via the
-    // registerGraphicBuffers and unregisterGraphicBuffers AIDL calls, and is
+    // registerGraphicBuffers AIDL calls, and is
     // used to resolve resources during layer snapshotting.
     sp<RenderResourceCache> mIpcCache = sp<RenderResourceCache>::make();
 

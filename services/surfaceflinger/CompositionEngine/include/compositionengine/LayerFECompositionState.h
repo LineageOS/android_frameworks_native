@@ -193,7 +193,7 @@ struct LayerFECompositionState {
     // Most recent frameId for the RenderCommandBuffer path when using
     // compositor side rendering. Mostly passed through here as a way to
     // check diffs when caching.
-    uint64_t renderCommandBufferFrameId;
+    uint64_t renderCommandBufferFrameId = 0;
 
     // The handle to use for a sideband stream for this layer
     sp<NativeHandle> sidebandStream;

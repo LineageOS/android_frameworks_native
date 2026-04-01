@@ -35,37 +35,6 @@
 
 using namespace android;
 
-bool renderCommandBufferToReplayCanvas(IPCServerResourceCache* cache, RenderCommandBuffer* buffer,
-                                       SkCanvas* canvas,
-                                       const std::function<void(int)>& renderProxyCallback,
-                                       bool dumpOps, bool noBitmaps) {
-    bool foundFirstDrawingOp = false;
-
-    if (dumpOps) {
-        ALOGE("Rendering command buffer");
-    }
-
-    for (IPCRenderBufferOp* op = buffer->getOps(); op; op = op->next) {
-        if (dumpOps) {
-            ALOGE("Rendering op %s", opTypeToString(op->type).c_str());
-            ALOGE("Details %s", opToString(op).c_str());
-        }
-        if (op->type == DrawImageRectOp::kType) {
-            if (noBitmaps) {
-                auto* imageRectOp = static_cast<DrawImageRectOp*>(op);
-                SkPaint p;
-                p.setColor(SkColorSetARGB(0xFF, rand() % 255, rand() % 255, rand() % 255));
-                canvas->drawRect(imageRectOp->dst, p);
-            } else {
-                LOG_ALWAYS_FATAL("Bitmap rendering not yet supported in replay");
-            }
-        } else {
-            renderOpToCanvas(cache, op, canvas, renderProxyCallback);
-        }
-    }
-    return true;
-}
-
 int main(int argc, char** argv) {
     srand(time(nullptr));
     bool dumpOps = false;
@@ -111,7 +80,10 @@ int main(int argc, char** argv) {
     const char* commandBufferFile = argv[optind];
 
     // Load from files
-    std::unique_ptr<RenderCommandBuffer> loadedCommandBuffer = std::unique_ptr<RenderCommandBuffer>(RenderCommandBuffer::loadFromFile(commandBufferFile));
+    std::unique_ptr<RenderCommandBuffer> loadedCommandBuffer;
+    // = std::unique_ptr<RenderCommandBuffer>(RenderCommandBuffer::loadFromFile(commandBufferFile));
+    // TODO(b/498329511): Reimplement RenderCommandBuffer saving and loading.
+    // We will want to dump the command buffer along with caches.
     if (!loadedCommandBuffer) {
         printf("Failed to load from files");
         return 1;
@@ -135,8 +107,8 @@ int main(int argc, char** argv) {
 
     // Replay the render commands
     IPCServerResourceCache cache;
-    renderCommandBufferToCanvas(&cache, loadedCommandBuffer.get(), canvas,
-                                [&](int) {}); // Pass the canvas obtained from the surface
+
+    // renderCommandBufferToCanvas(...);
 
     // Now you can display the surface's image or save it to a file.
     // For example, to save to a PNG:

@@ -192,21 +192,11 @@ void RequestedLayerState::merge(const ResolvedComposerState& resolvedComposerSta
         }
     }
 
-    if (clientState.what & layer_state_t::eRenderCommandBufferChanged) {
-        changes |= RequestedLayerState::Changes::Input | RequestedLayerState::Changes::Geometry |
-                RequestedLayerState::Changes::Buffer;
-    }
-
     if (clientState.what &
         (layer_state_t::eRenderCommandBufferChanged |
          layer_state_t::eRenderCommandBufferFrameIdChanged)) {
-        if (renderCommandBufferConsumer) {
-            renderCommandBufferConsumer->consumerAcquire(renderCommandBufferFrameId);
-            if (RenderCommandBuffer* buffer = renderCommandBufferConsumer->getCurrentBuffer()) {
-                renderCommandBuffer =
-                        std::shared_ptr<RenderCommandBuffer>(renderCommandBufferConsumer, buffer);
-            }
-        }
+        changes |= RequestedLayerState::Changes::Input | RequestedLayerState::Changes::Geometry |
+                RequestedLayerState::Changes::Buffer;
     }
 
     if (clientState.what & layer_state_t::eRenderResourceTokenChanged) {
@@ -419,10 +409,10 @@ void RequestedLayerState::merge(const ResolvedComposerState& resolvedComposerSta
 }
 
 void RequestedLayerState::getBufferDimensions(uint32_t& outWidth, uint32_t& outHeight) const {
-    if (renderCommandBuffer) {
+    if (renderCommandBufferConsumer) {
         int width = 0;
         int height = 0;
-        renderCommandBuffer->getFrameSize(width, height);
+        renderCommandBufferConsumer->getFrameSize(renderCommandBufferFrameId, width, height);
         outWidth = static_cast<uint32_t>(width);
         outHeight = static_cast<uint32_t>(height);
         return;
@@ -470,7 +460,7 @@ ui::Transform RequestedLayerState::getTransform(uint32_t displayRotationFlags) c
         destRect.bottom = destH;
     }
 
-    if (!externalTexture && !renderCommandBuffer) {
+    if (!externalTexture && !renderCommandBufferFrameId) {
         ui::Transform transform;
         transform.set(static_cast<float>(destRect.left), static_cast<float>(destRect.top));
         return transform;
@@ -545,7 +535,7 @@ half4 RequestedLayerState::getColor() const {
 }
 Rect RequestedLayerState::getBufferSize(uint32_t displayRotationFlags) const {
     // for buffer state layers we use the display frame size as the buffer size.
-    if (!externalTexture && !renderCommandBuffer) {
+    if (!externalTexture && !renderCommandBufferFrameId) {
         return Rect::INVALID_RECT;
     }
 
@@ -581,7 +571,7 @@ Rect RequestedLayerState::getBufferCrop() const {
     // this is the crop rectangle that applies to the buffer
     // itself (as opposed to the window)
 
-    bool hasBuffer = externalTexture != nullptr || renderCommandBuffer != nullptr;
+    bool hasBuffer = externalTexture != nullptr || renderCommandBufferFrameId;
     if (!bufferCrop.isEmpty() && hasBuffer) {
         // if the buffer crop is defined and there's a valid buffer, intersect buffer size and crop
         // since the crop should never exceed the size of the buffer.
@@ -611,7 +601,7 @@ aidl::android::hardware::graphics::composer3::Composition RequestedLayerState::g
     if (sidebandStream.get()) {
         return Composition::SIDEBAND;
     }
-    if (renderCommandBuffer) {
+    if (renderCommandBufferFrameId) {
         return Composition::CLIENT;
     }
     if (!externalTexture) {
@@ -671,7 +661,7 @@ bool RequestedLayerState::needsInputInfo() const {
 
 bool RequestedLayerState::hasBufferOrSidebandStream() const {
     return ((sidebandStream != nullptr) || (externalTexture != nullptr)) ||
-            (renderCommandBuffer != nullptr);
+            (renderCommandBufferFrameId);
 }
 
 bool RequestedLayerState::fillsColor() const {
@@ -686,7 +676,7 @@ bool RequestedLayerState::hasBlur() const {
 bool RequestedLayerState::hasFrameUpdate() const {
     return what & layer_state_t::CONTENT_DIRTY &&
             (externalTexture || bgColorLayerId != UNASSIGNED_LAYER_ID ||
-             renderCommandBuffer != nullptr);
+             renderCommandBufferFrameId);
 }
 
 bool RequestedLayerState::hasReadyFrame() const {

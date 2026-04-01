@@ -151,7 +151,6 @@ struct RequestedLayerState : layer_state_t {
     ftl::Flags<RequestedLayerState::Changes> changes;
     bool bgColorLayer = false;
     nsecs_t lastUpdateTime = 0;
-    std::shared_ptr<RenderCommandBuffer> renderCommandBuffer;
 };
 
 } // namespace android::surfaceflinger::frontend

@@ -31,6 +31,7 @@
 #include <optional>
 
 struct RenderCommandBuffer;
+struct RenderCommandBufferConsumer;
 
 namespace android::surfaceflinger {
 class ShaderRegistry;
@@ -162,7 +163,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     // True when the surfaceDamage is recognized as a small area update.
     bool isSmallDirty = false;
 
-    std::shared_ptr<RenderCommandBuffer> renderCommandBuffer;
+    std::shared_ptr<RenderCommandBufferConsumer> renderCommandBufferConsumer;
     sp<IBinder> renderResourceToken;
     // Populated when renderResourceToken changes.
     std::shared_ptr<IPCServerResourceCache> renderResourceCache;

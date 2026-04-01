@@ -17,6 +17,7 @@
 #pragma once
 
 #include <android-base/unique_fd.h>
+#include <log/log.h>
 
 #include <gui/LocklessTripleBuffer.h>
 #include <gui/RenderCommandBuffer.h>
@@ -30,15 +31,6 @@ public:
     RenderCommandBufferConsumer();
     virtual ~RenderCommandBufferConsumer();
 
-    void consumerAcquire(uint64_t frameNumber);
-
-    RenderCommandBuffer* getCurrentBuffer() {
-        if (mRenderRegion->mCommandBuffers.empty()) {
-            return nullptr;
-        }
-        return &mRenderRegion->mCommandBuffers.front();
-    }
-
     void adoptFdCommandBuffer(int fd);
 
     static status_t readFromParcel(const Parcel& parcel, RenderCommandBufferConsumer* consumer);
@@ -47,7 +39,24 @@ public:
     void setContext(void* context, std::function<void(void*)> contextFreeCallback);
     void* getContext() { return mContext; }
 
-    uint64_t getFrameNumber() { return mRenderRegion->mFrameNumber; }
+    IpcRenderRegion* getRenderRegion() { return mRenderRegion; }
+
+    void getFrameSize(uint64_t targetFrameId, int& width, int& height) {
+        width = 0;
+        height = 0;
+        if (!mRenderRegion) return;
+        for (auto it = mRenderRegion->mCmds.begin(); it.get(); it.next()) {
+            auto* frame = static_cast<IPCRenderCommandFrame*>(it.get());
+            if (targetFrameId < frame->frameId) {
+                break;
+            }
+            if (frame->frameId == targetFrameId) {
+                width = frame->mWidth;
+                height = frame->mHeight;
+                return;
+            }
+        }
+    }
 
 private:
     int mAshmemFdRenderRegion = -1;

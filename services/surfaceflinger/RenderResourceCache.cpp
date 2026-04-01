@@ -19,7 +19,6 @@
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <common/trace.h>
 #include <gui/GraphicBuffersRegisterInfo.h>
-#include <gui/GraphicBuffersUnregisterInfo.h>
 
 namespace android::surfaceflinger {
 
@@ -50,21 +49,6 @@ void RenderResourceCache::queueRegisterGraphicBuffers(const gui::GraphicBuffersR
         for (const auto& buffer : info.buffers) {
             SFTRACE_FORMAT("Registering buffer %" PRIu64, buffer->getId());
             cache->bitmaps[buffer->getId()] = IPCServerBitmap{.buffer = buffer};
-        }
-    });
-}
-
-void RenderResourceCache::queueUnregisterGraphicBuffers(
-        const gui::GraphicBuffersUnregisterInfo& info) {
-    SFTRACE_CALL();
-
-    mPendingOps.push([this, info]() {
-        auto cache = mCaches.find(info.renderResourceToken);
-        if (cache == mCaches.end()) {
-            return;
-        }
-        for (int64_t id : info.bufferIds) {
-            cache->second->bitmaps.erase(static_cast<uint64_t>(id));
         }
     });
 }

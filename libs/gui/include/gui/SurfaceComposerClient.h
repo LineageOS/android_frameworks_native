@@ -886,7 +886,6 @@ public:
          * @return A reference to the Transaction object for chaining calls.
          *
          * @see registerGraphicBuffers
-         * @see unregisterGraphicBuffers
          * @see setRenderCommandBuffer
          */
         Transaction& setRenderResourceToken(const sp<SurfaceControl>& sc, const sp<IBinder>& token);
