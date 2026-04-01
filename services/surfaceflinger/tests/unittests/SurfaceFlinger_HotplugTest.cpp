@@ -131,7 +131,7 @@ TEST_F(HotplugTest, createsDisplaySnapshotsForDisplaysWithIdentificationData) {
     ASSERT_TRUE(primaryDisplayInfo);
     EXPECT_EQ(primaryDisplayInfo->id, primaryDisplaySnapshotRef.get().displayId());
 
-    const bool useStableEdidIds = FlagManager::getInstance().stable_edid_ids() &&
+    const bool useStableEdidIds =
             ExternalDisplay::CONNECTION_TYPE::value == ui::DisplayConnectionType::External;
     const auto externalDisplayInfo =
             display::parseDisplayIdentificationData(ExternalDisplay::PORT::value.value(),

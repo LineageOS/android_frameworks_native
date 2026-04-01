@@ -1274,21 +1274,17 @@ private:
     std::optional<ID> generateVirtualDisplayId(DisplayIdGenerator<ID>& generator)
             REQUIRES(mStateLock) {
         std::optional<ID> id;
-        if (FlagManager::getInstance().stable_edid_ids()) {
-            int attempts = 10;
-            do {
-                id = generator.generateId();
-            } while (id.has_value() && hasDisplayWithId(*id) && --attempts > 0);
-        } else {
+        int attempts = 10;
+        do {
             id = generator.generateId();
-        }
+        } while (id.has_value() && hasDisplayWithId(*id) && --attempts > 0);
 
         if (!id.has_value()) {
             ALOGW("%s: Exhausted virtual displays", __func__);
             return std::nullopt;
         }
 
-        if (FlagManager::getInstance().stable_edid_ids() && hasDisplayWithId(*id)) {
+        if (hasDisplayWithId(*id)) {
             ALOGW("%s: Could not resolve virtual display ID conflicts", __func__);
             return std::nullopt;
         }

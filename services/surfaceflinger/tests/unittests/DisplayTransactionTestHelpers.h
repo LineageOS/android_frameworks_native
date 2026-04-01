@@ -184,8 +184,7 @@ struct DisplayIdGetter<PhysicalDisplayIdType<PhysicalDisplay>> {
         }
 
         const bool useStableEdidIds =
-                PhysicalDisplay::CONNECTION_TYPE == ui::DisplayConnectionType::External &&
-                FlagManager::getInstance().stable_edid_ids();
+                PhysicalDisplay::CONNECTION_TYPE == ui::DisplayConnectionType::External;
         const auto info =
                 display::parseDisplayIdentificationData(PhysicalDisplay::PORT,
                                                         PhysicalDisplay::GET_IDENTIFICATION_DATA(),

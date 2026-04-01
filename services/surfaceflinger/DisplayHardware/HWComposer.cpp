@@ -233,12 +233,10 @@ void HWComposer::allocatePhysicalDisplay(hal::HWDisplayId hwcDisplayId, Physical
              "Attaching display %" PRIu64 " to an already active port %" PRIu8 ".", hwcDisplayId,
              port);
 
-    if (FlagManager::getInstance().stable_edid_ids()) {
-        ALOGE_IF(hasDisplayWithId(displayId),
-                 "Should not attach display to HAL display %" PRIu64
-                 " with a duplicate display ID %" PRIu64 ".",
-                 hwcDisplayId, displayId.value);
-    }
+    ALOGE_IF(hasDisplayWithId(displayId),
+             "Should not attach display to HAL display %" PRIu64
+             " with a duplicate display ID %" PRIu64 ".",
+             hwcDisplayId, displayId.value);
 
     mPhysicalDisplayIdMap[hwcDisplayId] = displayId;
 
@@ -1265,9 +1263,7 @@ bool HWComposer::shouldUseStableEdidIdsForHwcDisplay(hal::HWDisplayId hwcDisplay
     const bool isExternalDisplay =
             getHwcDisplayConnectionType(hwcDisplayId) == ui::DisplayConnectionType::External;
 
-    return isExternalDisplay &&
-            (optInForExternalDisplays || kVendorApiLevelSupportsStableEdidIds) &&
-            FlagManager::getInstance().stable_edid_ids();
+    return isExternalDisplay && (optInForExternalDisplays || kVendorApiLevelSupportsStableEdidIds);
 }
 
 bool HWComposer::shouldIgnoreHotplugConnect(hal::HWDisplayId hwcDisplayId, uint8_t port,
@@ -1341,8 +1337,7 @@ std::optional<display::DisplayIdentificationInfo> HWComposer::onHotplugConnect(
                 if (auto info =
                             display::parseDisplayIdentificationData(port, data, screenPartStatus,
                                                                     useStableEdidIds)) {
-                    if (FlagManager::getInstance().stable_edid_ids() &&
-                        hasDisplayWithId(info->id)) {
+                    if (hasDisplayWithId(info->id)) {
                         info->id = display::resolveDisplayIdCollision(info->id, info->port);
                     }
                     return *info;
@@ -1365,7 +1360,7 @@ std::optional<display::DisplayIdentificationInfo> HWComposer::onHotplugConnect(
 
         // Fail the hotplug if the display ID conflict could not be resolved to avoid display
         // mixups.
-        if (FlagManager::getInstance().stable_edid_ids() && hasDisplayWithId(info->id)) {
+        if (hasDisplayWithId(info->id)) {
             ALOGE("Ignoring connection of display %" PRIu64
                   ". Failed to resolve Display ID collision for duplicate display ID %" PRIu64 ".",
                   hwcDisplayId, info->id.value);
