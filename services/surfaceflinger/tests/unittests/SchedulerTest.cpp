@@ -337,6 +337,45 @@ TEST_F(SchedulerTest, emitModeChangeEvent) {
     mScheduler->touchTimerCallback(TimerState::Reset);
 }
 
+TEST_F(SchedulerTest, onDisplayModeChangedCorrectDisplayId) {
+    const auto selectorPtr1 = mScheduler->refreshRateSelector();
+    const auto selectorPtr2 =
+            std::make_shared<RefreshRateSelector>(kDisplay2Modes, kDisplay2Mode60->getId());
+    mScheduler->registerDisplay(kDisplayId2, ui::DisplayConnectionType::Internal, selectorPtr2);
+
+    // kDisplayId1 is the pacesetter.
+    ASSERT_EQ(kDisplayId1, mScheduler->pacesetterDisplayId());
+
+    const auto display1SupportedFrameRates = selectorPtr1->getSupportedFrameRates();
+    const auto display2SupportedFrameRates = selectorPtr2->getSupportedFrameRates();
+
+    {
+        // Case 1: Flag is OFF.
+        SET_FLAG_FOR_TEST(flags::bugfix_on_display_mode_changed_display_id, false);
+
+        // Expect kDisplayId1 (pacesetter) even though we call for kDisplayId2.
+        EXPECT_CALL(*mEventThread,
+                    onModeAndFrameRateOverridesChanged(kDisplayId1, kDisplay2Mode60_60, _,
+                                                       display1SupportedFrameRates, _))
+                .Times(1);
+
+        mScheduler->onDisplayModeChanged(kDisplayId2, kDisplay2Mode60_60, true);
+    }
+
+    {
+        // Case 2: Flag is ON.
+        SET_FLAG_FOR_TEST(flags::bugfix_on_display_mode_changed_display_id, true);
+
+        // Expect kDisplayId2.
+        EXPECT_CALL(*mEventThread,
+                    onModeAndFrameRateOverridesChanged(kDisplayId2, kDisplay2Mode60_60, _,
+                                                       display2SupportedFrameRates, _))
+                .Times(1);
+
+        mScheduler->onDisplayModeChanged(kDisplayId2, kDisplay2Mode60_60, true);
+    }
+}
+
 TEST_F(SchedulerTest, emitModeAndFrameRateOverrideChangeEvent) {
     const auto selectorPtr = std::make_shared<
             RefreshRateSelector>(kDisplay1Modes, kDisplay1Mode60->getId(),

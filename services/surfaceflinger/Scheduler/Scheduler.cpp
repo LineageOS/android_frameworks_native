@@ -700,15 +700,19 @@ bool Scheduler::onDisplayModeAndFrameRateOverridesChanged(PhysicalDisplayId disp
     const bool isPacesetter =
             updatePolicyContentRequirements(displayId, mode, clearContentRequirements);
     if (hasEventThreads()) {
-        const PhysicalDisplayId pacesetterId = [this] {
+        const auto [id, supportedFrameRates] =
+                [&]() -> std::pair<PhysicalDisplayId, std::vector<float>> {
             std::scoped_lock lock(mDisplayLock);
-            return FTL_FAKE_GUARD(kMainThreadContext, *mPacesetterDisplayId);
+            if (FlagManager::getInstance().bugfix_on_display_mode_changed_display_id()) {
+                return {displayId, selectorPtrLocked(displayId)->getSupportedFrameRates()};
+            }
+
+            return {FTL_FAKE_GUARD(kMainThreadContext, *mPacesetterDisplayId),
+                    pacesetterSelectorPtrLocked()->getSupportedFrameRates()};
         }();
         const auto vsyncConfigSet = getVsyncConfigsForRefreshRate(mode.fps);
-        const auto [pacesetterMode, overrides] = getFrameRateOverrides();
-        mEventThread->onModeAndFrameRateOverridesChanged(pacesetterId, mode, overrides,
-                                                         pacesetterSelectorPtr()
-                                                                 ->getSupportedFrameRates(),
+        const auto [_, overrides] = getFrameRateOverrides();
+        mEventThread->onModeAndFrameRateOverridesChanged(id, mode, overrides, supportedFrameRates,
                                                          vsyncConfigSet);
     }
 

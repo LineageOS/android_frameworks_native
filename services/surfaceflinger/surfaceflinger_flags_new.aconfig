@@ -49,6 +49,16 @@ flag {
 } # bugfix_layer_caching_color_inversion_flickering
 
 flag {
+  name: "bugfix_on_display_mode_changed_display_id"
+  namespace: "core_graphics"
+  description: "Fix a bug to send the correct display id from onDisplayModeAndFrameRateOverridesChanged"
+  bug: "495945720"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # bugfix_on_display_mode_changed_display_id
+
+flag {
   name: "bugfix_resize_virtual_display_surfaces"
   namespace: "core_graphics"
   description: "Surfaces should be resized when virtual display size is set"
