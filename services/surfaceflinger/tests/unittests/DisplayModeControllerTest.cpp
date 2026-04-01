@@ -235,22 +235,7 @@ TEST_F(DisplayModeControllerTest, setDesiredMode) {
     EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode120, mDmc.getDesiredMode(mDisplayId));
 }
 
-TEST_F(DisplayModeControllerTest, clearDesiredMode) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, false);
-
-    // Called because setDesiredMode resets the render rate to the active refresh rate.
-    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
-
-    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
-              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode90)));
-    EXPECT_TRUE(mDmc.getDesiredMode(mDisplayId));
-
-    mDmc.clearDesiredMode(mDisplayId);
-    EXPECT_FALSE(mDmc.getDesiredMode(mDisplayId));
-}
-
 TEST_F(DisplayModeControllerTest, takeDesiredModeIfMatches) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::synced_resolution_switch, true);
 
     // Called because setDesiredMode resets the render rate to the active refresh rate.
@@ -274,58 +259,7 @@ TEST_F(DisplayModeControllerTest, takeDesiredModeIfMatches) {
     EXPECT_EQ(kDesiredMode90_4K, mDmc.takeDesiredModeIfMatches(mDisplayId, mock::kResolution4K));
 }
 
-TEST_F(DisplayModeControllerTest, initiateModeChangeLegacy) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, false);
-
-    // Called because setDesiredMode resets the render rate to the active refresh rate.
-    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
-
-    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
-              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode90)));
-
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getDesiredMode(mDisplayId));
-    auto modeRequest = kDesiredMode90;
-
-    hal::VsyncPeriodChangeTimeline timeline;
-    const auto constraints = expectModeSet(modeRequest, timeline);
-
-    EXPECT_EQ(DisplayModeController::ModeChangeResult::Changed,
-              mDmc.initiateModeChange(mDisplayId, std::move(modeRequest), constraints, timeline));
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getPendingMode(mDisplayId));
-
-    mDmc.clearDesiredMode(mDisplayId);
-    EXPECT_FALSE(mDmc.getDesiredMode(mDisplayId));
-}
-
-TEST_F(DisplayModeControllerTest, rejectModeChangeLegacy) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, false);
-
-    // Called because setDesiredMode resets the render rate to the active refresh rate.
-    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
-
-    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
-              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode90)));
-
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getDesiredMode(mDisplayId));
-    auto modeRequest = kDesiredMode90;
-
-    hal::VsyncPeriodChangeTimeline timeline;
-    const auto constraints = expectModeSet(modeRequest, timeline, false,
-                                           ModeSetHal::SetActiveConfig, hal::Error::CONFIG_FAILED);
-
-    EXPECT_EQ(DisplayModeController::ModeChangeResult::Rejected,
-              mDmc.initiateModeChange(mDisplayId, std::move(modeRequest), constraints, timeline));
-
-    EXPECT_FALSE(mDmc.isModeSetPending(mDisplayId));
-
-    // Caller is responsible for clearing on failure.
-    mDmc.clearDesiredMode(mDisplayId);
-    EXPECT_FALSE(mDmc.getDesiredMode(mDisplayId));
-}
-
 TEST_F(DisplayModeControllerTest, initiateModeChange) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
-
     // Called because setDesiredMode resets the render rate to the active refresh rate.
     EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
 
@@ -347,8 +281,6 @@ TEST_F(DisplayModeControllerTest, initiateModeChange) REQUIRES(kMainThreadContex
 }
 
 TEST_F(DisplayModeControllerTest, rejectModeChange) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
-
     // Called because setDesiredMode resets the render rate to the active refresh rate.
     EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
 
@@ -373,7 +305,6 @@ TEST_F(DisplayModeControllerTest, rejectModeChange) REQUIRES(kMainThreadContext)
 }
 
 TEST_F(DisplayModeControllerTest, initiateModeChangeDisplayCommand) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::display_command_modeset, true);
 
     // Called because setDesiredMode resets the render rate to the active refresh rate.
@@ -399,7 +330,6 @@ TEST_F(DisplayModeControllerTest, initiateModeChangeDisplayCommand) REQUIRES(kMa
 
 TEST_F(DisplayModeControllerTest, initiateModeChangeMultiDisplayCommand)
 REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::display_command_modeset, true);
     SET_FLAG_FOR_TEST(flags::modeset_multi_display, true);
 
@@ -428,7 +358,6 @@ REQUIRES(kMainThreadContext) {
 
 TEST_F(DisplayModeControllerTest, initiateMultiModeChangeMultiDisplayCommand)
 REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::display_command_modeset, true);
     SET_FLAG_FOR_TEST(flags::modeset_multi_display, true);
 
@@ -473,7 +402,6 @@ REQUIRES(kMainThreadContext) {
 }
 
 TEST_F(DisplayModeControllerTest, rejectMultiModeChange) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::display_command_modeset, true);
     SET_FLAG_FOR_TEST(flags::modeset_multi_display, true);
 
@@ -519,7 +447,6 @@ TEST_F(DisplayModeControllerTest, rejectMultiModeChange) REQUIRES(kMainThreadCon
 }
 
 TEST_F(DisplayModeControllerTest, rejectModeChangeDisplayCommand) REQUIRES(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, true);
     SET_FLAG_FOR_TEST(flags::display_command_modeset, true);
 
     // Called because setDesiredMode resets the render rate to the active refresh rate.
@@ -553,46 +480,7 @@ TEST_F(DisplayModeControllerTest, initiateRenderRateSwitch) {
     EXPECT_FALSE(mDmc.getDesiredMode(mDisplayId));
 }
 
-TEST_F(DisplayModeControllerTest, initiateDisplayModeSwitchLegacy)
-FTL_FAKE_GUARD(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, false);
-
-    // Called because setDesiredMode resets the render rate to the active refresh rate.
-    EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
-
-    EXPECT_EQ(Action::InitiateDisplayModeSwitch,
-              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode90)));
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getDesiredMode(mDisplayId));
-    auto modeRequest = kDesiredMode90;
-
-    hal::VsyncPeriodChangeTimeline timeline;
-    auto constraints = expectModeSet(modeRequest, timeline);
-
-    EXPECT_EQ(DisplayModeController::ModeChangeResult::Changed,
-              mDmc.initiateModeChange(mDisplayId, std::move(modeRequest), constraints, timeline));
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getPendingMode(mDisplayId));
-
-    EXPECT_EQ(Action::MergeDisplayModeSwitch,
-              mDmc.setDesiredMode(mDisplayId, DisplayModeRequest(kDesiredMode120)));
-
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode90, mDmc.getPendingMode(mDisplayId));
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode120, mDmc.getDesiredMode(mDisplayId));
-    modeRequest = kDesiredMode120;
-
-    constexpr bool kSubsequent = true;
-    constraints = expectModeSet(modeRequest, timeline, kSubsequent);
-
-    EXPECT_EQ(DisplayModeController::ModeChangeResult::Changed,
-              mDmc.initiateModeChange(mDisplayId, std::move(modeRequest), constraints, timeline));
-    EXPECT_DISPLAY_MODE_REQUEST_OPT(kDesiredMode120, mDmc.getPendingMode(mDisplayId));
-
-    mDmc.clearDesiredMode(mDisplayId);
-    EXPECT_FALSE(mDmc.getDesiredMode(mDisplayId));
-}
-
 TEST_F(DisplayModeControllerTest, initiateDisplayModeSwitch) FTL_FAKE_GUARD(kMainThreadContext) {
-    SET_FLAG_FOR_TEST(flags::modeset_state_machine, false);
-
     // Called because setDesiredMode resets the render rate to the active refresh rate.
     EXPECT_CALL(mActiveModeListener, Call(mDisplayId, 60_Hz, 60_Hz)).Times(1);
 

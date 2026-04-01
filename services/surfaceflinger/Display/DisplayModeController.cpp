@@ -98,8 +98,7 @@ auto DisplayModeController::setDesiredMode(PhysicalDisplayId displayId,
         std::scoped_lock lock(displayPtr->desiredModeLock);
 
         if (auto& desiredModeOpt = displayPtr->desiredModeOpt) {
-            if (!FlagManager::getInstance().modeset_state_machine() ||
-                desiredMode.mode.matchesResolution(desiredModeOpt->mode)) {
+            if (desiredMode.mode.matchesResolution(desiredModeOpt->mode)) {
                 // A mode transition was already scheduled, so just override the desired mode.
                 const bool emitEvent = desiredModeOpt->emitEvent;
                 const bool force = desiredModeOpt->force;
@@ -117,8 +116,7 @@ auto DisplayModeController::setDesiredMode(PhysicalDisplayId displayId,
             ftl::FakeGuard guard(kMainThreadContext);
 
             // ...and there is no pending resolution change...
-            if (!FlagManager::getInstance().modeset_state_machine() ||
-                (!displayPtr->pendingModeOpt && desiredMode.mode.matchesResolution(activeMode))) {
+            if (!displayPtr->pendingModeOpt && desiredMode.mode.matchesResolution(activeMode)) {
                 if (activeMode == desiredMode.mode) {
                     return DesiredModeAction::None;
                 }
@@ -176,28 +174,11 @@ auto DisplayModeController::getPendingMode(PhysicalDisplayId displayId) const
     const auto& displayPtr =
             FTL_EXPECT(mDisplays.get(displayId).ok_or(DisplayModeRequestOpt())).get();
 
-    if (FlagManager::getInstance().modeset_state_machine()) {
-        return displayPtr->pendingModeOpt;
-    }
-
-    {
-        std::scoped_lock lock(displayPtr->desiredModeLock);
-        return displayPtr->pendingModeOpt;
-    }
+    return displayPtr->pendingModeOpt;
 }
 
 bool DisplayModeController::isModeSetPending(PhysicalDisplayId displayId) const {
-    if (FlagManager::getInstance().modeset_state_machine()) {
-        return getPendingMode(displayId).has_value();
-    }
-
-    std::lock_guard lock(mDisplayLock);
-    const auto& displayPtr = FTL_EXPECT(mDisplays.get(displayId).ok_or(false)).get();
-
-    {
-        std::scoped_lock lock(displayPtr->desiredModeLock);
-        return displayPtr->isModeSetPending;
-    }
+    return getPendingMode(displayId).has_value();
 }
 
 scheduler::FrameRateMode DisplayModeController::getActiveMode(PhysicalDisplayId displayId) const {
@@ -266,19 +247,6 @@ auto DisplayModeController::initiateModeChange(PhysicalDisplayId displayId,
     const auto& displayPtr =
             FTL_EXPECT(mDisplays.get(displayId).ok_or(ModeChangeResult::Aborted)).get();
 
-    if (!FlagManager::getInstance().modeset_state_machine()) {
-        displayPtr->isModeSetPending = true;
-
-        // For now, `desiredMode` and `desiredModeOpt` are one and the same, but the latter is not
-        // cleared until the next `SF::initiateDisplayModeChanges`. However, the desired mode has
-        // been consumed at this point, so clear the `force` flag to prevent an endless loop of
-        // `initiateModeChange`.
-        std::scoped_lock lock(displayPtr->desiredModeLock);
-        if (displayPtr->desiredModeOpt) {
-            displayPtr->desiredModeOpt->force = false;
-        }
-    }
-
     ALOGD("%s %s", displayPtr->concatId(__func__).c_str(), to_string(desiredMode).c_str());
     displayPtr->pendingModeOpt = std::move(desiredMode);
 
@@ -296,11 +264,7 @@ auto DisplayModeController::initiateModeChange(PhysicalDisplayId displayId,
     }
 
     if (error != OK) {
-        if (FlagManager::getInstance().modeset_state_machine()) {
-            displayPtr->pendingModeOpt.reset();
-        } else {
-            displayPtr->isModeSetPending = false;
-        }
+        displayPtr->pendingModeOpt.reset();
     }
 
     switch (error) {
@@ -354,15 +318,6 @@ auto DisplayModeController::initiateModeChange(
         default:
             return ModeChangeResult::Aborted;
     }
-}
-
-void DisplayModeController::finalizeModeChange(PhysicalDisplayId displayId, DisplayModeId modeId,
-                                               Fps vsyncRate, Fps renderFps) {
-    std::lock_guard lock(mDisplayLock);
-    setActiveModeLocked(displayId, modeId, vsyncRate, renderFps);
-
-    const auto& displayPtr = FTL_TRY(mDisplays.get(displayId).ok_or(ftl::Unit())).get();
-    displayPtr->isModeSetPending = false;
 }
 
 auto DisplayModeController::finalizeModeChange(PhysicalDisplayId displayId) -> ModeChange {

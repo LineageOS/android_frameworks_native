@@ -737,10 +737,6 @@ private:
     bool finalizeDisplayModeChange(PhysicalDisplayId) REQUIRES(kMainThreadContext)
             REQUIRES(mStateLock, mModeTransitionMutex);
 
-    // TODO: Remove once `modeset_state_machine` flag is cleaned up.
-    void dropModeRequest(PhysicalDisplayId) REQUIRES(kMainThreadContext);
-    void applyActiveMode(PhysicalDisplayId) REQUIRES(kMainThreadContext);
-
     void dropModeRequest(display::DisplayModeRequest&&) REQUIRES(kMainThreadContext);
     void applyActiveMode(display::DisplayModeRequest&&) REQUIRES(kMainThreadContext);
 
