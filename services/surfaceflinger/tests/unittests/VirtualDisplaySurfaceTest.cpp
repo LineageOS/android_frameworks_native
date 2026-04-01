@@ -115,15 +115,23 @@ public:
     void DoFakeGpuRender(uint64_t* outBufferId = nullptr) {
         // This should mimic, roughly, what's done in RenderSurface::dequeueBuffer and
         // RenderSurface::queueBuffer.
-        ANativeWindow* anw = mRenderSurface.get();
-
         ANativeWindowBuffer* buffer;
         int fence;
-        ASSERT_EQ(NO_ERROR, anw->dequeueBuffer(anw, &buffer, &fence));
+        ASSERT_EQ(NO_ERROR, dequeueBuffer(&buffer, &fence));
         if (outBufferId != nullptr) {
             *outBufferId = GraphicBuffer::from(buffer)->getId();
         }
-        ASSERT_EQ(NO_ERROR, anw->queueBuffer(anw, buffer, fence));
+        ASSERT_EQ(NO_ERROR, queueBuffer(buffer, fence));
+    }
+
+    status_t dequeueBuffer(ANativeWindowBuffer** buffer, int* fence) {
+        ANativeWindow* anw = mRenderSurface.get();
+        return anw->dequeueBuffer(anw, buffer, fence);
+    }
+
+    status_t queueBuffer(ANativeWindowBuffer* buffer, int fence) {
+        ANativeWindow* anw = mRenderSurface.get();
+        return anw->queueBuffer(anw, buffer, fence);
     }
 
 protected:
@@ -380,6 +388,65 @@ TEST_F(VirtualDisplaySurfaceTest, Mixed_BufferReuse) {
     EXPECT_EQ(1u, renderBufferIds.size());
 
     EXPECT_EQ(sinkBufferIds, setOutputBuffers);
+}
+
+TEST_F(VirtualDisplaySurfaceTest, Mixed_UsageChangeReusesHwcSlot) {
+    SetUpForHwc();
+
+    HalVirtualDisplayId virtualDisplayId = std::get<HalVirtualDisplayId>(mDisplayId);
+    HalDisplayId halDisplayId = virtualDisplayId;
+
+    uint32_t slot1, slot2;
+    sp<GraphicBuffer> hwcBuffer1, hwcBuffer2;
+
+    EXPECT_CALL(mHwc, getPresentFence(halDisplayId)).WillRepeatedly(Return(Fence::NO_FENCE));
+    EXPECT_CALL(mHwc, setOutputBuffer(virtualDisplayId, _, _)).WillRepeatedly(Return(OK));
+
+    // Allow two dequeued buffers.
+    native_window_set_buffer_count(mRenderSurface.get(), 2);
+
+    ANativeWindowBuffer *buffer1, *buffer2;
+    int fence1, fence2;
+
+    // Frame 1: use buffer1
+    EXPECT_CALL(mHwc, setClientTarget(halDisplayId, _, _, _, _, _))
+            .WillOnce(DoAll(SaveArg<1>(&slot1), SaveArg<3>(&hwcBuffer1), Return(OK)));
+
+    EXPECT_EQ(OK, mVirtualDisplay->beginFrame(true));
+    EXPECT_EQ(OK, mVirtualDisplay->prepareFrame(VirtualDisplaySurface::CompositionType::Mixed));
+    ASSERT_EQ(OK, dequeueBuffer(&buffer1, &fence1));
+    uint64_t bufferId1 = GraphicBuffer::from(buffer1)->getId();
+    ASSERT_EQ(OK, queueBuffer(buffer1, fence1));
+    EXPECT_EQ(OK, mVirtualDisplay->advanceFrame(1.0));
+    mVirtualDisplay->onFrameCommitted();
+
+    // Change usage to trigger reallocation in the next frame
+    uint64_t newUsage =
+            GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_COMPOSER | GRALLOC_USAGE_HW_TEXTURE;
+    native_window_set_usage(mRenderSurface.get(), newUsage);
+
+    // Next frame - should trigger reallocation and reuse buffer1's HWC slot.
+    EXPECT_CALL(mHwc, setClientTarget(halDisplayId, _, _, _, _, _))
+            .WillOnce(DoAll(SaveArg<1>(&slot2), SaveArg<3>(&hwcBuffer2), Return(OK)));
+
+    EXPECT_EQ(OK, mVirtualDisplay->beginFrame(true));
+    EXPECT_EQ(OK, mVirtualDisplay->prepareFrame(VirtualDisplaySurface::CompositionType::Mixed));
+
+    ASSERT_EQ(OK, dequeueBuffer(&buffer2, &fence2));
+    uint64_t bufferId2 = GraphicBuffer::from(buffer2)->getId();
+    ASSERT_NE(bufferId1, bufferId2);
+
+    ASSERT_EQ(OK, queueBuffer(buffer2, fence2));
+    EXPECT_EQ(OK, mVirtualDisplay->advanceFrame(1.0));
+
+    // The HWC slot for buffer2 should be the same as slot1 (recently freed).
+    EXPECT_EQ(slot1, slot2);
+
+    // And it should be set to a buffer (non-null hwcBuffer)
+    EXPECT_NE(nullptr, hwcBuffer2);
+    EXPECT_EQ(bufferId2, hwcBuffer2->getId());
+
+    mVirtualDisplay->onFrameCommitted();
 }
 
 } // namespace android
