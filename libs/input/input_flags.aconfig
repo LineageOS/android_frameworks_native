@@ -196,3 +196,13 @@ flag {
     description: "Enables a callback that warns an application when it is at risk of an ANR for input dispatcher."
     bug: "481062299"
 }
+
+flag {
+  name: "fix_mouse_pointer_capture_consistency"
+  namespace: "input"
+  description: "Make event streams consistent when a mouse is captured with one or more buttons pressed"
+  bug: "496317605"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}

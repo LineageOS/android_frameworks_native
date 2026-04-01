@@ -30,15 +30,16 @@ namespace {
 [[nodiscard]] std::list<NotifyArgs> synthesizeButtonKey(
         InputReaderContext* context, int32_t action, nsecs_t when, nsecs_t readTime,
         int32_t deviceId, uint32_t source, ui::LogicalDisplayId displayId, uint32_t policyFlags,
-        int32_t lastButtonState, int32_t currentButtonState, int32_t buttonState, int32_t keyCode) {
+        int32_t flags, int32_t lastButtonState, int32_t currentButtonState, int32_t buttonState,
+        int32_t keyCode) {
     std::list<NotifyArgs> out;
     if ((action == AKEY_EVENT_ACTION_DOWN && !(lastButtonState & buttonState) &&
          (currentButtonState & buttonState)) ||
         (action == AKEY_EVENT_ACTION_UP && (lastButtonState & buttonState) &&
          !(currentButtonState & buttonState))) {
         out.push_back(NotifyKeyArgs(context->getNextId(), when, readTime, deviceId, source,
-                                    displayId, policyFlags, action, 0, keyCode, 0,
-                                    context->getGlobalMetaState(), when));
+                                    displayId, policyFlags, action, flags, keyCode,
+                                    /*scanCode=*/0, context->getGlobalMetaState(), when));
     }
     return out;
 }
@@ -87,16 +88,16 @@ bool isPointerDown(int32_t buttonState) {
              AMOTION_EVENT_BUTTON_TERTIARY);
 }
 
-[[nodiscard]] std::list<NotifyArgs> synthesizeButtonKeys(
+[[nodiscard]] std::list<NotifyArgs> synthesizeButtonKeyEvents(
         InputReaderContext* context, int32_t action, nsecs_t when, nsecs_t readTime,
         DeviceId deviceId, uint32_t source, ui::LogicalDisplayId displayId, uint32_t policyFlags,
-        int32_t lastButtonState, int32_t currentButtonState) {
+        int32_t flags, int32_t lastButtonState, int32_t currentButtonState) {
     std::list<NotifyArgs> out;
     out += synthesizeButtonKey(context, action, when, readTime, deviceId, source, displayId,
-                               policyFlags, lastButtonState, currentButtonState,
+                               policyFlags, flags, lastButtonState, currentButtonState,
                                AMOTION_EVENT_BUTTON_BACK, AKEYCODE_BACK);
     out += synthesizeButtonKey(context, action, when, readTime, deviceId, source, displayId,
-                               policyFlags, lastButtonState, currentButtonState,
+                               policyFlags, flags, lastButtonState, currentButtonState,
                                AMOTION_EVENT_BUTTON_FORWARD, AKEYCODE_FORWARD);
     return out;
 }

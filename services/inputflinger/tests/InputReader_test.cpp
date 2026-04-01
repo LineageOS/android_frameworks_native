@@ -9429,6 +9429,9 @@ TEST_F(LightControllerTest, PlayerIdLight) {
  */
 TEST_F(InputReaderTest, MagicMouse_ConflictingEvents_legacy) {
     SCOPED_FLAG_OVERRIDE(enable_inbound_event_verification, false);
+    // The fix_mouse_pointer_capture_consistency flag removes a redundant reset event that we'd
+    // otherwise have to check for after adding the fake input device.
+    SCOPED_FLAG_OVERRIDE(fix_mouse_pointer_capture_consistency, true);
     constexpr int32_t deviceId = 1;
     mFakePolicy->addDisplayViewport(
             createViewport(DISPLAY_ID, DISPLAY_WIDTH, DISPLAY_HEIGHT, ui::ROTATION_0, true,
@@ -9461,8 +9464,6 @@ TEST_F(InputReaderTest, MagicMouse_ConflictingEvents_legacy) {
     ASSERT_EQ(1U, inputDevices.size());
     const DeviceId logicalDeviceId = inputDevices[0].getId();
 
-    ASSERT_NO_FATAL_FAILURE(
-            mFakeListener->assertNotifyDeviceResetWasCalled(WithDeviceId(logicalDeviceId)));
     ASSERT_NO_FATAL_FAILURE(
             mFakeListener->assertNotifyDeviceResetWasCalled(WithDeviceId(logicalDeviceId)));
     ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());
@@ -9508,6 +9509,9 @@ TEST_F(InputReaderTest, MagicMouse_ConflictingEvents_legacy) {
  */
 TEST_F(InputReaderTest, MagicMouse_ConflictingEvents) {
     SCOPED_FLAG_OVERRIDE(enable_inbound_event_verification, true);
+    // The fix_mouse_pointer_capture_consistency flag removes a redundant reset event that we'd
+    // otherwise have to check for after adding the fake input device.
+    SCOPED_FLAG_OVERRIDE(fix_mouse_pointer_capture_consistency, true);
     constexpr int32_t deviceId = 1;
     mFakePolicy->addDisplayViewport(
             createViewport(DISPLAY_ID, DISPLAY_WIDTH, DISPLAY_HEIGHT, ui::ROTATION_0, true,
@@ -9540,8 +9544,6 @@ TEST_F(InputReaderTest, MagicMouse_ConflictingEvents) {
     ASSERT_EQ(1U, inputDevices.size());
     const DeviceId logicalDeviceId = inputDevices[0].getId();
 
-    ASSERT_NO_FATAL_FAILURE(
-            mFakeListener->assertNotifyDeviceResetWasCalled(WithDeviceId(logicalDeviceId)));
     ASSERT_NO_FATAL_FAILURE(
             mFakeListener->assertNotifyDeviceResetWasCalled(WithDeviceId(logicalDeviceId)));
     ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());

@@ -228,6 +228,12 @@ void CursorInputMapper::dumpParameters(std::string& dump) {
 }
 
 std::list<NotifyArgs> CursorInputMapper::reset(nsecs_t when) {
+    std::list<NotifyArgs> out;
+    if (input_flags::fix_mouse_pointer_capture_consistency() && mDisplayId.has_value()) {
+        out += produceButtonEvents(when, when, /*policyFlags=*/0, mButtonState,
+                                   /*currentButtonState=*/0, mDownTime, /*isCancellation=*/true,
+                                   /*synthesizeKeyUps=*/true);
+    }
     mButtonState = 0;
     mDownTime = 0;
     mLastEventTime = std::numeric_limits<nsecs_t>::min();
@@ -240,7 +246,8 @@ std::list<NotifyArgs> CursorInputMapper::reset(nsecs_t when) {
     mCursorMotionAccumulator.reset(getDeviceContext());
     mCursorScrollAccumulator.reset(getDeviceContext());
 
-    return InputMapper::reset(when);
+    out += InputMapper::reset(when);
+    return out;
 }
 
 std::list<NotifyArgs> CursorInputMapper::process(const RawEvent& rawEvent) {
@@ -284,8 +291,6 @@ std::list<NotifyArgs> CursorInputMapper::sync(nsecs_t when, nsecs_t readTime) {
     }
     nsecs_t downTime = mDownTime;
     bool buttonsChanged = currentButtonState != lastButtonState;
-    int32_t buttonsPressed = currentButtonState & ~lastButtonState;
-    int32_t buttonsReleased = lastButtonState & ~currentButtonState;
 
     float deltaX = mCursorMotionAccumulator.getRelativeX() * mXScale;
     float deltaY = mCursorMotionAccumulator.getRelativeY() * mYScale;
@@ -315,6 +320,7 @@ std::list<NotifyArgs> CursorInputMapper::sync(nsecs_t when, nsecs_t readTime) {
     // the device in your pocket.
     // TODO: Use the input device configuration to control this behavior more finely.
     uint32_t policyFlags = 0;
+    int32_t buttonsPressed = currentButtonState & ~lastButtonState;
     if ((buttonsPressed || moved || scrolled) && getDeviceContext().isExternal()) {
         policyFlags |= POLICY_FLAG_WAKE;
     }
@@ -345,48 +351,16 @@ std::list<NotifyArgs> CursorInputMapper::sync(nsecs_t when, nsecs_t readTime) {
                                      metaState, lastButtonState, moveCoords, downTime));
     }
 
-    // Synthesize key down from buttons if needed.
-    out += synthesizeButtonKeys(getContext(), AKEY_EVENT_ACTION_DOWN, when, readTime, getDeviceId(),
-                                mSource, *mDisplayId, policyFlags, lastButtonState,
-                                currentButtonState);
-
     // Send motion events for buttons and scrolling.
-    if (downChanged || scrolled || buttonsChanged) {
-        int32_t buttonState = lastButtonState;
+    out += produceButtonEvents(when, readTime, policyFlags, lastButtonState, currentButtonState,
+                               downTime, /*isCancellation=*/false,
+                               /*synthesizeKeyUps=*/
+                               input_flags::fix_mouse_pointer_capture_consistency());
 
+    if (downChanged || scrolled || buttonsChanged) {
         PointerCoords pointerCoords;
         pointerCoords.clear();
         pointerCoords.setAxisValue(AMOTION_EVENT_AXIS_PRESSURE, down ? 1.0f : 0.0f);
-
-        if (buttonsReleased) {
-            BitSet32 released(buttonsReleased);
-            while (!released.isEmpty()) {
-                int32_t actionButton = BitSet32::valueForBit(released.clearFirstMarkedBit());
-                buttonState &= ~actionButton;
-                out.push_back(makeMotionArgs(when, readTime, policyFlags,
-                                             AMOTION_EVENT_ACTION_BUTTON_RELEASE, actionButton,
-                                             metaState, buttonState, pointerCoords, downTime));
-            }
-        }
-
-        if (downChanged) {
-            int32_t action = down ? AMOTION_EVENT_ACTION_DOWN : AMOTION_EVENT_ACTION_UP;
-            out.push_back(makeMotionArgs(when, readTime, policyFlags, action, /*actionButton=*/0,
-                                         metaState, currentButtonState, pointerCoords, downTime));
-        }
-
-        if (buttonsPressed) {
-            BitSet32 pressed(buttonsPressed);
-            while (!pressed.isEmpty()) {
-                int32_t actionButton = BitSet32::valueForBit(pressed.clearFirstMarkedBit());
-                buttonState |= actionButton;
-                out.push_back(makeMotionArgs(when, readTime, policyFlags,
-                                             AMOTION_EVENT_ACTION_BUTTON_PRESS, actionButton,
-                                             metaState, buttonState, pointerCoords, downTime));
-            }
-        }
-
-        ALOG_ASSERT(buttonState == currentButtonState);
 
         // Send hover move after UP to tell the application that the mouse is hovering now.
         if (downChanged && !down && (mSource == AINPUT_SOURCE_MOUSE)) {
@@ -406,13 +380,88 @@ std::list<NotifyArgs> CursorInputMapper::sync(nsecs_t when, nsecs_t readTime) {
         }
     }
 
-    // Synthesize key up from buttons if needed.
-    out += synthesizeButtonKeys(getContext(), AKEY_EVENT_ACTION_UP, when, readTime, getDeviceId(),
-                                mSource, *mDisplayId, policyFlags, lastButtonState,
-                                currentButtonState);
+    if (!input_flags::fix_mouse_pointer_capture_consistency()) {
+        // Synthesize key up from buttons if needed.
+        out += synthesizeButtonKeyEvents(getContext(), AKEY_EVENT_ACTION_UP, when, readTime,
+                                         getDeviceId(), mSource, *mDisplayId, policyFlags,
+                                         /*flags=*/0, lastButtonState, currentButtonState);
+    }
 
     mCursorMotionAccumulator.finishSync();
     mCursorScrollAccumulator.finishSync();
+    return out;
+}
+
+std::list<NotifyArgs> CursorInputMapper::produceButtonEvents(
+        nsecs_t when, nsecs_t readTime, uint32_t policyFlags, int32_t lastButtonState,
+        int32_t currentButtonState, nsecs_t downTime, bool isCancellation, bool synthesizeKeyUps) {
+    std::list<NotifyArgs> out;
+    if (lastButtonState == currentButtonState) {
+        return out;
+    }
+
+    // For compatibility, synthesize key events as well as motion events for certain mouse buttons.
+    out += synthesizeButtonKeyEvents(getContext(), AKEY_EVENT_ACTION_DOWN, when, readTime,
+                                     getDeviceId(), mSource, *mDisplayId, policyFlags, /*flags=*/0,
+                                     lastButtonState, currentButtonState);
+
+    const int32_t metaState = getContext()->getGlobalMetaState();
+
+    const bool down = isPointerDown(currentButtonState);
+    const bool downChanged = isPointerDown(lastButtonState) != down;
+
+    const int32_t buttonsReleased = lastButtonState & ~currentButtonState;
+    const int32_t buttonsPressed = currentButtonState & ~lastButtonState;
+
+    int32_t buttonState = lastButtonState;
+
+    PointerCoords pointerCoords;
+    pointerCoords.clear();
+    pointerCoords.setAxisValue(AMOTION_EVENT_AXIS_PRESSURE, down ? 1.0f : 0.0f);
+
+    if (buttonsReleased) {
+        BitSet32 released(buttonsReleased);
+        int32_t flags = isCancellation ? AMOTION_EVENT_FLAG_CANCELED : 0;
+        while (!released.isEmpty()) {
+            int32_t actionButton = BitSet32::valueForBit(released.clearFirstMarkedBit());
+            buttonState &= ~actionButton;
+            out.push_back(makeMotionArgs(when, readTime, policyFlags,
+                                         AMOTION_EVENT_ACTION_BUTTON_RELEASE, actionButton,
+                                         metaState, buttonState, pointerCoords, downTime, flags));
+        }
+    }
+
+    if (downChanged) {
+        int32_t action;
+        if (down) {
+            action = AMOTION_EVENT_ACTION_DOWN;
+        } else {
+            action = isCancellation ? AMOTION_EVENT_ACTION_CANCEL : AMOTION_EVENT_ACTION_UP;
+        }
+        out.push_back(makeMotionArgs(when, readTime, policyFlags, action, /*actionButton=*/0,
+                                     metaState, currentButtonState, pointerCoords, downTime));
+    }
+
+    if (buttonsPressed) {
+        BitSet32 pressed(buttonsPressed);
+        while (!pressed.isEmpty()) {
+            int32_t actionButton = BitSet32::valueForBit(pressed.clearFirstMarkedBit());
+            buttonState |= actionButton;
+            out.push_back(makeMotionArgs(when, readTime, policyFlags,
+                                         AMOTION_EVENT_ACTION_BUTTON_PRESS, actionButton, metaState,
+                                         buttonState, pointerCoords, downTime));
+        }
+    }
+
+    if (synthesizeKeyUps) {
+        // Synthesize key up from buttons if needed.
+        out += synthesizeButtonKeyEvents(getContext(), AKEY_EVENT_ACTION_UP, when, readTime,
+                                         getDeviceId(), mSource, *mDisplayId, policyFlags,
+                                         isCancellation ? AKEY_EVENT_FLAG_CANCELED : 0,
+                                         lastButtonState, currentButtonState);
+    }
+
+    ALOG_ASSERT(buttonState == currentButtonState);
     return out;
 }
 
@@ -421,9 +470,12 @@ NotifyMotionArgs CursorInputMapper::makeMotionArgs(nsecs_t when, nsecs_t readTim
                                                    int32_t actionButton, int32_t metaState,
                                                    int32_t buttonState,
                                                    const PointerCoords& pointerCoords,
-                                                   nsecs_t downTime) {
+                                                   nsecs_t downTime, int32_t flags) {
+    if (action == AMOTION_EVENT_ACTION_CANCEL) {
+        flags |= AMOTION_EVENT_FLAG_CANCELED;
+    }
     return NotifyMotionArgs(getContext()->getNextId(), when, readTime, getDeviceId(), mSource,
-                            *mDisplayId, policyFlags, action, actionButton, /*flags=*/0, metaState,
+                            *mDisplayId, policyFlags, action, actionButton, flags, metaState,
                             buttonState, MotionClassification::NONE, /*pointerCount=*/1,
                             &kPointerProperties, &pointerCoords, mXPrecision, mYPrecision,
                             AMOTION_EVENT_INVALID_CURSOR_POSITION,
@@ -478,10 +530,12 @@ void CursorInputMapper::configureBasicParams() {
 
 std::list<NotifyArgs> CursorInputMapper::configureOnPointerCapture(
         nsecs_t when, const InputReaderConfiguration& config, bool logModeMismatch) {
+    Parameters::Mode newMode = mParameters.mode;
+    int32_t newSource = mSource;
     if (config.pointerCaptureRequest.isEnable()) {
         if (mParameters.mode == Parameters::Mode::POINTER) {
-            mParameters.mode = Parameters::Mode::POINTER_RELATIVE;
-            mSource = AINPUT_SOURCE_MOUSE_RELATIVE;
+            newMode = Parameters::Mode::POINTER_RELATIVE;
+            newSource = AINPUT_SOURCE_MOUSE_RELATIVE;
         } else {
             LOG_IF(ERROR, logModeMismatch)
                     << "Cannot request pointer capture; device " << getDeviceId() << " is in mode "
@@ -489,16 +543,31 @@ std::list<NotifyArgs> CursorInputMapper::configureOnPointerCapture(
         }
     } else {
         if (mParameters.mode == Parameters::Mode::POINTER_RELATIVE) {
-            mParameters.mode = Parameters::Mode::POINTER;
-            mSource = AINPUT_SOURCE_MOUSE;
+            newMode = Parameters::Mode::POINTER;
+            newSource = AINPUT_SOURCE_MOUSE;
         } else {
             LOG_IF(ERROR, logModeMismatch)
                     << "Cannot release pointer capture; device " << getDeviceId() << " is in mode "
                     << ftl::enum_string(mParameters.mode) << ", not POINTER_RELATIVE";
         }
     }
-    bumpGeneration();
-    return {NotifyDeviceResetArgs(getContext()->getNextId(), when, getDeviceId())};
+    if (!input_flags::fix_mouse_pointer_capture_consistency()) {
+        mParameters.mode = newMode;
+        mSource = newSource;
+        bumpGeneration();
+        return {NotifyDeviceResetArgs(getContext()->getNextId(), when, getDeviceId())};
+    }
+    if (mParameters.mode != newMode || mSource != newSource) {
+        std::list<NotifyArgs> out;
+        out += reset(when);
+        mParameters.mode = newMode;
+        mSource = newSource;
+        bumpGeneration();
+        out.push_back(NotifyDeviceResetArgs(getContext()->getNextId(), when, getDeviceId()));
+        return out;
+    } else {
+        return {};
+    }
 }
 
 void CursorInputMapper::configureOnChangePointerSpeed(const InputReaderConfiguration& config) {
