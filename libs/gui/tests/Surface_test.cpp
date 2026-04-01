@@ -990,6 +990,16 @@ public:
         return binder::Status::ok();
     }
 
+    binder::Status addDisplayEventListener(
+            const sp<gui::IDisplayEventListener>& /*listener*/) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status removeDisplayEventListener(
+            const sp<gui::IDisplayEventListener>& /*listener*/) override {
+        return binder::Status::ok();
+    }
+
     binder::Status getDisplayBrightnessSupport(const sp<IBinder>& /*displayToken*/,
                                                bool* /*outSupport*/) override {
         return binder::Status::ok();
@@ -1049,11 +1059,11 @@ public:
     }
 
     binder::Status updateSmallAreaDetection(const std::vector<int32_t>& /*appIds*/,
-                                            const std::vector<float>& /*thresholds*/) {
+                                            const std::vector<float>& /*thresholds*/) override {
         return binder::Status::ok();
     }
 
-    binder::Status setSmallAreaDetectionThreshold(int32_t /*appId*/, float /*threshold*/) {
+    binder::Status setSmallAreaDetectionThreshold(int32_t /*appId*/, float /*threshold*/) override {
         return binder::Status::ok();
     }
 
@@ -1104,22 +1114,22 @@ public:
         return binder::Status::ok();
     }
 
-    binder::Status addActivePictureListener(const sp<gui::IActivePictureListener>&) {
+    binder::Status addActivePictureListener(const sp<gui::IActivePictureListener>&) override {
         return binder::Status::ok();
     }
 
-    binder::Status removeActivePictureListener(const sp<gui::IActivePictureListener>&) {
+    binder::Status removeActivePictureListener(const sp<gui::IActivePictureListener>&) override {
         return binder::Status::ok();
     }
 
     binder::Status getMaxLayerPictureProfiles(const sp<IBinder>& /*display*/,
-                                              int32_t* /*outMaxProfiles*/) {
+                                              int32_t* /*outMaxProfiles*/) override {
         return binder::Status::ok();
     }
 
-    binder::Status forcePacesetter(int64_t) { return binder::Status::ok(); }
+    binder::Status forcePacesetter(int64_t) override { return binder::Status::ok(); }
 
-    binder::Status resetForcedPacesetter() { return binder::Status::ok(); }
+    binder::Status resetForcedPacesetter() override { return binder::Status::ok(); }
 
     binder::Status registerShader(const sp<IBinder>& shaderToken, const std::string& debugName,
                                   const std::string& shaderString) override {

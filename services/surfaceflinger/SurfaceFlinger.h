@@ -608,6 +608,8 @@ private:
                                         gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*);
     status_t getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken, gui::DisplayModeSpecs*);
     status_t getMultiDisplayModeSetSupport(bool* outSupport) const;
+    status_t addDisplayEventListener(const sp<gui::IDisplayEventListener>& listener);
+    status_t removeDisplayEventListener(const sp<gui::IDisplayEventListener>& listener);
     status_t getDisplayBrightnessSupport(const sp<IBinder>& displayToken, bool* outSupport) const;
     status_t setDisplayBrightness(const sp<IBinder>& displayToken,
                                   const gui::DisplayBrightness& brightness);
@@ -1639,6 +1641,11 @@ private:
     std::unordered_map<DisplayId, sp<HdrLayerInfoReporter>> mHdrLayerInfoListeners
             GUARDED_BY(mStateLock);
 
+    // TODO(b/460127976): remove lock and move to invoker pattern.
+    std::mutex mDisplayEventListenersLock;
+    std::vector<sp<gui::IDisplayEventListener>> mDisplayEventListeners
+            GUARDED_BY(mDisplayEventListenersLock);
+
     ActivePictureTracker mActivePictureTracker GUARDED_BY(kMainThreadContext);
     ActivePictureTracker::Listeners mActivePictureListenersToAdd GUARDED_BY(mStateLock);
     ActivePictureTracker::Listeners mActivePictureListenersToRemove GUARDED_BY(mStateLock);
@@ -1870,6 +1877,9 @@ public:
     binder::Status getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
                                               gui::DisplayModeSpecs* outSpecs) override;
     binder::Status getMultiDisplayModeSetSupport(bool* outSupport) override;
+    binder::Status addDisplayEventListener(const sp<gui::IDisplayEventListener>& listener) override;
+    binder::Status removeDisplayEventListener(
+            const sp<gui::IDisplayEventListener>& listener) override;
     binder::Status getDisplayBrightnessSupport(const sp<IBinder>& displayToken,
                                                bool* outSupport) override;
     binder::Status setDisplayBrightness(const sp<IBinder>& displayToken,

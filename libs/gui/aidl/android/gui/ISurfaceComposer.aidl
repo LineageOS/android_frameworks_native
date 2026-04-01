@@ -36,6 +36,7 @@ import android.gui.HdrConversionCapability;
 import android.gui.HdrConversionStrategy;
 import android.gui.IActivePictureListener;
 import android.gui.IDisplayEventConnection;
+import android.gui.IDisplayEventListener;
 import android.gui.IFpsListener;
 import android.gui.IHdrLayerInfoListener;
 import android.gui.IRegionSamplingListener;
@@ -445,6 +446,16 @@ interface ISurfaceComposer {
     * Indicates whether there is support for multi-display modeset request.
     */
     boolean getMultiDisplayModeSetSupport();
+
+    /**
+     * Registers a listener to receive display mode update results from SurfaceFlinger.
+     */
+    void addDisplayEventListener(IDisplayEventListener listener);
+
+    /**
+     * Removes a listener that was receiving display mode update results from SurfaceFlinger.
+     */
+    void removeDisplayEventListener(IDisplayEventListener listener);
 
     /**
      * Gets whether brightness operations are supported on a display.
