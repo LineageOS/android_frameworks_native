@@ -19,6 +19,7 @@
 #pragma clang diagnostic ignored "-Wconversion"
 
 #include <com_android_graphics_libgui_flags.h>
+#include <flag_macros.h>
 
 #include "LayerTransactionTest.h"
 #pragma clang diagnostic push
@@ -53,11 +54,9 @@ protected:
     const int mLayerHeight = 100;
 };
 
-TEST_F(RenderCommandBufferLayerTest, InitialClearIsSkipped) {
-    if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
-        return;
-    }
-
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, DISABLED_InitialClearIsSkipped,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     // 1. Create layers
     ASSERT_NO_FATAL_FAILURE(mBufferStateLayer = createLayer("BufferStateLayer", mLayerWidth, mLayerHeight,
                                                               ISurfaceComposerClient::eFXSurfaceBufferState));
@@ -99,14 +98,13 @@ TEST_F(RenderCommandBufferLayerTest, InitialClearIsSkipped) {
         SCOPED_TRACE("Verify InitialClearIsSkipped");
         auto sc = screenshot();
         sc->expectColor(Rect(0, 0, mLayerWidth, mLayerHeight), Color::BLUE);
-    }
+    };
 }
 
-TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferAdvancesOnlyOnFrameIdUpdate) {
-    if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
-        return;
-    }
-
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest,
+                  DISABLED_RenderCommandBufferAdvancesOnlyOnFrameIdUpdate,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     // 1. Create layers side by side
     ASSERT_NO_FATAL_FAILURE(mBufferStateLayer = createLayer("BufferStateLayer", mLayerWidth, mLayerHeight,
                                                               ISurfaceComposerClient::eFXSurfaceBufferState));
@@ -152,7 +150,7 @@ TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferAdvancesOnlyOnFrameIdUpd
         auto sc = screenshot();
         sc->expectColor(Rect(0, 0, mLayerWidth, mLayerHeight), Color::RED);
         sc->expectColor(Rect(mLayerWidth, 0, 2 * mLayerWidth, mLayerHeight), Color::BLACK);
-    }
+    };
 
     // 4. Update frame ID and verify RenderCommandBufferLayer updates
     Transaction().setRenderCommandBufferFrameId(mRenderCommandBufferLayer, 1).apply();
@@ -162,14 +160,12 @@ TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferAdvancesOnlyOnFrameIdUpd
         auto sc = screenshot();
         sc->expectColor(Rect(0, 0, mLayerWidth, mLayerHeight), Color::RED);
         sc->expectColor(Rect(mLayerWidth, 0, 2 * mLayerWidth, mLayerHeight), Color::RED);
-    }
+    };
 }
 
-TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferGeneratesSurfaceStats) {
-    if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
-        return;
-    }
-
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, DISABLED_RenderCommandBufferGeneratesSurfaceStats,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     ASSERT_NO_FATAL_FAILURE(mRenderCommandBufferLayer = createLayer("RenderCommandBufferLayer", 0, 0,
                                                                     ISurfaceComposerClient::eFXSurfaceBufferState));
 
@@ -211,7 +207,6 @@ TEST_F(RenderCommandBufferLayerTest, RenderCommandBufferGeneratesSurfaceStats) {
     TransactionCompletedListener::getInstance()->removeSurfaceStatsListener(
             this, reinterpret_cast<void*>(0x12345678));
 }
-
 } // namespace android
 
 // TODO(b/129481165): remove the #pragma below and fix conversion issues
