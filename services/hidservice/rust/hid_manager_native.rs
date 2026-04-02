@@ -15,7 +15,9 @@
  */
 use crate::device_events_handler::{DeviceEventCallback, DeviceEventsHandler};
 use crate::hid_device_native::HidDeviceNative;
-use android_hardware_hid::aidl::android::hardware::hid::HidDeviceInfo::HidDeviceInfo;
+use android_hardware_hid::aidl::android::hardware::hid::{
+    HidDeviceInfo::HidDeviceInfo, HidReport::HidReport,
+};
 
 use anyhow::Result;
 use futures::StreamExt;
@@ -130,6 +132,54 @@ impl HidManagerNative {
             Err(anyhow::anyhow!("Couldn't close device. Device not found: {}", info.hidrawPath))
         }
     }
+
+    pub fn send_feature_report(
+        &self,
+        info: &HidDeviceInfo,
+        report: &HidReport,
+    ) -> anyhow::Result<()> {
+        let devices = self.hidraw_devices.lock().unwrap().clone();
+        if let Some(dev) = devices.get(&info.hidrawPath) {
+            dev.send_feature_report(report)
+        } else {
+            Err(anyhow::anyhow!(
+                "Couldn't send feature report. Device not found: {}",
+                info.hidrawPath
+            ))
+        }
+    }
+
+    pub fn get_feature_report(
+        &self,
+        info: &HidDeviceInfo,
+        report_id: i32,
+    ) -> anyhow::Result<HidReport> {
+        let devices = self.hidraw_devices.lock().unwrap().clone();
+        if let Some(dev) = devices.get(&info.hidrawPath) {
+            dev.get_feature_report(report_id)
+        } else {
+            Err(anyhow::anyhow!(
+                "Couldn't get feature report. Device not found: {}",
+                info.hidrawPath
+            ))
+        }
+    }
+
+    pub fn send_output_report(
+        &self,
+        info: &HidDeviceInfo,
+        report: &HidReport,
+    ) -> anyhow::Result<()> {
+        let devices = self.hidraw_devices.lock().unwrap().clone();
+        if let Some(dev) = devices.get(&info.hidrawPath) {
+            dev.send_output_report(report)
+        } else {
+            Err(anyhow::anyhow!(
+                "Couldn't send output report. Device not found: {}",
+                info.hidrawPath
+            ))
+        }
+    }
 }
 
 impl DeviceEventCallback for HidManagerNative {
@@ -155,7 +205,7 @@ impl DeviceEventCallback for HidManagerNative {
             log::info!("Removed device from path: {}", devnode_str);
 
             let listeners = self.listeners.lock().unwrap().clone();
-            for listener in listeners.iter() {
+            for listener in listeners {
                 listener.on_device_removed(&dev.device_info);
             }
         } else {
@@ -396,5 +446,202 @@ mod tests {
 
         assert!(manager.open_device(&device_info).is_err());
         assert!(manager.close_device(&device_info).is_err());
+    }
+
+    #[test]
+    fn test_send_feature_report_not_found() {
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let device_info = HidDeviceInfo {
+            hidrawPath: "/dev/nonexistent".to_string(),
+            ..HidDeviceInfo::default()
+        };
+        let report = HidReport::default();
+
+        let result = manager.send_feature_report(&device_info, &report);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Device not found"));
+    }
+
+    #[test]
+    fn test_get_feature_report_not_found() {
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let device_info = HidDeviceInfo {
+            hidrawPath: "/dev/nonexistent".to_string(),
+            ..HidDeviceInfo::default()
+        };
+
+        let result = manager.get_feature_report(&device_info, 1);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Device not found"));
+    }
+
+    #[test]
+    fn test_send_output_report_not_found() {
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let device_info = HidDeviceInfo {
+            hidrawPath: "/dev/nonexistent".to_string(),
+            ..HidDeviceInfo::default()
+        };
+        let report = HidReport::default();
+
+        let result = manager.send_output_report(&device_info, &report);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Device not found"));
+    }
+
+    #[test]
+    fn test_send_feature_report_found_but_not_open() {
+        let path = "/dev/hidraw0";
+        let device = create_fake_device("test_dev", path);
+        let mut devices = HashMap::new();
+        devices.insert(path.to_string(), device.clone());
+
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(devices)),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let report = HidReport::default();
+        let result = manager.send_feature_report(&device.device_info, &report);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+    }
+
+    #[test]
+    fn test_get_feature_report_found_but_not_open() {
+        let path = "/dev/hidraw0";
+        let device = create_fake_device("test_dev", path);
+        let mut devices = HashMap::new();
+        devices.insert(path.to_string(), device.clone());
+
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(devices)),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let result = manager.get_feature_report(&device.device_info, 1);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+    }
+
+    #[test]
+    fn test_send_output_report_found_but_not_open() {
+        let path = "/dev/hidraw0";
+        let device = create_fake_device("test_dev", path);
+        let mut devices = HashMap::new();
+        devices.insert(path.to_string(), device.clone());
+
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(devices)),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        let report = HidReport::default();
+        let result = manager.send_output_report(&device.device_info, &report);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+    }
+
+    #[test]
+    fn test_send_feature_report_found_and_open() {
+        use std::fs::File;
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let device = create_fake_device("test_dev", &path_str);
+        let mut devices = HashMap::new();
+        devices.insert(path_str.clone(), device.clone());
+
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(devices)),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        manager.open_device(&device.device_info).expect("Failed to open");
+
+        let report = HidReport::default();
+        let result = manager.send_feature_report(&device.device_info, &report);
+        // It should be an error because we are calling ioctl on a regular file,
+        // but it shouldn't be "Device not found" or "Device is not open".
+        assert!(result.is_err());
+        let err_str = result.unwrap_err().to_string();
+        assert!(!err_str.contains("Device not found"));
+        assert!(!err_str.contains("Device is not open"));
+    }
+
+    #[test]
+    fn test_get_feature_report_found_and_open() {
+        use std::fs::File;
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let device = create_fake_device("test_dev", &path_str);
+        let mut devices = HashMap::new();
+        devices.insert(path_str.clone(), device.clone());
+
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(devices)),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        manager.open_device(&device.device_info).expect("Failed to open");
+
+        let result = manager.get_feature_report(&device.device_info, 1);
+        assert!(result.is_err());
+        let err_str = result.unwrap_err().to_string();
+        assert!(!err_str.contains("Device not found"));
+        assert!(!err_str.contains("Device is not open"));
+    }
+
+    #[test]
+    fn test_send_output_report_found_and_open() {
+        use std::fs::File;
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let device = create_fake_device("test_dev", &path_str);
+        let mut devices = HashMap::new();
+        devices.insert(path_str.clone(), device.clone());
+
+        let manager = HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(devices)),
+            factory: Arc::new(MockHidDeviceNativeFactory::new()),
+            listeners: Arc::new(Mutex::new(Vec::new())),
+        };
+
+        manager.open_device(&device.device_info).expect("Failed to open");
+
+        let report = HidReport::default();
+        let result = manager.send_output_report(&device.device_info, &report);
+        assert!(result.is_err());
+        let err_str = result.unwrap_err().to_string();
+        assert!(!err_str.contains("Device not found"));
+        assert!(!err_str.contains("Device is not open"));
     }
 }
