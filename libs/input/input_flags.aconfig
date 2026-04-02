@@ -191,6 +191,16 @@ flag {
 }
 
 flag {
+  name: "only_reconfigure_merged_devices_once"
+  namespace: "input"
+  description: "When a logical input device is made up of multiple evdev devices, only reconfigure it once for every configuration change."
+  bug: "498944296"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
     name: "enable_anr_warning_callback_input_dispatcher"
     namespace: "system_performance"
     description: "Enables a callback that warns an application when it is at risk of an ANR for input dispatcher."

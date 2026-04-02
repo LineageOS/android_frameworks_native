@@ -170,7 +170,7 @@ class FakeInputMapper : public InputMapper {
 
     std::mutex mLock;
     std::condition_variable mStateChangedCondition;
-    bool mConfigureWasCalled GUARDED_BY(mLock);
+    uint32_t mConfigureCallCount GUARDED_BY(mLock);
     bool mResetWasCalled GUARDED_BY(mLock);
     bool mProcessWasCalled GUARDED_BY(mLock);
     RawEvent mLastEvent GUARDED_BY(mLock);
@@ -183,7 +183,7 @@ public:
             mSources(sources),
             mKeyboardType(AINPUT_KEYBOARD_TYPE_NONE),
             mMetaState(0),
-            mConfigureWasCalled(false),
+            mConfigureCallCount(0),
             mResetWasCalled(false),
             mProcessWasCalled(false) {}
 
@@ -210,12 +210,22 @@ public:
         base::ScopedLockAssertion assumeLocked(mLock);
         const bool configureCalled =
                 mStateChangedCondition.wait_for(lock, WAIT_TIMEOUT, [this]() REQUIRES(mLock) {
-                    return mConfigureWasCalled;
+                    return mConfigureCallCount > 0;
                 });
         if (!configureCalled) {
-            FAIL() << "Expected configure() to have been called.";
+            FAIL() << "Expected reconfigure() to have been called.";
         }
-        mConfigureWasCalled = false;
+        mConfigureCallCount = 0;
+    }
+
+    uint32_t getConfigureCallCount() {
+        std::scoped_lock lock(mLock);
+        return mConfigureCallCount;
+    }
+
+    void resetConfigureCallCount() {
+        std::scoped_lock lock(mLock);
+        mConfigureCallCount = 0;
     }
 
     void assertResetWasCalled() {
@@ -298,7 +308,7 @@ private:
     std::list<NotifyArgs> reconfigure(nsecs_t, const InputReaderConfiguration& config,
                                       ConfigurationChanges changes) override {
         std::scoped_lock<std::mutex> lock(mLock);
-        mConfigureWasCalled = true;
+        mConfigureCallCount++;
 
         // Find the associated viewport if exist.
         if (changes.test(InputReaderConfiguration::Change::DISPLAY_INFO)) {
@@ -1453,6 +1463,43 @@ TEST_F(InputReaderTest, MergeableMixedDevices) {
     // but the two touch devices will not combine with each other. It is not specified which touch
     // device the non-touch devices merge with.
     ASSERT_EQ(2U, mFakePolicy->getInputDevices().size());
+}
+
+TEST_F(InputReaderTest, ReconfigureMergedDeviceOnce) {
+    SCOPED_FLAG_OVERRIDE(only_reconfigure_merged_devices_once, true);
+
+    // Create a single logical device that's created from two merged EventHub devices.
+    constexpr int32_t deviceId = END_RESERVED_ID + 1000;
+    constexpr int32_t eventHubIds[2] = {END_RESERVED_ID, END_RESERVED_ID + 1};
+    std::shared_ptr<InputDevice> device = mReader->newDevice(deviceId, "fake");
+    FakeInputMapper& mapper1 =
+            device->addMapper<FakeInputMapper>(eventHubIds[0],
+                                               mFakePolicy->getReaderConfiguration(),
+                                               AINPUT_SOURCE_KEYBOARD);
+    FakeInputMapper& mapper2 =
+            device->addMapper<FakeInputMapper>(eventHubIds[1],
+                                               mFakePolicy->getReaderConfiguration(),
+                                               AINPUT_SOURCE_KEYBOARD);
+
+    mReader->pushNextDevice(device);
+    mReader->pushNextDevice(device);
+    ASSERT_NO_FATAL_FAILURE(addDevice(eventHubIds[0], "fake1", InputDeviceClass::KEYBOARD));
+    ASSERT_NO_FATAL_FAILURE(addDevice(eventHubIds[1], "fake2", InputDeviceClass::KEYBOARD));
+
+    // Reset counts because they are configured during addition.
+    mapper1.resetConfigureCallCount();
+    mapper2.resetConfigureCallCount();
+
+    // Check that the devices have actually been merged.
+    ASSERT_EQ(1U, mFakePolicy->getInputDevices().size());
+
+    // Trigger a reconfiguration
+    mReader->requestRefreshConfiguration(InputReaderConfiguration::Change::DISPLAY_INFO);
+    mReader->loopOnce();
+
+    // Each mapper should have been reconfigured exactly once.
+    ASSERT_EQ(1U, mapper1.getConfigureCallCount());
+    ASSERT_EQ(1U, mapper2.getConfigureCallCount());
 }
 
 // --- InputReaderIntegrationTest ---

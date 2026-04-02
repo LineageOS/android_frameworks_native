@@ -42,6 +42,8 @@
 
 using android::base::StringPrintf;
 
+namespace input_flags = com::android::input::flags;
+
 namespace android {
 
 namespace {
@@ -461,9 +463,15 @@ void InputReader::refreshConfigurationLocked(ConfigurationChanges changes) {
     ALOGI("Reconfiguring input devices, changes=%s", changes.string().c_str());
     nsecs_t now = systemTime(SYSTEM_TIME_MONOTONIC);
 
-    for (auto& devicePair : mDevices) {
-        std::shared_ptr<InputDevice>& device = devicePair.second;
-        mPendingArgs += device->configure(now, mConfig, changes);
+    if (input_flags::only_reconfigure_merged_devices_once()) {
+        for (auto& [device, rawIds] : mDeviceToEventHubIdsMap) {
+            mPendingArgs += device->configure(now, mConfig, changes);
+        }
+    } else {
+        for (auto& devicePair : mDevices) {
+            std::shared_ptr<InputDevice>& device = devicePair.second;
+            mPendingArgs += device->configure(now, mConfig, changes);
+        }
     }
 
     if (changes.test(Change::POINTER_CAPTURE)) {
