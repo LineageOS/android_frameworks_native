@@ -377,9 +377,6 @@ public:
     virtual std::optional<int32_t> getBatteryStatus(RawDeviceId deviceId,
                                                     int32_t batteryId) const = 0;
 
-    /* Requests the EventHub to reopen all input devices on the next call to getEvents(). */
-    virtual void requestReopenDevices() = 0;
-
     /* Wakes up getEvents() if it is blocked on a read. */
     virtual void wake() = 0;
 
@@ -599,8 +596,6 @@ public:
     void vibrate(RawDeviceId deviceId, const VibrationElement& effect) override final;
     void cancelVibrate(RawDeviceId deviceId) override final;
     std::vector<int32_t> getVibratorIds(RawDeviceId deviceId) const override final;
-
-    void requestReopenDevices() override final;
 
     void wake() override final;
 
@@ -827,7 +822,6 @@ private:
     std::vector<std::unique_ptr<Device>> mOpeningDevices;
     std::vector<std::unique_ptr<Device>> mClosingDevices;
 
-    bool mNeedToReopenDevices;
     bool mNeedToScanDevices;
     std::vector<std::string> mExcludedDevices;
     std::vector<RawDeviceId> mDeviceIdsToReopen;

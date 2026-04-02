@@ -234,7 +234,6 @@ private:
                           const std::unordered_map<int32_t, int32_t>& axisRemapping) override {}
     void dump(std::string&) const override {}
     void monitor() const override {}
-    void requestReopenDevices() override {}
     void wake() override {}
 };
 

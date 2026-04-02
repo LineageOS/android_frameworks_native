@@ -1010,7 +1010,6 @@ EventHub::EventHub(void)
       : mBuiltInKeyboardId(NO_BUILT_IN_KEYBOARD),
         mNextDeviceId(1),
         mControllerNumbers(),
-        mNeedToReopenDevices(false),
         mNeedToScanDevices(true),
         mPendingEventCount(0),
         mPendingEventIndex(0),
@@ -2022,17 +2021,6 @@ std::vector<RawEvent> EventHub::getEvents(int timeoutMillis) {
     bool awoken = false;
     for (;;) {
         nsecs_t now = systemTime(SYSTEM_TIME_MONOTONIC);
-
-        // Reopen input devices if needed.
-        if (mNeedToReopenDevices) {
-            mNeedToReopenDevices = false;
-
-            ALOGI("Reopening all input devices due to a configuration change.");
-
-            closeAllDevicesLocked();
-            mNeedToScanDevices = true;
-            break; // return to the caller before we actually rescan
-        }
 
         handleSysfsNodeChangeNotificationsLocked();
 
@@ -3140,13 +3128,6 @@ status_t EventHub::scanVideoDirLocked(const std::string& dirname) {
         }
     }
     return OK;
-}
-
-void EventHub::requestReopenDevices() {
-    ALOGV("requestReopenDevices() called");
-
-    std::scoped_lock _l(mLock);
-    mNeedToReopenDevices = true;
 }
 
 bool EventHub::setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) {
