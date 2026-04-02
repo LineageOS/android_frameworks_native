@@ -668,8 +668,8 @@ private:
     sp<gui::WindowInfosListener> mWindowInfoListener;
 
     void setInputWindowsLocked(
-            const std::vector<sp<android::gui::WindowInfoHandle>>& inputWindowHandles,
-            ui::LogicalDisplayId displayId) REQUIRES(mLock);
+            const std::map<ui::LogicalDisplayId, std::vector<sp<android::gui::WindowInfoHandle>>>&
+                    handlesPerDisplay) REQUIRES(mLock);
 
     sp<android::gui::WindowInfoHandle> getFocusedWindowHandleLocked(
             ui::LogicalDisplayId displayId) const REQUIRES(mLock);
