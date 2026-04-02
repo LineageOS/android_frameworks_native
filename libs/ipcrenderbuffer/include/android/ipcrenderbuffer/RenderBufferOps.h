@@ -71,9 +71,11 @@
 
 #define IPCRENDERBUFFER_UNIMPLEMENTED_IS_FATAL 0
 #ifdef IPCRENDERRBUFFER_UNIMPLEMENTED_IS_FATAL
-#define IPCRENDERBUFFER_UNIMPLEMENTED LOG_ALWAYS_FATAL("Not implemented %s", __FUNCTION)
+#define IPCRENDERBUFFER_UNIMPLEMENTED \
+    LOG_ALWAYS_FATAL("Not implemented %s at %s:%d", __PRETTY_FUNCTION__, __FILE__, __LINE__)
 #else
-#define IPCRENDERBUFFER_UNIMPLEMENTED ALOGE("Not implemented %s", __FUNCTION__)
+#define IPCRENDERBUFFER_UNIMPLEMENTED \
+    ALOGE("Not implemented %s at %s:%d", __PRETTY_FUNCTION__, __FILE__, __LINE__)
 #endif
 
 namespace android {
@@ -102,6 +104,7 @@ struct IPCServerBitmap {
     sp<GraphicBuffer> buffer;
     sk_sp<SkImage> image;
     sk_sp<SkSurface> surface;
+    std::shared_ptr<void> textureRef;
 };
 
 struct IPCServerResourceCache {

@@ -52,8 +52,8 @@ sk_sp<SkSurface> IPCRecordingCanvas::onNewSurface(const SkImageInfo&, const SkSu
 
 bool IPCRecordingCanvas::startRecording(int width, int height) {
     LOG_ALWAYS_FATAL_IF(mIsRecording, "Already recording");
-    this->resetCanvas(width, height);
     if (!mRenderCommandBufferProducer->startRecording(width, height)) return false;
+    this->resetCanvas(width, height);
     mIsRecording = true;
     return true;
 }
@@ -84,10 +84,12 @@ void IPCRecordingCanvas::willRestore() {
     auto op = RestoreOp::Create(getCmdBuffer());
     LOG_ALWAYS_FATAL_IF(op == nullptr, "%s : Failed to alloc op", __func__);
 }
-bool IPCRecordingCanvas::onDoSaveBehind(const SkRect*) {
+bool IPCRecordingCanvas::onDoSaveBehind(const SkRect* subset) {
     IPC_CANVAS_TRACE_CALL;
-    ALOGE("onDoSaveBehind Not implemented");
-    return true; // ?
+    LOG_ALWAYS_FATAL_IF(!mIsRecording, "Not recording");
+    auto op = SaveBehindOp::Create(getCmdBuffer(), subset ? *subset : SkRect::MakeEmpty());
+    LOG_ALWAYS_FATAL_IF(op == nullptr, "%s : Failed to alloc op", __func__);
+    return true;
 }
 
 void IPCRecordingCanvas::didConcat44(const SkM44& m) {

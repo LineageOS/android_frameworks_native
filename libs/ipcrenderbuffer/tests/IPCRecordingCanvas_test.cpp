@@ -28,9 +28,12 @@
 
 #include <android-base/file.h>
 #include <android/bitmap.h>
+
+#include <SkAndroidFrameworkUtils.h>
 #include <android/data_space.h>
 #include <filesystem>
 #include <fstream>
+#include "src/core/SkCanvasPriv.h"
 
 #include <SkCanvas.h>
 #include <SkDashPathEffect.h>
@@ -659,6 +662,25 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) {
     EXPECT_TRUE(compareSurfaces(expectedCanvas.surface, mIPCCanvasBackend.surface,
                                 "FrameDependenciesResolveCorrectly"))
             << "Canvas did not correctly resolve offscreen render target and uploaded bitmap.";
+}
+
+TEST_F(IPCRecordingCanvasTest, DrawBehind) {
+    auto drawBehind = [&](SkCanvas* c) {
+        SkPaint paint;
+        paint.setColor(SK_ColorRED);
+        SkCanvasPriv::DrawBehind(c, paint);
+    };
+    ASSERT_TRUE(compareRendering(drawBehind, "DrawBehind"));
+}
+
+TEST_F(IPCRecordingCanvasTest, SaveBehind) {
+    auto saveBehind = [&](SkCanvas* c) {
+        SkRect subset = SkRect::MakeXYWH(50, 50, 100, 100);
+        SkAndroidFrameworkUtils::SaveBehind(c, &subset);
+        c->drawColor(SK_ColorGREEN);
+        c->restore();
+    };
+    ASSERT_TRUE(compareRendering(saveBehind, "SaveBehind"));
 }
 
 } // namespace android

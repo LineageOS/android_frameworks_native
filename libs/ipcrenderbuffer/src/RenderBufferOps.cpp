@@ -17,10 +17,13 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
 
+#define ATRACE_TAG ATRACE_TAG_GRAPHICS
 #include <SkColorFilter.h>
 #include <SkSurface.h>
+#include <utils/Trace.h>
 
 #include "SkFontScanner_FreeType.h"
+#include "src/core/SkCanvasPriv.h"
 #include "src/core/SkReadBuffer.h"
 //#include "src/core/SkVerticesPriv.h"
 #include "src/core/SkWriteBuffer.h"
@@ -31,8 +34,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#define DUMP_OPS 0
-// #define DUMP_OPS 1
+constexpr bool DUMP_OPS = false;
 
 namespace android {
 
@@ -357,6 +359,8 @@ void renderOps(const RList<IPCRenderBufferOp>* opList, IPCServerResourceCache* c
     bool renderingOffscreenLayer = false;
 
     for (const IPCRenderBufferOp* childOp = opList->mHead; childOp; childOp = childOp->next) {
+        // ATRACE_NAME(opTypeToString(childOp->type).c_str());
+
         if constexpr (DUMP_OPS) {
             ALOGE("Rendering op %s", opTypeToString(childOp->type).c_str());
             ALOGE("Details %s", opToString(childOp).c_str());
@@ -436,8 +440,12 @@ bool renderCommandBufferToCanvas(IPCServerResourceCache* cache,
                                  uint64_t targetFrameId) {
     IpcRenderRegion* ipcRegion = consumer->getRenderRegion();
 
+    std::string funcName =
+            "renderCommandBufferToCanvas targetFrame " + std::to_string(targetFrameId);
+    ATRACE_NAME(funcName.c_str());
+
     if constexpr (DUMP_OPS) {
-        ALOGE("Rendering command buffer");
+        ALOGE("Beginning IPC rendering");
     }
 
     SkMatrix rootMatrix = canvas->getTotalMatrix();
@@ -448,19 +456,37 @@ bool renderCommandBufferToCanvas(IPCServerResourceCache* cache,
     while (auto* entry = ipcRegion->mCmds.peek()) {
         IPCRenderCommandFrame* cur = static_cast<IPCRenderCommandFrame*>(entry);
         if (cur->frameId > targetFrameId) {
+            if constexpr (DUMP_OPS) {
+                ALOGE("Stopping at future frame %" PRIu64 " (target: %" PRIu64 ")", cur->frameId,
+                      targetFrameId);
+            }
             // Stop, we hit a future frame
             break;
         } else if (cur->frameId < targetFrameId) {
+            if constexpr (DUMP_OPS) {
+                ALOGE("Skipping frame %" PRIu64 " (target: %" PRIu64 ")", cur->frameId,
+                      targetFrameId);
+            }
             // Skip this frame we know there will be another frame afterwards otherwise
             // the client would not send a greater target frame
 
-            // Execute the pre and post draw ops since they may have side effects
-            renderOps(&cur->mPreDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
-            renderOps(&cur->mPostDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
+            {
+                std::string skipName = "SkipFrame " + std::to_string(cur->frameId);
+                ATRACE_NAME(skipName.c_str());
+
+                // Execute the pre and post draw ops since they may have side effects
+                renderOps(&cur->mPreDrawOps, cache, canvas, renderProxyCallback, rootMatrix,
+                          rootClip);
+                renderOps(&cur->mPostDrawOps, cache, canvas, renderProxyCallback, rootMatrix,
+                          rootClip);
+            }
 
             ipcRegion->mCmds.pop();
             continue;
         } else {
+            if constexpr (DUMP_OPS) {
+                ALOGE("Found target frame %" PRIu64, cur->frameId);
+            }
             ipcRegion->mConsumerFrameId = cur->frameId;
             // We found the target frame
             frame = cur;
@@ -470,14 +496,22 @@ bool renderCommandBufferToCanvas(IPCServerResourceCache* cache,
 
     if (!frame) return false;
 
-    renderOps(&frame->mPreDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
-    frame->mPreDrawOps.clear();
+    {
+        std::string frameName = "RenderCommandBufferFrame " + std::to_string(frame->frameId);
+        ATRACE_NAME(frameName.c_str());
 
-    renderOps(&frame->mDrawingOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
+        renderOps(&frame->mPreDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
+        frame->mPreDrawOps.clear();
 
-    renderOps(&frame->mPostDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
-    frame->mPostDrawOps.clear();
+        renderOps(&frame->mDrawingOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
 
+        renderOps(&frame->mPostDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
+        frame->mPostDrawOps.clear();
+    }
+
+    if constexpr (DUMP_OPS) {
+        ALOGE("Ending IPC rendering");
+    }
     return true;
 }
 
@@ -604,7 +638,7 @@ SaveBehindOp* SaveBehindOp::Create(RenderCommandBuffer& region, const SkRect& su
 }
 
 void SaveBehindOp::draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache) {
-    SkAndroidFrameworkUtils::SaveBehind(c, &subset);
+    SkAndroidFrameworkUtils::SaveBehind(c, subset.isEmpty() ? nullptr : &subset);
 }
 
 std::string SaveBehindOp::toString() const {
@@ -821,7 +855,7 @@ DrawBehindOp* DrawBehindOp::Create(RenderCommandBuffer& region, const SkPaint& p
 }
 
 void DrawBehindOp::draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache) {
-    IPCRENDERBUFFER_UNIMPLEMENTED;
+    SkCanvasPriv::DrawBehind(c, fromShmemPaint(paint, serverCache));
 }
 std::string DrawBehindOp::toString() const {
     return "DrawBehindOp";

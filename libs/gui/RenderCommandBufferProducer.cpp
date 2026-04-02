@@ -69,7 +69,15 @@ int RenderCommandBufferProducer::getFd() {
     return mAshmemFdRenderRegion;
 }
 
+constexpr uint64_t kMaxQueuedFrames = 5;
+
 bool RenderCommandBufferProducer::startRecording(int width, int height) {
+    if (mRenderRegion->mProducerFrameId >= mRenderRegion->mConsumerFrameId + kMaxQueuedFrames) {
+        ALOGE("OOPR command buffer full producer=%" PRIu64 " consumer=%" PRIu64,
+              mRenderRegion->mProducerFrameId, mRenderRegion->mConsumerFrameId);
+        return false;
+    }
+
     uint64_t frameId = mRenderRegion->mProducerFrameId + 1;
     IPCRenderCommandFrame* frame = mRenderRegion->mCmds.reserve<IPCRenderCommandFrame>();
     if (!frame) {
