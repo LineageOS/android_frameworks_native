@@ -21,7 +21,9 @@ mod payload;
 mod vsock_selinux;
 
 use crate::config::{AiSealConfig, ExportedServiceWithOwner};
-use crate::instance_data::{invalidate_current_vm, InstanceData};
+use crate::instance_data::{
+    invalidate_current_vm, read_boot_history, reset_boot_history, write_boot_history, InstanceData,
+};
 use crate::package_manager::PackageManager;
 use crate::payload::VmPayload;
 use crate::vsock_selinux::connect_with_cid_port_context;
@@ -65,6 +67,7 @@ use vmclient::{DeathReason, ErrorCode, VmInstance, VmWaitError};
 
 const LOG_TAG: &str = "AiSealHostService";
 const AISEAL_VM_START_TIMEOUT: Duration = Duration::from_secs(244);
+const MAX_BOOT_FAILURES: u32 = 5;
 
 fn handle_vm_death(
     reason: DeathReason,
@@ -72,6 +75,12 @@ fn handle_vm_death(
     instance_id: &[u8; 64],
     vm_dir: &str,
 ) -> Result<()> {
+    let mut history = read_boot_history().unwrap_or_default();
+    history.death_reasons.push(format!("{:?}", reason));
+    if history.death_reasons.len() > MAX_BOOT_FAILURES as usize {
+        history.death_reasons.remove(0);
+    }
+
     match reason {
         DeathReason::PvmFirmwarePublicKeyMismatch
         | DeathReason::PvmFirmwareInstanceImageChanged
@@ -81,11 +90,22 @@ fn handle_vm_death(
             // All verification errors should invalidate stored data
             invalidate_current_vm(instance_id, vm_dir, virt_service)
         }
+        DeathReason::Hangup => {
+            error!("VM timed out during startup, not incrementing failure counter.");
+            write_boot_history(&history)
+        }
         _ => {
             error!("Unexpected VM death: {reason:?}");
-            // All other death reasons may be temporary, don't invalidate data
-            // TODO: try to cleanup data on repeated failures
-            Ok(())
+            history.boot_failures += 1;
+            if history.boot_failures >= MAX_BOOT_FAILURES {
+                warn!(
+                    "Wiping VM storage due to {} consecutive boot failures. Reasons: {:?}",
+                    history.boot_failures, history.death_reasons
+                );
+                invalidate_current_vm(instance_id, vm_dir, virt_service)
+            } else {
+                write_boot_history(&history)
+            }
         }
     }
 }
@@ -191,8 +211,15 @@ fn try_main() -> Result<()> {
     match ready {
         Ok(()) => {
             info!("VM ready");
+            reset_boot_history()?;
         }
         Err(VmWaitError::TimedOut) => {
+            handle_vm_death(
+                DeathReason::Hangup,
+                virtualization_service.as_ref(),
+                &instance_id,
+                &vm_dir,
+            )?;
             bail!("VM timed out during startup");
         }
         Err(VmWaitError::Died { reason }) => {
@@ -212,6 +239,13 @@ fn try_main() -> Result<()> {
                 handle_vm_death(reason, virtualization_service.as_ref(), &instance_id, &vm_dir)?;
                 bail!("VM has unexpectedly finished - reason {:?}", reason);
             }
+            // If the VM finished without a death reason, we still treat it as a failure
+            handle_vm_death(
+                DeathReason::Unknown,
+                virtualization_service.as_ref(),
+                &instance_id,
+                &vm_dir,
+            )?;
             bail!("VM has unexpectedly finished");
         }
     }
