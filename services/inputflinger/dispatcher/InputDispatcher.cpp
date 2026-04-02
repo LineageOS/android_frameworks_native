@@ -881,6 +881,45 @@ std::string dumpWindowForTouchOcclusion(const WindowInfo& info, bool isTouchedWi
                         binderToString(info.applicationInfo.token).c_str());
 }
 
+void checkInputWindowPreconditions(const std::map<ui::LogicalDisplayId,
+        std::vector<sp<WindowInfoHandle>>>& handlesPerDisplay) {
+    for (const auto& [_, windowInfoHandles] : handlesPerDisplay) {
+        for (const sp<WindowInfoHandle>& window : windowInfoHandles) {
+            const WindowInfo& info = *window->getInfo();
+
+            // Ensure all tokens are null if the window has feature NO_INPUT_CHANNEL
+            const bool noInputChannel =
+                info.inputConfig.test(WindowInfo::InputConfig::NO_INPUT_CHANNEL);
+            if (noInputChannel && window->getToken() != nullptr) {
+                ALOGE("%s has feature NO_INPUT_CHANNEL, but a non-null token. Clearing",
+                    window->getName().c_str());
+                window->releaseChannel();
+            }
+
+            // Ensure all spy windows are trusted overlays
+            LOG_ALWAYS_FATAL_IF(info.isSpy() &&
+                                        !info.inputConfig.test(
+                                                WindowInfo::InputConfig::TRUSTED_OVERLAY),
+                                "%s has feature SPY, but is not a trusted overlay.",
+                                window->getName().c_str());
+
+            // Ensure all stylus interceptors are trusted overlays
+            LOG_ALWAYS_FATAL_IF(info.interceptsStylus() &&
+                                        !info.inputConfig.test(
+                                                WindowInfo::InputConfig::TRUSTED_OVERLAY),
+                                "%s has feature INTERCEPTS_STYLUS, but is not a trusted overlay.",
+                                window->getName().c_str());
+
+            // Ensure all do-not-pilfer requests come from trusted overlays
+            LOG_ALWAYS_FATAL_IF(info.inputConfig.test(WindowInfo::InputConfig::DO_NOT_PILFER) &&
+                                        !info.inputConfig.test(
+                                                WindowInfo::InputConfig::TRUSTED_OVERLAY),
+                                "%s has feature DO_NOT_PILFER, but is not a trusted overlay.",
+                                window->getName().c_str());
+        }
+    }
+}
+
 } // namespace
 
 ui::LogicalDisplayId InputDispatcher::calculateIntendedDisplayIdLocked(
@@ -5697,40 +5736,6 @@ void InputDispatcher::setInputWindowsLocked(
     }
     ScopedSyntheticEventTracer traceContext(mTracer);
 
-    // Check preconditions for new input windows
-    for (const sp<WindowInfoHandle>& window : windowInfoHandles) {
-        const WindowInfo& info = *window->getInfo();
-
-        // Ensure all tokens are null if the window has feature NO_INPUT_CHANNEL
-        const bool noInputWindow = info.inputConfig.test(WindowInfo::InputConfig::NO_INPUT_CHANNEL);
-        if (noInputWindow && window->getToken() != nullptr) {
-            ALOGE("%s has feature NO_INPUT_WINDOW, but a non-null token. Clearing",
-                  window->getName().c_str());
-            window->releaseChannel();
-        }
-
-        // Ensure all spy windows are trusted overlays
-        LOG_ALWAYS_FATAL_IF(info.isSpy() &&
-                                    !info.inputConfig.test(
-                                            WindowInfo::InputConfig::TRUSTED_OVERLAY),
-                            "%s has feature SPY, but is not a trusted overlay.",
-                            window->getName().c_str());
-
-        // Ensure all stylus interceptors are trusted overlays
-        LOG_ALWAYS_FATAL_IF(info.interceptsStylus() &&
-                                    !info.inputConfig.test(
-                                            WindowInfo::InputConfig::TRUSTED_OVERLAY),
-                            "%s has feature INTERCEPTS_STYLUS, but is not a trusted overlay.",
-                            window->getName().c_str());
-
-        // Ensure all do-not-pilfer requests come from trusted overlays
-        LOG_ALWAYS_FATAL_IF(info.inputConfig.test(WindowInfo::InputConfig::DO_NOT_PILFER) &&
-                                    !info.inputConfig.test(
-                                            WindowInfo::InputConfig::TRUSTED_OVERLAY),
-                            "%s has feature DO_NOT_PILFER, but is not a trusted overlay.",
-                            window->getName().c_str());
-    }
-
     // Copy old handles for release if they are no longer present.
     const std::vector<sp<WindowInfoHandle>> oldWindowHandles =
             mWindowInfos.getWindowHandlesForDisplay(displayId);
@@ -7388,6 +7393,9 @@ void InputDispatcher::onWindowInfosChanged(const gui::WindowInfosUpdate& update)
     for (const auto& info : update.windowInfos) {
         handlesPerDisplay[info.displayId].push_back(sp<WindowInfoHandle>::make(info));
     }
+
+    // Check preconditions for new input windows
+    checkInputWindowPreconditions(handlesPerDisplay);
 
     { // acquire lock
         std::scoped_lock _l(mLock);
