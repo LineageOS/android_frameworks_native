@@ -1,5 +1,5 @@
 service hidservice /system/bin/hidservice
-    interface aidl hidservice
+    interface aidl hid
     disabled
     oneshot
     user system

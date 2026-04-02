@@ -18,10 +18,13 @@
 
 use android_hardware_hid::aidl::android::hardware::hid::IHidManager::BnHidManager;
 use android_hardware_input_flags::hid_api;
-use binder::BinderFeatures;
-use hidservice::hid_manager::HidManager;
 
 use anyhow::{bail, Result};
+use binder::BinderFeatures;
+use binder_tokio::TokioRuntime;
+use tokio::runtime::Handle;
+
+use hidservice::hid_manager::HidManager;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -40,7 +43,12 @@ async fn main() -> Result<()> {
 
     binder::register_lazy_service(
         "hid",
-        BnHidManager::new_binder(HidManager {}, BinderFeatures::default()).as_binder(),
+        BnHidManager::new_async_binder(
+            HidManager::new().await,
+            TokioRuntime(Handle::current()),
+            BinderFeatures::default(),
+        )
+        .as_binder(),
     )?;
 
     tokio::task::block_in_place(binder::ProcessState::join_thread_pool);
