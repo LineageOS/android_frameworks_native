@@ -128,10 +128,6 @@ static constexpr ftl::Flags<MotionFlag>
         EXPECTED_WALLPAPER_FLAGS{MotionFlag::WINDOW_IS_OBSCURED,
                                  MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED};
 
-static const std::chrono::milliseconds DEFAULT_PRE_ANR_TIMEOUT_WINDOW = std::chrono::milliseconds(
-        android::os::IInputConstants::UNMULTIPLIED_DEFAULT_PRE_ANR_TIMEOUT_WINDOW_MILLIS *
-        base::HwTimeoutMultiplier());
-
 using ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID;
 
 /**
@@ -11053,8 +11049,12 @@ TEST_F(InputDispatcherSingleWindowAnr,
        NoFocusedWindow_PreAnrFiresAtHalfTimeout_WhenHalfGreaterThanDefaultWindow) {
     SCOPED_FLAG_OVERRIDE(enable_anr_warning_callback_input_dispatcher, true);
 
+    constexpr auto testTimeout = 100ms;
+    mDispatcher->setPreAnrTimeoutWindowForTest(testTimeout);
+
     // Pick a timeout where half clearly exceeds the default pre-ANR window.
-    const auto anrTimeout = DEFAULT_PRE_ANR_TIMEOUT_WINDOW * 4;
+    const auto anrTimeout = testTimeout * 4;
+
     mApplication->setDispatchingTimeout(anrTimeout);
 
     // half > defaultPreAnrWindow, so the half-timeout path wins.
@@ -11081,12 +11081,15 @@ TEST_F(InputDispatcherSingleWindowAnr,
        NoFocusedWindow_PreAnrUsesDefaultMinimumWindow_WhenHalfLessThanDefaultWindow) {
     SCOPED_FLAG_OVERRIDE(enable_anr_warning_callback_input_dispatcher, true);
 
-    // Pick a timeout where half is clearly less than the default pre-ANR window.
-    const auto anrTimeout = DEFAULT_PRE_ANR_TIMEOUT_WINDOW + 500ms;
+    // Pick a pre-ANR window and timeout where anrTimeout/2 < preAnrWindow,
+    // so the default window path wins over the half-timeout path.
+    static constexpr auto preAnrWindow = 400ms;
+    mDispatcher->setPreAnrTimeoutWindowForTest(preAnrWindow);
+
+    const auto anrTimeout = preAnrWindow + 200ms;
     mApplication->setDispatchingTimeout(anrTimeout);
 
     // half < defaultPreAnrWindow, so the default window wins.
-    const auto preAnrWindow = DEFAULT_PRE_ANR_TIMEOUT_WINDOW;
     const auto preAnrDelay = anrTimeout - preAnrWindow;
 
     mWindow->setFocusable(false);
@@ -11102,15 +11105,17 @@ TEST_F(InputDispatcherSingleWindowAnr,
     mFakePolicy->assertNotifyPreNoFocusedWindowAnrWasCalled(200ms, anrTimeout, mApplication);
 
     // Full ANR after the remaining time.
-    mFakePolicy->assertNotifyNoFocusedWindowAnrWasCalled(DEFAULT_PRE_ANR_TIMEOUT_WINDOW,
-                                                         mApplication);
+    mFakePolicy->assertNotifyNoFocusedWindowAnrWasCalled(preAnrWindow, mApplication);
 }
 
 TEST_F(InputDispatcherSingleWindowAnr,
        NoFocusedWindow_PreAnrCancelledWhenWindowBecomesFocusableBeforePreWindow) {
     SCOPED_FLAG_OVERRIDE(enable_anr_warning_callback_input_dispatcher, true);
 
-    const auto anrTimeout = DEFAULT_PRE_ANR_TIMEOUT_WINDOW * 4;
+    const auto preAnrWindow = 100ms;
+    mDispatcher->setPreAnrTimeoutWindowForTest(preAnrWindow);
+
+    const auto anrTimeout = preAnrWindow * 4;
     mApplication->setDispatchingTimeout(anrTimeout);
 
     mWindow->setFocusable(false);
@@ -11124,8 +11129,7 @@ TEST_F(InputDispatcherSingleWindowAnr,
     mWindow->consumeFocusEvent(true);
 
     // Wait past the would-have-been pre-ANR time, confirm no pre-ANR.
-    const auto preAnrWindow = anrTimeout / 2;
-    mFakePolicy->assertNotifyPreNoFocusedWindowAnrWasNotCalled(preAnrWindow + 300ms);
+    mFakePolicy->assertNotifyPreNoFocusedWindowAnrWasNotCalled((anrTimeout / 2) + 300ms);
 }
 
 // We have a focused application, but no focused window
