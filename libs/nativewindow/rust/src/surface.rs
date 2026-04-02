@@ -158,7 +158,7 @@ impl Surface {
     }
 
     /// Locks the window's next drawing surface for writing, and returns it.
-    pub fn lock(&mut self, bounds: Option<&mut ARect>) -> Result<Buffer, ErrorCode> {
+    pub fn lock(&mut self, bounds: Option<&mut ARect>) -> Result<Buffer<'_>, ErrorCode> {
         let mut buffer = buffer::EMPTY;
         // SAFETY: The ANativeWindow pointer we pass is guaranteed to be non-null and valid because
         // it must have been allocated by `ANativeWindow_allocate` or `ANativeWindow_readFromParcel`
