@@ -30,6 +30,7 @@
 #include <include/gpu/ganesh/GrBackendSemaphore.h>
 #include <include/gpu/ganesh/GrContextOptions.h>
 #include <include/private/SkHdrMetadata.h>
+#include <math/HashCombine.h>
 #include <renderengine/ExternalTexture.h>
 #include <renderengine/RenderEngine.h>
 #include <sys/types.h>
@@ -51,6 +52,7 @@
 #include "filters/MouriMap.h"
 #include "filters/RuntimeEffectManager.h"
 #include "filters/StretchShaderFactory.h"
+#include "ui/BlurRegion.h"
 
 class SkData;
 
@@ -72,6 +74,26 @@ class Texture;
 namespace skia {
 
 class BlurFilter;
+
+struct BlurCacheKey {
+    std::string displayId;
+    uint32_t uniqueLayerId;
+    uint32_t blurRadius;
+
+    bool operator==(const BlurCacheKey&) const = default;
+
+    struct Hash {
+        std::size_t operator()(const BlurCacheKey& key) const {
+            return android::hashCombine(key.displayId, key.uniqueLayerId, key.blurRadius);
+        }
+    };
+};
+
+struct CachedBlurData {
+    nsecs_t lastUpdateTimestamp;
+    sk_sp<SkImage> image;
+    SkRect blurRect;
+};
 
 class SkiaRenderEngine : public RenderEngine {
 public:
@@ -213,6 +235,8 @@ private:
 
     CacheManagementPolicy activeContextCachePolicy() const;
 
+    bool isBlurCacheValid(const BlurCacheKey& key, const SkRect& blurRect,
+                          const nsecs_t currentTime, const nsecs_t targetIntervalNs) const;
     // If requiresLinearEffect is true or the layer has a stretchEffect a new shader is returned.
     // Otherwise it returns the input shader.
     struct RuntimeEffectShaderParameters {
@@ -271,6 +295,9 @@ private:
 
     std::atomic<bool> mRenderDocCaptureNextFrame;
     RenderDocUtils mRenderDoc;
+
+    // Persistent blur cache, which can be used to avoid generating blurs on every frame.
+    std::unordered_map<BlurCacheKey, CachedBlurData, BlurCacheKey::Hash> mPersistentBlurCache;
 };
 
 } // namespace skia

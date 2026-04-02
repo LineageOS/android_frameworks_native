@@ -358,6 +358,18 @@ public:
         mLifecycleManager.applyTransactions(transactions);
     }
 
+    void setBlurThrottlingTargetFps(uint32_t id, int blurThrottlingTargetFps) {
+        std::vector<QueuedTransactionState> transactions;
+        transactions.emplace_back();
+        transactions.back().states.push_back({});
+
+        transactions.back().states.front().state.what =
+                layer_state_t::eBlurThrottlingTargetFpsChanged;
+        transactions.back().states.front().layerId = id;
+        transactions.back().states.front().state.blurThrottlingTargetFps = blurThrottlingTargetFps;
+        mLifecycleManager.applyTransactions(transactions);
+    }
+
     void setBackgroundBlurScale(uint32_t id, float backgroundBlurScale) {
         std::vector<QueuedTransactionState> transactions;
         transactions.emplace_back();

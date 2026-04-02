@@ -28,6 +28,7 @@
 #include "Scheduler/LayerInfo.h"
 #include "compositionengine/LayerFE.h"
 
+#include <cstdint>
 #include <optional>
 
 struct RenderCommandBuffer;
@@ -124,6 +125,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     ui::Transform::RotationFlags fixedTransformHint;
     std::optional<ui::Transform::RotationFlags> transformHint;
     bool handleSkipScreenshotFlag = false;
+    int32_t blurThrottlingTargetFps = 0;
     int32_t frameRateSelectionPriority = -1;
     float maxDesiredHdrSdrRatio = 0.f;
     LayerHierarchy::TraversalPath mirrorRootPath;

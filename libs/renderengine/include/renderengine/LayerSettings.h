@@ -161,6 +161,7 @@ struct LayerSettings {
     gui::BoxShadowSettings boxShadowSettings;
 
     int backgroundBlurRadius = 0;
+    int32_t blurThrottlingTargetFps = 0;
     float backgroundBlurScale = 1.0f;
 
     std::vector<BlurRegion> blurRegions;
@@ -200,6 +201,7 @@ struct LayerSettings {
         ftl_last = Behind,
     };
     SampleTarget postProcessTarget;
+    uint32_t uniqueLayerId;
 };
 
 // Keep in sync with custom comparison function in

@@ -81,6 +81,7 @@ layer_state_t::layer_state_t()
         clientDrawnCornerRadii(gui::CornerRadii(0.0f)),
         clientDrawnCornerRadiusCrop({0, 0, 0, 0}),
         backgroundBlurRadius(0),
+        blurThrottlingTargetFps(0),
         backgroundBlurScale{1.0f},
         color(0),
         bufferTransform(0),
@@ -163,6 +164,7 @@ status_t layer_state_t::write(Parcel& output) const
     SAFE_PARCEL(output.writeFloat, clientDrawnCornerRadiusCrop.bottom);
     SAFE_PARCEL(output.writeFloat, clientDrawnCornerRadiusCrop.right);
     SAFE_PARCEL(output.writeUint32, backgroundBlurRadius);
+    SAFE_PARCEL(output.writeInt32, blurThrottlingTargetFps);
     SAFE_PARCEL(output.writeFloat, backgroundBlurScale);
     SAFE_PARCEL(output.writeParcelable, metadata);
     SAFE_PARCEL(output.writeFloat, bgColor.r);
@@ -338,6 +340,7 @@ status_t layer_state_t::read(const Parcel& input)
     SAFE_PARCEL(input.readFloat, &clientDrawnCornerRadiusCrop.bottom);
     SAFE_PARCEL(input.readFloat, &clientDrawnCornerRadiusCrop.right);
     SAFE_PARCEL(input.readUint32, &backgroundBlurRadius);
+    SAFE_PARCEL(input.readInt32, &blurThrottlingTargetFps);
     SAFE_PARCEL(input.readFloat, &backgroundBlurScale);
     SAFE_PARCEL(input.readParcelable, &metadata);
 
@@ -733,6 +736,10 @@ void layer_state_t::merge(const layer_state_t& other) {
         what |= eBackgroundBlurRadiusChanged;
         backgroundBlurRadius = other.backgroundBlurRadius;
     }
+    if (other.what & eBlurThrottlingTargetFpsChanged) {
+        what |= eBlurThrottlingTargetFpsChanged;
+        blurThrottlingTargetFps = other.blurThrottlingTargetFps;
+    }
     if (other.what & eBackgroundBlurScaleChanged) {
         what |= eBackgroundBlurScaleChanged;
         backgroundBlurScale = other.backgroundBlurScale;
@@ -994,6 +1001,7 @@ layer_state_t::LayerChangedSet layer_state_t::diff(const layer_state_t& other) c
     CHECK_DIFF(diff, eClientDrawnCornerRadiusChanged, other, clientDrawnCornerRadii);
     CHECK_DIFF(diff, eClientDrawnCornerRadiusChanged, other, clientDrawnCornerRadiusCrop);
     CHECK_DIFF(diff, eBackgroundBlurRadiusChanged, other, backgroundBlurRadius);
+    CHECK_DIFF(diff, eBlurThrottlingTargetFpsChanged, other, blurThrottlingTargetFps);
     CHECK_DIFF(diff, eBackgroundBlurScaleChanged, other, backgroundBlurScale);
     if (other.what & eBlurRegionsChanged) diff |= eBlurRegionsChanged;
     if (other.what & eRelativeLayerChanged) {
