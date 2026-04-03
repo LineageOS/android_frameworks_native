@@ -80,7 +80,7 @@ public:
      * resampling will be performed. resamplerCreator must never return nullptr.
      */
     explicit InputConsumerNoResampling(
-            const std::shared_ptr<InputChannel>& channel, sp<Looper> looper,
+            std::unique_ptr<InputChannel> channel, sp<Looper> looper,
             InputConsumerCallbacks& callbacks,
             std::function<std::unique_ptr<Resampler>()> resamplerCreator);
 
@@ -116,7 +116,7 @@ public:
     std::string dump() const;
 
 private:
-    std::shared_ptr<InputChannel> mChannel;
+    std::unique_ptr<InputChannel> mChannel;
     sp<Looper> mLooper;
     InputConsumerCallbacks& mCallbacks;
     const std::function<std::unique_ptr<Resampler>()> mResamplerCreator;

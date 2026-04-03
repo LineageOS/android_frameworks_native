@@ -19,6 +19,7 @@
 #include <queue>
 #include <string>
 
+#include <android-base/logging.h>
 #include <android-base/result.h>
 #include <gtest/gtest.h>
 #include <input/InputTransport.h>
@@ -26,7 +27,7 @@
 
 namespace android {
 
-class TestInputChannel final : public InputChannel {
+class TestInputChannel {
 public:
     explicit TestInputChannel(const std::string& name);
 
@@ -36,31 +37,59 @@ public:
     void enqueueMessage(const InputMessage& message);
 
     /**
-     * Pushes message to mSentMessages. In the default implementation, InputChannel sends messages
-     * through a file descriptor. TestInputChannel, on the contrary, stores sent messages in
-     * mSentMessages for assertion reasons.
+     * Pushes message to mSentMessages.
      */
-    status_t sendMessage(const InputMessage* message) override;
+    status_t sendMessage(const InputMessage* message);
 
     /**
-     * Returns an InputMessage from mReceivedMessages. This is done instead of retrieving data
-     * directly from fd.
+     * Returns an InputMessage from mReceivedMessages.
      */
-    base::Result<InputMessage> receiveMessage() override;
+    base::Result<InputMessage> receiveMessage();
 
     /**
      * Returns if mReceivedMessages is not empty.
      */
-    bool probablyHasInput() const override;
+    bool probablyHasInput() const;
 
     void assertFinishMessage(uint32_t seq, bool handled);
 
     void assertNoSentMessages() const;
+
+    void setLooperFd(int fd) { mLooperFd = fd; }
+
+    int getFd() const { return mLooperFd; }
+
+    std::string getName() const { return mName; }
 
 private:
     // InputMessages received by the endpoint.
     std::queue<InputMessage> mReceivedMessages;
     // InputMessages sent by the endpoint.
     std::queue<InputMessage> mSentMessages;
+
+    int mLooperFd = -1;
+    const std::string mName;
 };
+
+/**
+ * A proxy InputChannel that delegates all calls to a target TestInputChannel.
+ * This is used to allow InputConsumer to uniquely own an InputChannel while
+ * the test fixture keeps the underlying mock alive via a shared_ptr.
+ */
+class DelegatedInputChannel final : public InputChannel {
+public:
+    explicit DelegatedInputChannel(std::shared_ptr<TestInputChannel> target);
+
+    status_t sendMessage(const InputMessage* message) override {
+        return mTarget->sendMessage(message);
+    }
+
+    base::Result<InputMessage> receiveMessage() override { return mTarget->receiveMessage(); }
+
+    bool probablyHasInput() const override { return mTarget->probablyHasInput(); }
+
+private:
+    const std::shared_ptr<TestInputChannel> mTarget;
+};
+
 } // namespace android

@@ -49,8 +49,7 @@ base::unique_fd generateFileDescriptor() {
 
 // --- TestInputChannel ---
 
-TestInputChannel::TestInputChannel(const std::string& name)
-      : InputChannel{name, generateFileDescriptor(), sp<BBinder>::make()} {}
+TestInputChannel::TestInputChannel(const std::string& name) : mName(name) {}
 
 void TestInputChannel::enqueueMessage(const InputMessage& message) {
     mReceivedMessages.push(message);
@@ -99,4 +98,13 @@ void TestInputChannel::assertFinishMessage(uint32_t seq, bool handled) {
 void TestInputChannel::assertNoSentMessages() const {
     ASSERT_TRUE(mSentMessages.empty());
 }
+
+// --- DelegatedInputChannel ---
+
+DelegatedInputChannel::DelegatedInputChannel(std::shared_ptr<TestInputChannel> target)
+      : InputChannel(target->getName(), generateFileDescriptor(), sp<BBinder>::make()),
+        mTarget(std::move(target)) {
+    mTarget->setLooperFd(getFd());
+}
+
 } // namespace android
