@@ -111,7 +111,9 @@ public:
      */
     bool probablyHasInput() const;
 
-    std::string getName() { return mChannel->getName(); }
+    const std::string& getName() const { return mChannel->getName(); }
+
+    sp<IBinder> getInputChannelToken() const { return mChannel->getConnectionToken(); }
 
     std::string dump() const;
 

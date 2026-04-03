@@ -270,8 +270,7 @@ private:
 };
 
 TEST_F(InputPublisherAndConsumerTest, GetChannel_ReturnsTheChannel) {
-    ASSERT_EQ(mPublisher->getChannel().getConnectionToken(),
-              mConsumer->getChannel()->getConnectionToken());
+    ASSERT_EQ(mPublisher->getChannel().getConnectionToken(), mConsumer->getInputChannelToken());
 }
 
 void InputPublisherAndConsumerTest::publishAndConsumeKeyEvent() {

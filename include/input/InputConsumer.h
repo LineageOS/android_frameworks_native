@@ -38,8 +38,17 @@ public:
     /* Destroys the consumer and releases its input channel. */
     ~InputConsumer();
 
-    /* Gets the underlying input channel. */
-    inline InputChannel* getChannel() { return mChannel.get(); }
+    const std::string& getName() const { return mChannel->getName(); }
+
+    /* Gets the file descriptor of the underlying input channel. */
+    int getInputChannelFd() const { return mChannel->getFd(); }
+
+    /* Gets the connection token of the underlying input channel. */
+    sp<IBinder> getInputChannelToken() const { return mChannel->getConnectionToken(); }
+
+    void waitForMessage(std::chrono::milliseconds timeout) const {
+        mChannel->waitForMessage(timeout);
+    }
 
     /* Contains both the result of the consumption and any unfinished input messages,
      * which must both be handled by the caller. */
