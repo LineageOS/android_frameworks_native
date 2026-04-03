@@ -176,3 +176,18 @@ flag {
   description: "Add traces for debugging GPU present times"
   bug: "450351988"
 } # debug_gpu_present_times
+
+flag {
+  name: "use_blast_buffer_queue_aidl"
+  namespace: "core_graphics"
+  description: "Use AIDL interface for BLASTBufferQueue calls in SurfaceView"
+  bug: "483131211"
+} # use_blast_buffer_queue_aidl
+
+flag {
+  name: "use_remote_blast_buffer_queue"
+  namespace: "core_graphics"
+  description: "Enable remote BLASTBufferQueue for SurfaceView"
+  bug: "483131211"
+} # use_remote_blast_buffer_queue
+
