@@ -405,7 +405,8 @@ void LayerFE::setWasClientComposed(const sp<Fence>& fence) {
 }
 
 bool LayerFE::hasBufferOrSidebandStream() const {
-    return mSnapshot->externalTexture || mSnapshot->sidebandStream;
+    return mSnapshot->externalTexture || mSnapshot->sidebandStream ||
+            mSnapshot->renderCommandBufferFrameId;
 }
 
 bool LayerFE::fillsColor() const {

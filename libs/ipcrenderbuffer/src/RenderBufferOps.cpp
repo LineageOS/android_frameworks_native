@@ -314,47 +314,31 @@ SkPaint fromShmemPaint(const ShmemPaint& paint, IPCServerResourceCache* serverCa
     }
     SkReadBuffer reader(paint.data.data.get(), paint.data.size);
     reader.setAllowSkSL(true);
-    if (serverCache) {
-        SkDeserialProcs procs;
-        procs.fImageCtx = serverCache;
-        procs.fImageProc = [](const void* data, size_t length, void* ctx) -> sk_sp<SkImage> {
-            if (length != sizeof(uint64_t)) {
-                return nullptr;
-            }
-            uint64_t id;
-            memcpy(&id, data, sizeof(id));
-            auto* cache = static_cast<IPCServerResourceCache*>(ctx);
-            auto it = cache->bitmaps.find(id);
-            if (it == cache->bitmaps.end()) {
-                return nullptr;
-            }
-            if (it->second.surface) {
-                return it->second.surface->makeImageSnapshot();
-            }
-            return it->second.image;
-        };
-        reader.setDeserialProcs(procs);
-    }
+    SkDeserialProcs procs;
+    procs.fImageCtx = serverCache;
+    procs.fImageProc = [](const void* data, size_t length, void* ctx) -> sk_sp<SkImage> {
+        if (length != sizeof(uint64_t)) {
+            return nullptr;
+        }
+        uint64_t id;
+        memcpy(&id, data, sizeof(id));
+        auto* cache = static_cast<IPCServerResourceCache*>(ctx);
+        auto it = cache->bitmaps.find(id);
+        if (it == cache->bitmaps.end()) {
+            return nullptr;
+        }
+        if (it->second.surface) {
+            return it->second.surface->makeImageSnapshot();
+        }
+        return it->second.image;
+    };
+    reader.setDeserialProcs(procs);
     return SkPaintPriv::Unflatten(reader);
-}
-
-bool isClear(const IPCRenderBufferOp* op) {
-    if (op->type != TYPE_DRAWPAINT) {
-        return false;
-    }
-    DrawPaintOp *dop = (DrawPaintOp *)op;
-    auto paint = fromShmemPaint(dop->paint, nullptr);
-    auto color = paint.getColor4f();
-    if (color.fR == 0.0f && color.fG == 0.0f && color.fB == 0.0f && color.fA == 0.0f) {
-        return true;
-    }
-    return false;
 }
 
 void renderOps(const RList<IPCRenderBufferOp>* opList, IPCServerResourceCache* cache,
                SkCanvas* canvas, const std::function<void(int)>& renderProxyCallback,
                const SkMatrix& rootMatrix, const SkRect& rootClip) {
-    bool foundFirstDrawingOp = false;
     sk_sp<SkSurface> boundSurface = nullptr;
     bool renderingOffscreenLayer = false;
 
@@ -403,18 +387,6 @@ void renderOps(const RList<IPCRenderBufferOp>* opList, IPCServerResourceCache* c
             }
             boundSurface = nullptr;
         } else {
-            // TODO(b/485930305): Effectively every layer comes with a clear
-            // at the beginning. We skip this as it's not useful (e.g. it will)
-            // end up clearing whatever is underneath in the OOPR case. However
-            // it would be better to just not omit it on the client side.
-            if (!renderingOffscreenLayer && !foundFirstDrawingOp) {
-                if (isDrawingOp(childOp->type)) {
-                    foundFirstDrawingOp = true;
-                }
-                if (isClear(childOp)) {
-                    continue;
-                }
-            }
             SkMatrix initialMatrix;
             SkRect initialClip;
             if (boundSurface) {
@@ -893,7 +865,8 @@ DrawRectOp* DrawRectOp::Create(RenderCommandBuffer& region, const SkRect& r, con
 }
 
 void DrawRectOp::draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache) {
-    c->drawRect(rect, fromShmemPaint(paint, serverCache));
+    SkPaint deserializedPaint = fromShmemPaint(paint, serverCache);
+    c->drawRect(rect, deserializedPaint);
 }
 
 std::string DrawRectOp::toString() const {

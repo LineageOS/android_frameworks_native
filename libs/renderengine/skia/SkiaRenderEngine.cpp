@@ -258,7 +258,8 @@ static inline bool layerSamplesBehind(const android::renderengine::LayerSettings
     if (layer.backgroundBlurRadius > 0 || layer.blurRegions.size() ||
         layer.postProcessTarget == LayerSettings::SampleTarget::Behind) {
         // return false if the content is opaque and would therefore occlude the blur
-        const bool opaqueContent = !layer.source.buffer.buffer || layer.source.buffer.isOpaque;
+        const bool opaqueContent = (!layer.source.buffer.buffer || layer.source.buffer.isOpaque) &&
+                !layer.renderCommandBufferFrameId;
         const bool opaqueAlpha = layer.alpha == 1.0f && !colorTransformModifiesAlpha;
         return layer.skipContentDraw || !(opaqueContent && opaqueAlpha);
     }
@@ -1300,7 +1301,8 @@ void SkiaRenderEngine::drawLayersInternal(
                 float cornerRadius =
                         roundf(preferredOriginalBounds.radii(SkRRect::kUpperLeft_Corner).fX);
                 const bool opaqueContent =
-                        (!layer.source.buffer.buffer || layer.source.buffer.isOpaque) &&
+                        ((layer.source.buffer.buffer && layer.source.buffer.isOpaque) ||
+                         (!layer.source.buffer.buffer && !layer.renderCommandBufferFrameId)) &&
                         layer.alpha == 1.0f;
                 mBoxShadowUtils.drawBoxShadows(canvas, preferredOriginalBounds.rect(), cornerRadius,
                                                layer.boxShadowSettings, supportsForwardPixelKill(),
@@ -1362,12 +1364,11 @@ void SkiaRenderEngine::drawLayersInternal(
                 useFakeOutputDataspaceForRuntimeEffect;
 
         // quick abort from drawing the remaining portion of the layer
-        if (!layer.renderCommandBufferFrameId) {
-            if (layer.skipContentDraw ||
-                (layer.alpha == 0 && !requiresLinearEffect && !layer.disableBlending &&
-                 (!displayColorTransform || displayColorTransform->isAlphaUnchanged()))) {
-                continue;
-            }
+        if (layer.skipContentDraw ||
+            (!layer.renderCommandBufferFrameId && layer.alpha == 0 && !requiresLinearEffect &&
+             !layer.disableBlending &&
+             (!displayColorTransform || displayColorTransform->isAlphaUnchanged()))) {
+            continue;
         }
 
         const ui::Dataspace layerDataspace = layer.sourceDataspace;
@@ -1601,7 +1602,7 @@ void SkiaRenderEngine::drawLayersInternal(
 
                     if (!bitmap.image) {
                         bitmap.image =
-                                imageTextureRef->makeImage(layerDataspace, kUnpremul_SkAlphaType);
+                                imageTextureRef->makeImage(layerDataspace, kPremul_SkAlphaType);
                     }
 
                     if (isRenderTarget && !bitmap.surface) {

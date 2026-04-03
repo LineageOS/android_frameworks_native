@@ -206,6 +206,11 @@ bool LayerSnapshot::hasSomethingToDraw() const {
 }
 
 bool LayerSnapshot::isContentOpaque() const {
+    // Render command buffers are always treated as translucent
+    if (renderCommandBufferFrameId) {
+        return false;
+    }
+
     // if we don't have a buffer or sidebandStream yet, we're translucent regardless of the
     // layer's opaque flag.
     if (!hasSomethingToDraw()) {
@@ -575,28 +580,12 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
                 (layer_state_t::eBufferChanged | layer_state_t::eDataspaceChanged |
                  layer_state_t::eApiChanged | layer_state_t::eShadowRadiusChanged |
                  layer_state_t::eBlurRegionsChanged | layer_state_t::eStretchChanged |
-                 layer_state_t::eEdgeExtensionChanged | layer_state_t::eBorderSettingsChanged)) {
+                 layer_state_t::eEdgeExtensionChanged | layer_state_t::eBorderSettingsChanged |
+                 layer_state_t::eRenderCommandBufferFrameIdChanged)) {
         forceClientComposition = shadowSettings.length > 0 || stretchEffect.hasEffect() ||
                 edgeExtensionEffect.hasEffect() || borderSettings.strokeWidth > 0 ||
-                !boxShadowSettings.boxShadows.empty() || hasSmpte2094_50;
-    }
-
-    if (forceUpdate ||
-        requested.what &
-                (layer_state_t::eColorChanged | layer_state_t::eShadowRadiusChanged |
-                 layer_state_t::eBlurRegionsChanged | layer_state_t::eBackgroundBlurRadiusChanged |
-                 layer_state_t::eCornerRadiusChanged | layer_state_t::eAlphaChanged |
-                 layer_state_t::eFlagsChanged | layer_state_t::eBufferChanged |
-                 layer_state_t::eSidebandStreamChanged)) {
-        contentOpaque = isContentOpaque();
-        isOpaque = contentOpaque &&
-                !(roundedCorner.hasSfDrawnRadius() || roundedCorner.hasClientDrawnRadius()) &&
-                color.a == 1.f;
-        blendMode = getBlendMode(requested);
-    }
-
-    if (forceUpdate || requested.what & layer_state_t::eLutsChanged) {
-        luts = requested.luts;
+                !boxShadowSettings.boxShadows.empty() || hasSmpte2094_50 ||
+                renderCommandBufferFrameId;
     }
 
     if (forceUpdate ||
@@ -606,6 +595,25 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
         renderCommandBufferConsumer = requested.renderCommandBufferConsumer;
         renderCommandBufferFrameId = requested.renderCommandBufferFrameId;
         geomUsesSourceCrop = hasBufferOrSidebandStream();
+    }
+
+    if (forceUpdate ||
+        requested.what &
+                (layer_state_t::eColorChanged | layer_state_t::eShadowRadiusChanged |
+                 layer_state_t::eBlurRegionsChanged | layer_state_t::eBackgroundBlurRadiusChanged |
+                 layer_state_t::eCornerRadiusChanged | layer_state_t::eAlphaChanged |
+                 layer_state_t::eFlagsChanged | layer_state_t::eBufferChanged |
+                 layer_state_t::eSidebandStreamChanged |
+                 layer_state_t::eRenderCommandBufferFrameIdChanged)) {
+        contentOpaque = isContentOpaque();
+        isOpaque = contentOpaque &&
+                !(roundedCorner.hasSfDrawnRadius() || roundedCorner.hasClientDrawnRadius()) &&
+                color.a == 1.f;
+        blendMode = getBlendMode(requested);
+    }
+
+    if (forceUpdate || requested.what & layer_state_t::eLutsChanged) {
+        luts = requested.luts;
     }
 
     if (forceUpdate || requested.what & layer_state_t::eRenderResourceTokenChanged) {
