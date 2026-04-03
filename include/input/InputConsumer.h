@@ -31,17 +31,15 @@ namespace android {
  */
 class InputConsumer {
 public:
-    /* Create a consumer associated with an input channel. */
-    explicit InputConsumer(const std::shared_ptr<InputChannel>& channel);
-    /* Create a consumer associated with an input channel, override resampling system property */
-    explicit InputConsumer(const std::shared_ptr<InputChannel>& channel,
-                           bool enableTouchResampling);
+    /* Create a consumer associated with an input channel */
+    explicit InputConsumer(std::unique_ptr<InputChannel> channel,
+                           bool enableTouchResampling = isTouchResamplingEnabled());
 
     /* Destroys the consumer and releases its input channel. */
     ~InputConsumer();
 
     /* Gets the underlying input channel. */
-    inline std::shared_ptr<InputChannel> getChannel() { return mChannel; }
+    inline InputChannel* getChannel() { return mChannel.get(); }
 
     /* Contains both the result of the consumption and any unfinished input messages,
      * which must both be handled by the caller. */
@@ -122,7 +120,7 @@ private:
     // True if touch resampling is enabled.
     const bool mResampleTouch;
 
-    std::shared_ptr<InputChannel> mChannel;
+    std::unique_ptr<InputChannel> mChannel;
 
     // TODO(b/311142655): delete this temporary tracing after the ANR bug is fixed
     const std::string mProcessingTraceTag;

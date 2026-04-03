@@ -203,13 +203,9 @@ using android::base::StringPrintf;
 
 // --- InputConsumer ---
 
-InputConsumer::InputConsumer(const std::shared_ptr<InputChannel>& channel)
-      : InputConsumer(channel, isTouchResamplingEnabled()) {}
-
-InputConsumer::InputConsumer(const std::shared_ptr<InputChannel>& channel,
-                             bool enableTouchResampling)
+InputConsumer::InputConsumer(std::unique_ptr<InputChannel> channel, bool enableTouchResampling)
       : mResampleTouch(enableTouchResampling),
-        mChannel(channel),
+        mChannel(std::move(channel)),
         mProcessingTraceTag(StringPrintf("InputConsumer processing on %s (%p)",
                                          mChannel->getName().c_str(), this)),
         mLifetimeTraceTag(StringPrintf("InputConsumer lifetime on %s (%p)",
