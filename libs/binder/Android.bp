@@ -331,12 +331,6 @@ cc_defaults {
 cc_defaults {
     name: "libbinder_android_defaults",
 
-    // TODO(b/31559095): get headers from bionic on host
-    include_dirs: [
-        "bionic/libc/kernel/android/uapi/",
-        "bionic/libc/kernel/uapi/",
-    ],
-
     srcs: [
         "OS_android.cpp",
         "OS_unix_base.cpp",
