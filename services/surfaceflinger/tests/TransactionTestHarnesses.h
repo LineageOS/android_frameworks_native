@@ -296,6 +296,5 @@ protected:
     std::map<SurfaceControl*, std::shared_ptr<IPCRecordingCanvas>> mRenderCommandCanvases;
     std::map<SurfaceControl*, uint64_t> mRenderCommandFrameIds;
 };
-
 } // namespace android
 #endif

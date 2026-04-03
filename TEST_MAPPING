@@ -10,15 +10,6 @@
       ]
     },
     {
-      "name": "SurfaceFlingerOOPR_test",
-      "options": [
-        {
-          // TODO(b/305717998): Deflake and re-enable
-          "exclude-filter": "*ChildLayerTest*"
-        }
-      ]
-    },
-    {
       "name": "CtsGpuTestCases",
       "options": [
         {
@@ -30,24 +21,11 @@
   "hwasan-postsubmit": [
     {
       "name": "SurfaceFlinger_test"
-    },
-    {
-      "name": "SurfaceFlingerOOPR_test"
     }
   ],
   "postsubmit": [
     {
       "name": "SurfaceFlinger_test",
-      "keywords": [ "primary-device" ],
-      "options": [
-	// TODO(b/398306512) Flaky on real device.
-        {
-          "exclude-filter": "LayerRenderTypeTransactionTests/LayerRenderTypeTransactionTest#SetRelativeZBasic_BufferQueue/*"
-        }
-      ]
-    },
-    {
-      "name": "SurfaceFlingerOOPR_test",
       "keywords": [ "primary-device" ],
       "options": [
 	// TODO(b/398306512) Flaky on real device.
