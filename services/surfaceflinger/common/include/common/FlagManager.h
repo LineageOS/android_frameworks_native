@@ -58,6 +58,7 @@ public:
     bool adpf_gpu_sf() const;
     bool align_adpf_with_sf_opt_policy() const;
     bool bugfix_layer_caching_color_inversion_flickering() const;
+    bool bugfix_on_display_mode_changed_display_id() const;
     bool bugfix_resize_virtual_display_surfaces() const;
     bool bugfix_virtual_display_refresh_rate() const;
     bool color_transform_box_shadows_and_border() const;
