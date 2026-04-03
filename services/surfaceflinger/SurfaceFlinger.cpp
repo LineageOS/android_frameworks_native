@@ -1454,9 +1454,7 @@ void SurfaceFlinger::setDesiredMode(display::DisplayModeRequest desiredMode) {
             break;
         }
         case DesiredModeAction::MergeDisplayModeSwitch:
-            if (FlagManager::getInstance().modeset_state_machine()) {
-                mScheduler->resyncToMode(mode, ResyncToModeOpts::PeakRenderRate);
-            }
+            mScheduler->resyncToMode(mode, ResyncToModeOpts::PeakRenderRate);
             break;
         case DesiredModeAction::InitiateRenderRateSwitch:
             mScheduler->setRenderRate(displayId, mode.fps, /*applyImmediately*/ false);
@@ -1545,75 +1543,46 @@ bool SurfaceFlinger::finalizeDisplayModeChange(PhysicalDisplayId displayId) {
         state.getPhysical().activeMode = pendingMode.modePtr.get();
         processDisplayChangesLocked();
 
-        if (FlagManager::getInstance().modeset_state_machine()) {
-            // processDisplayAdded has set the active mode in DMC, but not cleared the pending mode.
-            // Note that hotplug reconnect does not need to clear, because it registers the display
-            // anew with DMC, which resets the display's state.
-            mDisplayModeController.clearPendingMode(displayId);
-        }
+        // processDisplayAdded has set the active mode in DMC, but not cleared the pending mode.
+        // Note that hotplug reconnect does not need to clear, because it registers the display
+        // anew with DMC, which resets the display's state.
+        mDisplayModeController.clearPendingMode(displayId);
 
         // The DisplayDevice has been destroyed, so abort the commit for the now dead FrameTargeter.
         return false;
     }
 
-    if (FlagManager::getInstance().modeset_state_machine()) {
-        ftl::match(
-                mDisplayModeController.finalizeModeChange(displayId),
-                [this, displayId](display::DisplayModeController::RefreshRateChange change) {
-                    if (change.activeMode.emitEvent) {
-                        constexpr bool kClearContentRequirements = true;
-                        mScheduler->onDisplayModeChanged(displayId, change.activeMode.mode,
-                                                         kClearContentRequirements);
-                    }
+    ftl::match(
+            mDisplayModeController.finalizeModeChange(displayId),
+            [this, displayId](display::DisplayModeController::RefreshRateChange change) {
+                if (change.activeMode.emitEvent) {
+                    constexpr bool kClearContentRequirements = true;
+                    mScheduler->onDisplayModeChanged(displayId, change.activeMode.mode,
+                                                     kClearContentRequirements);
+                }
 
-                    ftl::FakeGuard guard(kMainThreadContext);
-                    applyActiveMode(std::move(change.activeMode));
-                },
-                [&](display::DisplayModeController::ResolutionChange change) {
-                    ftl::FakeGuard guard(kMainThreadContext);
-                    applyActiveMode(std::move(change.activeMode));
-                },
-                [](display::DisplayModeController::NoModeChange noChange) {
-                    // TODO - b/255635821: Remove this case, as it should no longer happen.
-                    ALOGE("A mode change was initiated but not finalized: %s", noChange.reason);
-                });
-    } else {
-        mDisplayModeController.finalizeModeChange(displayId, pendingMode.modePtr->getId(),
-                                                  pendingMode.modePtr->getVsyncRate(),
-                                                  pendingMode.fps);
-    }
+                ftl::FakeGuard guard(kMainThreadContext);
+                applyActiveMode(std::move(change.activeMode));
+            },
+            [&](display::DisplayModeController::ResolutionChange change) {
+                ftl::FakeGuard guard(kMainThreadContext);
+                applyActiveMode(std::move(change.activeMode));
+            },
+            [](display::DisplayModeController::NoModeChange noChange) {
+                // TODO - b/255635821: Remove this case, as it should no longer happen.
+                ALOGE("A mode change was initiated but not finalized: %s", noChange.reason);
+            });
 
     if (mScheduler->designatePacesetterDisplay()) {
         onNewPacesetterDisplay();
     }
 
-    if (!FlagManager::getInstance().modeset_state_machine()) {
-        mScheduler->updatePhaseConfiguration(displayId, pendingMode.fps);
-
-        // Skip for resolution changes, since the event was already emitted on setting the desired
-        // mode.
-        if ((!shouldSyncResolutionSwitch() || resolutionMatch) && pendingModeOpt->emitEvent) {
-            mScheduler->onDisplayModeChanged(displayId, pendingMode,
-                                             /*clearContentRequirements*/ true);
-        }
-    }
-
     return true;
-}
-
-void SurfaceFlinger::dropModeRequest(PhysicalDisplayId displayId) {
-    mDisplayModeController.clearDesiredMode(displayId);
-    mScheduler->setModeChangePending(displayId, false);
 }
 
 void SurfaceFlinger::dropModeRequest(display::DisplayModeRequest&& request) {
     const auto displayId = request.mode.modePtr->getPhysicalDisplayId();
     mScheduler->setModeChangePending(displayId, false);
-}
-
-void SurfaceFlinger::applyActiveMode(PhysicalDisplayId displayId) {
-    mScheduler->resyncToMode(mDisplayModeController.getDesiredMode(displayId)->mode);
-    dropModeRequest(displayId);
 }
 
 void SurfaceFlinger::applyActiveMode(display::DisplayModeRequest&& activeMode) {
@@ -1626,7 +1595,6 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
 
     std::vector<PhysicalDisplayId> processedDisplayIds;
     const bool supportsMultiDisplay = FlagManager::getInstance().modeset_multi_display() &&
-            FlagManager::getInstance().modeset_state_machine() &&
             getHwComposer().getComposer()->isDisplayCommandModesetSupported();
     for (const auto& [initialDisplayId, _] : mPhysicalDisplays) {
         // For multi-display the request for initialDisplay may be tied to other display modesets.
@@ -1672,10 +1640,9 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
                 continue;
             }
 
-            auto desiredModeOpt = FlagManager::getInstance().modeset_state_machine()
-                    ? mDisplayModeController.takeDesiredModeIfMatches(displayId, display->getSize(),
-                                                                      shouldSyncResolutionSwitch())
-                    : mDisplayModeController.getDesiredMode(displayId);
+            auto desiredModeOpt =
+                    mDisplayModeController.takeDesiredModeIfMatches(displayId, display->getSize(),
+                                                                    shouldSyncResolutionSwitch());
 
             if (!desiredModeOpt) {
                 canApplyAllModes = false;
@@ -1708,9 +1675,7 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
                 ALOGW("%s: Unknown mode %d for display %s", __func__,
                       ftl::to_underlying(desiredModeId), to_string(displayId).c_str());
 
-                if (FlagManager::getInstance().modeset_state_machine()) {
-                    shouldDropModeRequests = true;
-                }
+                shouldDropModeRequests = true;
                 canApplyAllModes = false;
                 continue;
             }
@@ -1720,11 +1685,7 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
             if (!desiredMode.force && desiredMode.mode == activeMode &&
                 bundledModesetDisplaysIds.size() == 1) {
                 // if we have more than one display we still proceed with this request.
-                if (FlagManager::getInstance().modeset_state_machine()) {
-                    shouldDropModeRequests = true;
-                } else {
-                    applyActiveMode(displayId);
-                }
+                shouldDropModeRequests = true;
                 canApplyAllModes = false;
                 continue;
             }
@@ -1739,15 +1700,6 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
                 continue;
             }
 
-            // When initiating a resolution change, wait until the commit that resizes the display.
-            if (shouldSyncResolutionSwitch() &&
-                !FlagManager::getInstance().modeset_state_machine() &&
-                !activeMode.matchesResolution(desiredMode.mode)) {
-                if (display->getSize() != desiredMode.mode.modePtr->getResolution()) {
-                    canApplyAllModes = false;
-                    continue;
-                }
-            }
             ALOGV("Appending modeset for display %s to %d (%s)", to_string(displayId).c_str(),
                   ftl::to_underlying(desiredModeId),
                   to_string(displayModePtrOpt.value().get()->getVsyncRate()).c_str());
@@ -1756,11 +1708,7 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
         if (!canApplyAllModes) {
             if (shouldDropModeRequests) {
                 for (auto [displayId, desiredMode] : displayModeRequestMap) {
-                    if (FlagManager::getInstance().modeset_state_machine()) {
-                        dropModeRequest(std::move(desiredMode));
-                    } else {
-                        dropModeRequest(displayId);
-                    }
+                    dropModeRequest(std::move(desiredMode));
                 }
             }
             continue;
@@ -1791,11 +1739,7 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
 
         for (const auto& [displayId, desiredModeId] : displayIdToModeIdMap) {
             if (error != display::DisplayModeController::ModeChangeResult::Changed) {
-                if (FlagManager::getInstance().modeset_state_machine()) {
-                    mScheduler->setModeChangePending(displayId, false);
-                } else {
-                    dropModeRequest(displayId);
-                }
+                mScheduler->setModeChangePending(displayId, false);
 
                 if (error == display::DisplayModeController::ModeChangeResult::Rejected) {
                     mScheduler->onDisplayModeRejected(displayId, desiredModeId);
@@ -1811,14 +1755,6 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
                 // HWC has requested to apply the mode change immediately rather than on the next
                 // frame.
                 finalizeDisplayModeChange(displayId);
-
-                if (!FlagManager::getInstance().modeset_state_machine()) {
-                    const auto desiredModeOpt = mDisplayModeController.getDesiredMode(displayId);
-                    if (desiredModeOpt &&
-                        mDisplayModeController.getActiveMode(displayId) == desiredModeOpt->mode) {
-                        applyActiveMode(displayId);
-                    }
-                }
             } else {
                 refreshRequired = true;
             }
@@ -4574,14 +4510,12 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
             mScheduler->registerDisplay(displayId, connectionType,
                                         display->holdRefreshRateSelector());
 
-            if (FlagManager::getInstance().modeset_state_machine()) {
-                auto activeModePtr = physical.activeMode;
-                const auto fps = activeModePtr->getPeakFps();
+            auto activeModePtr = physical.activeMode;
+            const auto fps = activeModePtr->getPeakFps();
 
-                applyActiveMode({.mode = scheduler::FrameRateMode{fps,
-                                                                  ftl::as_non_null(std::move(
-                                                                          activeModePtr))}});
-            }
+            applyActiveMode(
+                    {.mode = scheduler::FrameRateMode{fps,
+                                                      ftl::as_non_null(std::move(activeModePtr))}});
         }
     }
 
@@ -4596,27 +4530,6 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
     applyOptimizationPolicy(__func__);
 
     mDisplays.try_emplace(displayToken, std::move(display));
-
-    // For an external display, loadDisplayModes already attempted to select the same mode
-    // as DM, but SF still needs to be updated to match.
-    // TODO (b/318534874): Let DM decide the initial mode.
-    if (!FlagManager::getInstance().modeset_state_machine() && mScheduler && state.isPhysical()) {
-        const auto& physical = state.getPhysical();
-        const bool isInternalDisplay = mPhysicalDisplays.get(physical.id)
-                                               .transform(&PhysicalDisplay::isInternal)
-                                               .value_or(false);
-
-        if (!isInternalDisplay) {
-            auto activeModePtr = physical.activeMode;
-            const auto fps = activeModePtr->getPeakFps();
-
-            setDesiredMode(
-                    {.mode = scheduler::FrameRateMode{fps,
-                                                      ftl::as_non_null(std::move(activeModePtr))},
-                     .emitEvent = false,
-                     .force = true});
-        }
-    }
 }
 
 void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
@@ -5206,12 +5119,7 @@ void SurfaceFlinger::initScheduler(const sp<const DisplayDevice>& display) {
                                         .transform(&display::DisplaySnapshot::connectionType)
                                         .value_or(ui::DisplayConnectionType::External);
     mScheduler->registerDisplay(displayId, connectionType, display->holdRefreshRateSelector());
-    if (FlagManager::getInstance().modeset_state_machine()) {
-        applyActiveMode({.mode = activeMode});
-    } else {
-        mScheduler->setRenderRate(displayId, activeMode.fps,
-                                  /*applyImmediately*/ true);
-    }
+    applyActiveMode({.mode = activeMode});
 
     const auto configs = mScheduler->getCurrentVsyncConfigs();
 

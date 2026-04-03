@@ -97,7 +97,6 @@ public:
                                                    bool shouldSyncResolutionSwitch = true)
             EXCLUDES(mDisplayLock);
 
-    // TODO: Remove once `modeset_state_machine` flag is cleaned up.
     void clearDesiredMode(PhysicalDisplayId) EXCLUDES(mDisplayLock);
     // TODO: Remove once `synced_resolution_switch` flag is cleaned up.
     void clearPendingMode(PhysicalDisplayId) REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
@@ -116,10 +115,6 @@ public:
 
     ModeChangeResult initiateModeChange(
             ui::PhysicalDisplayMap<PhysicalDisplayId, DisplayModeRequest>&&)
-            REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
-
-    // TODO: Remove once `modeset_state_machine` flag is cleaned up.
-    void finalizeModeChange(PhysicalDisplayId, DisplayModeId, Fps vsyncRate, Fps renderFps)
             REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
 
     struct NoModeChange {
@@ -193,9 +188,6 @@ private:
         TracedOrdinal<bool> hasDesiredModeTrace GUARDED_BY(desiredModeLock);
 
         DisplayModeRequestOpt pendingModeOpt GUARDED_BY(kMainThreadContext);
-
-        // TODO: Remove once `modeset_state_machine` flag is cleaned up.
-        bool isModeSetPending GUARDED_BY(kMainThreadContext) = false;
 
         bool isKernelIdleTimerEnabled GUARDED_BY(kMainThreadContext) = false;
 

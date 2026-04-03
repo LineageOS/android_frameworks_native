@@ -345,16 +345,6 @@ flag {
 } # modeset_multi_display
 
 flag {
-  name: "modeset_state_machine"
-  namespace: "core_graphics"
-  description: "Prevent data races causing modeset failures and deadlocks"
-  bug: "434757601"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-} # modeset_state_machine
-
-flag {
   name: "monitor_buffer_fences"
   namespace: "core_graphics"
   description: "Monitors fences for each buffer"
