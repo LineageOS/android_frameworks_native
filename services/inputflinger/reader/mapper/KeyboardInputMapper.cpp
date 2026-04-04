@@ -355,7 +355,7 @@ std::list<NotifyArgs> KeyboardInputMapper::processKey(nsecs_t when, nsecs_t read
     // prevented (e.g. TV remotes), the key layout file should specify the policy flags for each
     // wake key individually.
     if (down && !mParameters.doNotWakeByDefault &&
-        (getDeviceContext().isExternal() || wakeOnAlphabeticKeyboard(keyboardType)) &&
+        (getDeviceContext().isExternal() || (KeyboardType::ALPHABETIC == keyboardType)) &&
         !(keyboardType != KeyboardType::ALPHABETIC && isMediaKey(keyCode))) {
         policyFlags |= POLICY_FLAG_WAKE;
     }
@@ -511,10 +511,6 @@ uint32_t KeyboardInputMapper::getEventSource() const {
     const auto deviceSources = getDeviceContext().getDeviceSources();
     LOG_ALWAYS_FATAL_IF((deviceSources & mMapperSource) != mMapperSource);
     return deviceSources & ALL_KEYBOARD_SOURCES;
-}
-
-bool KeyboardInputMapper::wakeOnAlphabeticKeyboard(const KeyboardType keyboardType) const {
-    return mEnableAlphabeticKeyboardWakeFlag && (KeyboardType::ALPHABETIC == keyboardType);
 }
 
 } // namespace android

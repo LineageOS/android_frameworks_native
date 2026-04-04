@@ -146,16 +146,6 @@ flag {
 
 
 flag {
-  name: "enable_alphabetic_keyboard_wake"
-  namespace: "input"
-  description: "Enable wake from alphabetic keyboards."
-  bug: "352856881"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-}
-
-flag {
   name: "prevent_merging_input_pointer_devices"
   namespace: "desktop_input"
   description: "Prevent merging input sub-devices that provide pointer input streams"
