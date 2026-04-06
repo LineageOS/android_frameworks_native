@@ -9065,6 +9065,14 @@ status_t SurfaceFlinger::applyRefreshRateSelectorPolicy(
                                                         /*clearContentRequirements*/ true);
     if (isPacesetter) {
         mDisplayModeController.updateKernelIdleTimer(displayId);
+        if (FlagManager::getInstance().configure_work_duration()) {
+            if (currentPolicy.workDuration.has_value()) {
+                updateWorkDuration(displayId, *currentPolicy.workDuration);
+            } else {
+                mScheduler->resetPhaseConfiguration(
+                        mDisplayModeController.getActiveMode(displayId));
+            }
+        }
     }
 
     auto preferredModeOpt = getPreferredDisplayMode(displayId, currentPolicy.defaultMode);
@@ -9126,20 +9134,15 @@ gui::DisplayModeSpecs::RefreshRateRanges translate(const FpsRanges& ranges) {
 
 } // namespace
 
-void SurfaceFlinger::updateWorkDuration(const sp<DisplayDevice>& display,
-                                        const gui::DisplayModeSpecs& specs) {
-    std::optional<gui::DisplayModeSpecs::WorkDuration> workDuration = specs.workDuration;
-    if (workDuration.has_value()) {
-        SFTRACE_FORMAT("Updating the work duration. minSf=%" PRId64 ", maxSf=%" PRId64
-                       ", app=%" PRId64,
-                       workDuration->minSfDurationNanos, workDuration->maxSfDurationNanos,
-                       workDuration->appDurationNanos);
-        mScheduler->reloadPhaseConfiguration(mDisplayModeController.getActiveMode(
-                                                     display->getPhysicalId()),
-                                             Duration::fromNs(workDuration->minSfDurationNanos),
-                                             Duration::fromNs(workDuration->maxSfDurationNanos),
-                                             Duration::fromNs(workDuration->appDurationNanos));
-    }
+void SurfaceFlinger::updateWorkDuration(PhysicalDisplayId displayId,
+                                        const gui::DisplayModeSpecs::WorkDuration& workDuration) {
+    SFTRACE_FORMAT("Updating the work duration. minSf=%" PRId64 ", maxSf=%" PRId64 ", app=%" PRId64,
+                   workDuration.minSfDurationNanos, workDuration.maxSfDurationNanos,
+                   workDuration.appDurationNanos);
+    mScheduler->reloadPhaseConfiguration(mDisplayModeController.getActiveMode(displayId),
+                                         Duration::fromNs(workDuration.minSfDurationNanos),
+                                         Duration::fromNs(workDuration.maxSfDurationNanos),
+                                         Duration::fromNs(workDuration.appDurationNanos));
 }
 
 bool SurfaceFlinger::testDisplayModeSpecsForUnchanged(
@@ -9202,17 +9205,15 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
             }
 
             using Policy = scheduler::RefreshRateSelector::DisplayManagerPolicy;
-            const Policy policy{DisplayModeId(specs.defaultMode), translate(specs.primaryRanges),
+            const Policy policy{DisplayModeId(specs.defaultMode),  translate(specs.primaryRanges),
                                 translate(specs.appRequestRanges), specs.allowGroupSwitching,
-                                specs.idleScreenRefreshRateConfig};
+                                specs.idleScreenRefreshRateConfig, specs.workDuration};
 
             status = setDesiredDisplayModeSpecsInternal(display, policy, applyToken);
             if (status != NO_ERROR) {
                 ALOGW("Attempt to set desired display modes failed for display: %s",
                       to_string(display->getId()).c_str());
                 break;
-            } else if (FlagManager::getInstance().configure_work_duration()) {
-                updateWorkDuration(display, specs);
             }
         }
 

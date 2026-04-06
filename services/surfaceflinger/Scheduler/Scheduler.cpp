@@ -786,17 +786,31 @@ void Scheduler::updatePhaseConfiguration(PhysicalDisplayId displayId, Fps refres
 }
 #pragma clang diagnostic pop
 
-void Scheduler::reloadPhaseConfiguration(const FrameRateMode& mode, Duration minSfDuration,
-                                         Duration maxSfDuration, Duration appDuration) {
-    const auto currentConfigs = [=, this] {
+void Scheduler::setVsyncConfiguration(const FrameRateMode& mode,
+                                      std::unique_ptr<VsyncConfiguration> newConfig) {
+    const auto currentConfigs = [&] {
         std::scoped_lock lock{mVsyncConfigLock};
-        mVsyncConfiguration = std::make_unique<impl::WorkDuration>(mode.fps, minSfDuration,
-                                                                   maxSfDuration, appDuration);
+        mVsyncConfiguration = std::move(newConfig);
         return mVsyncConfiguration->getCurrentConfigs();
     }();
     setVsyncConfig(mVsyncModulator->setVsyncConfigSet(currentConfigs));
     onDisplayModeAndFrameRateOverridesChanged(mode.modePtr->getPhysicalDisplayId(), mode,
                                               /*clearContentRequirements*/ false);
+}
+
+void Scheduler::reloadPhaseConfiguration(const FrameRateMode& mode, Duration minSfDuration,
+                                         Duration maxSfDuration, Duration appDuration) {
+    setVsyncConfiguration(mode,
+                          std::make_unique<impl::WorkDuration>(mode.fps, minSfDuration,
+                                                               maxSfDuration, appDuration));
+}
+
+void Scheduler::resetPhaseConfiguration(const FrameRateMode& mode) {
+    if (android::base::GetBoolProperty("debug.sf.use_phase_offsets_as_durations", false)) {
+        setVsyncConfiguration(mode, std::make_unique<impl::WorkDuration>(mode.fps));
+    } else {
+        setVsyncConfiguration(mode, std::make_unique<impl::PhaseOffsets>(mode.fps));
+    }
 }
 
 void Scheduler::setActiveDisplayPowerModeForRefreshRateStats(hal::PowerMode powerMode) {

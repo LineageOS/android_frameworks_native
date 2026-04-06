@@ -75,25 +75,29 @@ public:
         FpsRanges appRequestRanges;
         // The idle timer configuration, if provided.
         std::optional<gui::DisplayModeSpecs::IdleScreenRefreshRateConfig> idleScreenConfigOpt;
+        std::optional<gui::DisplayModeSpecs::WorkDuration> workDuration;
 
         Policy() = default;
 
         Policy(DisplayModeId defaultMode, FpsRange range,
                bool allowGroupSwitching = kAllowGroupSwitchingDefault,
                const std::optional<gui::DisplayModeSpecs::IdleScreenRefreshRateConfig>&
-                       idleScreenConfigOpt = std::nullopt)
+                       idleScreenConfigOpt = std::nullopt,
+               std::optional<gui::DisplayModeSpecs::WorkDuration> workDuration = std::nullopt)
               : Policy(defaultMode, FpsRanges{range, range}, FpsRanges{range, range},
-                       allowGroupSwitching, idleScreenConfigOpt) {}
+                       allowGroupSwitching, idleScreenConfigOpt, std::move(workDuration)) {}
 
         Policy(DisplayModeId defaultMode, FpsRanges primaryRanges, FpsRanges appRequestRanges,
                bool allowGroupSwitching = kAllowGroupSwitchingDefault,
                const std::optional<gui::DisplayModeSpecs::IdleScreenRefreshRateConfig>&
-                       idleScreenConfigOpt = std::nullopt)
+                       idleScreenConfigOpt = std::nullopt,
+               std::optional<gui::DisplayModeSpecs::WorkDuration> workDuration = std::nullopt)
               : defaultMode(defaultMode),
                 allowGroupSwitching(allowGroupSwitching),
                 primaryRanges(primaryRanges),
                 appRequestRanges(appRequestRanges),
-                idleScreenConfigOpt(idleScreenConfigOpt) {}
+                idleScreenConfigOpt(idleScreenConfigOpt),
+                workDuration(std::move(workDuration)) {}
 
         bool operator==(const Policy& other) const {
             using namespace fps_approx_ops;
@@ -111,7 +115,8 @@ public:
             using namespace fps_approx_ops;
             return defaultMode == updated.defaultMode && primaryRanges == updated.primaryRanges &&
                     appRequestRanges == updated.appRequestRanges &&
-                    allowGroupSwitching == updated.allowGroupSwitching;
+                    allowGroupSwitching == updated.allowGroupSwitching &&
+                    workDuration == updated.workDuration;
         }
 
         std::string toString() const;

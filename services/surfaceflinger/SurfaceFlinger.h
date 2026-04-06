@@ -787,7 +787,7 @@ private:
                                             sp<IBinder> displaySyncToken = nullptr)
             REQUIRES(mStateLock, mModeTransitionMutex, kMainThreadContext);
 
-    void updateWorkDuration(const sp<DisplayDevice>&, const gui::DisplayModeSpecs&);
+    void updateWorkDuration(PhysicalDisplayId, const gui::DisplayModeSpecs::WorkDuration&);
 
     void commitTransactions() REQUIRES(kMainThreadContext, mStateLock);
     void commitTransactionsLocked(uint32_t transactionFlags)

@@ -202,6 +202,7 @@ public:
     void reloadPhaseConfiguration(const FrameRateMode&, Duration minSfDuration,
                                   Duration maxSfDuration, Duration appDuration)
             EXCLUDES(mVsyncConfigLock);
+    void resetPhaseConfiguration(const FrameRateMode&) EXCLUDES(mVsyncConfigLock);
 
     VsyncConfigSet getCurrentVsyncConfigs() const EXCLUDES(mVsyncConfigLock) {
         std::scoped_lock lock{mVsyncConfigLock};
@@ -596,6 +597,9 @@ private:
 
     ftl::Optional<PhysicalDisplayId> mForcedPacesetterDisplayId GUARDED_BY(mDisplayLock)
             GUARDED_BY(kMainThreadContext);
+
+    void setVsyncConfiguration(const FrameRateMode&, std::unique_ptr<VsyncConfiguration>)
+            EXCLUDES(mVsyncConfigLock);
 
     ftl::Optional<DisplayRef> pacesetterDisplayLocked() REQUIRES(mDisplayLock) {
         return static_cast<const Scheduler*>(this)->pacesetterDisplayLocked().transform(
