@@ -205,8 +205,8 @@ void BLASTBufferQueue::initialize() {
     // explicitly so that dequeueBuffer will block
     mProducer->setDequeueTimeout(std::numeric_limits<int64_t>::max());
 
-    auto consumerName = mName + "(BLAST Consumer)" + std::to_string(mProducerId);
-    mQueuedBufferTrace = "QueuedBuffer - " + mName + "BLAST#" + std::to_string(mProducerId);
+    auto consumerName = mName + "(BLAST Consumer)" + std::to_string(mState.producerId);
+    mQueuedBufferTrace = "QueuedBuffer - " + mName + "BLAST#" + std::to_string(mState.producerId);
     mBufferItemConsumer->setName(String8(consumerName.c_str()));
     mBufferItemConsumer->setFrameAvailableListener(wp<BLASTBufferQueue>::fromExisting(this));
 
@@ -218,8 +218,8 @@ void BLASTBufferQueue::initialize() {
             [&](const std::string& reason) {
                 sp<gui::ITransactionHangCallback> callbackCopy;
                 {
-                    std::unique_lock _lock{mMutex};
-                    callbackCopy = mTransactionHangCallback;
+                    std::lock_guard _lock{mMutex};
+                    callbackCopy = mState.transactionHangCallback;
                 }
                 if (callbackCopy) callbackCopy->onTransactionHang(String16(reason.c_str()));
             },
@@ -231,16 +231,13 @@ void BLASTBufferQueue::initialize() {
     BQA_LOGV("BLASTBufferQueue created");
 }
 
-BLASTBufferQueue::BLASTBufferQueue(const std::string& name, bool updateDestinationFrame)
-      : mSurfaceControl(nullptr),
-        mSize(1, 1),
-        mRequestedSize(mSize),
-        mFormat(PIXEL_FORMAT_RGBA_8888),
-        mTransactionReadyCallback(nullptr),
-        mUpdateDestinationFrame(updateDestinationFrame) {
+BLASTBufferQueue::BLASTBufferQueue(const std::string& name, bool updateDestinationFrame) {
     static std::atomic<uint32_t> nextId = 0;
-    mProducerId = nextId++;
-    mName = name + "#" + std::to_string(mProducerId);
+    mState.producerId = nextId++;
+    mState.name = String16(name.c_str());
+    mState.applyToken = sp<BBinder>::make();
+    mState.updateDestinationFrame = updateDestinationFrame;
+    mName = name + "#" + std::to_string(mState.producerId);
 }
 
 // AIDL interface methods
@@ -257,22 +254,15 @@ binder::Status BLASTBufferQueue::mergeWithNextTransaction(
     return binder::Status::ok();
 }
 
-binder::Status BLASTBufferQueue::update(const view::SurfaceControl& viewSurfaceControl,
-                                        int32_t width, int32_t height, int32_t format) {
-    sp<SurfaceControl> surfaceControl = viewSurfaceControl;
-    update(surfaceControl, width, height, format);
-    return binder::Status::ok();
-}
-
 BLASTBufferQueue::~BLASTBufferQueue() {
     TransactionCompletedListener::getInstance()->removeQueueStallListener(this);
 
     sp<gui::ITransactionReadyCallback> callback;
-    std::unique_ptr<SurfaceComposerClient::Transaction> transaction;
+    std::optional<SurfaceComposerClient::Transaction> transaction;
     {
         std::lock_guard<std::mutex> lock(mMutex);
-        callback = std::move(mTransactionReadyCallback);
-        transaction = std::move(mSyncTransaction);
+        callback = std::move(mState.transactionReadyCallback);
+        transaction = std::move(mState.syncTransaction);
     }
 
     if (callback) {
@@ -286,69 +276,75 @@ BLASTBufferQueue::~BLASTBufferQueue() {
              static_cast<uint32_t>(mPendingTransactions.size()));
     SurfaceComposerClient::Transaction t;
     mergePendingTransactions(&t, std::numeric_limits<uint64_t>::max() /* frameNumber */);
-    // All transactions on our apply token are one-way. See comment on mAppliedLastTransaction
-    t.setApplyToken(mApplyToken).apply(false, true);
+    // All transactions on our apply token are one-way. See comment on mLastAppliedFrameNumber
+    t.setApplyToken(mState.applyToken).apply(false, true);
 }
 
 void BLASTBufferQueue::onFirstRef() {
     initialize();
 }
 
-void BLASTBufferQueue::update(const sp<SurfaceControl>& surface, uint32_t width, uint32_t height,
-                              int32_t format) {
-    LOG_ALWAYS_FATAL_IF(surface == nullptr, "BLASTBufferQueue: mSurfaceControl must not be NULL");
+binder::Status BLASTBufferQueue::update(const view::SurfaceControl& newSurfaceControl,
+                                        int32_t width, int32_t height, int32_t format) {
+    LOG_ALWAYS_FATAL_IF(!newSurfaceControl, "BLASTBufferQueue: newSurfaceControl must not be NULL");
 
     std::lock_guard _lock{mMutex};
-    if (mFormat != format) {
-        mFormat = format;
+    if (mState.format != format) {
+        mState.format = format;
         mBufferItemConsumer->setDefaultBufferFormat(convertBufferFormat(format));
     }
 
-    const bool surfaceControlChanged = !SurfaceControl::isSameSurface(mSurfaceControl, surface);
-    if (surfaceControlChanged && mSurfaceControl != nullptr) {
+    const bool surfaceControlChanged =
+            !SurfaceControl::isSameSurface(mState.surfaceControl, newSurfaceControl);
+    if (surfaceControlChanged && mState.surfaceControl) {
         BQA_LOGD("Updating SurfaceControl without recreating BBQ");
-        mSetBufferBarrier = false;
+        mState.setBufferHasBarrier = false;
     }
 
     // Always update the native object even though they might have the same layer handle, so we can
     // get the updated transform hint from WM.
-    mSurfaceControl = surface;
+    mState.surfaceControl = newSurfaceControl;
     SurfaceComposerClient::Transaction t;
     bool applyTransaction = false;
     if (surfaceControlChanged) {
         updateBufferReleaseProducer();
-        t.setFlags(mSurfaceControl, layer_state_t::eEnableBackpressure,
+        t.setFlags(mState.surfaceControl, layer_state_t::eEnableBackpressure,
                    layer_state_t::eEnableBackpressure);
         // Migrate the picture profile handle to the new surface control.
         if (com_android_graphics_libgui_flags_apply_picture_profiles() &&
             mPictureProfileHandle.has_value()) {
-            t.setPictureProfileHandle(mSurfaceControl, *mPictureProfileHandle);
+            t.setPictureProfileHandle(mState.surfaceControl, *mPictureProfileHandle);
         }
         applyTransaction = true;
     }
-    mTransformHint = mSurfaceControl->getTransformHint();
-    mBufferItemConsumer->setTransformHint(mTransformHint);
-    BQA_LOGV("update width=%d height=%d format=%d mTransformHint=%d", width, height, format,
-             mTransformHint);
+    mState.transformHint = mState.surfaceControl->getTransformHint();
+    mBufferItemConsumer->setTransformHint(mState.transformHint);
+    BQA_LOGV("update width=%d height=%d format=%d transformHint=%d", width, height, format,
+             mState.transformHint);
 
-    ui::Size newSize(width, height);
-    if (mRequestedSize != newSize) {
-        mRequestedSize.set(newSize);
-        mBufferItemConsumer->setDefaultBufferSize(mRequestedSize.width, mRequestedSize.height);
+    gui::Size newSize;
+    newSize.width = width;
+    newSize.height = height;
+    if (mState.requestedSize != newSize) {
+        mState.requestedSize = newSize;
+        mBufferItemConsumer->setDefaultBufferSize(mState.requestedSize.width,
+                                                  mState.requestedSize.height);
         if (mLastBufferInfo.scalingMode != NATIVE_WINDOW_SCALING_MODE_FREEZE) {
             // If the buffer supports scaling, update the frame immediately since the client may
             // want to scale the existing buffer to the new size.
-            mSize = mRequestedSize;
-            if (mUpdateDestinationFrame) {
-                t.setDestinationFrame(mSurfaceControl, Rect(newSize));
+            mState.size = mState.requestedSize;
+            if (mState.updateDestinationFrame) {
+                t.setDestinationFrame(mState.surfaceControl, Rect(newSize.width, newSize.height));
                 applyTransaction = true;
             }
         }
     }
     if (applyTransaction) {
-        // All transactions on our apply token are one-way. See comment on mAppliedLastTransaction
-        t.setApplyToken(mApplyToken).apply(false /* synchronous */, true /* oneWay */);
+        // All transactions on our apply token are one-way. See comment on mLastAppliedFrameNumber
+        t.setApplyToken(mState.applyToken).apply(false /* synchronous */, true /* oneWay */);
     }
+
+    return binder::Status::ok();
 }
 
 static std::optional<SurfaceControlStats> findMatchingStat(
@@ -424,9 +420,9 @@ void BLASTBufferQueue::transactionCallback(nsecs_t /*latchTime*/, const sp<Fence
             if (statsOptional) {
                 SurfaceControlStats stat = *statsOptional;
                 if (stat.transformHint) {
-                    mTransformHint = *stat.transformHint;
-                    mBufferItemConsumer->setTransformHint(mTransformHint);
-                    BQA_LOGV("updated mTransformHint=%d", mTransformHint);
+                    mState.transformHint = *stat.transformHint;
+                    mBufferItemConsumer->setTransformHint(mState.transformHint);
+                    BQA_LOGV("updated transformHint=%d", mState.transformHint);
                 }
 
                 if (stat.cornerRadii.has_value()) {
@@ -577,7 +573,7 @@ void BLASTBufferQueue::releaseBuffer(const ReleaseCallbackId& callbackId,
     mSyncedFrameNumbers.erase(callbackId.framenumber);
 }
 
-static ui::Size getBufferSize(const BufferItem& item) {
+static gui::Size getBufferSize(const BufferItem& item) {
     uint32_t bufWidth = item.mGraphicBuffer->getWidth();
     uint32_t bufHeight = item.mGraphicBuffer->getHeight();
 
@@ -585,7 +581,11 @@ static ui::Size getBufferSize(const BufferItem& item) {
     if (item.mTransform & ui::Transform::ROT_90) {
         std::swap(bufWidth, bufHeight);
     }
-    return ui::Size(bufWidth, bufHeight);
+
+    gui::Size size;
+    size.width = bufWidth;
+    size.height = bufHeight;
+    return size;
 }
 
 status_t BLASTBufferQueue::acquireNextBufferLocked(
@@ -605,7 +605,8 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
         return BufferQueue::NO_BUFFER_AVAILABLE;
     }
 
-    if (mSurfaceControl == nullptr) {
+    const sp<SurfaceControl> surfaceControl = mState.surfaceControl;
+    if (surfaceControl == nullptr) {
         BQA_LOGE("ERROR : surface control is null");
         return NAME_NOT_FOUND;
     }
@@ -643,8 +644,9 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
     if (rejectBuffer(bufferItem)) {
         BQA_LOGE("rejecting buffer:active_size=%dx%d, requested_size=%dx%d "
                  "buffer{size=%dx%d transform=%d}",
-                 mSize.width, mSize.height, mRequestedSize.width, mRequestedSize.height,
-                 buffer->getWidth(), buffer->getHeight(), bufferItem.mTransform);
+                 mState.size.width, mState.size.height, mState.requestedSize.width,
+                 mState.requestedSize.height, buffer->getWidth(), buffer->getHeight(),
+                 bufferItem.mTransform);
         mBufferItemConsumer->releaseBuffer(bufferItem, Fence::NO_FENCE);
         return acquireNextBufferLocked(transaction);
     }
@@ -659,15 +661,15 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
 
     // if producer disconnected before, notify SurfaceFlinger
     if (needsDisconnect) {
-        t->notifyProducerDisconnect(mSurfaceControl);
+        t->notifyProducerDisconnect(surfaceControl);
     }
 
     // Only update mSize for destination bounds if the incoming buffer matches the requested size.
     // Otherwise, it could cause stretching since the destination bounds will update before the
     // buffer with the new size is acquired.
-    if (mRequestedSize == getBufferSize(bufferItem) ||
+    if (mState.requestedSize == getBufferSize(bufferItem) ||
         bufferItem.mScalingMode != NATIVE_WINDOW_SCALING_MODE_FREEZE) {
-        mSize = mRequestedSize;
+        mState.size = mState.requestedSize;
     }
     Rect crop = computeCrop(bufferItem);
     mLastBufferInfo.update(true /* hasBuffer */, bufferItem.mGraphicBuffer->getWidth(),
@@ -688,34 +690,34 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
         }
     }
 
-    t->setBuffer(mSurfaceControl, buffer, fence, bufferItem.mFrameNumber, mProducerId,
+    t->setBuffer(surfaceControl, buffer, fence, bufferItem.mFrameNumber, mState.producerId,
                  releaseBufferCallback, dequeueTime);
-    t->setDataspace(mSurfaceControl, static_cast<ui::Dataspace>(bufferItem.mDataSpace));
-    t->setHdrMetadata(mSurfaceControl, bufferItem.mHdrMetadata);
-    t->setSurfaceDamageRegion(mSurfaceControl, bufferItem.mSurfaceDamage);
+    t->setDataspace(surfaceControl, static_cast<ui::Dataspace>(bufferItem.mDataSpace));
+    t->setHdrMetadata(surfaceControl, bufferItem.mHdrMetadata);
+    t->setSurfaceDamageRegion(surfaceControl, bufferItem.mSurfaceDamage);
     t->addTransactionCompletedCallback(makeTransactionCallbackThunk(), nullptr);
 
-    mSurfaceControlsWithPendingCallback.push(mSurfaceControl);
+    mSurfaceControlsWithPendingCallback.push(surfaceControl);
 
-    if (mUpdateDestinationFrame) {
-        t->setDestinationFrame(mSurfaceControl, Rect(mSize));
+    if (mState.updateDestinationFrame) {
+        t->setDestinationFrame(surfaceControl, Rect(mState.size.width, mState.size.height));
     } else {
         const bool ignoreDestinationFrame =
                 bufferItem.mScalingMode == NATIVE_WINDOW_SCALING_MODE_FREEZE;
-        t->setFlags(mSurfaceControl,
+        t->setFlags(surfaceControl,
                     ignoreDestinationFrame ? layer_state_t::eIgnoreDestinationFrame : 0,
                     layer_state_t::eIgnoreDestinationFrame);
     }
-    t->setBufferCrop(mSurfaceControl, crop);
-    t->setTransform(mSurfaceControl, bufferItem.mTransform);
-    t->setTransformToDisplayInverse(mSurfaceControl, bufferItem.mTransformToDisplayInverse);
-    t->setAutoRefresh(mSurfaceControl, bufferItem.mAutoRefresh);
+    t->setBufferCrop(surfaceControl, crop);
+    t->setTransform(surfaceControl, bufferItem.mTransform);
+    t->setTransformToDisplayInverse(surfaceControl, bufferItem.mTransformToDisplayInverse);
+    t->setAutoRefresh(surfaceControl, bufferItem.mAutoRefresh);
     if (!bufferItem.mIsAutoTimestamp) {
         t->setDesiredPresentTime(bufferItem.mTimestamp);
     }
     if (com_android_graphics_libgui_flags_apply_picture_profiles() &&
         bufferItem.mPictureProfileHandle.has_value()) {
-        t->setPictureProfileHandle(mSurfaceControl, *bufferItem.mPictureProfileHandle);
+        t->setPictureProfileHandle(surfaceControl, *bufferItem.mPictureProfileHandle);
         // The current picture profile must be maintained in case the BBQ gets its
         // SurfaceControl switched out.
         mPictureProfileHandle = bufferItem.mPictureProfileHandle;
@@ -746,8 +748,8 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
 
     mergePendingTransactions(t, bufferItem.mFrameNumber);
     if (applyTransaction) {
-        // All transactions on our apply token are one-way. See comment on mAppliedLastTransaction
-        status_t status = t->setApplyToken(mApplyToken).apply(false, true);
+        // All transactions on our apply token are one-way. See comment on mLastAppliedFrameNumber
+        status_t status = t->setApplyToken(mState.applyToken).apply(false, true);
         if (status != OK) {
             BQA_LOGE("Transaction Failure Details: Status: %d (%s), Pending Transactions Merged: "
                      "%zu, Transaction ID: %" PRIu64 ", Frame Number: %" PRIu64
@@ -759,21 +761,20 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
         LOG_ALWAYS_FATAL_IF(status != OK,
                             "[%s] acquireNextBufferLocked failed to apply transaction. status=%d",
                             mName.c_str(), status);
-        mAppliedLastTransaction = true;
         mLastAppliedFrameNumber = bufferItem.mFrameNumber;
-        mSetBufferBarrier = true;
+        mState.setBufferHasBarrier = true;
     } else {
-        if (mSetBufferBarrier) {
-          t->setBufferHasBarrier(mSurfaceControl, mLastAppliedFrameNumber);
+        if (mState.setBufferHasBarrier) {
+            t->setBufferHasBarrier(surfaceControl, mLastAppliedFrameNumber);
         }
-        mAppliedLastTransaction = false;
     }
 
     BQA_LOGV("acquireNextBufferLocked size=%dx%d mFrameNumber=%" PRIu64
              " applyTransaction=%s mTimestamp=%" PRId64 "%s mPendingTransactions.size=%d"
              " graphicBufferId=%" PRIu64 "%s transform=%d",
-             mSize.width, mSize.height, bufferItem.mFrameNumber, boolToString(applyTransaction),
-             bufferItem.mTimestamp, bufferItem.mIsAutoTimestamp ? "(auto)" : "",
+             mState.size.width, mState.size.height, bufferItem.mFrameNumber,
+             boolToString(applyTransaction), bufferItem.mTimestamp,
+             bufferItem.mIsAutoTimestamp ? "(auto)" : "",
              static_cast<uint32_t>(mPendingTransactions.size()), bufferItem.mGraphicBuffer->getId(),
              bufferItem.mAutoRefresh ? " mAutoRefresh" : "", bufferItem.mTransform);
     return OK;
@@ -781,7 +782,7 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
 
 Rect BLASTBufferQueue::computeCrop(const BufferItem& item) {
     if (item.mScalingMode == NATIVE_WINDOW_SCALING_MODE_SCALE_CROP) {
-        return GLConsumer::scaleDownCrop(item.mCrop, mSize.width, mSize.height);
+        return GLConsumer::scaleDownCrop(item.mCrop, mState.size.width, mState.size.height);
     }
     return item.mCrop;
 }
@@ -802,22 +803,22 @@ void BLASTBufferQueue::acquireAndReleaseBuffer() {
 
 void BLASTBufferQueue::onFrameAvailable(const BufferItem& item) {
     sp<gui::ITransactionReadyCallback> prevCallback;
-    std::unique_ptr<SurfaceComposerClient::Transaction> prevTransaction;
+    std::optional<SurfaceComposerClient::Transaction> prevTransaction;
 
     {
         UNIQUE_LOCK_WITH_ASSERTION(mMutex);
         BBQ_TRACE();
         bool waitForTransactionCallback = !mSyncedFrameNumbers.empty();
 
-        const bool syncTransactionSet = mTransactionReadyCallback != nullptr;
+        const bool syncTransactionSet = mState.transactionReadyCallback != nullptr;
         BQA_LOGV("onFrameAvailable-start syncTransactionSet=%s", boolToString(syncTransactionSet));
 
         if (syncTransactionSet) {
-            // If we are going to re-use the same mSyncTransaction, release the buffer that may
+            // If we are going to re-use the same syncTransaction, release the buffer that may
             // already be set in the Transaction. This is to allow us a free slot early to continue
             // processing a new buffer.
-            if (!mAcquireSingleBuffer) {
-                auto bufferData = mSyncTransaction->getAndClearBuffer(mSurfaceControl);
+            if (!mState.acquireSingleBuffer) {
+                auto bufferData = mState.syncTransaction->getAndClearBuffer(mState.surfaceControl);
                 if (bufferData) {
                     BQA_LOGD("Releasing previous buffer when syncing: framenumber=%" PRIu64,
                              bufferData->frameNumber);
@@ -831,7 +832,7 @@ void BLASTBufferQueue::onFrameAvailable(const BufferItem& item) {
                 // transaction to proceed.
                 //
                 // We need to first flush out the transactions that were in between the two syncs.
-                // We do this by merging them into mSyncTransaction so any buffer merging will get
+                // We do this by merging them into syncTransaction so any buffer merging will get
                 // a release callback invoked.
                 while (mNumFrameAvailable > 0) {
                     // flush out the shadow queue
@@ -868,20 +869,21 @@ void BLASTBufferQueue::onFrameAvailable(const BufferItem& item) {
             mSyncedFrameNumbers.emplace(item.mFrameNumber);
             // If there's no available buffer and we're in a sync transaction, we need to wait
             // instead of returning since we guarantee a buffer will be acquired for the sync.
-            while (acquireNextBufferLocked(mSyncTransaction.get()) ==
-                   BufferQueue::NO_BUFFER_AVAILABLE) {
+            SurfaceComposerClient::Transaction* syncTransaction =
+                    mState.syncTransaction.has_value() ? &mState.syncTransaction.value() : nullptr;
+            while (acquireNextBufferLocked(syncTransaction) == BufferQueue::NO_BUFFER_AVAILABLE) {
                 BQA_LOGD("waiting for available buffer");
                 mCallbackCV.wait(_lock);
             }
 
             // Only need a commit callback when syncing to ensure the buffer that's synced has been
             // sent to SF
-            mSyncTransaction
+            mState.syncTransaction
                     ->addTransactionCommittedCallback(makeTransactionCommittedCallbackThunk(),
                                                       nullptr);
-            if (mAcquireSingleBuffer) {
-                prevCallback = std::move(mTransactionReadyCallback);
-                prevTransaction = std::move(mSyncTransaction);
+            if (mState.acquireSingleBuffer) {
+                prevCallback = std::move(mState.transactionReadyCallback);
+                prevTransaction = std::move(mState.syncTransaction);
             }
         } else if (!waitForTransactionCallback) {
             acquireNextBufferLocked(nullptr);
@@ -915,31 +917,31 @@ bool BLASTBufferQueue::syncNextTransaction(sp<gui::ITransactionReadyCallback> ca
 
     std::lock_guard _lock{mMutex};
     BBQ_TRACE();
-    if (mTransactionReadyCallback) {
+    if (mState.transactionReadyCallback) {
         ALOGW("Attempting to overwrite transaction callback in syncNextTransaction");
         return false;
     }
 
-    mTransactionReadyCallback = std::move(callback);
-    mSyncTransaction = std::make_unique<SurfaceComposerClient::Transaction>();
-    mAcquireSingleBuffer = acquireSingleBuffer;
+    mState.transactionReadyCallback = std::move(callback);
+    mState.syncTransaction = SurfaceComposerClient::Transaction();
+    mState.acquireSingleBuffer = acquireSingleBuffer;
     return true;
 }
 
 binder::Status BLASTBufferQueue::stopContinuousSyncTransaction() {
     sp<gui::ITransactionReadyCallback> prevCallback;
-    std::unique_ptr<SurfaceComposerClient::Transaction> prevTransaction;
+    std::optional<SurfaceComposerClient::Transaction> prevTransaction;
     {
         std::lock_guard _lock{mMutex};
-        if (mAcquireSingleBuffer || !mTransactionReadyCallback) {
+        if (mState.acquireSingleBuffer || !mState.transactionReadyCallback) {
             ALOGW("Attempting to stop continuous sync when none are active");
             return binder::Status::ok();
         }
 
-        prevCallback = std::move(mTransactionReadyCallback);
-        prevTransaction = std::move(mSyncTransaction);
+        prevCallback = std::move(mState.transactionReadyCallback);
+        prevTransaction = std::move(mState.syncTransaction);
 
-        mAcquireSingleBuffer = true;
+        mState.acquireSingleBuffer = true;
     }
 
     if (prevCallback) {
@@ -951,13 +953,13 @@ binder::Status BLASTBufferQueue::stopContinuousSyncTransaction() {
 
 void BLASTBufferQueue::clearSyncTransaction() {
     std::lock_guard _lock{mMutex};
-    if (!mAcquireSingleBuffer) {
+    if (!mState.acquireSingleBuffer) {
         ALOGW("Attempting to clear sync transaction when none are active");
         return;
     }
 
-    mTransactionReadyCallback = nullptr;
-    mSyncTransaction = nullptr;
+    mState.transactionReadyCallback = nullptr;
+    mState.syncTransaction = std::nullopt;
 }
 
 bool BLASTBufferQueue::rejectBuffer(const BufferItem& item) {
@@ -966,13 +968,13 @@ bool BLASTBufferQueue::rejectBuffer(const BufferItem& item) {
         return false;
     }
 
-    ui::Size bufferSize = getBufferSize(item);
-    if (mRequestedSize != mSize && mRequestedSize == bufferSize) {
+    gui::Size bufferSize = getBufferSize(item);
+    if (mState.requestedSize != mState.size && mState.requestedSize == bufferSize) {
         return false;
     }
 
     // reject buffers if the buffer size doesn't match.
-    return mSize != bufferSize;
+    return mState.size != bufferSize;
 }
 
 class BBQSurface : public Surface {
@@ -1060,8 +1062,7 @@ public:
             if (callerPriority.has_value() && workerTid == -1) {
                 androidSetThreadPriority(gettid(), *callerPriority);
             }
-            gbp->allocateBuffers(reqWidth, reqHeight,
-                                 reqFormat, reqUsage);
+            gbp->allocateBuffers(reqWidth, reqHeight, reqFormat, reqUsage);
         });
     }
 
@@ -1089,8 +1090,8 @@ status_t BLASTBufferQueue::setFrameRate(float frameRate, int8_t compatibility,
                                         bool shouldBeSeamless) {
     std::lock_guard _lock{mMutex};
     SurfaceComposerClient::Transaction t;
-
-    return t.setFrameRate(mSurfaceControl, frameRate, compatibility, shouldBeSeamless).apply();
+    return t.setFrameRate(mState.surfaceControl, frameRate, compatibility, shouldBeSeamless)
+            .apply();
 }
 
 status_t BLASTBufferQueue::setFrameTimelineInfo(uint64_t frameNumber,
@@ -1106,15 +1107,16 @@ void BLASTBufferQueue::setSidebandStream(const sp<NativeHandle>& stream) {
     std::lock_guard _lock{mMutex};
     SurfaceComposerClient::Transaction t;
 
-    t.setSidebandStream(mSurfaceControl, stream).apply();
+    t.setSidebandStream(mState.surfaceControl, stream).apply();
 }
 
 sp<Surface> BLASTBufferQueue::getSurface(bool includeSurfaceControlHandle) {
     std::lock_guard _lock{mMutex};
     sp<IBinder> scHandle = nullptr;
-    if (includeSurfaceControlHandle && mSurfaceControl) {
-        scHandle = mSurfaceControl->getHandle();
+    if (includeSurfaceControlHandle && mState.surfaceControl) {
+        scHandle = mState.surfaceControl->getHandle();
     }
+
     return sp<BBQSurface>::make(mProducer, true, scHandle,
                                 sp<BLASTBufferQueue>::fromExisting(this));
 }
@@ -1124,7 +1126,7 @@ void BLASTBufferQueue::mergeWithNextTransaction(SurfaceComposerClient::Transacti
     std::lock_guard _lock{mMutex};
     if (mLastAcquiredFrameNumber >= frameNumber) {
         // Apply the transaction since we have already acquired the desired frame.
-        t->setApplyToken(mApplyToken).apply();
+        t->setApplyToken(mState.applyToken).apply();
     } else {
         mPendingTransactions.emplace_back(frameNumber, *t);
         // Clear the transaction so it can't be applied elsewhere.
@@ -1137,8 +1139,8 @@ void BLASTBufferQueue::applyPendingTransactions(uint64_t frameNumber) {
 
     SurfaceComposerClient::Transaction t;
     mergePendingTransactions(&t, frameNumber);
-    // All transactions on our apply token are one-way. See comment on mAppliedLastTransaction
-    t.setApplyToken(mApplyToken).apply(false, true);
+    // All transactions on our apply token are one-way. See comment on mLastAppliedFrameNumber
+    t.setApplyToken(mState.applyToken).apply(false, true);
 }
 
 void BLASTBufferQueue::mergePendingTransactions(SurfaceComposerClient::Transaction* t,
@@ -1422,8 +1424,8 @@ PixelFormat BLASTBufferQueue::convertBufferFormat(PixelFormat& format) {
 
 uint32_t BLASTBufferQueue::getLastTransformHint() const {
     std::lock_guard _lock{mMutex};
-    if (mSurfaceControl != nullptr) {
-        return mSurfaceControl->getTransformHint();
+    if (mState.surfaceControl) {
+        return mState.surfaceControl->getTransformHint();
     } else {
         return 0;
     }
@@ -1436,18 +1438,17 @@ uint64_t BLASTBufferQueue::getLastAcquiredFrameNum() {
 
 bool BLASTBufferQueue::isSameSurfaceControl(const sp<SurfaceControl>& surfaceControl) const {
     std::lock_guard _lock{mMutex};
-    return SurfaceControl::isSameSurface(mSurfaceControl, surfaceControl);
+    return SurfaceControl::isSameSurface(mState.surfaceControl, surfaceControl);
 }
 
-void BLASTBufferQueue::setTransactionHangCallback(
-        sp<gui::ITransactionHangCallback> callback) {
+void BLASTBufferQueue::setTransactionHangCallback(sp<gui::ITransactionHangCallback> callback) {
     std::lock_guard _lock{mMutex};
-    mTransactionHangCallback = std::move(callback);
+    mState.transactionHangCallback = std::move(callback);
 }
 
 void BLASTBufferQueue::setApplyToken(sp<IBinder> applyToken) {
     std::lock_guard _lock{mMutex};
-    mApplyToken = std::move(applyToken);
+    mState.applyToken = std::move(applyToken);
 }
 
 void BLASTBufferQueue::setCornerRadiiCallback(
@@ -1477,8 +1478,8 @@ void BLASTBufferQueue::updateBufferReleaseProducer() {
     // descriptor to SurfaceFlinger, causing the entire transaction to be dropped. We send this
     // transaction independently of any other updates to ensure those updates aren't lost.
     SurfaceComposerClient::Transaction()
-            .setApplyToken(mApplyToken)
-            .setBufferReleaseChannel(mSurfaceControl, mBufferReleaseProducer)
+            .setApplyToken(mState.applyToken)
+            .setBufferReleaseChannel(mState.surfaceControl, mBufferReleaseProducer)
             .apply(false /* synchronous */, true /* oneWay */);
 }
 

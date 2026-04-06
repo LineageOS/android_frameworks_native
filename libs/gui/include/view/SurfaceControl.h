@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <string>
+
 #include <binder/Parcelable.h>
 #include <gui/SurfaceComposerClient.h>
 #include <utils/StrongPointer.h>
@@ -31,11 +33,20 @@ public:
     using Transaction = SurfaceComposerClient::Transaction;
 
     SurfaceControl() = default;
+    SurfaceControl(const sp<android::SurfaceControl>& surfaceControl);
 
     status_t readFromParcel(const Parcel* parcel) override;
     status_t writeToParcel(Parcel* parcel) const override;
 
     operator sp<android::SurfaceControl>() const;
+
+    operator bool() const;
+    android::SurfaceControl* operator->() const;
+
+    // Necessary to store SurfaceControl in an AIDL Parcelable
+    bool operator==(const SurfaceControl& other) const;
+    bool operator<(const SurfaceControl& other) const;
+    std::string toString() const;
 
 private:
     sp<android::SurfaceControl> mSurfaceControl;

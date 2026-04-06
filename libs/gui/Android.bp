@@ -160,9 +160,11 @@ filegroup {
     name: "libgui_aidl_exports",
     path: "aidl/",
     srcs: [
+        "aidl/android/gui/BLASTBufferQueueState.aidl",
         "aidl/android/gui/IBLASTBufferQueue.aidl",
         "aidl/android/gui/ITransactionHangCallback.aidl",
         "aidl/android/gui/ITransactionReadyCallback.aidl",
+        "aidl/android/gui/Size.aidl",
     ],
 }
 

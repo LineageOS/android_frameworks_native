@@ -163,17 +163,17 @@ public:
 
     int getWidth() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mSize.width;
+        return mBlastBufferQueueAdapter->mState.size.width;
     }
 
     int getHeight() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mSize.height;
+        return mBlastBufferQueueAdapter->mState.size.height;
     }
 
     sp<gui::ITransactionReadyCallback> getTransactionReadyCallback() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mTransactionReadyCallback;
+        return mBlastBufferQueueAdapter->mState.transactionReadyCallback;
     }
 
     sp<IGraphicBufferProducer> getIGraphicBufferProducer() {
@@ -182,7 +182,7 @@ public:
 
     const sp<SurfaceControl> getSurfaceControl() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mSurfaceControl;
+        return mBlastBufferQueueAdapter->mState.surfaceControl;
     }
 
     sp<Surface> getSurface() {

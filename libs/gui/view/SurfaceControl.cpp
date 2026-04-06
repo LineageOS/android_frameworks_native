@@ -21,6 +21,9 @@
 namespace android {
 namespace view {
 
+SurfaceControl::SurfaceControl(const sp<android::SurfaceControl>& surfaceControl)
+      : mSurfaceControl(surfaceControl) {}
+
 status_t SurfaceControl::readFromParcel(const Parcel* parcel) {
     int32_t width, height, presence;
     status_t res = parcel->readInt32(&width);
@@ -74,6 +77,26 @@ status_t SurfaceControl::writeToParcel(Parcel* parcel) const {
 
 SurfaceControl::operator sp<android::SurfaceControl>() const {
     return mSurfaceControl;
+}
+
+SurfaceControl::operator bool() const {
+    return mSurfaceControl != nullptr;
+}
+
+android::SurfaceControl* SurfaceControl::operator->() const {
+    return mSurfaceControl.get();
+}
+
+bool SurfaceControl::operator==(const SurfaceControl& other) const {
+    return mSurfaceControl == other.mSurfaceControl;
+}
+
+bool SurfaceControl::operator<(const SurfaceControl& other) const {
+    return mSurfaceControl < other.mSurfaceControl;
+}
+
+std::string SurfaceControl::toString() const {
+    return mSurfaceControl ? mSurfaceControl->getName() : "<null>";
 }
 
 } // namespace view

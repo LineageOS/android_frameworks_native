@@ -970,6 +970,11 @@ public:
         void enableDebugLogCallPoints();
         Transaction& setCompositionFilterFlag(const sp<SurfaceControl>& sc,
                                               uint32_t compositionFilterFlag);
+
+        // Functions to enable AIDL parcelization
+        std::string toString() const;
+        bool operator==(const Transaction& other) const;
+        bool operator<(const Transaction& other) const;
     };
 
     status_t clearLayerFrameStats(const sp<IBinder>& token) const;

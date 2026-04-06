@@ -2527,6 +2527,18 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setCompo
     return *this;
 }
 
+std::string SurfaceComposerClient::Transaction::toString() const {
+    return std::format("Transaction [id={}, flags={}]", mState.mId, mState.mFlags);
+}
+
+bool SurfaceComposerClient::Transaction::operator==(const Transaction& other) const {
+    return mState == other.mState;
+}
+
+bool SurfaceComposerClient::Transaction::operator<(const Transaction& other) const {
+    return mState.getId() < other.mState.getId();
+}
+
 // copied from FrameTimelineInfo::merge()
 void SurfaceComposerClient::Transaction::mergeFrameTimelineInfo(FrameTimelineInfo& t,
                                                                 const FrameTimelineInfo& other) {
