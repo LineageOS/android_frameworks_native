@@ -48,6 +48,7 @@ class BufferReleaseReader;
 
 namespace gui {
 class ITransactionHangCallback;
+class ITransactionReadyCallback;
 }
 
 class BLASTBufferItemConsumer : public BufferItemConsumer {
@@ -119,7 +120,7 @@ public:
                                      std::optional<uint32_t> currentMaxAcquiredBufferCount,
                                      bool fakeRelease) REQUIRES(mMutex);
 
-    bool syncNextTransaction(std::function<void(SurfaceComposerClient::Transaction*)> callback,
+    bool syncNextTransaction(sp<gui::ITransactionReadyCallback> callback,
                              bool acquireSingleBuffer = true);
     void stopContinuousSyncTransaction();
     void clearSyncTransaction();
@@ -295,8 +296,7 @@ private:
     sp<IGraphicBufferProducer> mProducer;
     sp<BLASTBufferItemConsumer> mBufferItemConsumer;
 
-    std::function<void(SurfaceComposerClient::Transaction*)> mTransactionReadyCallback
-            GUARDED_BY(mMutex);
+    sp<gui::ITransactionReadyCallback> mTransactionReadyCallback GUARDED_BY(mMutex);
     SurfaceComposerClient::Transaction* mSyncTransaction GUARDED_BY(mMutex);
     std::vector<std::tuple<uint64_t /* framenumber */, SurfaceComposerClient::Transaction>>
             mPendingTransactions GUARDED_BY(mMutex);

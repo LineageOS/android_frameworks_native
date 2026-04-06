@@ -31,6 +31,7 @@ filegroup {
         "android/gui/LayerMetadata.aidl",
         "android/gui/ParcelableVsyncEventData.aidl",
         "android/gui/ScreenCaptureResults.aidl",
+        "android/view/SurfaceControl/Transaction.aidl",
     ],
 }
 

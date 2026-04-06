@@ -161,6 +161,7 @@ filegroup {
     path: "aidl/",
     srcs: [
         "aidl/android/gui/ITransactionHangCallback.aidl",
+        "aidl/android/gui/ITransactionReadyCallback.aidl",
     ],
 }
 
@@ -271,6 +272,9 @@ cc_library_static {
     vendor_available: true,
 
     shared_libs: [
+        "android.hidl.token@1.0-utils",
+        "android.hardware.graphics.bufferqueue@1.0",
+        "android.hardware.graphics.bufferqueue@2.0",
         "libbinder",
         "libui",
     ],
@@ -281,6 +285,7 @@ cc_library_static {
 
     include_dirs: [
         "frameworks/native/include",
+        "frameworks/native/opengl/include",
     ],
 
     export_shared_lib_headers: [
@@ -290,6 +295,7 @@ cc_library_static {
     static_libs: [
         "libui-types",
         "libgui_window_info_static",
+        "libguiflags",
     ],
 
     aidl: {

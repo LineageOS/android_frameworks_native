@@ -34,6 +34,7 @@
 #include <sys/eventfd.h>
 
 #include <android/gui/ITransactionHangCallback.h>
+#include <android/gui/ITransactionReadyCallback.h>
 #include <gui/FrameRateUtils.h>
 #include <gui/GLConsumer.h>
 #include <gui/IProducerListener.h>
@@ -242,7 +243,7 @@ BLASTBufferQueue::BLASTBufferQueue(const std::string& name, bool updateDestinati
 BLASTBufferQueue::~BLASTBufferQueue() {
     TransactionCompletedListener::getInstance()->removeQueueStallListener(this);
 
-    std::function<void(SurfaceComposerClient::Transaction*)> callback;
+    sp<gui::ITransactionReadyCallback> callback;
     SurfaceComposerClient::Transaction* transaction;
     {
         std::lock_guard<std::mutex> lock(mMutex);
@@ -253,7 +254,7 @@ BLASTBufferQueue::~BLASTBufferQueue() {
     }
 
     if (callback) {
-        callback(transaction);
+        callback->onTransactionReady(*transaction);
     }
 
     if (mPendingTransactions.empty()) {
@@ -778,7 +779,7 @@ void BLASTBufferQueue::acquireAndReleaseBuffer() {
 }
 
 void BLASTBufferQueue::onFrameAvailable(const BufferItem& item) {
-    std::function<void(SurfaceComposerClient::Transaction*)> prevCallback = nullptr;
+    sp<gui::ITransactionReadyCallback> prevCallback = nullptr;
     SurfaceComposerClient::Transaction* prevTransaction = nullptr;
 
     {
@@ -866,7 +867,7 @@ void BLASTBufferQueue::onFrameAvailable(const BufferItem& item) {
         }
     }
     if (prevCallback) {
-        prevCallback(prevTransaction);
+        prevCallback->onTransactionReady(*prevTransaction);
     }
 }
 
@@ -885,9 +886,8 @@ void BLASTBufferQueue::onFrameCancelled(const uint64_t bufferId) {
     mDequeueTimestamps.erase(bufferId);
 }
 
-bool BLASTBufferQueue::syncNextTransaction(
-        std::function<void(SurfaceComposerClient::Transaction*)> callback,
-        bool acquireSingleBuffer) {
+bool BLASTBufferQueue::syncNextTransaction(sp<gui::ITransactionReadyCallback> callback,
+                                           bool acquireSingleBuffer) {
     LOG_ALWAYS_FATAL_IF(!callback,
                         "BLASTBufferQueue: callback passed in to syncNextTransaction must not be "
                         "NULL");
@@ -906,7 +906,7 @@ bool BLASTBufferQueue::syncNextTransaction(
 }
 
 void BLASTBufferQueue::stopContinuousSyncTransaction() {
-    std::function<void(SurfaceComposerClient::Transaction*)> prevCallback = nullptr;
+    sp<gui::ITransactionReadyCallback> prevCallback = nullptr;
     SurfaceComposerClient::Transaction* prevTransaction = nullptr;
     {
         std::lock_guard _lock{mMutex};
@@ -924,7 +924,7 @@ void BLASTBufferQueue::stopContinuousSyncTransaction() {
     }
 
     if (prevCallback) {
-        prevCallback(prevTransaction);
+        prevCallback->onTransactionReady(*prevTransaction);
     }
 }
 
