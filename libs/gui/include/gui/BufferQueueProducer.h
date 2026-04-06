@@ -217,6 +217,8 @@ public:
     status_t setProducerThrottlingEnabled(bool enabled) override;
     status_t isProducerThrottlingEnabled(bool* outEnabled) const override;
 
+    sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const override;
+
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_EXTENDEDALLOCATE)
     status_t setAdditionalOptions(const std::vector<gui::AdditionalOptions>& options) override;
 #endif

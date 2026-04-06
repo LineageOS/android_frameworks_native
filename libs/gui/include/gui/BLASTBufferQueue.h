@@ -71,6 +71,7 @@ protected:
     void onSidebandStreamChanged() override EXCLUDES(mMutex);
     void onSetFrameRate(float frameRate, int8_t compatibility,
                         int8_t changeFrameRateStrategy) override;
+    sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const override;
 
 private:
     BLASTBufferItemConsumer(const sp<IGraphicBufferProducer>& producer,

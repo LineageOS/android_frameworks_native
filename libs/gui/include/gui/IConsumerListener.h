@@ -25,6 +25,10 @@
 
 namespace android {
 
+namespace gui {
+class IBLASTBufferQueue;
+}
+
 class BufferItem;
 class FrameEventHistoryDelta;
 struct NewFrameEventsEntry;
@@ -101,6 +105,9 @@ public:
     // IGraphicBufferConsumer::allowUnlimitedSlots has been called on the
     // consumer.
     virtual void onSlotCountChanged(int /* slotCount */) {}
+
+    // Gets the IBLASTBufferQueue associated with this listener, if it exists.
+    virtual sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const;
 };
 
 class IConsumerListener : public ConsumerListener {};

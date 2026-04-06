@@ -35,6 +35,15 @@
 #include <gui/BufferQueueHelpers.h>
 #include <gui/BufferQueueProducer.h>
 
+#ifndef NO_BINDER
+#include <android/gui/IBLASTBufferQueue.h>
+#else
+#include <utils/RefBase.h>
+namespace android::gui {
+class IBLASTBufferQueue : public RefBase {};
+}
+#endif
+
 #include <gui/FrameRateUtils.h>
 #include <gui/GLConsumer.h>
 #include <gui/IConsumerListener.h>
@@ -2032,6 +2041,14 @@ status_t BufferQueueProducer::isProducerThrottlingEnabled(bool* outEnabled) cons
     std::lock_guard<std::mutex> lock(mCore->mMutex);
     *outEnabled = mCore->mProducerThrottlingEnabled;
     return NO_ERROR;
+}
+
+sp<gui::IBLASTBufferQueue> BufferQueueProducer::getBLASTBufferQueue() const {
+    std::lock_guard<std::mutex> lock(mCore->mMutex);
+    if (mCore->mConsumerListener == nullptr) {
+        return nullptr;
+    }
+    return mCore->mConsumerListener->getBLASTBufferQueue();
 }
 
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_EXTENDEDALLOCATE)

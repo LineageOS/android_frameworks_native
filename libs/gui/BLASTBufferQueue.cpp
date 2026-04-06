@@ -189,6 +189,10 @@ void BLASTBufferItemConsumer::resizeFrameEventHistory(size_t newSize) {
     mFrameEventHistory.resize(newSize);
 }
 
+sp<gui::IBLASTBufferQueue> BLASTBufferItemConsumer::getBLASTBufferQueue() const {
+    return mBLASTBufferQueue.promote();
+}
+
 void BLASTBufferQueue::initialize() {
     std::lock_guard _lock{mMutex};
     createBufferQueue(&mProducer, &mConsumer);
