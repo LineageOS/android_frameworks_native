@@ -54,10 +54,8 @@ protected:
         mConsumer = sp<BufferItemConsumer>::make(AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN);
         mConsumer->setName(String8("Virtual disp consumer (VirtualDisplayTest)"));
         mConsumer->setDefaultBufferSize(kWidth, kHeight);
-        mProducer = mConsumer->getSurface()->getIGraphicBufferProducer();
     }
 
-    sp<IGraphicBufferProducer> mProducer;
     sp<BufferItemConsumer> mConsumer;
 };
 
@@ -104,7 +102,7 @@ TEST_F(VirtualDisplayTest, ResizeTransactions_AffectReturnedBuffers) {
         wp<BufferItemConsumer> mConsumer;
     };
 
-    // Set up the virtual display itself to render to mProducer
+    // Set up the virtual display itself to render to the consumer surface
     auto sizeListener = sp<SizeWatchingFrameListener>::make(mConsumer);
     mConsumer->setFrameAvailableListener(sizeListener);
 
@@ -125,7 +123,7 @@ TEST_F(VirtualDisplayTest, ResizeTransactions_AffectReturnedBuffers) {
 
     ui::LayerStack layerStack = {123454321};
     SurfaceComposerClient::Transaction t;
-    t.setDisplaySurface(virtualDisplay, mProducer);
+    t.setDisplaySurface(virtualDisplay, mConsumer->getSurface());
     t.setDisplayLayerStack(virtualDisplay, layerStack);
     t.setLayerStack(sc, layerStack);
     ASSERT_EQ(OK, t.apply(true));
@@ -166,7 +164,7 @@ TEST_F(VirtualDisplayTest, VirtualDisplayDestroyedSurfaceReuse) {
             SurfaceComposerClient::createVirtualDisplay(kDisplayName, false /*isSecure*/);
 
     SurfaceComposerClient::Transaction t;
-    t.setDisplaySurface(virtualDisplay, mProducer);
+    t.setDisplaySurface(virtualDisplay, mConsumer->getSurface());
     t.apply(true);
 
     EXPECT_EQ(NO_ERROR, SurfaceComposerClient::destroyVirtualDisplay(virtualDisplay));
@@ -176,7 +174,7 @@ TEST_F(VirtualDisplayTest, VirtualDisplayDestroyedSurfaceReuse) {
     // add another sync since we are deferring the display destruction
     t.apply(true);
 
-    sp<Surface> surface = sp<Surface>::make(mProducer);
+    sp<Surface> surface = mConsumer->getSurface();
     sp<ANativeWindow> window(surface);
 
     ASSERT_EQ(NO_ERROR, native_window_api_connect(window.get(), NATIVE_WINDOW_API_EGL));
@@ -188,7 +186,7 @@ TEST_F(VirtualDisplayTest, VirtualDisplayModesetFail) {
             SurfaceComposerClient::createVirtualDisplay(kDisplayName, false /*isSecure*/);
 
     SurfaceComposerClient::Transaction t;
-    t.setDisplaySurface(virtualDisplay, mProducer);
+    t.setDisplaySurface(virtualDisplay, mConsumer->getSurface());
     t.apply(true);
 
     gui::DisplayModeSpecs specs;

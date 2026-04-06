@@ -28,8 +28,8 @@
 #include <binder/IBinder.h>
 
 #include <utils/Errors.h>
-#include <utils/RefBase.h>
 #include <utils/Mutex.h>
+#include <utils/RefBase.h>
 #include <utils/Singleton.h>
 #include <utils/SortedVector.h>
 #include <utils/threads.h>
@@ -64,7 +64,9 @@
 namespace android {
 
 class HdrCapabilities;
+#if !COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_SURFACECOMPOSER)
 class IGraphicBufferProducer;
+#endif
 class ITunnelModeEnabledListener;
 class Region;
 class Surface;
@@ -939,10 +941,12 @@ public:
 
         status_t setDisplaySurface(const sp<IBinder>& token, const sp<Surface>& surface);
 
+#if !COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_SURFACECOMPOSER)
         status_t setDisplaySurface(const sp<IBinder>& token,
                                    const sp<IGraphicBufferProducer>& bufferProducer)
                 __attribute__((deprecated(
                         "Use setDisplaySurface(const sp<IBinder>&, const sp<Surface>&) instead.")));
+#endif
 
         void setDisplayLayerStack(const sp<IBinder>& token, ui::LayerStack);
 

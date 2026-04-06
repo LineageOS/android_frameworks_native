@@ -15,12 +15,12 @@
  */
 
 #include <gtest/gtest.h>
+#include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
-#include <unistd.h>
 #include <sys/time.h>
 #include <sys/types.h>
-#include <stdio.h>
-#include <poll.h>
+#include <unistd.h>
 
 #include <memory>
 
@@ -1257,7 +1257,7 @@ public:
         name += std::to_string(mVirtualDisplays.size());
         sp<IBinder> token = SurfaceComposerClient::createVirtualDisplay(name, isSecure);
         SurfaceComposerClient::Transaction t;
-        t.setDisplaySurface(token, producer);
+        t.setDisplaySurface(token, sp<Surface>::make(producer));
         t.setDisplayFlags(token, receivesInput ? 0x01 /* DisplayDevice::eReceivesInput */ : 0);
         t.setDisplayLayerStack(token, layerStack);
         t.setDisplayProjection(token, ui::ROTATION_0, {0, 0, width, height},
