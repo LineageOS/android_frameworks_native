@@ -227,7 +227,7 @@ skgpu::graphite::PaintOptions MouriMapBlur(RuntimeEffectManager& effectManager) 
     return paintOptions;
 }
 
-skgpu::graphite::PaintOptions MouriMapToneMap(RuntimeEffectManager& effectManager) {
+static sk_sp<PrecompileShader> create_tone_map(RuntimeEffectManager& effectManager) {
     SkColorInfo ci { kRGBA_8888_SkColorType, kPremul_SkAlphaType, nullptr };
     sk_sp<PrecompileShader> input = PrecompileShaders::Image(ImageShaderFlags::kExcludeCubic,
                                                              { &ci, 1 },
@@ -246,8 +246,13 @@ skgpu::graphite::PaintOptions MouriMapToneMap(RuntimeEffectManager& effectManage
     sk_sp<PrecompileShader> inLinear =
             toneMap->makeWithWorkingColorSpace(luxCI.refColorSpace());
 
+    return inLinear;
+}
+
+skgpu::graphite::PaintOptions MouriMapToneMap(RuntimeEffectManager& effectManager) {
+
     PaintOptions paintOptions;
-    paintOptions.setShaders({ std::move(inLinear) });
+    paintOptions.setShaders({ create_tone_map(effectManager) });
     paintOptions.setBlendModes({ SkBlendMode::kSrc });
     return paintOptions;
 }
@@ -1014,7 +1019,7 @@ void GraphitePipelineManager::PrecompilePipelines(
                        /* matrixColorFilter= */ true,
                        /* dither= */ false,
                        SkColorSpace::MakeSRGBLinear()),
-          DrawTypeFlags::kAnalyticRRect,
+          kRRectAndNonAARect,
           kRGBA_1_D_SRGB },
 
         { LinearEffect(effectManager, k0x188a0000__DISPLAY_P3__false__0x90a0000__Shader,
@@ -1034,7 +1039,37 @@ void GraphitePipelineManager::PrecompilePipelines(
                        /* matrixColorFilter= */ true,
                        /* dither= */ true,
                        SkColorSpace::MakeSRGBLinear()),
-          DrawTypeFlags::kAnalyticRRect,
+          kRRectAndNonAARect,
+          kRGBA_1_D_SRGB },
+
+        { LinearEffect(effectManager, k0x188a0000__DISPLAY_P3__false__0x90a0000__Shader,
+                       create_hw_image_precompile_shader(),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ false,
+                       /* matrixColorFilter= */ false,
+                       /* dither= */ false,
+                       SkColorSpace::MakeSRGBLinear()),
+          DrawTypeFlags::kNonAAFillRect,
+          kRGBA_1_D_SRGB },
+
+        { LinearEffect(effectManager, k0x188a0000__DISPLAY_P3__false__0x90a0000__Shader,
+                       create_hw_image_precompile_shader(),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ true,
+                       /* matrixColorFilter= */ false,
+                       /* dither= */ false,
+                       SkColorSpace::MakeSRGBLinear()),
+          DrawTypeFlags::kNonAAFillRect,
+          kRGBA_1_D_SRGB },
+
+        { LinearEffect(effectManager, kUNKNOWN__SRGB__false__UNKNOWN__Shader,
+                       create_tone_map(effectManager),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ true,
+                       /* matrixColorFilter= */ false,
+                       /* dither= */ false,
+                       SkColorSpace::MakeSRGBLinear()),
+          DrawTypeFlags::kNonAAFillRect,
           kRGBA_1_D_SRGB },
 
 #if RE_ENABLE_EXTERNAL_FORMAT_PRECOMPILES
