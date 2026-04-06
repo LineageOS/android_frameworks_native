@@ -239,6 +239,27 @@ BLASTBufferQueue::BLASTBufferQueue(const std::string& name, bool updateDestinati
     mName = name + "#" + std::to_string(mProducerId);
 }
 
+// AIDL interface methods
+binder::Status BLASTBufferQueue::syncNextTransaction(
+        bool acquireSingleBuffer, const sp<gui::ITransactionReadyCallback>& callback,
+        bool* outSuccess) {
+    *outSuccess = syncNextTransaction(callback, acquireSingleBuffer);
+    return binder::Status::ok();
+}
+
+binder::Status BLASTBufferQueue::mergeWithNextTransaction(
+        SurfaceComposerClient::Transaction* transaction) {
+    mergeWithNextTransaction(transaction, getLastAcquiredFrameNum() + 1);
+    return binder::Status::ok();
+}
+
+binder::Status BLASTBufferQueue::update(const view::SurfaceControl& viewSurfaceControl,
+                                        int32_t width, int32_t height, int32_t format) {
+    sp<SurfaceControl> surfaceControl = viewSurfaceControl;
+    update(surfaceControl, width, height, format);
+    return binder::Status::ok();
+}
+
 BLASTBufferQueue::~BLASTBufferQueue() {
     TransactionCompletedListener::getInstance()->removeQueueStallListener(this);
 
@@ -901,14 +922,14 @@ bool BLASTBufferQueue::syncNextTransaction(sp<gui::ITransactionReadyCallback> ca
     return true;
 }
 
-void BLASTBufferQueue::stopContinuousSyncTransaction() {
+binder::Status BLASTBufferQueue::stopContinuousSyncTransaction() {
     sp<gui::ITransactionReadyCallback> prevCallback;
     std::unique_ptr<SurfaceComposerClient::Transaction> prevTransaction;
     {
         std::lock_guard _lock{mMutex};
         if (mAcquireSingleBuffer || !mTransactionReadyCallback) {
             ALOGW("Attempting to stop continuous sync when none are active");
-            return;
+            return binder::Status::ok();
         }
 
         prevCallback = std::move(mTransactionReadyCallback);
@@ -920,6 +941,8 @@ void BLASTBufferQueue::stopContinuousSyncTransaction() {
     if (prevCallback) {
         prevCallback->onTransactionReady(*prevTransaction);
     }
+
+    return binder::Status::ok();
 }
 
 void BLASTBufferQueue::clearSyncTransaction() {

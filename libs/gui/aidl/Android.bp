@@ -31,7 +31,6 @@ filegroup {
         "android/gui/LayerMetadata.aidl",
         "android/gui/ParcelableVsyncEventData.aidl",
         "android/gui/ScreenCaptureResults.aidl",
-        "android/view/SurfaceControl/Transaction.aidl",
     ],
 }
 
@@ -61,6 +60,7 @@ aidl_interface {
     ],
     headers: [
         "libgui_aidl_hdrs",
+        "libgui_aidl_private",
         "libgui_extra_unstructured_aidl_hdrs",
     ],
     backend: {

@@ -28,6 +28,8 @@
 #include <gui/IGraphicBufferProducer.h>
 #include <gui/SurfaceComposerClient.h>
 
+#include <android/gui/BnBLASTBufferQueue.h>
+
 #include <utils/Condition.h>
 #include <utils/Mutex.h>
 #include <utils/RefBase.h>
@@ -92,7 +94,8 @@ private:
     bool mPreviouslyConnected GUARDED_BY(mMutex);
 };
 
-class BLASTBufferQueue : public ConsumerBase::FrameAvailableListener {
+class BLASTBufferQueue : public gui::BnBLASTBufferQueue,
+                         public ConsumerBase::FrameAvailableListener {
 public:
     sp<IGraphicBufferProducer> getIGraphicBufferProducer() const {
         return mProducer;
@@ -122,7 +125,7 @@ public:
 
     bool syncNextTransaction(sp<gui::ITransactionReadyCallback> callback,
                              bool acquireSingleBuffer = true);
-    void stopContinuousSyncTransaction();
+    binder::Status stopContinuousSyncTransaction() override;
     void clearSyncTransaction();
 
     void mergeWithNextTransaction(SurfaceComposerClient::Transaction* t, uint64_t frameNumber);
@@ -155,6 +158,14 @@ public:
             EXCLUDES(mWaitForBufferReleaseMutex);
     std::function<void(const nsecs_t)> getWaitForBufferReleaseCallback() const
             EXCLUDES(mWaitForBufferReleaseMutex);
+
+    // Methods from IBLASTBufferQueue
+    binder::Status syncNextTransaction(bool acquireSingleBuffer,
+                                       const sp<gui::ITransactionReadyCallback>& callback,
+                                       bool* outSuccess) override;
+    binder::Status mergeWithNextTransaction(SurfaceComposerClient::Transaction* t) override;
+    binder::Status update(const view::SurfaceControl& surfaceControl, int32_t width, int32_t height,
+                          int32_t format) override;
 
     virtual ~BLASTBufferQueue();
 

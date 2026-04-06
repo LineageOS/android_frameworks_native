@@ -23,4 +23,4 @@
 
 package android.view.SurfaceControl;
 
-parcelable Transaction cpp_header "view/SurfaceControlTransaction.h" rust_type "gui_aidl_types_rs::SurfaceControlTransaction";
+parcelable Transaction cpp_header "view/SurfaceControl.h" rust_type "gui_aidl_types_rs::SurfaceControlTransaction";

@@ -160,6 +160,7 @@ filegroup {
     name: "libgui_aidl_exports",
     path: "aidl/",
     srcs: [
+        "aidl/android/gui/IBLASTBufferQueue.aidl",
         "aidl/android/gui/ITransactionHangCallback.aidl",
         "aidl/android/gui/ITransactionReadyCallback.aidl",
     ],
@@ -252,11 +253,18 @@ aidl_library {
 }
 
 aidl_library {
+    name: "libgui_aidl_private",
+    hdrs: ["aidl_private/**/*.aidl"],
+    strip_import_prefix: "aidl_private",
+}
+
+aidl_library {
     name: "libgui_aidl",
     srcs: ["aidl/**/*.aidl"],
     strip_import_prefix: "aidl",
     deps: [
         "libgui_aidl_hdrs",
+        "libgui_aidl_private",
         "libgui_extra_unstructured_aidl_hdrs",
     ],
 }
@@ -346,6 +354,7 @@ filegroup {
         "TransactionState.cpp",
         "VsyncEventData.cpp",
         "view/Surface.cpp",
+        "view/SurfaceControl.cpp",
         "WindowInfosListenerReporter.cpp",
         "bufferqueue/1.0/B2HProducerListener.cpp",
         "bufferqueue/1.0/H2BGraphicBufferProducer.cpp",

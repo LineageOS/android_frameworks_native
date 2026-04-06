@@ -14,20 +14,32 @@
  * limitations under the License.
  */
 
-#include <gui/SurfaceComposerClient.h>
+#pragma once
 
-/*
- * This maps from android::gui::SurfaceComposerClient::Transaction to
- * android::view::SurfaceControl::Transaction so that the AIDL unstructured parceling logic can
- * find the native implementation
- */
+#include <binder/Parcelable.h>
+#include <gui/SurfaceComposerClient.h>
+#include <utils/StrongPointer.h>
 
 namespace android {
+
+class SurfaceControl;
+
 namespace view {
-namespace SurfaceControl {
 
-using Transaction = SurfaceComposerClient::Transaction;
+class SurfaceControl : public Parcelable {
+public:
+    using Transaction = SurfaceComposerClient::Transaction;
 
-} // namespace SurfaceControl
+    SurfaceControl() = default;
+
+    status_t readFromParcel(const Parcel* parcel) override;
+    status_t writeToParcel(Parcel* parcel) const override;
+
+    operator sp<android::SurfaceControl>() const;
+
+private:
+    sp<android::SurfaceControl> mSurfaceControl;
+};
+
 } // namespace view
 } // namespace android

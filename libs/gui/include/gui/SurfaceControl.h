@@ -42,6 +42,10 @@ class IGraphicBufferProducer;
 class Surface;
 class SurfaceComposerClient;
 
+namespace view {
+class SurfaceControl;
+}
+
 // ---------------------------------------------------------------------------
 
 class SurfaceControl : public RefBase
@@ -112,6 +116,7 @@ private:
     SurfaceControl& operator = (SurfaceControl& rhs);
     SurfaceControl(const SurfaceControl& rhs);
 
+    friend class view::SurfaceControl;
     friend class SurfaceComposerClient;
     friend class Surface;
 
