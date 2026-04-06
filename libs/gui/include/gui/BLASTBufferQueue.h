@@ -46,6 +46,10 @@ class BLASTBufferQueue;
 class BufferItemConsumer;
 class BufferReleaseReader;
 
+namespace gui {
+class ITransactionHangCallback;
+}
+
 class BLASTBufferItemConsumer : public BufferItemConsumer {
 public:
     void onDisconnect() override EXCLUDES(mMutex);
@@ -138,7 +142,7 @@ public:
      * Set a callback to be invoked when we are hung. The string parameter
      * indicates the reason for the hang.
      */
-    void setTransactionHangCallback(std::function<void(const std::string&)> callback);
+    void setTransactionHangCallback(sp<gui::ITransactionHangCallback> callback);
     void setApplyToken(sp<IBinder>);
 
     void setCornerRadiiCallback(std::function<void(const gui::CornerRadii)>)
@@ -164,6 +168,7 @@ private:
     friend class BBQBufferQueueProducer;
     friend class TestBLASTBufferQueue;
     friend class BBQBufferQueueCore;
+    friend class BLASTBufferQueueTestHelper;
 
     // can't be copied
     BLASTBufferQueue& operator = (const BLASTBufferQueue& rhs);
@@ -344,7 +349,7 @@ private:
     bool mAppliedLastTransaction GUARDED_BY(mMutex) = false;
     uint64_t mLastAppliedFrameNumber GUARDED_BY(mMutex) = 0;
 
-    std::function<void(const std::string&)> mTransactionHangCallback;
+    sp<gui::ITransactionHangCallback> mTransactionHangCallback;
 
     std::unordered_set<uint64_t> mSyncedFrameNumbers GUARDED_BY(mMutex);
 

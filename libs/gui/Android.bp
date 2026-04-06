@@ -156,21 +156,27 @@ filegroup {
     ],
 }
 
+filegroup {
+    name: "libgui_aidl_exports",
+    path: "aidl/",
+    srcs: [
+        "aidl/android/gui/ITransactionHangCallback.aidl",
+    ],
+}
+
+aidl_library {
+    name: "libgui_aidl_library",
+    hdrs: [":libgui_aidl_exports"],
+}
+
 cc_library_static {
     name: "libgui_window_info_static",
     vendor_available: true,
     host_supported: true,
     srcs: [
+        ":android_gui_aidl",
         ":guiconstants_aidl",
         ":inputconstants_aidl",
-        "android/gui/DisplayInfo.aidl",
-        "android/gui/FocusRequest.aidl",
-        "android/gui/InputApplicationInfo.aidl",
-        "android/gui/IWindowInfosListener.aidl",
-        "android/gui/IWindowInfosPublisher.aidl",
-        "android/gui/IWindowInfosReportedListener.aidl",
-        "android/gui/WindowInfosUpdate.aidl",
-        "android/gui/WindowInfo.aidl",
         "DisplayInfo.cpp",
         "WindowInfo.cpp",
         "WindowInfosUpdate.cpp",
@@ -194,6 +200,7 @@ cc_library_static {
 
     aidl: {
         export_aidl_headers: true,
+        libs: ["libgui_aidl_library"],
     },
 
     include_dirs: [
