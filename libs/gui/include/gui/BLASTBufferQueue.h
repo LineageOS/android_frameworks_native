@@ -180,8 +180,8 @@ private:
     void initialize();
     void resizeFrameEventHistory(size_t newSize);
 
-    status_t acquireNextBufferLocked(
-            const std::optional<SurfaceComposerClient::Transaction*> transaction) REQUIRES(mMutex);
+    status_t acquireNextBufferLocked(SurfaceComposerClient::Transaction* const transaction)
+            REQUIRES(mMutex);
     Rect computeCrop(const BufferItem& item) REQUIRES(mMutex);
     // Return true if we need to reject the buffer based on the scaling mode and the buffer size.
     bool rejectBuffer(const BufferItem& item) REQUIRES(mMutex);
@@ -297,7 +297,7 @@ private:
     sp<BLASTBufferItemConsumer> mBufferItemConsumer;
 
     sp<gui::ITransactionReadyCallback> mTransactionReadyCallback GUARDED_BY(mMutex);
-    SurfaceComposerClient::Transaction* mSyncTransaction GUARDED_BY(mMutex);
+    std::unique_ptr<SurfaceComposerClient::Transaction> mSyncTransaction GUARDED_BY(mMutex);
     std::vector<std::tuple<uint64_t /* framenumber */, SurfaceComposerClient::Transaction>>
             mPendingTransactions GUARDED_BY(mMutex);
 

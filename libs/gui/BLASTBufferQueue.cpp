@@ -233,7 +233,6 @@ BLASTBufferQueue::BLASTBufferQueue(const std::string& name, bool updateDestinati
         mRequestedSize(mSize),
         mFormat(PIXEL_FORMAT_RGBA_8888),
         mTransactionReadyCallback(nullptr),
-        mSyncTransaction(nullptr),
         mUpdateDestinationFrame(updateDestinationFrame) {
     static std::atomic<uint32_t> nextId = 0;
     mProducerId = nextId++;
@@ -244,13 +243,11 @@ BLASTBufferQueue::~BLASTBufferQueue() {
     TransactionCompletedListener::getInstance()->removeQueueStallListener(this);
 
     sp<gui::ITransactionReadyCallback> callback;
-    SurfaceComposerClient::Transaction* transaction;
+    std::unique_ptr<SurfaceComposerClient::Transaction> transaction;
     {
         std::lock_guard<std::mutex> lock(mMutex);
-        callback = mTransactionReadyCallback;
-        transaction = mSyncTransaction;
-        mTransactionReadyCallback = nullptr;
-        mSyncTransaction = nullptr;
+        callback = std::move(mTransactionReadyCallback);
+        transaction = std::move(mSyncTransaction);
     }
 
     if (callback) {
@@ -457,7 +454,7 @@ void BLASTBufferQueue::flushShadowQueue() {
     BQA_LOGV("flushShadowQueue");
     int32_t numFramesToFlush = mNumFrameAvailable;
     while (numFramesToFlush > 0) {
-        acquireNextBufferLocked(std::nullopt);
+        acquireNextBufferLocked(nullptr);
         numFramesToFlush--;
     }
 }
@@ -529,7 +526,7 @@ void BLASTBufferQueue::releaseBufferCallbackLocked(
         // dropped. Instead, let onFrameAvailable handle processing them since it will merge with
         // the syncTransaction.
         if (mSyncedFrameNumbers.empty()) {
-            acquireNextBufferLocked(std::nullopt);
+            acquireNextBufferLocked(nullptr);
         }
     }
 
@@ -567,7 +564,7 @@ static ui::Size getBufferSize(const BufferItem& item) {
 }
 
 status_t BLASTBufferQueue::acquireNextBufferLocked(
-        const std::optional<SurfaceComposerClient::Transaction*> transaction) {
+        SurfaceComposerClient::Transaction* const transaction) {
     // Check if we have frames available and we have not acquired the maximum number of buffers.
     // Even with this check, the consumer can fail to acquire an additional buffer if the consumer
     // has already acquired (mMaxAcquiredBuffers + 1) and the new buffer is not droppable. In this
@@ -592,7 +589,7 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
     bool applyTransaction = true;
     SurfaceComposerClient::Transaction* t = &localTransaction;
     if (transaction) {
-        t = *transaction;
+        t = transaction;
         applyTransaction = false;
     }
 
@@ -779,8 +776,8 @@ void BLASTBufferQueue::acquireAndReleaseBuffer() {
 }
 
 void BLASTBufferQueue::onFrameAvailable(const BufferItem& item) {
-    sp<gui::ITransactionReadyCallback> prevCallback = nullptr;
-    SurfaceComposerClient::Transaction* prevTransaction = nullptr;
+    sp<gui::ITransactionReadyCallback> prevCallback;
+    std::unique_ptr<SurfaceComposerClient::Transaction> prevTransaction;
 
     {
         UNIQUE_LOCK_WITH_ASSERTION(mMutex);
@@ -846,7 +843,8 @@ void BLASTBufferQueue::onFrameAvailable(const BufferItem& item) {
             mSyncedFrameNumbers.emplace(item.mFrameNumber);
             // If there's no available buffer and we're in a sync transaction, we need to wait
             // instead of returning since we guarantee a buffer will be acquired for the sync.
-            while (acquireNextBufferLocked(mSyncTransaction) == BufferQueue::NO_BUFFER_AVAILABLE) {
+            while (acquireNextBufferLocked(mSyncTransaction.get()) ==
+                   BufferQueue::NO_BUFFER_AVAILABLE) {
                 BQA_LOGD("waiting for available buffer");
                 mCallbackCV.wait(_lock);
             }
@@ -857,13 +855,11 @@ void BLASTBufferQueue::onFrameAvailable(const BufferItem& item) {
                     ->addTransactionCommittedCallback(makeTransactionCommittedCallbackThunk(),
                                                       nullptr);
             if (mAcquireSingleBuffer) {
-                prevCallback = mTransactionReadyCallback;
-                prevTransaction = mSyncTransaction;
-                mTransactionReadyCallback = nullptr;
-                mSyncTransaction = nullptr;
+                prevCallback = std::move(mTransactionReadyCallback);
+                prevTransaction = std::move(mSyncTransaction);
             }
         } else if (!waitForTransactionCallback) {
-            acquireNextBufferLocked(std::nullopt);
+            acquireNextBufferLocked(nullptr);
         }
     }
     if (prevCallback) {
@@ -900,14 +896,14 @@ bool BLASTBufferQueue::syncNextTransaction(sp<gui::ITransactionReadyCallback> ca
     }
 
     mTransactionReadyCallback = std::move(callback);
-    mSyncTransaction = new SurfaceComposerClient::Transaction();
+    mSyncTransaction = std::make_unique<SurfaceComposerClient::Transaction>();
     mAcquireSingleBuffer = acquireSingleBuffer;
     return true;
 }
 
 void BLASTBufferQueue::stopContinuousSyncTransaction() {
-    sp<gui::ITransactionReadyCallback> prevCallback = nullptr;
-    SurfaceComposerClient::Transaction* prevTransaction = nullptr;
+    sp<gui::ITransactionReadyCallback> prevCallback;
+    std::unique_ptr<SurfaceComposerClient::Transaction> prevTransaction;
     {
         std::lock_guard _lock{mMutex};
         if (mAcquireSingleBuffer || !mTransactionReadyCallback) {
@@ -915,11 +911,9 @@ void BLASTBufferQueue::stopContinuousSyncTransaction() {
             return;
         }
 
-        prevCallback = mTransactionReadyCallback;
-        prevTransaction = mSyncTransaction;
+        prevCallback = std::move(mTransactionReadyCallback);
+        prevTransaction = std::move(mSyncTransaction);
 
-        mTransactionReadyCallback = nullptr;
-        mSyncTransaction = nullptr;
         mAcquireSingleBuffer = true;
     }
 
