@@ -186,6 +186,10 @@ public:
         return reader->setKernelWakeEnabled(deviceId, enabled);
     }
 
+    std::optional<int64_t> getKernelWakeupEventCount(DeviceId deviceId) const override {
+        return reader->getKernelWakeupEventCount(deviceId);
+    }
+
 private:
     std::unique_ptr<InputReaderInterface> reader;
 };

@@ -420,6 +420,18 @@ public:
      * Returns true if setting power wakeup was successful.
      */
     virtual bool setKernelWakeEnabled(DeviceId deviceId, bool enabled) = 0;
+
+    /**
+     * Get the kernel wakeup event_count for an input device.
+     * For a given wakeup source, the kernel tracks various metrics related
+     * to usage. The event_count tracks the number of signaled wakeup events
+     * from the source.
+     *
+     * Details in: 'include/linux/pm_wakeup.h'
+     *
+     * Returns the wakeup event_count for an input device, if it is available.
+     */
+    virtual std::optional<int64_t> getKernelWakeupEventCount(DeviceId deviceId) const = 0;
 };
 
 // --- TouchAffineTransformation ---

@@ -316,6 +316,11 @@ public:
     bool setKernelWakeEnabled(int32_t deviceId, bool enabled) override {
         return mFdp->ConsumeBool();
     }
+
+    /* Get the wakeup event count for an input device, if it is available. */
+    std::optional<int64_t> getKernelWakeupEventCount(RawDeviceId deviceId) const override {
+        return std::nullopt;
+    }
 };
 
 class FuzzInputReaderPolicy : public InputReaderPolicyInterface {

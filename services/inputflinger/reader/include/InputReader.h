@@ -140,6 +140,8 @@ public:
 
     bool setKernelWakeEnabled(DeviceId deviceId, bool enabled) override;
 
+    std::optional<int64_t> getKernelWakeupEventCount(DeviceId deviceId) const override;
+
 protected:
     // These members are protected so they can be instrumented by test cases.
     virtual std::shared_ptr<InputDevice> createDeviceLocked(nsecs_t when, RawDeviceId deviceId,

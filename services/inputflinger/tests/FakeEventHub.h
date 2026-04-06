@@ -70,6 +70,7 @@ class FakeEventHub : public EventHubInterface {
         std::optional<RawLayoutInfo> layoutInfo;
         std::string sysfsRootPath;
         std::unordered_map<int32_t, std::vector<int32_t>> mtSlotValues;
+        std::optional<int64_t> fakeKernelWakeupEventCount;
 
         status_t enable() {
             enabled = true;
@@ -167,6 +168,10 @@ public:
                                                        size_t slotCount) const override;
     bool setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) override;
     bool fakeReadKernelWakeup(RawDeviceId deviceId) const;
+
+    // Populate the fake wakeup event_count.
+    void setFakeKernelWakeupEventCount(RawDeviceId deviceId, int64_t count);
+    std::optional<int64_t> getKernelWakeupEventCount(RawDeviceId deviceId) const override;
 
 private:
     Device* getDevice(RawDeviceId deviceId) const;

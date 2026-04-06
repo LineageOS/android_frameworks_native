@@ -975,6 +975,19 @@ bool InputReader::setKernelWakeEnabled(DeviceId deviceId, bool enabled) {
     return false;
 }
 
+std::optional<int64_t> InputReader::getKernelWakeupEventCount(DeviceId deviceId) const {
+    if (!com::android::input::flags::enable_read_input_device_wakeup_event_count()) {
+        return std::nullopt;
+    }
+    std::scoped_lock _l(mLock);
+    for (const auto& [eventHubId, device] : mDevices) {
+        if (device->getId() == deviceId) {
+            return mEventHub->getKernelWakeupEventCount(eventHubId);
+        }
+    }
+    return std::nullopt;
+}
+
 void InputReader::dump(std::string& dump) {
     std::scoped_lock _l(mLock);
     dumpLocked(dump);

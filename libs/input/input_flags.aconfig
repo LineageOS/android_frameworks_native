@@ -223,3 +223,13 @@ flag {
   description: "Migrate InputEventReceiver to new InputConsumer."
   bug: "440008217"
 }
+
+flag {
+  name: "enable_read_input_device_wakeup_event_count"
+  namespace: "input"
+  description: "Enables internal api for reading input device wakeup event_count."
+  bug: "378512640"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}

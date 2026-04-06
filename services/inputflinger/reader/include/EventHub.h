@@ -134,8 +134,9 @@ enum class InputDeviceClass : uint32_t {
 enum class SysfsClass : uint32_t {
     POWER_SUPPLY = 0,
     LEDS = 1,
+    WAKEUP = 2,
 
-    ftl_last = LEDS
+    ftl_last = WAKEUP
 };
 
 enum class LightColor : uint32_t {
@@ -408,6 +409,9 @@ public:
      * that supports remote wakeup to be able to wake the kernel, this must be called
      * after each time the device is connected/added. */
     virtual bool setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) = 0;
+
+    /* Get the wakeup event count for an input device, if it is available. */
+    virtual std::optional<int64_t> getKernelWakeupEventCount(RawDeviceId deviceId) const = 0;
 };
 
 /** A bitset with additional utility methods. */
@@ -621,6 +625,8 @@ public:
 
     bool setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) override final;
 
+    std::optional<int64_t> getKernelWakeupEventCount(RawDeviceId deviceId) const override final;
+
     ~EventHub() override;
 
 private:
@@ -635,6 +641,8 @@ private:
         std::unordered_map<int32_t /*batteryId*/, RawBatteryInfo> batteryInfos;
         std::unordered_map<int32_t /*lightId*/, RawLightInfo> lightInfos;
         std::optional<RawLayoutInfo> layoutInfo;
+        // The path to the kernel wakeup event count file, if found.
+        std::optional<std::filesystem::path> kernelWakeupEventCountPath;
 
         bool operator==(const AssociatedDevice&) const = default;
         bool operator!=(const AssociatedDevice&) const = default;

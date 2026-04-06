@@ -1403,6 +1403,24 @@ TEST_F(InputReaderTest, SetPowerWakeUp) {
     ASSERT_EQ(mFakeEventHub->fakeReadKernelWakeup(3), false);
 }
 
+TEST_F(InputReaderTest, GetKernelWakeupEventCount) {
+    SCOPED_FLAG_OVERRIDE(enable_read_input_device_wakeup_event_count, true);
+    constexpr int32_t eventHubIds[3] = {END_RESERVED_ID, END_RESERVED_ID + 1, END_RESERVED_ID + 3};
+    ASSERT_NO_FATAL_FAILURE(addDevice(eventHubIds[0], "Fake1", InputDeviceClass::KEYBOARD));
+    ASSERT_NO_FATAL_FAILURE(addDevice(eventHubIds[1], "Fake2", InputDeviceClass::KEYBOARD));
+
+    mFakeEventHub->setFakeKernelWakeupEventCount(eventHubIds[1], 42);
+
+    ASSERT_FALSE(mReader->getKernelWakeupEventCount(eventHubIds[0]).has_value());
+
+    auto count = mReader->getKernelWakeupEventCount(eventHubIds[1]);
+    ASSERT_TRUE(count.has_value());
+    ASSERT_EQ(42, *count);
+
+    // Non-existent device.
+    ASSERT_FALSE(mReader->getKernelWakeupEventCount(eventHubIds[2]).has_value());
+}
+
 TEST_F(InputReaderTest, MergeableInputDevices) {
     constexpr int32_t eventHubIds[2] = {END_RESERVED_ID, END_RESERVED_ID + 1};
 
