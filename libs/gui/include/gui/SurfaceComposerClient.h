@@ -482,6 +482,7 @@ public:
 
     class Transaction : public Parcelable {
     private:
+        friend class BLASTBufferQueueTestHelper;
         static sp<IBinder> sApplyToken;
         static std::mutex sApplyTokenMutex;
         void releaseBufferIfOverwriting(const layer_state_t& state);

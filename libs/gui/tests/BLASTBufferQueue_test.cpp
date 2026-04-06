@@ -395,43 +395,6 @@ protected:
     sp<CountProducerListener> mProducerListener;
 };
 
-TEST_F(BLASTBufferQueueTest, CreateBLASTBufferQueue) {
-    // create BLASTBufferQueue adapter associated with this surface
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(mSurfaceControl, adapter.getSurfaceControl());
-    ASSERT_EQ(static_cast<int32_t>(mDisplayWidth), adapter.getWidth());
-    ASSERT_EQ(static_cast<int32_t>(mDisplayHeight), adapter.getHeight());
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-}
-
-TEST_F(BLASTBufferQueueTest, Update) {
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    sp<SurfaceControl> updateSurface =
-            mClient->createSurface(String8("UpdateTest"), mDisplayWidth / 2, mDisplayHeight / 2,
-                                   PIXEL_FORMAT_RGBA_8888,
-                                   ISurfaceComposerClient::eFXSurfaceBufferState,
-                                   /*parent*/ mRootSurfaceControl->getHandle());
-    adapter.update(updateSurface, mDisplayWidth / 2, mDisplayHeight / 2);
-    ASSERT_EQ(updateSurface, adapter.getSurfaceControl());
-    sp<IGraphicBufferProducer> igbProducer;
-    setUpProducer(adapter, igbProducer);
-
-    int32_t width;
-    igbProducer->query(NATIVE_WINDOW_WIDTH, &width);
-    ASSERT_EQ(static_cast<int32_t>(mDisplayWidth) / 2, width);
-    int32_t height;
-    igbProducer->query(NATIVE_WINDOW_HEIGHT, &height);
-    ASSERT_EQ(static_cast<int32_t>(mDisplayHeight) / 2, height);
-}
-
-TEST_F(BLASTBufferQueueTest, SyncNextTransaction) {
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-
-    auto callback = sp<TransactionReadyCallbackWrapper>::make();
-    adapter.syncNextTransaction(callback);
-    ASSERT_NE(nullptr, adapter.getTransactionReadyCallback());
-}
 
 TEST_F(BLASTBufferQueueTest, SyncNextTransaction_InvokedOnDtor) {
     bool callbackInvoked = false;
@@ -1186,72 +1149,6 @@ TEST_F(BLASTBufferQueueTest, SyncNextTransactionAcquireMultipleBuffers) {
             checkScreenCapture(255, 0, 0, {0, 0, (int32_t)mDisplayWidth, (int32_t)mDisplayHeight}));
 }
 
-TEST_F(BLASTBufferQueueTest, SyncNextTransactionOverwrite) {
-    std::mutex mutex;
-    std::condition_variable callbackReceivedCv;
-    bool receivedCallback = false;
-
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-
-    auto callback = sp<TransactionReadyCallbackWrapper>::make(
-            [&mutex, &callbackReceivedCv, &receivedCallback](const Transaction&) {
-                std::unique_lock<std::mutex> lock(mutex);
-                receivedCallback = true;
-                callbackReceivedCv.notify_one();
-            });
-    adapter.syncNextTransaction(callback);
-    ASSERT_NE(nullptr, adapter.getTransactionReadyCallback());
-
-    auto callback2 = sp<TransactionReadyCallbackWrapper>::make();
-    ASSERT_FALSE(adapter.syncNextTransaction(callback2));
-
-    sp<IGraphicBufferProducer> igbProducer;
-    setUpProducer(adapter, igbProducer);
-    queueBuffer(igbProducer, 0, 255, 0, 0);
-
-    std::unique_lock<std::mutex> lock(mutex);
-    if (!receivedCallback) {
-        ASSERT_NE(callbackReceivedCv.wait_for(lock, std::chrono::seconds(3)),
-                  std::cv_status::timeout)
-                << "did not receive callback";
-    }
-
-    ASSERT_TRUE(receivedCallback);
-}
-
-TEST_F(BLASTBufferQueueTest, ClearSyncTransaction) {
-    std::mutex mutex;
-    std::condition_variable callbackReceivedCv;
-    bool receivedCallback = false;
-
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-
-    auto callback = sp<TransactionReadyCallbackWrapper>::make(
-            [&mutex, &callbackReceivedCv, &receivedCallback](const Transaction&) {
-                std::unique_lock<std::mutex> lock(mutex);
-                receivedCallback = true;
-                callbackReceivedCv.notify_one();
-            });
-    adapter.syncNextTransaction(callback);
-    ASSERT_NE(nullptr, adapter.getTransactionReadyCallback());
-
-    adapter.clearSyncTransaction();
-
-    sp<IGraphicBufferProducer> igbProducer;
-    setUpProducer(adapter, igbProducer);
-    queueBuffer(igbProducer, 0, 255, 0, 0);
-
-    std::unique_lock<std::mutex> lock(mutex);
-    if (!receivedCallback) {
-        ASSERT_EQ(callbackReceivedCv.wait_for(lock, std::chrono::seconds(3)),
-                  std::cv_status::timeout)
-                << "did not receive callback";
-    }
-
-    ASSERT_FALSE(receivedCallback);
-}
 
 TEST_F(BLASTBufferQueueTest, SyncNextTransactionDropBuffer) {
     uint8_t r = 255;
