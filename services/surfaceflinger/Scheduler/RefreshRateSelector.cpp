@@ -1583,6 +1583,19 @@ auto RefreshRateSelector::setPolicy(const PolicyVariant& policy) -> SetPolicyRes
     return SetPolicyResult::Changed;
 }
 
+auto RefreshRateSelector::testPolicy(const DisplayManagerPolicy& policy) -> SetPolicyResult {
+    std::lock_guard lock(mLock);
+    if (!isPolicyValidLocked(policy)) {
+        return SetPolicyResult::Invalid;
+    }
+
+    if (policy.similarExceptIdleConfig(*getCurrentPolicyLocked())) {
+        return SetPolicyResult::Unchanged;
+    }
+
+    return SetPolicyResult::Changed;
+}
+
 auto RefreshRateSelector::getCurrentPolicyLocked() const -> const Policy* {
     return mOverridePolicy ? &mOverridePolicy.value() : &mDisplayManagerPolicy;
 }

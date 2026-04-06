@@ -776,6 +776,10 @@ private:
             sp<IBinder> displaySyncToken = nullptr) EXCLUDES(mStateLock, mModeTransitionMutex)
             REQUIRES(kMainThreadContext);
 
+    // Verifies if all the requested specs would result in unchanged policies.
+    bool testDisplayModeSpecsForUnchanged(const std::vector<gui::DisplayModeSpecs>& perDisplaySpecs)
+            EXCLUDES(mStateLock) REQUIRES(kMainThreadContext);
+
     // TODO(b/241285191): Look up RefreshRateSelector on Scheduler to remove redundant parameter.
     status_t applyRefreshRateSelectorPolicy(PhysicalDisplayId,
                                             const scheduler::RefreshRateSelector&,

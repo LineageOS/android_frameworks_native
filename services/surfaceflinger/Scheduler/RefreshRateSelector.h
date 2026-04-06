@@ -136,6 +136,8 @@ public:
     using PolicyVariant = std::variant<DisplayManagerPolicy, OverridePolicy, NoOverridePolicy>;
 
     SetPolicyResult setPolicy(const PolicyVariant&) EXCLUDES(mLock) REQUIRES(kMainThreadContext);
+    SetPolicyResult testPolicy(const DisplayManagerPolicy&) EXCLUDES(mLock)
+            REQUIRES(kMainThreadContext);
 
     void onModeChangeInitiated() REQUIRES(kMainThreadContext) { mNumModeSwitchesInPolicy++; }
 

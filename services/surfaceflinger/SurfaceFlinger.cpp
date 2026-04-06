@@ -9072,6 +9072,33 @@ void SurfaceFlinger::updateWorkDuration(const sp<DisplayDevice>& display,
     }
 }
 
+bool SurfaceFlinger::testDisplayModeSpecsForUnchanged(
+        const std::vector<gui::DisplayModeSpecs>& perDisplaySpecs) {
+    for (const auto& specs : perDisplaySpecs) {
+        const auto display = FTL_FAKE_GUARD(mStateLock, getDisplayDeviceLocked(specs.displayToken));
+        if (!display || display->isVirtual()) {
+            return false;
+        }
+
+        using SetPolicyResult = scheduler::RefreshRateSelector::SetPolicyResult;
+        using Policy = scheduler::RefreshRateSelector::DisplayManagerPolicy;
+        const Policy policy{DisplayModeId(specs.defaultMode), translate(specs.primaryRanges),
+                            translate(specs.appRequestRanges), specs.allowGroupSwitching,
+                            specs.idleScreenRefreshRateConfig};
+        auto& selector = display->refreshRateSelector();
+
+        switch (selector.testPolicy(policy)) {
+            case SetPolicyResult::Invalid:
+                return false;
+            case SetPolicyResult::Unchanged:
+                break;
+            case SetPolicyResult::Changed:
+                return false;
+        }
+    }
+    return true;
+}
+
 status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
         const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& perDisplaySpecs,
         gui::ISurfaceComposerDefault::ModeSpecsUpdateResult* result) {
@@ -9083,6 +9110,13 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
 
     auto future = mScheduler->schedule([=, this]() FTL_FAKE_GUARD(kMainThreadContext) -> status_t {
         status_t status = NO_ERROR;
+        bool allUnchanged = testDisplayModeSpecsForUnchanged(perDisplaySpecs);
+        if (allUnchanged) {
+            // skip if no policy will be applied. Failure may be due to invalid operation or bad
+            // display, so we still proceed.
+            *result = gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged;
+            return NO_ERROR;
+        }
         for (const auto& specs : perDisplaySpecs) {
             const auto display =
                     FTL_FAKE_GUARD(mStateLock, getDisplayDeviceLocked(specs.displayToken));
@@ -9125,7 +9159,6 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
     });
 
     status_t status = future.get();
-    // TODO(b/460127976): support mode unchanged.
     *result = status == NO_ERROR
             ? gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged
             : gui::BnSurfaceComposer::ModeSpecsUpdateResult::failure;
