@@ -862,14 +862,7 @@ void Layer::releasePreviousBuffer() REQUIRES(mFlinger->mStateLock) {
         callReleaseBufferCallback(mDrawingState.releaseBufferListener,
                                   mDrawingState.buffer->getBuffer(), mDrawingState.frameNumber,
                                   mDrawingState.acquireFence);
-        const int32_t layerId = getSequence();
-        mFlinger->mTimeStats->removeTimeRecord(layerId, mDrawingState.frameNumber);
-        decrementPendingBufferCount();
-        if (mDrawingState.bufferSurfaceFrameTX != nullptr &&
-            mDrawingState.bufferSurfaceFrameTX->getPresentState() != PresentState::Presented) {
-            addSurfaceFrameDroppedForBuffer(mDrawingState.bufferSurfaceFrameTX, systemTime());
-            mDrawingState.bufferSurfaceFrameTX.reset();
-        }
+        recordDropFrameStats();
     } else if (EARLY_RELEASE_ENABLED && mLastClientCompositionFence != nullptr) {
         callReleaseBufferCallback(mDrawingState.releaseBufferListener,
                                   mDrawingState.buffer->getBuffer(), mDrawingState.frameNumber,
@@ -890,12 +883,29 @@ void Layer::resetDrawingStateBufferInfo() {
     mDrawingState.releaseBufferEndpoint = nullptr;
 }
 
+void Layer::recordDropFrameStats() {
+    const int32_t layerId = getSequence();
+    mFlinger->mTimeStats->removeTimeRecord(layerId, mDrawingState.frameNumber);
+    decrementPendingBufferCount();
+    if (mDrawingState.bufferSurfaceFrameTX != nullptr &&
+        mDrawingState.bufferSurfaceFrameTX->getPresentState() != PresentState::Presented) {
+        addSurfaceFrameDroppedForBuffer(mDrawingState.bufferSurfaceFrameTX, systemTime());
+        mDrawingState.bufferSurfaceFrameTX.reset();
+    }
+}
+
 bool Layer::setRenderCommandBufferFrameId(uint64_t frameId,
                                           nsecs_t renderCommandBufferFrameIdQueueTime,
                                           nsecs_t postTime, nsecs_t desiredPresentTime,
                                           bool isAutoTimestamp, const FrameTimelineInfo& info,
                                           gui::GameMode gameMode, int32_t systemContentPriority)
-        REQUIRES(mFlinger->mStateLock) {
+    REQUIRES(mFlinger->mStateLock) {
+    // If these two frameIds don't match it means whatever we last set as the
+    // drawing state frameId was never "latched", aka it was dropped.
+    if (mDrawingState.renderCommandBufferFrameId != mBufferInfo.mFrameNumber) {
+        recordDropFrameStats();
+    }
+
     mDrawingState.desiredPresentTime = desiredPresentTime;
     mDrawingState.isAutoTimestamp = isAutoTimestamp;
     mDrawingState.latchedVsyncId = info.vsyncId;
@@ -909,9 +919,6 @@ bool Layer::setRenderCommandBufferFrameId(uint64_t frameId,
     mFlinger->mTimeStats->setPostTime(layerId, mDrawingState.frameNumber, getName().c_str(), mOwnerUid, postTime, gameMode);
 
     setFrameTimelineVsyncForBufferTransaction(info, postTime, gameMode, systemContentPriority);
-
-    // TODO: After we deal with "latching" we should implement the "drop" logic
-    // in releasePreviousBuffer
 
     // TODO (b/485971052): We may need to do something similar to
     // the "dequeueTime > 0" block in setBuffer
@@ -1288,9 +1295,10 @@ void Layer::latchBufferStatsAndHandles(nsecs_t latchTime, nsecs_t expectedPresen
 }
 
 void Layer::gatherBufferInfoRenderCommandBuffer() {
-    // TODO(b/485971052): We should integrate with the pending buffer count trace
-    // and decrement here...but we aren't incrementing anywhere at the moment
-    // so we save this for latter
+    if (mBufferInfo.mFrameNumber != mDrawingState.frameNumber) {
+        decrementPendingBufferCount();
+    }
+
     mBufferInfo.mFrameNumber = mDrawingState.frameNumber;
     mBufferInfo.mFrameLatencyNeeded = true;
     mBufferInfo.mDesiredPresentTime = mDrawingState.desiredPresentTime;
