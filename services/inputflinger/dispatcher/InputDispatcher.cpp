@@ -5806,7 +5806,7 @@ InputDispatcher::DispatcherTouchState::eraseRemovedWindowsFromWindowInfo(
             continue;
         }
         LOG(INFO) << "Touched window was removed: " << touchedWindow.windowHandle->getName()
-                  << " in display %" << displayId;
+                  << " in display #" << displayId;
         cancellations.emplace_back(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
                                    "touched window was removed", touchedWindow.windowHandle,
                                    traceTracker);
