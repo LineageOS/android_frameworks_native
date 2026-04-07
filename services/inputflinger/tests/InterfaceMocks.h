@@ -179,7 +179,6 @@ public:
 
     MOCK_METHOD(std::optional<int32_t>, getBatteryStatus, (int32_t deviceId, int32_t batteryId),
                 (const, override));
-    MOCK_METHOD(void, requestReopenDevices, (), (override));
     MOCK_METHOD(void, wake, (), (override));
 
     MOCK_METHOD(void, dump, (std::string& dump), (const, override));

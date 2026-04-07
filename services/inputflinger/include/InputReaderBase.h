@@ -115,9 +115,6 @@ struct InputReaderConfiguration {
 
         // The axis remapping has changed.
         AXIS_REMAPPING = 1u << 17,
-
-        // All devices must be reopened.
-        MUST_REOPEN = 1u << 31,
     };
 
     // Gets the amount of time to disable virtual keys after the screen is touched

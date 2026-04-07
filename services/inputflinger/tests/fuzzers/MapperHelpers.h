@@ -305,7 +305,6 @@ public:
         return std::nullopt;
     };
 
-    void requestReopenDevices() override {}
     void wake() override {}
     void dump(std::string& dump) const override {}
     void monitor() const override {}
