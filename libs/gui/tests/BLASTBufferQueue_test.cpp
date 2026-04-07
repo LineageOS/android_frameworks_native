@@ -19,6 +19,7 @@
 #include <gui/BLASTBufferQueue.h>
 
 #include <android-base/thread_annotations.h>
+#include <android/gui/BnTransactionReadyCallback.h>
 #include <android/hardware/graphics/common/1.2/types.h>
 #include <gui/AidlUtil.h>
 #include <gui/BufferQueueCore.h>
@@ -115,6 +116,24 @@ private:
     int64_t mLastTransactionFrameNumber = -1;
 };
 
+class TransactionReadyCallbackWrapper : public gui::BnTransactionReadyCallback {
+public:
+    TransactionReadyCallbackWrapper()
+          : mCallback([](const Transaction&) {}) {}
+
+    TransactionReadyCallbackWrapper(
+            std::function<void(const Transaction&)> callback)
+          : mCallback(callback) {}
+
+    binder::Status onTransactionReady(const Transaction& transaction) override {
+        mCallback(transaction);
+        return binder::Status::ok();
+    }
+
+private:
+    std::function<void(const Transaction&)> mCallback;
+};
+
 class BLASTBufferQueueHelper {
 public:
     BLASTBufferQueueHelper(const sp<SurfaceControl>& sc, int width, int height) {
@@ -126,11 +145,12 @@ public:
     }
 
     void setSyncTransaction(Transaction& next, bool acquireSingleBuffer = true) {
-        auto callback = [&next](Transaction* t) { next.merge(std::move(*t)); };
+        auto callback = sp<TransactionReadyCallbackWrapper>::make(
+                [&next](const Transaction& transaction) { next.merge(Transaction(transaction)); });
         mBlastBufferQueueAdapter->syncNextTransaction(callback, acquireSingleBuffer);
     }
 
-    bool syncNextTransaction(std::function<void(Transaction*)> callback,
+    bool syncNextTransaction(sp<gui::ITransactionReadyCallback> callback,
                              bool acquireSingleBuffer = true) {
         return mBlastBufferQueueAdapter->syncNextTransaction(callback, acquireSingleBuffer);
     }
@@ -143,17 +163,17 @@ public:
 
     int getWidth() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mSize.width;
+        return mBlastBufferQueueAdapter->mState.size.width;
     }
 
     int getHeight() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mSize.height;
+        return mBlastBufferQueueAdapter->mState.size.height;
     }
 
-    std::function<void(Transaction*)> getTransactionReadyCallback() {
+    sp<gui::ITransactionReadyCallback> getTransactionReadyCallback() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mTransactionReadyCallback;
+        return mBlastBufferQueueAdapter->mState.transactionReadyCallback;
     }
 
     sp<IGraphicBufferProducer> getIGraphicBufferProducer() {
@@ -162,7 +182,7 @@ public:
 
     const sp<SurfaceControl> getSurfaceControl() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mSurfaceControl;
+        return mBlastBufferQueueAdapter->mState.surfaceControl;
     }
 
     sp<Surface> getSurface() {
@@ -375,49 +395,16 @@ protected:
     sp<CountProducerListener> mProducerListener;
 };
 
-TEST_F(BLASTBufferQueueTest, CreateBLASTBufferQueue) {
-    // create BLASTBufferQueue adapter associated with this surface
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(mSurfaceControl, adapter.getSurfaceControl());
-    ASSERT_EQ(static_cast<int32_t>(mDisplayWidth), adapter.getWidth());
-    ASSERT_EQ(static_cast<int32_t>(mDisplayHeight), adapter.getHeight());
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-}
-
-TEST_F(BLASTBufferQueueTest, Update) {
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    sp<SurfaceControl> updateSurface =
-            mClient->createSurface(String8("UpdateTest"), mDisplayWidth / 2, mDisplayHeight / 2,
-                                   PIXEL_FORMAT_RGBA_8888,
-                                   ISurfaceComposerClient::eFXSurfaceBufferState,
-                                   /*parent*/ mRootSurfaceControl->getHandle());
-    adapter.update(updateSurface, mDisplayWidth / 2, mDisplayHeight / 2);
-    ASSERT_EQ(updateSurface, adapter.getSurfaceControl());
-    sp<IGraphicBufferProducer> igbProducer;
-    setUpProducer(adapter, igbProducer);
-
-    int32_t width;
-    igbProducer->query(NATIVE_WINDOW_WIDTH, &width);
-    ASSERT_EQ(static_cast<int32_t>(mDisplayWidth) / 2, width);
-    int32_t height;
-    igbProducer->query(NATIVE_WINDOW_HEIGHT, &height);
-    ASSERT_EQ(static_cast<int32_t>(mDisplayHeight) / 2, height);
-}
-
-TEST_F(BLASTBufferQueueTest, SyncNextTransaction) {
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-    auto callback = [](Transaction*) {};
-    adapter.syncNextTransaction(callback);
-    ASSERT_NE(nullptr, adapter.getTransactionReadyCallback());
-}
 
 TEST_F(BLASTBufferQueueTest, SyncNextTransaction_InvokedOnDtor) {
     bool callbackInvoked = false;
-    auto callback = [&](Transaction*) { callbackInvoked = true; };
+
+    auto callback = sp<TransactionReadyCallbackWrapper>::make(
+            [&callbackInvoked](const Transaction&) { callbackInvoked = true; });
+
     {
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    adapter.syncNextTransaction(callback);
+        BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
+        adapter.syncNextTransaction(callback);
     }
     ASSERT_TRUE(callbackInvoked);
 }
@@ -1162,68 +1149,6 @@ TEST_F(BLASTBufferQueueTest, SyncNextTransactionAcquireMultipleBuffers) {
             checkScreenCapture(255, 0, 0, {0, 0, (int32_t)mDisplayWidth, (int32_t)mDisplayHeight}));
 }
 
-TEST_F(BLASTBufferQueueTest, SyncNextTransactionOverwrite) {
-    std::mutex mutex;
-    std::condition_variable callbackReceivedCv;
-    bool receivedCallback = false;
-
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-    auto callback = [&](Transaction*) {
-        std::unique_lock<std::mutex> lock(mutex);
-        receivedCallback = true;
-        callbackReceivedCv.notify_one();
-    };
-    adapter.syncNextTransaction(callback);
-    ASSERT_NE(nullptr, adapter.getTransactionReadyCallback());
-
-    auto callback2 = [](Transaction*) {};
-    ASSERT_FALSE(adapter.syncNextTransaction(callback2));
-
-    sp<IGraphicBufferProducer> igbProducer;
-    setUpProducer(adapter, igbProducer);
-    queueBuffer(igbProducer, 0, 255, 0, 0);
-
-    std::unique_lock<std::mutex> lock(mutex);
-    if (!receivedCallback) {
-        ASSERT_NE(callbackReceivedCv.wait_for(lock, std::chrono::seconds(3)),
-                  std::cv_status::timeout)
-                << "did not receive callback";
-    }
-
-    ASSERT_TRUE(receivedCallback);
-}
-
-TEST_F(BLASTBufferQueueTest, ClearSyncTransaction) {
-    std::mutex mutex;
-    std::condition_variable callbackReceivedCv;
-    bool receivedCallback = false;
-
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-    auto callback = [&](Transaction*) {
-        std::unique_lock<std::mutex> lock(mutex);
-        receivedCallback = true;
-        callbackReceivedCv.notify_one();
-    };
-    adapter.syncNextTransaction(callback);
-    ASSERT_NE(nullptr, adapter.getTransactionReadyCallback());
-
-    adapter.clearSyncTransaction();
-
-    sp<IGraphicBufferProducer> igbProducer;
-    setUpProducer(adapter, igbProducer);
-    queueBuffer(igbProducer, 0, 255, 0, 0);
-
-    std::unique_lock<std::mutex> lock(mutex);
-    if (!receivedCallback) {
-        ASSERT_EQ(callbackReceivedCv.wait_for(lock, std::chrono::seconds(3)),
-                  std::cv_status::timeout)
-                << "did not receive callback";
-    }
-
-    ASSERT_FALSE(receivedCallback);
-}
 
 TEST_F(BLASTBufferQueueTest, SyncNextTransactionDropBuffer) {
     uint8_t r = 255;

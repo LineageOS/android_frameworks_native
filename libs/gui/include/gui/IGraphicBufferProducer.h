@@ -49,6 +49,11 @@
 #include <com_android_graphics_libgui_flags.h>
 
 namespace android {
+
+namespace gui {
+class IBLASTBufferQueue;
+}
+
 // ----------------------------------------------------------------------------
 
 class IProducerListener;
@@ -752,6 +757,9 @@ public:
     virtual status_t setProducerThrottlingEnabled(bool enabled);
     // Returns whether CPU throttling is enabled for Vulkan/EGL producers
     virtual status_t isProducerThrottlingEnabled(bool* outEnabled) const;
+
+    // Gets the BLASTBufferQueue instance for this producer, if it exists.
+    virtual sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const;
 
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_EXTENDEDALLOCATE)
     virtual status_t setAdditionalOptions(const std::vector<gui::AdditionalOptions>& options);

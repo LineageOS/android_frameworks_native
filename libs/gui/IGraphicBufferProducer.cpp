@@ -31,6 +31,8 @@
 #include <gui/BufferQueueCore.h>
 #include <gui/BufferQueueDefs.h>
 
+#include <android/gui/IBLASTBufferQueue.h>
+
 #include <gui/IGraphicBufferProducer.h>
 #include <gui/IProducerListener.h>
 #include <gui/bufferqueue/1.0/H2BGraphicBufferProducer.h>
@@ -82,6 +84,7 @@ enum {
     QUERY_MULTIPLE,
     GET_LAST_QUEUED_BUFFER2,
     SET_FRAME_RATE,
+    GET_BLAST_BUFFER_QUEUE,
     SET_ADDITIONAL_OPTIONS,
     SET_MAX_BUFER_COUNT_EXTENDED,
     SET_PRODUCER_THROTTLING_ENABLED,
@@ -833,6 +836,17 @@ public:
         return reply.readBool(outEnabled);
     }
 
+    virtual sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const {
+        Parcel data, reply;
+        data.writeInterfaceToken(IGraphicBufferProducer::getInterfaceDescriptor());
+        status_t result = remote()->transact(GET_BLAST_BUFFER_QUEUE, data, &reply);
+        if (result != NO_ERROR) {
+            ALOGE("getBLASTBufferQueue failed to transact: %d", result);
+            return nullptr;
+        }
+        return gui::IBLASTBufferQueue::asInterface(reply.readStrongBinder());
+    }
+
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_EXTENDEDALLOCATE)
     virtual status_t setAdditionalOptions(const std::vector<gui::AdditionalOptions>& options) {
         Parcel data, reply;
@@ -1053,6 +1067,10 @@ public:
 #endif
 
     status_t setPresentMode(int32_t mode) override { return mBase->setPresentMode(mode); }
+
+    sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const override {
+        return mBase->getBLASTBufferQueue();
+    }
 };
 
 IMPLEMENT_HYBRID_META_INTERFACE(GraphicBufferProducer,
@@ -1098,6 +1116,10 @@ status_t IGraphicBufferProducer::setProducerThrottlingEnabled(bool /*enabled*/) 
 status_t IGraphicBufferProducer::isProducerThrottlingEnabled(bool* /*outEnabled*/) const {
     // No-op for IGBP other than BufferQueue.
     return INVALID_OPERATION;
+}
+
+sp<gui::IBLASTBufferQueue> IGraphicBufferProducer::getBLASTBufferQueue() const {
+    return nullptr;
 }
 
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_EXTENDEDALLOCATE)
@@ -1677,6 +1699,12 @@ status_t BnGraphicBufferProducer::onTransact(
                 return result;
             }
             return reply->writeBool(outEnabled);
+        }
+        case GET_BLAST_BUFFER_QUEUE: {
+            CHECK_INTERFACE(IGraphicBufferProducer, data, reply);
+            sp<gui::IBLASTBufferQueue> blastBufferQueue = getBLASTBufferQueue();
+            reply->writeStrongBinder(IInterface::asBinder(blastBufferQueue));
+            return NO_ERROR;
         }
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_EXTENDEDALLOCATE)
         case SET_ADDITIONAL_OPTIONS: {

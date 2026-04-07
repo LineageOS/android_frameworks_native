@@ -26,7 +26,6 @@
 
 #include <android/gui/ISurfaceComposerClient.h>
 
-#include <gui/Choreographer.h>
 #include <ui/FrameStats.h>
 #include <ui/PixelFormat.h>
 #include <ui/Region.h>
@@ -37,10 +36,15 @@ namespace android {
 
 // ---------------------------------------------------------------------------
 
+class BLASTBufferQueue;
+class Choreographer;
 class IGraphicBufferProducer;
 class Surface;
 class SurfaceComposerClient;
-class BLASTBufferQueue;
+
+namespace view {
+class SurfaceControl;
+}
 
 // ---------------------------------------------------------------------------
 
@@ -112,6 +116,7 @@ private:
     SurfaceControl& operator = (SurfaceControl& rhs);
     SurfaceControl(const SurfaceControl& rhs);
 
+    friend class view::SurfaceControl;
     friend class SurfaceComposerClient;
     friend class Surface;
 

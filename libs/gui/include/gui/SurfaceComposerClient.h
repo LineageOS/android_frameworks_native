@@ -51,10 +51,8 @@
 #include <android/gui/TransactionBarrier.h>
 
 #include <gui/BufferReleaseChannel.h>
-#include <gui/CpuConsumer.h>
 #include <gui/ISurfaceComposer.h>
 #include <gui/ITransactionCompletedListener.h>
-#include <gui/LayerState.h>
 #include <gui/SurfaceControl.h>
 #include <gui/TransactionState.h>
 #include <gui/WindowInfosListenerReporter.h>
@@ -484,6 +482,7 @@ public:
 
     class Transaction : public Parcelable {
     private:
+        friend class BLASTBufferQueueTestHelper;
         static sp<IBinder> sApplyToken;
         static std::mutex sApplyTokenMutex;
         void releaseBufferIfOverwriting(const layer_state_t& state);
@@ -523,11 +522,30 @@ public:
         virtual ~Transaction() = default;
         Transaction(Transaction const& other);
 
+        // The *WithoutPresence variants of the below functions are used to align the native
+        // parcelization behavior with the Java behavior.
+        //
+        // When Java SurfaceControl.Transaction is parceled, it first writes a presence flag (1 for
+        // present, 0 for absent) based on whether its native pointer is set or not. Similarly the
+        // Java unparcelization logic looks for this presence flag before unparceling the rest of
+        // the transaction. In contrast, native SurfaceComposerClient::Transactions were
+        // historically [un]parceled as if they were always present and therefore didn't store any
+        // presence flag in the parcel.
+        //
+        // To allow interoperabîlity between the Java and native transaction parcelization, the
+        // native parcelization logic was updated to also store a presence flag (which is always
+        // true when parceling a SurfaceComposerClient::Transaction). However, since the
+        // SurfaceControl JNI code calls into the native parcelization logic *after* handling the
+        // presence flag in Java, it is necessary to have variants of these functions that do not
+        // read/write the presence flag to avoid processing it twice.
+
         // Factory method that creates a new Transaction instance from the parcel.
-        static std::unique_ptr<Transaction> createFromParcel(const Parcel* parcel);
+        static std::unique_ptr<Transaction> createFromParcelWithoutPresence(const Parcel* parcel);
 
         status_t writeToParcel(Parcel* parcel) const override;
+        status_t writeToParcelWithoutPresence(Parcel* parcel) const;
         status_t readFromParcel(const Parcel* parcel) override;
+        status_t readFromParcelWithoutPresence(const Parcel* parcel);
 
         // Clears the contents of the transaction without applying it.
         void clear();
@@ -952,6 +970,11 @@ public:
         void enableDebugLogCallPoints();
         Transaction& setCompositionFilterFlag(const sp<SurfaceControl>& sc,
                                               uint32_t compositionFilterFlag);
+
+        // Functions to enable AIDL parcelization
+        std::string toString() const;
+        bool operator==(const Transaction& other) const;
+        bool operator<(const Transaction& other) const;
     };
 
     status_t clearLayerFrameStats(const sp<IBinder>& token) const;

@@ -34,6 +34,7 @@
 #include <binder/Parcel.h>
 #include <binder/ProcessState.h>
 
+#include <gui/BufferQueue.h>
 #include <gui/IConsumerListener.h>
 #include <gui/IGraphicBufferConsumer.h>
 #include <gui/ISurfaceComposer.h>

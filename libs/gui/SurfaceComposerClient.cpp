@@ -863,15 +863,15 @@ void SurfaceComposerClient::Transaction::sanitize(int pid, int uid) {
 }
 
 std::unique_ptr<SurfaceComposerClient::Transaction>
-SurfaceComposerClient::Transaction::createFromParcel(const Parcel* parcel) {
+SurfaceComposerClient::Transaction::createFromParcelWithoutPresence(const Parcel* parcel) {
     auto transaction = std::make_unique<Transaction>();
-    if (transaction->readFromParcel(parcel) == NO_ERROR) {
+    if (transaction->readFromParcelWithoutPresence(parcel) == NO_ERROR) {
         return transaction;
     }
     return nullptr;
 }
 
-status_t SurfaceComposerClient::Transaction::readFromParcel(const Parcel* parcel) {
+status_t SurfaceComposerClient::Transaction::readFromParcelWithoutPresence(const Parcel* parcel) {
     TransactionState state;
     SAFE_PARCEL(state.readFromParcel, parcel);
     const bool logCallPoints = parcel->readBool();
@@ -915,7 +915,17 @@ status_t SurfaceComposerClient::Transaction::readFromParcel(const Parcel* parcel
     return NO_ERROR;
 }
 
-status_t SurfaceComposerClient::Transaction::writeToParcel(Parcel* parcel) const {
+status_t SurfaceComposerClient::Transaction::readFromParcel(const Parcel* parcel) {
+    if (parcel->readInt32() == 0) {
+        ALOGE("SurfaceComposerClient::Transaction::readFromParcel - Transaction is empty, "
+              "did you call Transaction.close()?");
+        return BAD_VALUE;
+    }
+
+    return readFromParcelWithoutPresence(parcel);
+}
+
+status_t SurfaceComposerClient::Transaction::writeToParcelWithoutPresence(Parcel* parcel) const {
     // If we write the Transaction to a parcel, we want to ensure the Buffers are cached
     // before crossing the IPC boundary. Otherwise the receiving party will cache the buffers
     // but is unlikely to use them again as they are owned by the other process.
@@ -947,6 +957,15 @@ status_t SurfaceComposerClient::Transaction::writeToParcel(Parcel* parcel) const
     }
 
     return NO_ERROR;
+}
+
+status_t SurfaceComposerClient::Transaction::writeToParcel(Parcel* parcel) const {
+    // The presence flag is only necessary to support the Java-side implementation of the
+    // Transaction (which has a nullable native object pointer). When [un]parceling on the native
+    // side, the object is never null, so we can always set the presence flag to true
+    parcel->writeInt32(1);
+
+    return writeToParcelWithoutPresence(parcel);
 }
 
 void SurfaceComposerClient::Transaction::releaseBufferIfOverwriting(const layer_state_t& state) {
@@ -2506,6 +2525,18 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setCompo
     s->compositionFilterFlag = compositionFilterFlag;
     registerSurfaceControlForCallback(sc);
     return *this;
+}
+
+std::string SurfaceComposerClient::Transaction::toString() const {
+    return std::format("Transaction [id={}, flags={}]", mState.mId, mState.mFlags);
+}
+
+bool SurfaceComposerClient::Transaction::operator==(const Transaction& other) const {
+    return mState == other.mState;
+}
+
+bool SurfaceComposerClient::Transaction::operator<(const Transaction& other) const {
+    return mState.getId() < other.mState.getId();
 }
 
 // copied from FrameTimelineInfo::merge()

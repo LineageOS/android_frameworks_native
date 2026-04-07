@@ -160,7 +160,11 @@ filegroup {
     name: "libgui_aidl_exports",
     path: "aidl/",
     srcs: [
+        "aidl/android/gui/BLASTBufferQueueState.aidl",
+        "aidl/android/gui/IBLASTBufferQueue.aidl",
         "aidl/android/gui/ITransactionHangCallback.aidl",
+        "aidl/android/gui/ITransactionReadyCallback.aidl",
+        "aidl/android/gui/Size.aidl",
     ],
 }
 
@@ -251,11 +255,18 @@ aidl_library {
 }
 
 aidl_library {
+    name: "libgui_aidl_private",
+    hdrs: ["aidl_private/**/*.aidl"],
+    strip_import_prefix: "aidl_private",
+}
+
+aidl_library {
     name: "libgui_aidl",
     srcs: ["aidl/**/*.aidl"],
     strip_import_prefix: "aidl",
     deps: [
         "libgui_aidl_hdrs",
+        "libgui_aidl_private",
         "libgui_extra_unstructured_aidl_hdrs",
     ],
 }
@@ -271,6 +282,9 @@ cc_library_static {
     vendor_available: true,
 
     shared_libs: [
+        "android.hidl.token@1.0-utils",
+        "android.hardware.graphics.bufferqueue@1.0",
+        "android.hardware.graphics.bufferqueue@2.0",
         "libbinder",
         "libui",
     ],
@@ -281,6 +295,7 @@ cc_library_static {
 
     include_dirs: [
         "frameworks/native/include",
+        "frameworks/native/opengl/include",
     ],
 
     export_shared_lib_headers: [
@@ -290,6 +305,7 @@ cc_library_static {
     static_libs: [
         "libui-types",
         "libgui_window_info_static",
+        "libguiflags",
     ],
 
     aidl: {
@@ -314,6 +330,7 @@ filegroup {
         "Choreographer.cpp",
         "CompositorTiming.cpp",
         "ConsumerBase.cpp",
+        "ConsumerListener.cpp",
         "CpuConsumer.cpp",
         "DebugEGLImageTracker.cpp",
         "DisplayEventDispatcher.cpp",
@@ -340,6 +357,7 @@ filegroup {
         "TransactionState.cpp",
         "VsyncEventData.cpp",
         "view/Surface.cpp",
+        "view/SurfaceControl.cpp",
         "WindowInfosListenerReporter.cpp",
         "bufferqueue/1.0/B2HProducerListener.cpp",
         "bufferqueue/1.0/H2BGraphicBufferProducer.cpp",
@@ -522,6 +540,7 @@ filegroup {
         "BufferQueueThreadState.cpp",
         "BufferSlot.cpp",
         "ConsumerBase.cpp",
+        "ConsumerListener.cpp",
         "FenceMonitor.cpp",
         "FrameRateUtils.cpp",
         "FrameTimestamps.cpp",

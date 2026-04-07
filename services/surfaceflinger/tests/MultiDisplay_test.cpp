@@ -18,6 +18,7 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wconversion"
 
+#include <gui/CpuConsumer.h>
 #include <gui/IConsumerListener.h>
 #include <ui/DisplayState.h>
 
