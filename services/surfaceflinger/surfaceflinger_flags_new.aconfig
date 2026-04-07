@@ -341,7 +341,7 @@ flag {
   name: "modeset_multi_display"
   namespace: "core_graphics"
   description: "Allows multiple display to be modeset at the same time."
-  bug: "460127976"
+  bug: "373900661"
 } # modeset_multi_display
 
 flag {
