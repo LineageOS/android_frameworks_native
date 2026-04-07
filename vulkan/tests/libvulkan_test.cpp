@@ -1364,11 +1364,12 @@ static bool HasExtension(std::vector<VkExtensionProperties> const & extensions,
 }
 
 TEST_F(AImageReaderVulkanSwapchainTest, TestKhrFeaturesCorrectlyExposed) {
-    std::vector<char const *> instanceExtensions10 = {
+    std::vector<char const*> instanceExtensions10 = {
         VK_KHR_SURFACE_EXTENSION_NAME,
         VK_KHR_ANDROID_SURFACE_EXTENSION_NAME,
         VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
         VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME,
+        VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
     };
 
     VkInstance instance10;
