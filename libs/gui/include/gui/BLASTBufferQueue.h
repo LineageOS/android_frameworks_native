@@ -167,6 +167,9 @@ public:
                                        const sp<gui::ITransactionReadyCallback>& callback,
                                        bool* outSuccess) override;
     binder::Status mergeWithNextTransaction(SurfaceComposerClient::Transaction* t) override;
+    binder::Status setRemote(const sp<gui::IBLASTBufferQueue>& remoteBBQ,
+                             gui::BLASTBufferQueueState* outState) override;
+    binder::Status clearRemote(const gui::BLASTBufferQueueState& state) override;
 
     virtual ~BLASTBufferQueue();
 
@@ -205,6 +208,13 @@ private:
     void acquireAndReleaseBuffer() REQUIRES(mMutex);
     void releaseBuffer(const ReleaseCallbackId& callbackId, const sp<Fence>& releaseFence)
             REQUIRES(mMutex);
+
+    // Helpers for AIDL methods
+    bool syncNextTransactionLocked(sp<gui::ITransactionReadyCallback> callback,
+                                   bool acquireSingleBuffer) REQUIRES(mMutex);
+    void mergeWithNextTransactionLocked(SurfaceComposerClient::Transaction* t, uint64_t frameNumber)
+            REQUIRES(mMutex);
+    uint64_t getLastAcquiredFrameNumLocked() REQUIRES(mMutex);
 
     gui::BLASTBufferQueueState mState GUARDED_BY(mMutex);
 
@@ -346,6 +356,8 @@ private:
     void drainBufferReleaseConsumer();
 
     std::shared_ptr<BufferReleaseReader> mBufferReleaseReader;
+
+    sp<gui::IBLASTBufferQueue> mRemoteBBQ GUARDED_BY(mMutex);
 };
 
 } // namespace android
