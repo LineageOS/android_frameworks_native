@@ -1998,6 +1998,22 @@ TEST_F(AImageReaderVulkanSwapchainTest,
     vkEnumerateDeviceExtensionProperties(mPhysicalDev, nullptr, &extensionCount,
                                          availableExtensions.data());
 
+    // Check if the required display timing extension is supported by the device
+    bool timingExtSupported = false;
+    for (const auto& extension : availableExtensions) {
+        if (strcmp(extension.extensionName,
+                   VK_EXT_PRESENT_TIMING_EXTENSION_NAME) == 0) {
+            timingExtSupported = true;
+            break;
+        }
+    }
+
+    if (!timingExtSupported) {
+        GTEST_SKIP() << "Vulkan extension "
+                     << VK_EXT_PRESENT_TIMING_EXTENSION_NAME
+                     << " not supported.";
+    }
+
     VkPhysicalDevicePresentId2FeaturesKHR presentId2Features = {};
     presentId2Features.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR;
