@@ -66,6 +66,7 @@ public:
     bool debug_gpu_present_times() const;
     bool disable_transparent_region_hint() const;
     bool enable_color_correction_bugfix() const;
+    bool exempt_cursor_layer_caching() const;
     bool fence_handling() const;
     bool force_sdr_invalid_hdr_type() const;
     bool frontend_caching_v0() const;

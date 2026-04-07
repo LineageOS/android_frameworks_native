@@ -88,6 +88,7 @@ private:
     NonBufferHash mFlattenedHash = 0;
 
     bool mPredictorEnabled = false;
+    bool mCursorExempt = false;
 };
 
 } // namespace compositionengine::impl::planner

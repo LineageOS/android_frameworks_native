@@ -30,6 +30,8 @@ namespace android::compositionengine::impl::planner {
 
 namespace {
 
+using ::aidl::android::hardware::graphics::composer3::Composition;
+
 std::optional<Flattener::Tunables::RenderScheduling> buildRenderSchedulingTunables() {
     if (!base::GetBoolProperty(std::string("debug.sf.enable_cached_set_render_scheduling"), true)) {
         return std::nullopt;
@@ -73,6 +75,7 @@ Planner::Planner(renderengine::RenderEngine& renderEngine)
                    buildFlattenerTuneables()) {
     mPredictorEnabled =
             base::GetBoolProperty(std::string("debug.sf.enable_planner_prediction"), false);
+    mCursorExempt = FlagManager::getInstance().exempt_cursor_layer_caching();
 }
 
 void Planner::setDisplaySize(ui::Size size) {
@@ -91,6 +94,11 @@ void Planner::plan(
 
     std::vector<LayerId> currentLayerIds;
     for (auto layer : layers) {
+        if (mCursorExempt &&
+            layer->getLayerFE().getCompositionState()->compositionType == Composition::CURSOR) {
+            continue;
+        }
+
         LayerId id = layer->getLayerFE().getSequence();
         if (const auto layerEntry = mPreviousLayers.find(id); layerEntry != mPreviousLayers.end()) {
             // Track changes from previous info
