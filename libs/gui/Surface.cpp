@@ -193,6 +193,11 @@ Surface::Surface(const sp<IGraphicBufferProducer>& bufferProducer, bool controll
     }
 }
 
+sp<Surface> Surface::create(const sp<IGraphicBufferProducer>& bufferProducer, bool controlledByApp,
+                            const sp<IBinder>& surfaceControlHandle) {
+    return sp<Surface>::make(bufferProducer, controlledByApp, surfaceControlHandle);
+}
+
 Surface::~Surface() {
     if (mConnectedToCpu) {
         Surface::disconnect(NATIVE_WINDOW_API_CPU);
