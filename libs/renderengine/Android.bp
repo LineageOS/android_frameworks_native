@@ -86,6 +86,7 @@ filegroup {
         "skia/GaneshVkRenderEngine.cpp",
         "skia/GraphiteVkRenderEngine.cpp",
         "skia/GLExtensions.cpp",
+        "skia/SerializedPipelineKeyCache.cpp",
         "skia/ShaderCache.cpp",
         "skia/SkiaRenderEngine.cpp",
         "skia/RenderDocUtils.cpp",

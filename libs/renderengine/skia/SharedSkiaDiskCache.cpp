@@ -33,15 +33,20 @@ namespace android {
 namespace uirenderer {
 namespace skiapipeline {
 
-SharedSkiaDiskCache::SharedSkiaDiskCache(size_t maxKeySize, size_t maxValueSize,
-                                         size_t maxTotalSize)
-      : mMaxKeySize(maxKeySize), mMaxValueSize(maxValueSize), mMaxTotalSize(maxTotalSize) {
+SharedSkiaDiskCache::SharedSkiaDiskCache(const char* filename, size_t maxKeySize,
+                                         size_t maxValueSize, size_t maxTotalSize,
+                                         uint32_t saveDelayMS)
+      : mFilename(filename),
+        mMaxKeySize(maxKeySize),
+        mMaxValueSize(maxValueSize),
+        mMaxTotalSize(maxTotalSize),
+        mDeferredSaveDelayMs(saveDelayMS) {
     // There is an "incomplete FileBlobCache type" compilation error, if ctor is moved to header.
 }
 
-void SharedSkiaDiskCache::setFilename(const char* filename) {
+void SharedSkiaDiskCache::enable() {
     std::lock_guard lock(mMutex);
-    mFilename = filename;
+    mEnabled = true;
 }
 
 bool SharedSkiaDiskCache::validateCache(const void* identity, ssize_t size) {
@@ -80,7 +85,7 @@ bool SharedSkiaDiskCache::init(const void* identity, ssize_t size) {
 
     bool validationSucceeded = false;
 
-    if (mFilename.length() > 0) {
+    if (mEnabled && mFilename.length() > 0) {
         mBlobCache.reset(new FileBlobCache(mMaxKeySize, mMaxValueSize, mMaxTotalSize, mFilename));
         validationSucceeded = this->validateCache(identity, size);
         mInitialized = true;
@@ -193,6 +198,7 @@ bool SharedSkiaDiskCache::store(const SkData& key, const SkData& data) {
             usleep(mDeferredSaveDelayMs * 1000); // milliseconds to microseconds
             std::lock_guard lock(mMutex);
             saveToDiskLocked();
+            ++mNumSaves;
             mSavePending = false;
         });
         deferredSaveThread.detach();

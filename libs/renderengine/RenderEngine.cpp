@@ -42,7 +42,7 @@ std::unique_ptr<RenderEngine> RenderEngine::create(const RenderEngineCreationArg
 
     if (args.skiaBackend == SkiaBackend::Graphite) {
         createInstanceFactory = [args]() {
-            skia::Cache::initializeGraphiteDiskCache();
+            skia::Cache::initializeGraphiteDiskCaches();
 
             return android::renderengine::skia::GraphiteVkRenderEngine::create(args);
         };

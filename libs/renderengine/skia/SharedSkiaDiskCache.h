@@ -41,12 +41,7 @@ namespace skiapipeline {
 //    will load the cache contents.
 class SharedSkiaDiskCache {
 public:
-    /**
-     * "setFilename" sets the name of the file that should be used to store
-     * cache contents from one program invocation to another. This function does not perform any
-     * disk operation and it should be invoked before "init".
-     */
-    void setFilename(const char* filename) EXCLUDES(mMutex);
+    void enable() EXCLUDES(mMutex);
 
     /**
      * init" loads the cache contents from disk,
@@ -76,14 +71,8 @@ public:
 
 protected:
     // Creation and (the lack of) destruction is handled internally.
-    SharedSkiaDiskCache(size_t maxKeySize, size_t maxValueSize, size_t maxTotalSize);
-
-    /**
-     *  The time in milliseconds to wait before saving newly inserted cache entries.
-     *
-     *  WARNING: setting this to 0 will disable writing the cache to disk.
-     */
-    unsigned int mDeferredSaveDelayMs = 4 * 1000;
+    SharedSkiaDiskCache(const char* filename, size_t maxKeySize, size_t maxValueSize,
+                        size_t maxTotalSize, uint32_t saveDelayMS);
 
 private:
     // Copying is disallowed.
@@ -126,6 +115,8 @@ private:
      */
     std::unique_ptr<FileBlobCache> mBlobCache GUARDED_BY(mMutex);
 
+    bool mEnabled GUARDED_BY(mMutex) = false;
+
     /**
      * "mFilename" is the name of the file for storing cache contents in between
      * program invocations.  It is initialized to an empty string at
@@ -154,6 +145,8 @@ private:
      */
     bool mSavePending GUARDED_BY(mMutex) = false;
 
+    uint32_t mNumSaves GUARDED_BY(mMutex) = 0;
+
     /**
      * "mMutex" prevents concurrent access to the member variables. It must be
      * locked whenever the member variables are accessed.
@@ -171,8 +164,15 @@ private:
     const size_t mMaxKeySize;
     const size_t mMaxValueSize;
     const size_t mMaxTotalSize;
+    /**
+     *  The time in milliseconds to wait before saving newly inserted cache entries.
+     *
+     *  WARNING: setting this to 0 will disable writing the cache to disk.
+     */
+    uint32_t mDeferredSaveDelayMs = 4 * 1000;
 
-    friend class SharedSkiaDiskCacheUtils; // used for unit testing
+    friend class SerializedPipelineKeyCache; // for overrideFilename for testing
+    friend class SharedSkiaDiskCacheUtils;   // used for unit testing
 };
 
 } /* namespace skiapipeline */

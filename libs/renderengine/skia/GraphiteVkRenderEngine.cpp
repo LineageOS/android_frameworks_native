@@ -16,6 +16,7 @@
 
 #include "GraphiteVkRenderEngine.h"
 
+#include "SerializedPipelineKeyCache.h"
 #include "ShaderCache.h"
 
 #include <include/gpu/GpuTypes.h>
@@ -41,6 +42,7 @@
 namespace android::renderengine::skia {
 
 using base::StringAppendF;
+using uirenderer::skiapipeline::SerializedPipelineKeyCache;
 using uirenderer::skiapipeline::ShaderCache;
 
 std::unique_ptr<GraphiteVkRenderEngine> GraphiteVkRenderEngine::create(
@@ -278,14 +280,20 @@ GraphiteVkRenderEngine::graphitePersistentPipelineStorage(const void* identity, 
 PipelineCallbackHandler* GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCache(
         const void* identity, ssize_t size, bool isProtected) {
     if (!mInitializedGraphiteSerializedPipelineKeyCache) {
-        const bool kStoreSerializedKeys = false;
+        const bool kStoreSerializedKeys = false; // FlagManager::getInstance().shader_disk_cache();
+
+        SerializedPipelineKeyCache::Init(identity, size);
 
         mUnprotectedPipelineCallbackHandler =
                 std::make_unique<PipelineCallbackHandler>(/* isProtected= */ false,
                                                           kStoreSerializedKeys);
+        mUnprotectedPipelineCallbackHandler->initFromDisk();
+
         mProtectedPipelineCallbackHandler =
                 std::make_unique<PipelineCallbackHandler>(/* isProtected= */ true,
                                                           kStoreSerializedKeys);
+        mProtectedPipelineCallbackHandler->initFromDisk();
+
         mInitializedGraphiteSerializedPipelineKeyCache = true;
     }
 
