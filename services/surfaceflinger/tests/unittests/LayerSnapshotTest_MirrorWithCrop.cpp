@@ -123,8 +123,8 @@ TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropWithInvalidTransform) {
     auto* snapshot = getSnapshot(21);
     ASSERT_NE(snapshot, nullptr);
 
-    // Should be skipped in updateMirrorLayerCrops, so defaults to 0
-    EXPECT_TRUE(snapshot->mirrorCrop->isEmpty());
+    // Should be skipped in updateMirrorLayerCrops
+    EXPECT_FALSE(snapshot->mirrorCrop.has_value());
 }
 
 TEST_F(LayerSnapshotMirrorWithCropTest, noChangesEarlyReturn) {
