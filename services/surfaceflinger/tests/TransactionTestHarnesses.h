@@ -93,7 +93,7 @@ public:
                                        Rect(getRotatedResolution()));
                 t.setDisplayLayerStack(vDisplay, layerStack);
                 t.setLayerStack(mirrorSc, layerStack);
-                t.apply();
+                t.apply(true);
                 SurfaceComposerClient::Transaction().apply(true);
 
                 std::unique_lock lock(listener->mMutex);
@@ -184,7 +184,7 @@ public:
                 auto canvas = std::make_shared<IPCRecordingCanvas>(*cache);
                 Transaction()
                         .setRenderCommandBuffer(layer, canvas->getRenderCommandBufferProducer())
-                        .apply();
+                        .apply(true);
                 mRenderResourceCaches[layer.get()] = std::move(cache);
                 mRenderCommandCanvases[layer.get()] = canvas;
                 mRenderCommandFrameIds[layer.get()] = 0;
