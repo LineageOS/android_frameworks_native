@@ -33,6 +33,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 
+#include <android/gui/ITransactionHangCallback.h>
 #include <gui/FrameRateUtils.h>
 #include <gui/GLConsumer.h>
 #include <gui/IProducerListener.h>
@@ -210,12 +211,12 @@ void BLASTBufferQueue::initialize() {
 
     TransactionCompletedListener::getInstance()->addQueueStallListener(
             [&](const std::string& reason) {
-                std::function<void(const std::string&)> callbackCopy;
+                sp<gui::ITransactionHangCallback> callbackCopy;
                 {
                     std::unique_lock _lock{mMutex};
                     callbackCopy = mTransactionHangCallback;
                 }
-                if (callbackCopy) callbackCopy(reason);
+                if (callbackCopy) callbackCopy->onTransactionHang(String16(reason.c_str()));
             },
             this);
 
@@ -1418,7 +1419,7 @@ bool BLASTBufferQueue::isSameSurfaceControl(const sp<SurfaceControl>& surfaceCon
 }
 
 void BLASTBufferQueue::setTransactionHangCallback(
-        std::function<void(const std::string&)> callback) {
+        sp<gui::ITransactionHangCallback> callback) {
     std::lock_guard _lock{mMutex};
     mTransactionHangCallback = std::move(callback);
 }
