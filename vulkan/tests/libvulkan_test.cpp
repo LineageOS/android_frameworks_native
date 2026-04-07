@@ -1065,7 +1065,8 @@ TEST_F(AImageReaderVulkanSwapchainTest, PresentWait2Test) {
     swapchainInfo.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     swapchainInfo.presentMode = VK_PRESENT_MODE_FIFO_KHR;
     swapchainInfo.clipped = VK_TRUE;
-    swapchainInfo.flags = VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
+    swapchainInfo.flags = VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR |
+                          VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR;
 
     VkResult res =
         vkCreateSwapchainKHR(mDevice, &swapchainInfo, nullptr, &mSwapchain);
@@ -1224,7 +1225,8 @@ TEST_F(AImageReaderVulkanSwapchainTest, PresentWait2ManyFrames) {
     swapchainInfo.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     swapchainInfo.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
     swapchainInfo.clipped = VK_TRUE;
-    swapchainInfo.flags = VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
+    swapchainInfo.flags = VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR |
+                          VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR;
 
     VkResult res =
         vkCreateSwapchainKHR(mDevice, &swapchainInfo, nullptr, &mSwapchain);
