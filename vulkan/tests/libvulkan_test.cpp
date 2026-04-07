@@ -1028,7 +1028,19 @@ TEST_F(AImageReaderVulkanSwapchainTest, PresentWait2Test) {
             << "VK_KHR_present_id2 or VK_KHR_present_wait2 not supported";
     }
 
-    createDeviceAndGetQueue(deviceLayers, deviceExtensions);
+    VkPhysicalDevicePresentWait2FeaturesKHR presentWait2Features = {};
+    presentWait2Features.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR;
+    presentWait2Features.presentWait2 = VK_TRUE;
+
+    VkPhysicalDevicePresentId2FeaturesKHR presentId2Features = {};
+    presentId2Features.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR;
+    presentId2Features.presentId2 = VK_TRUE;
+    presentId2Features.pNext = &presentWait2Features;
+
+    createDeviceAndGetQueue(deviceLayers, deviceExtensions,
+                            &presentId2Features);
 
     VkSurfaceCapabilitiesKHR surfaceCaps{};
     VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(mPhysicalDev, mSurface,
@@ -1154,7 +1166,19 @@ TEST_F(AImageReaderVulkanSwapchainTest, PresentWait2ManyFrames) {
             << "VK_KHR_present_id2 or VK_KHR_present_wait2 not supported";
     }
 
-    createDeviceAndGetQueue(deviceLayers, deviceExtensions);
+    VkPhysicalDevicePresentWait2FeaturesKHR presentWait2Features = {};
+    presentWait2Features.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR;
+    presentWait2Features.presentWait2 = VK_TRUE;
+
+    VkPhysicalDevicePresentId2FeaturesKHR presentId2Features = {};
+    presentId2Features.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR;
+    presentId2Features.presentId2 = VK_TRUE;
+    presentId2Features.pNext = &presentWait2Features;
+
+    createDeviceAndGetQueue(deviceLayers, deviceExtensions,
+                            &presentId2Features);
 
     uint32_t presentModeCount = 0;
     vkGetPhysicalDeviceSurfacePresentModesKHR(mPhysicalDev, mSurface,
