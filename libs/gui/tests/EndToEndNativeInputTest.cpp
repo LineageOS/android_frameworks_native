@@ -123,9 +123,10 @@ public:
             if (!result.isOk()) {
                 ADD_FAILURE() << "binder call to createInputChannel failed";
             }
-            mClientChannel = InputChannel::create(std::move(tempChannel));
-            mInputInfo->editInfo()->token = mClientChannel->getConnectionToken();
-            mInputConsumer = new InputConsumer(mClientChannel);
+
+            mInputConsumer =
+                    std::make_unique<InputConsumer>(InputChannel::create(std::move(tempChannel)));
+            mInputInfo->editInfo()->token = mInputConsumer->getChannel()->getConnectionToken();
         }
 
         mInputInfo->editInfo()->name = "Test info";
@@ -277,8 +278,8 @@ public:
     }
 
     virtual ~InputSurface() {
-        if (mClientChannel) {
-            mInputFlinger->removeInputChannel(mClientChannel->getConnectionToken());
+        if (mInputConsumer) {
+            mInputFlinger->removeInputChannel(mInputConsumer->getChannel()->getConnectionToken());
         }
     }
 
@@ -321,18 +322,17 @@ public:
     sp<SurfaceControl> mSurfaceControl;
 
 private:
-    std::shared_ptr<InputChannel> mClientChannel;
     sp<IInputFlinger> mInputFlinger;
 
     PreallocatedInputEventFactory mInputEventFactory;
-    InputConsumer* mInputConsumer;
+    std::unique_ptr<InputConsumer> mInputConsumer;
 
     InputEvent* consumeEvent(std::chrono::milliseconds timeout = 3000ms) {
         InputEvent* ev;
         uint32_t seqId;
         const auto start = std::chrono::steady_clock::now();
         while (std::chrono::steady_clock::now() - start < timeout) {
-            mClientChannel->waitForMessage(timeout);
+            mInputConsumer->getChannel()->waitForMessage(timeout);
 
             auto [result, unfinishedInputMessages] =
                     mInputConsumer->consume(&mInputEventFactory, true, -1, &seqId, &ev);
