@@ -4215,7 +4215,7 @@ std::optional<DisplayModeId> SurfaceFlinger::processHotplugConnect(
         HWComposer::HotplugEvent event) {
     // Hotplug reconnect and LinkUnstable events maintain the display ID that was previously
     // generated for the display. Skip display ID duplication checks for those.
-    const bool shouldCheckForIdDuplication = FlagManager::getInstance().stable_edid_ids() &&
+    const bool shouldCheckForIdDuplication =
             info.hotplugStatus != display::HotplugStatus::Reconnected &&
             event != HWComposer::HotplugEvent::LinkUnstable;
     if (shouldCheckForIdDuplication && hasDisplayWithId(displayId)) {

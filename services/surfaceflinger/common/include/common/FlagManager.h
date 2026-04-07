@@ -114,7 +114,6 @@ public:
     bool shader_disk_cache() const;
     bool small_blur_region_improvements() const;
     bool skip_invisible_windows_in_input() const;
-    bool stable_edid_ids() const;
     bool synced_resolution_switch() const;
     bool true_hdr_screenshots() const;
     bool vulkan_renderengine() const;

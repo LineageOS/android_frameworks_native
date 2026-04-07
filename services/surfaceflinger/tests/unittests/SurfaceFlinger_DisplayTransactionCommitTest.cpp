@@ -651,7 +651,6 @@ TEST_F(DisplayTransactionCommitTest, acquireGpuVirtualDisplayIdFailure) {
 }
 
 TEST_F(DisplayTransactionCommitTest, acquireHalVirtualDisplayIdWithConflictResolutionSuccess) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
     using Case = SimplePrimaryDisplayCase;
 
     // --------------------------------------------------------------------
@@ -711,7 +710,6 @@ TEST_F(DisplayTransactionCommitTest, acquireHalVirtualDisplayIdWithConflictResol
 }
 
 TEST_F(DisplayTransactionCommitTest, acquireGpuVirtualDisplayIdWithConflictResolutionSuccess) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
     using Case = SimplePrimaryDisplayCase;
 
     // --------------------------------------------------------------------
@@ -760,7 +758,6 @@ TEST_F(DisplayTransactionCommitTest, acquireGpuVirtualDisplayIdWithConflictResol
 }
 
 TEST_F(DisplayTransactionCommitTest, acquireVirtualDisplayIdWithConflictResolutionCompleteFailure) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
     using Case = SimplePrimaryDisplayCase;
 
     // --------------------------------------------------------------------

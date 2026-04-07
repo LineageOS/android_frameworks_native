@@ -441,13 +441,6 @@ flag {
   }
  } # skip_invisible_windows_in_input
 
-flag {
-  name: "stable_edid_ids"
-  namespace: "core_graphics"
-  description: "Guard use of the new stable EDID-based display IDs system."
-  bug: "352320847"
-  is_fixed_read_only: true
-} # stable_edid_ids
 
 flag {
   name: "synced_resolution_switch"

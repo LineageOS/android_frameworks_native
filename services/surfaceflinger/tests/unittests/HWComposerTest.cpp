@@ -403,8 +403,6 @@ TEST_F(HWComposerTest, displayIdConflictResolution) {
     // Two different displays (connected to two different ports) produce the same EDID,
     // which will result in the same EDID-based display ID.
 
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
-
     // First display is assigned a display ID with no issues.
     constexpr hal::HWDisplayId kHwcDisplayId1 = 1;
     constexpr uint8_t kPort1 = 1;
@@ -437,8 +435,6 @@ TEST_F(HWComposerTest, displayIdConflictResolution) {
 TEST_F(HWComposerTest, displayIdConflictResolutionWithInvertedPortBits) {
     // Two different displays (connected to two different ports) produce the same EDID,
     // which will result in the same EDID-based display ID.
-
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
 
     // First display is assigned a display ID with no issues.
     constexpr hal::HWDisplayId kHwcDisplayId1 = 1;
@@ -475,8 +471,6 @@ TEST_F(HWComposerTest, displayIdConflictResolutionWithInvertedPortBits) {
 TEST_F(HWComposerTest, displayIdConflictResolutionFails) {
     // Three different displays (connected to three different ports) produce the same EDID,
     // which will result in the same EDID-based display ID.
-
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
 
     // First display is assigned a display ID with no issues.
     constexpr hal::HWDisplayId kHwcDisplayId1 = 1;
