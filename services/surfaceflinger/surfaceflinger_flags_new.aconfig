@@ -516,5 +516,12 @@ flag {
   }
 } # window_blur_kawase2_preallocate_buffers
 
+flag {
+  name: "workload_hints_disabled"
+  namespace: "window_surfaces"
+  description: "Disabled load hints based on SF workload"
+  bug: "492168830"
+} # workload_hints_disabled
+
 # IMPORTANT - please keep alphabetize to reduce merge conflicts
 
