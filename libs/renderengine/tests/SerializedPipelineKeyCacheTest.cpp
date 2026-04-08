@@ -230,9 +230,7 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
     constexpr uint32_t kAddWait =
             PipelineCallbackHandlerTestUtils::kNumEpochsBetweenNewPipelineSaves + 1;
 
-    if (!clean_up_test_dir()) {
-        return;
-    }
+    ASSERT_TRUE(clean_up_test_dir());
 
     SerializedPipelineKeyCacheTestUtils::OverrideFilename(getCacheFilename());
     SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(100u /* ms */);
@@ -309,9 +307,7 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
     constexpr uint32_t kAddWait =
             PipelineCallbackHandlerTestUtils::kNumEpochsBetweenNewPipelineSaves + 1;
 
-    if (!clean_up_test_dir()) {
-        return;
-    }
+    ASSERT_TRUE(clean_up_test_dir());
 
     SerializedPipelineKeyCacheTestUtils::OverrideFilename(getCacheFilename());
     SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(1u /* ms */);
