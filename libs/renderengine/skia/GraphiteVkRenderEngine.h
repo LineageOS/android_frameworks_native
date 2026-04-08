@@ -47,6 +47,8 @@ protected:
     void appendBackendSpecificInfoToDump(std::string& result) override;
 
 private:
+    friend class GraphiteVkRenderEngineTestUtils;
+
     GraphiteVkRenderEngine(const RenderEngineCreationArgs& args) : SkiaVkRenderEngine(args) {
         // GraphiteVk is the first RenderEngine implementation to switch from the default cache
         // management strategy of CacheManagementPolicy::kUponContextSwitch. Eventually, it would be
@@ -77,6 +79,12 @@ private:
 
     bool mInitializedGraphiteDiskCache = false;
     bool mInitializedGraphiteSerializedPipelineKeyCache = false;
+
+    // This static member can be used to override when the serialized pipeline
+    // key cache is enabled - particularly for testing. If changed dynamically
+    // it should be altered before RenderEngine is created otherwise it will have
+    // no effect.
+    static bool mForceOnStoreSerializedKeys;
 };
 
 } // namespace android::renderengine::skia

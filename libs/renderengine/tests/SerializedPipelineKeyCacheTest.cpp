@@ -108,15 +108,10 @@ public:
     // so we can't use PrecompileContext::getPipelineLabel to recreate the label
     // and uniqueKey hash value from the data.
     static void Prepopulate(PipelineCallbackHandler* handler) {
-        std::vector<PipelineCallbackHandlerTestUtils::SerializedKeyInfo> keys;
-
         handler->initFromDisk();
 
-        {
-            std::lock_guard<std::mutex> guard(handler->mMutex);
-
-            keys = handler->mKeysFromFile;
-        }
+        std::span<const PipelineCallbackHandlerTestUtils::SerializedKeyInfo> keys =
+                handler->serializedKeysFromDisk();
 
         for (const auto& key : keys) {
             const uint32_t* data = static_cast<const uint32_t*>(key.mSerializedKey->data());

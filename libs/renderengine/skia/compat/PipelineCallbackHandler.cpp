@@ -33,6 +33,12 @@ using android::uirenderer::skiapipeline::SerializedPipelineKeyCache;
 
 namespace android::renderengine::skia {
 
+// This is the creation time the prepopulate method sets in the PipelineData.
+// It acts as a marker that the PipelineData hasn't been created via a compilation.
+// Once actually encountered, it is replaced with kOneMS.
+constexpr std::chrono::milliseconds kPrepopulationCreationTime{0};
+constexpr std::chrono::milliseconds kOneMS{1};
+
 namespace {
 
 void traceSerializedKey(sk_sp<SkData> data) {
@@ -93,7 +99,7 @@ void PipelineCallbackHandler::updateEpoch() {
     mLastEpochUpdateTime += deltaEpochs * kActualSecondsPerEpoch;
 }
 
-void PipelineCallbackHandler::add(skgpu::graphite::ContextOptions::PipelineCacheOp op,
+void PipelineCallbackHandler::add(skgpu::graphite::ContextOptions::PipelineCacheOp /* op */,
                                   const std::string& label, uint32_t uniqueKeyHash,
                                   bool fromPrecompile, sk_sp<SkData> serializedKey) {
     std::lock_guard<std::mutex> guard(mMutex);
@@ -102,9 +108,19 @@ void PipelineCallbackHandler::add(skgpu::graphite::ContextOptions::PipelineCache
 
     auto iter = mMap.find(PipelineKey(&label, uniqueKeyHash));
     if (iter != mMap.end()) {
-        // Pre-existing Pipeline - just update its usage(s)
-        iter->second->mUses++;
-        iter->second->mLastUsageEpoch = mCurrentEpoch;
+        if (iter->second->mCreationTime == kPrepopulationCreationTime) {
+            // This Pipeline was prepopulated. We assume the first usage is
+            // Precompilation connecting the actual Pipeline (on the Skia side)
+            // with its logging here. In this case we don't update 'mLastUsageEpoch'
+            // and 'mUses' (since we don't count it as a real usage) but do update
+            // 'mCreationTime' so we won't get here again for this Pipeline.
+            iter->second->mCreationTime = kOneMS;
+            return; // we never want to trigger a save when filling in prepopulated Pipelines
+        } else {
+            // Pre-existing Pipeline - just update its usage(s)
+            iter->second->mUses++;
+            iter->second->mLastUsageEpoch = mCurrentEpoch;
+        }
     } else {
         mPipelineAddedSinceLastSave = true;
 
@@ -115,19 +131,26 @@ void PipelineCallbackHandler::add(skgpu::graphite::ContextOptions::PipelineCache
             }
         }
 
+        // We don't count Pipelines created by precompilation or warmup as actually being used
+        uint32_t uses = fromPrecompile || mInWarmup ? 0 : 1;
+
+        // 0ms is disallowed here as it is a signal for prepopulation.
         std::chrono::milliseconds creationTime =
-                std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - mStartTime);
+                std::max(kOneMS,
+                         std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - mStartTime));
 
         std::unique_ptr<PipelineData> newData =
                 std::make_unique<PipelineData>(label, creationTime, std::move(serializedKey),
-                                               mCurrentEpoch, fromPrecompile, mInWarmup);
+                                               mCurrentEpoch, uses, fromPrecompile, mInWarmup);
 
         mMap.emplace(
                 std::make_pair(PipelineKey(&newData->mLabel, uniqueKeyHash), std::move(newData)));
     }
 
-    this->maybeSaveCache();
+    if (!fromPrecompile && !mInWarmup) {
+        this->maybeSaveCache();
+    }
 }
 
 // This method adds Pipelines to the cache (with their epoch) w/out going through
@@ -140,14 +163,14 @@ void PipelineCallbackHandler::add(skgpu::graphite::ContextOptions::PipelineCache
 //    All the pipelines should have a serialized key and an epoch earlier than 'mCurrentEpoch'.
 //    There should be nothing in the cache.
 void PipelineCallbackHandler::prepopulate(const std::string& label, uint32_t uniqueKeyHash,
-                                          sk_sp<SkData> serializedKey, uint32_t epoch) {
+                                          sk_sp<SkData> serializedKey, uint32_t lastUsageEpoch) {
     std::lock_guard<std::mutex> guard(mMutex);
 
-    if (!mStoreSerializedKeys || mInWarmup || !serializedKey || epoch > mCurrentEpoch) {
+    if (!mStoreSerializedKeys || mInWarmup || !serializedKey || lastUsageEpoch > mCurrentEpoch) {
         ALOGW("Invalid state in prepopulate: %s, %s, %s, epoch %u, mCurrentEpoch %u",
               mStoreSerializedKeys ? "storing" : "not-storing",
               mInWarmup ? "in-warm-up" : "not-in-warm-up",
-              serializedKey ? "has-key" : "missing-key", epoch, mCurrentEpoch);
+              serializedKey ? "has-key" : "missing-key", lastUsageEpoch, mCurrentEpoch);
         return;
     }
 
@@ -156,12 +179,11 @@ void PipelineCallbackHandler::prepopulate(const std::string& label, uint32_t uni
         ALOGW("Found pre-existing Pipeline in prepopulate");
         return;
     } else {
-        constexpr std::chrono::milliseconds kDefaultCreationTime{0};
-
         std::unique_ptr<PipelineData> newData =
-                std::make_unique<PipelineData>(label, kDefaultCreationTime,
+                std::make_unique<PipelineData>(label, kPrepopulationCreationTime,
                                                std::move(serializedKey),
-                                               epoch, // back dating this Pipeline
+                                               lastUsageEpoch, // back dating this Pipeline
+                                               /* uses= */ 0,
                                                /* fromPrecompile= */ false,
                                                /* mInWarmup= */ false);
 
@@ -426,7 +448,7 @@ std::vector<const PipelineCallbackHandler::PipelineData*> PipelineCallbackHandle
     std::vector<const PipelineData*> result;
 
     size_t totalMemInBlob = kHeaderSizeInBytes;
-    *rebaseEpoch = UINT32_MAX;
+    *rebaseEpoch = currentEpoch;
 
     result.reserve(map.size());
     for (const auto& [_, value] : map) {
@@ -521,6 +543,24 @@ bool PipelineCallbackHandler::initFromDisk() {
     mStartTime = std::chrono::steady_clock::now();
     mLastEpochUpdateTime = mStartTime;
     return true;
+}
+
+void PipelineCallbackHandler::reset() {
+    std::lock_guard<std::mutex> guard(mMutex);
+
+    mMap.clear();
+}
+
+void PipelineCallbackHandler::prepopulate(
+        std::unique_ptr<skgpu::graphite::PrecompileContext> precompileContext) {
+    for (const auto& key : mKeysFromFile) {
+        uint32_t uniqueKeyHash = 0;
+        std::string label = precompileContext->getPipelineLabel(key.mSerializedKey, &uniqueKeyHash);
+
+        if (!label.empty()) {
+            this->prepopulate(label, uniqueKeyHash, key.mSerializedKey, key.mLastUsageEpoch);
+        }
+    }
 }
 
 } // namespace android::renderengine::skia

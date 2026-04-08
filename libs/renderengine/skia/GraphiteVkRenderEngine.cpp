@@ -45,6 +45,8 @@ using base::StringAppendF;
 using uirenderer::skiapipeline::SerializedPipelineKeyCache;
 using uirenderer::skiapipeline::ShaderCache;
 
+bool GraphiteVkRenderEngine::mForceOnStoreSerializedKeys = false;
+
 std::unique_ptr<GraphiteVkRenderEngine> GraphiteVkRenderEngine::create(
         const RenderEngineCreationArgs& args) {
     std::unique_ptr<GraphiteVkRenderEngine> engine(new GraphiteVkRenderEngine(args));
@@ -73,6 +75,30 @@ GraphiteVkRenderEngine::~GraphiteVkRenderEngine() {
 
 std::future<void> GraphiteVkRenderEngine::primeCache(PrimeCacheConfig config) {
     std::future<void> ret = {};
+
+    if (mUnprotectedPipelineCallbackHandler->hasSerializedKeysFromDisk() ||
+        mProtectedPipelineCallbackHandler->hasSerializedKeysFromDisk()) {
+        std::unique_ptr<graphite::PrecompileContext> unprotectedPrecompileContext =
+                mContext->graphiteContext()->makePrecompileContext();
+
+        std::unique_ptr<graphite::PrecompileContext> protectedPrecompileContext =
+                mProtectedContext->graphiteContext()->makePrecompileContext();
+
+        // The PipelineCallbackHandlers are owned by the GraphiteVkRenderEngine which
+        // joins this thread before destruction. Additionally, the serialized keys
+        // are only modified during GraphiteVkRenderEngine initialization - so the
+        // serialized keys are safe.
+        //
+        // The PrecompileContexts ref all the objects they require from their
+        // originating Context - so they are also safe.
+        mPrecompilePipelinesTask =
+                std::thread(GraphitePipelineManager::PrecompileSerializedKeys,
+                            std::move(unprotectedPrecompileContext),
+                            mUnprotectedPipelineCallbackHandler->serializedKeysFromDisk(),
+                            std::move(protectedPrecompileContext),
+                            mProtectedPipelineCallbackHandler->serializedKeysFromDisk());
+        return ret;
+    }
 
     // Note: this sysprop is for local debugging only! Legacy draw-based prewarming remains enabled
     // for Graphite TEMPORARILY, and this switch may be removed in the future without warning.
@@ -123,13 +149,22 @@ std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(
     PipelineCallbackHandler* pipelineCallbackHandler =
             graphiteSerializedPipelineKeyCache(&driverVersion, sizeof(driverVersion),
                                                vulkanInterface.isProtected());
+    // In theory, the same PipelineCallbackHandler could be passed to different
+    // Contexts. The hash values used by the CallbackHandler are specific to a
+    // given Context so we must clear out any left over from a prior usage.
+    pipelineCallbackHandler->reset();
 
-    return SkiaGpuContext::MakeVulkan_Graphite(vulkanInterface.createSkiaVulkanBackendContext(
-                                                       /*threadSafeVMA=*/true),
-                                               persistentStorage,
-                                               SkSpan(mRuntimeEffectManager.mKnownEffects.data(),
-                                                      mRuntimeEffectManager.mKnownEffects.size()),
-                                               pipelineCallbackHandler);
+    std::unique_ptr<SkiaGpuContext> context =
+            SkiaGpuContext::MakeVulkan_Graphite(vulkanInterface.createSkiaVulkanBackendContext(
+                                                        /*threadSafeVMA=*/true),
+                                                persistentStorage,
+                                                SkSpan(mRuntimeEffectManager.mKnownEffects.data(),
+                                                       mRuntimeEffectManager.mKnownEffects.size()),
+                                                pipelineCallbackHandler);
+
+    pipelineCallbackHandler->prepopulate(context->graphiteContext()->makePrecompileContext());
+
+    return context;
 }
 
 void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fenceFd,
@@ -308,18 +343,19 @@ GraphiteVkRenderEngine::graphitePersistentPipelineStorage(const void* identity, 
 PipelineCallbackHandler* GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCache(
         const void* identity, ssize_t size, bool isProtected) {
     if (!mInitializedGraphiteSerializedPipelineKeyCache) {
-        const bool kStoreSerializedKeys = false; // FlagManager::getInstance().shader_disk_cache();
+        const bool storeSerializedKeys = mForceOnStoreSerializedKeys ||
+                /* FlagManager::getInstance().shader_disk_cache(); */ false;
 
         SerializedPipelineKeyCache::Init(identity, size);
 
         mUnprotectedPipelineCallbackHandler =
                 std::make_unique<PipelineCallbackHandler>(/* isProtected= */ false,
-                                                          kStoreSerializedKeys);
+                                                          storeSerializedKeys);
         mUnprotectedPipelineCallbackHandler->initFromDisk();
 
         mProtectedPipelineCallbackHandler =
                 std::make_unique<PipelineCallbackHandler>(/* isProtected= */ true,
-                                                          kStoreSerializedKeys);
+                                                          storeSerializedKeys);
         mProtectedPipelineCallbackHandler->initFromDisk();
 
         mInitializedGraphiteSerializedPipelineKeyCache = true;

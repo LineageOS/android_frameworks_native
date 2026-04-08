@@ -74,6 +74,11 @@ public:
         mRenderEngine->rdocCaptureNextFrame();
     }
 
+    renderengine::RenderEngine* getWrappedRE() {
+        waitUntilInitialized();
+        return mRenderEngine.get();
+    }
+
 protected:
     void mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer, bool isRenderable) override;
     void unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) override;

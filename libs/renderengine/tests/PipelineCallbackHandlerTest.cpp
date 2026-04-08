@@ -483,7 +483,7 @@ void create_keys(std::vector<const PipelineCallbackHandlerTest::PipelineData*>* 
         sk_sp<SkData> data = SkData::MakeWithCopy(&i, sizeof(i));
         // Only 'data' and 'creationEpoch' are going to be serialized
         PipelineData* tmp = new PipelineData(std::to_string(i), kCreationTimeMS, std::move(data),
-                                             /* creationEpoch= */ i, false, false);
+                                             /* creationEpoch= */ i, /* uses= */ 0, false, false);
         keys->push_back(tmp);
     }
 }
@@ -631,6 +631,7 @@ void add(PipelineCallbackHandlerTest::PipelineMap* map, uint32_t uniqueKeyHash,
             std::make_unique<PipelineCallbackHandlerTest::PipelineData>(label, kDefaultCreationTime,
                                                                         std::move(serializedKey),
                                                                         epoch,
+                                                                        /* uses= */ 0,
                                                                         /* fromPrecompile= */ false,
                                                                         /* fromWarmup= */ false);
 

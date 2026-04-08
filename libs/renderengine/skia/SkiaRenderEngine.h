@@ -149,11 +149,12 @@ protected:
 
     RuntimeEffectManager mRuntimeEffectManager;
 
-    // Graphics context used for creating surfaces and submitting commands.
-    // Unlike mProtectedContext, mContext cannot be marked private because it
+    // Graphics contexts used for creating surfaces and submitting commands.
+    // These are both protected, rather than private, because they
     // occasionally needs to be referenced by subclasses (e.g. for Graphite's
     // precompilation).
     unique_ptr<SkiaGpuContext> mContext;
+    unique_ptr<SkiaGpuContext> mProtectedContext;
 
     BoxShadowUtils mBoxShadowUtils;
 
@@ -263,8 +264,6 @@ private:
     // rendering that is potentially modified by multiple threads is guaranteed thread-safe.
     mutable std::mutex mRenderingMutex;
 
-    // Same as mContext, but for protected content (eg. DRM)
-    unique_ptr<SkiaGpuContext> mProtectedContext;
     bool mInProtectedContext = false;
 
     bool mInitializedGaneshDiskCache = false;

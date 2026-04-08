@@ -18,6 +18,8 @@
 
 #include <include/gpu/graphite/PrecompileContext.h>
 
+#include "PipelineCallbackHandler.h"
+
 namespace android::renderengine::skia {
 
 using namespace skgpu;
@@ -43,6 +45,16 @@ public:
     // thread-safe in Graphite.
     static void PrecompilePipelines(std::unique_ptr<graphite::PrecompileContext> precompileContext,
                                     RuntimeEffectManager& effectManager);
+
+    // Should be invoked on a thread dedicated to precompilation, as execution may take several
+    // seconds. Drawing work may occur in parallel, as precompilation and drawing operations are
+    // thread-safe in Graphite.
+    // This entry point only precompiles the provided serialized keys.
+    static void PrecompileSerializedKeys(
+            std::unique_ptr<graphite::PrecompileContext> unprotectedPrecompileContext,
+            std::span<const PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys,
+            std::unique_ptr<graphite::PrecompileContext> protectedPrecompileContext,
+            std::span<const PipelineCallbackHandler::SerializedKeyInfo> protectedKeys);
 };
 
 } // namespace android::renderengine::skia

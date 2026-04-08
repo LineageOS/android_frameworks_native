@@ -1308,4 +1308,27 @@ void GraphitePipelineManager::PrecompilePipelines(
     ALOGD("Pipeline precompilation finished");
 }
 
+void GraphitePipelineManager::PrecompileSerializedKeys(
+        std::unique_ptr<graphite::PrecompileContext> unprotectedPrecompileContext,
+        std::span<const PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys,
+        std::unique_ptr<graphite::PrecompileContext> protectedPrecompileContext,
+        std::span<const PipelineCallbackHandler::SerializedKeyInfo> protectedKeys) {
+    pthread_setname_np(pthread_self(), "PrecompileKeys"); // Limited to 15 characters
+    SFTRACE_CALL();
+
+    ALOGD("Precompiling %zu unprotected serialized keys", unprotectedKeys.size());
+
+    for (const auto& k : unprotectedKeys) {
+        /*bool result =*/unprotectedPrecompileContext->precompile(k.mSerializedKey);
+    }
+
+    ALOGD("Precompiling %zu protected serialized keys", protectedKeys.size());
+
+    for (const auto& k : protectedKeys) {
+        /*bool result =*/protectedPrecompileContext->precompile(k.mSerializedKey);
+    }
+
+    ALOGD("Serialized Key precompilation finished");
+}
+
 } // namespace android::renderengine::skia

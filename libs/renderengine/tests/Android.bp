@@ -32,6 +32,7 @@ cc_test {
     test_suites: ["device-tests"],
     srcs: [
         "DisplaySettingsTest.cpp",
+        "GraphiteRenderEnginePrecompileTest.cpp",
         "LayerSettingsTest.cpp",
         "PipelineCallbackHandlerTest.cpp",
         "RenderEngineTest.cpp",
