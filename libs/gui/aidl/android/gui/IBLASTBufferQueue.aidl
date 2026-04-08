@@ -16,6 +16,7 @@
 
 package android.gui;
 
+import android.gui.BLASTBufferQueueState;
 import android.gui.ITransactionReadyCallback;
 import android.view.SurfaceControl;
 import android.view.SurfaceControl.Transaction;
@@ -31,11 +32,33 @@ import android.view.SurfaceControl.Transaction;
 /** @hide */
 @RequiresNoPermission
 interface IBLASTBufferQueue {
-    boolean syncNextTransaction(boolean acquireSingleBuffer, in ITransactionReadyCallback callback);
-
+    // Exposed methods of the BLASTBufferQueue public API
+    boolean syncNextTransaction(boolean acquireSingleBuffer,
+                                in ITransactionReadyCallback callback);
     void stopContinuousSyncTransaction();
-
     void mergeWithNextTransaction(inout Transaction t);
+    void update(in SurfaceControl surfaceControl, int width, int height,
+                int format);
 
-    void update(in SurfaceControl surfaceControl, int width, int height, int format);
+    /**
+     * Sets a remote IBLASTBufferQueue. While a remote BBQ is set, all of the
+     * public API methods exposed by this interface will be forwarded to the
+     * remote BBQ.
+     *
+     * @param remote The remote IBLASTBufferQueue to set.
+     * @return The current state of the BLASTBufferQueue. This is returned so
+     *     that the remote BBQ can atomically synchronize its state with the
+     *     host BBQ at the time of the handoff.
+     */
+    BLASTBufferQueueState setRemote(in IBLASTBufferQueue remoteBBQ);
+
+    /**
+     * Clears the remote IBLASTBufferQueue. After this call, all of the public
+     * API methods exposed by this interface will be handled by the host BBQ.
+     *
+     * @param state The state of the remote BLASTBufferQueue. This is used to
+     *     synchronize the host BBQ's state with the remote BBQ's state at the
+     *     time of the handoff.
+     */
+    void clearRemote(in BLASTBufferQueueState state);
 }

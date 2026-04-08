@@ -193,6 +193,10 @@ public:
     explicit Surface(const sp<IGraphicBufferProducer>& bufferProducer, bool controlledByApp = false,
                      const sp<IBinder>& surfaceControlHandle = nullptr);
 
+    static sp<Surface> create(const sp<IGraphicBufferProducer>& bufferProducer,
+                              bool controlledByApp = false,
+                              const sp<IBinder>& surfaceControlHandle = nullptr);
+
     /*
      * Get the underlying Surface from the given ANativeWindow.
      */

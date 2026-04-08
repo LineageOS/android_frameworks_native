@@ -51,12 +51,15 @@ status_t SurfaceControl::readFromParcel(const Parcel* parcel) {
 }
 
 status_t SurfaceControl::writeToParcel(Parcel* parcel) const {
-    status_t res = parcel->writeInt32(mSurfaceControl->mWidth);
+    int32_t width = mSurfaceControl ? mSurfaceControl->mWidth : 0;
+    status_t res = parcel->writeInt32(width);
     if (res != OK) {
         ALOGE("%s: Failed to write width res=%d", __PRETTY_FUNCTION__, res);
         return res;
     }
-    res = parcel->writeInt32(mSurfaceControl->mHeight);
+
+    int32_t height = mSurfaceControl ? mSurfaceControl->mHeight : 0;
+    res = parcel->writeInt32(height);
     if (res != OK) {
         ALOGE("%s: Failed to write height res=%d", __PRETTY_FUNCTION__, res);
         return res;
