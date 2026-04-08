@@ -159,9 +159,7 @@ constexpr int kOneBlobCacheSize =
 
 // Try using store and load without ever enabling the cache - both calls should fail
 TEST(SharedSkiaDiskCacheTest, testNoEnable) {
-    if (!clean_up_test_dir()) {
-        return;
-    }
+    ASSERT_TRUE(clean_up_test_dir());
 
     SharedSkiaDiskCache cache =
             SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
@@ -188,9 +186,7 @@ TEST(SharedSkiaDiskCacheTest, testNoEnable) {
 
 // Try using store and load with an empty filename - both calls should fail
 TEST(SharedSkiaDiskCacheTest, testNoFilename) {
-    if (!clean_up_test_dir()) {
-        return;
-    }
+    ASSERT_TRUE(clean_up_test_dir());
 
     const std::string kEmptyString;
     SharedSkiaDiskCache cache =
@@ -218,9 +214,7 @@ TEST(SharedSkiaDiskCacheTest, testNoFilename) {
 
 // Try using store and load after setting the filename but not calling init - both calls should fail
 TEST(SharedSkiaDiskCacheTest, testNoInit) {
-    if (!clean_up_test_dir()) {
-        return;
-    }
+    ASSERT_TRUE(clean_up_test_dir());
 
     SharedSkiaDiskCache cache =
             SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
@@ -243,9 +237,7 @@ TEST(SharedSkiaDiskCacheTest, testNoInit) {
 
 // Test reading from a nonexistent file
 TEST(SharedSkiaDiskCacheTest, testNonexistentFile) {
-    if (!clean_up_test_dir()) {
-        return;
-    }
+    ASSERT_TRUE(clean_up_test_dir());
 
     SharedSkiaDiskCache cache =
             SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
@@ -271,9 +263,7 @@ TEST(SharedSkiaDiskCacheTest, testNonexistentFile) {
 
 // Check that store/load work as expected w/ memory-only cache
 TEST(SharedSkiaDiskCacheTest, testStoreLoad) {
-    if (!clean_up_test_dir()) {
-        return;
-    }
+    ASSERT_TRUE(clean_up_test_dir());
 
     SharedSkiaDiskCache cache =
             SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
@@ -301,9 +291,7 @@ TEST(SharedSkiaDiskCacheTest, testStoreLoad) {
 // Test out saving to a file and reading back. This additionally tests out the
 // successful validation path.
 TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
-    if (!clean_up_test_dir()) {
-        return;
-    }
+    ASSERT_TRUE(clean_up_test_dir());
 
     uint32_t identity = 1024;
 
@@ -376,9 +364,7 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
 
 // Test out cache limits
 TEST(SharedSkiaDiskCacheTest, testCacheLimits) {
-    if (!clean_up_test_dir()) {
-        return;
-    }
+    ASSERT_TRUE(clean_up_test_dir());
 
     SharedSkiaDiskCache cache =
             SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
@@ -420,9 +406,7 @@ TEST(SharedSkiaDiskCacheTest, testCacheLimits) {
 
 // Verify that the validation correctly handles changing identities
 TEST(SharedSkiaDiskCacheTest, testValidation) {
-    if (!clean_up_test_dir()) {
-        return;
-    }
+    ASSERT_TRUE(clean_up_test_dir());
 
     constexpr uint32_t kKey = 77;
     constexpr uint32_t kValue = 777;
