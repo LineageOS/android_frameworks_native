@@ -350,13 +350,12 @@ void SkiaGLRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fenceF
     }
 }
 
-base::unique_fd SkiaGLRenderEngine::flushAndSubmit(SkiaGpuContext* context,
-                                                   sk_sp<SkSurface> dstSurface) {
+base::unique_fd SkiaGLRenderEngine::flushAndSubmit(SkiaGpuContext* context) {
     sk_sp<GrDirectContext> grContext = context->grDirectContext();
     {
-        SFTRACE_NAME("flush surface");
+        SFTRACE_NAME("flush context");
         auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_flush);
-        grContext->flush(dstSurface.get());
+        grContext->flush();
     }
     base::unique_fd drawFence = flushGL();
 
