@@ -657,6 +657,7 @@ void layer_state_t::sanitize(int32_t permissions) {
             what &= ~eFrameRateChanged; // logged in ValidateFrameRate
         }
     }
+
     if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
         if ((what & eRenderCommandBufferChanged) || (what & eRenderCommandBufferFrameIdChanged)) {
             if (!(permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER)) {
