@@ -31,8 +31,10 @@
 
 #ifndef NO_BINDER
 #include <android/gui/DisplayStatInfo.h>
+#include <android/gui/IBLASTBufferQueue.h>
 #include <binder/IInterface.h>
 #include <gui/AidlUtil.h>
+#include <gui/BLASTBufferQueue.h>
 #include <gui/ISurfaceComposer.h>
 #include <gui/LayerState.h>
 #include <gui/bufferqueue/2.0/H2BGraphicBufferProducer.h>
@@ -193,8 +195,33 @@ Surface::Surface(const sp<IGraphicBufferProducer>& bufferProducer, bool controll
     }
 }
 
+bool Surface::sForceRemoteBBQForTest = false;
+
+void Surface::setForceRemoteBBQForTest(bool force) {
+    sForceRemoteBBQForTest = force;
+}
+
 sp<Surface> Surface::create(const sp<IGraphicBufferProducer>& bufferProducer, bool controlledByApp,
                             const sp<IBinder>& surfaceControlHandle) {
+#if !defined(NO_BINDER)
+    sp<gui::IBLASTBufferQueue> blastBufferQueue = bufferProducer->getBLASTBufferQueue();
+    sp<IBinder> bbqBinder = IInterface::asBinder(blastBufferQueue);
+    bool enableBBQAidl = com::android::graphics::libgui::flags::use_blast_buffer_queue_aidl();
+    bool enableRemoteBBQ = com::android::graphics::libgui::flags::use_remote_blast_buffer_queue();
+    if ((sForceRemoteBBQForTest || (enableBBQAidl && enableRemoteBBQ)) && bbqBinder) {
+        sp<IInterface> localInterface =
+                bbqBinder->queryLocalInterface(gui::IBLASTBufferQueue::descriptor);
+        // A null localInterface means that the BBQ is in another process, so it will be our host
+        if (localInterface == nullptr) {
+            auto localBBQ = sp<BLASTBufferQueue>::make("<uninitialized local BBQ>", true);
+            auto surface = localBBQ->getSurface(true);
+            surface->mLocalBLASTBufferQueue = localBBQ;
+            surface->mHostBLASTBufferQueue = blastBufferQueue;
+            return surface;
+        }
+    }
+#endif // !defined(NO_BINDER)
+
     return sp<Surface>::make(bufferProducer, controlledByApp, surfaceControlHandle);
 }
 
@@ -2396,6 +2423,15 @@ int Surface::connect(int api, const sp<SurfaceListener>& listener, bool reportBu
         mDirtyRegion = Region::INVALID_REGION;
     }
 
+#if !defined(NO_BINDER)
+    if (err == NO_ERROR && mLocalBLASTBufferQueue) {
+        err = mLocalBLASTBufferQueue->setAsRemoteFor(mHostBLASTBufferQueue);
+        if (err != OK) {
+            SURF_LOGE("Failed to set self as remote BBQ: %d", err);
+        }
+    }
+#endif
+
     return err;
 }
 
@@ -2409,6 +2445,16 @@ int Surface::disconnect(int api, IGraphicBufferProducer::DisconnectMode mode) {
                   err, statusToString(err).c_str(), api);
         return err;
     }
+
+#if !defined(NO_BINDER)
+    if (mLocalBLASTBufferQueue) {
+        err = mLocalBLASTBufferQueue->setAsRemoteFor(nullptr);
+        if (err != OK) {
+            SURF_LOGE("Failed to clear self as remote BBQ: %d", err);
+        }
+        return err;
+    }
+#endif
 
     // In this case the surface is either already disconnected or the process is dead.
     SURF_LOGE_IF(err != NO_ERROR,
