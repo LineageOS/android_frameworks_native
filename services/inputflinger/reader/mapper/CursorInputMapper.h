@@ -124,8 +124,8 @@ private:
     float mViewportYDpi{ACONFIGURATION_DENSITY_NONE};
 
     // The button state as of the last sync.
-    int32_t mButtonState;
-    nsecs_t mDownTime;
+    int32_t mButtonState{0};
+    nsecs_t mDownTime{0};
     nsecs_t mLastEventTime;
 
     bool mMouseReverseVerticalScrolling = false;
@@ -141,11 +141,17 @@ private:
     void configureOnChangeMouseSettings(const InputReaderConfiguration& config);
 
     [[nodiscard]] std::list<NotifyArgs> sync(nsecs_t when, nsecs_t readTime);
+    [[nodiscard]] std::list<NotifyArgs> produceButtonEvents(nsecs_t when, nsecs_t readTime,
+                                                            uint32_t policyFlags,
+                                                            int32_t lastButtonState,
+                                                            int32_t currentButtonState,
+                                                            nsecs_t downTime, bool isCancellation,
+                                                            bool synthesizeKeyUps);
 
     NotifyMotionArgs makeMotionArgs(nsecs_t when, nsecs_t readTime, uint32_t policyFlags,
                                     int32_t action, int32_t actionButton, int32_t metaState,
                                     int32_t buttonState, const PointerCoords& pointerCoords,
-                                    nsecs_t downTime);
+                                    nsecs_t downTime, int32_t flags = 0);
 
     static Parameters computeParameters(const InputDeviceContext& deviceContext);
 };

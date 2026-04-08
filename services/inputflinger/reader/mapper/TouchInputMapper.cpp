@@ -1469,9 +1469,10 @@ std::list<NotifyArgs> TouchInputMapper::cookAndDispatch(nsecs_t when, nsecs_t re
     applyExternalStylusTouchState(when);
 
     // Synthesize key down from raw buttons if needed.
-    out += synthesizeButtonKeys(getContext(), AKEY_EVENT_ACTION_DOWN, when, readTime, getDeviceId(),
-                                mSource, mViewport.displayId, policyFlags,
-                                mLastCookedState.buttonState, mCurrentCookedState.buttonState);
+    out += synthesizeButtonKeyEvents(getContext(), AKEY_EVENT_ACTION_DOWN, when, readTime,
+                                     getDeviceId(), mSource, mViewport.displayId, policyFlags,
+                                     /*flags=*/0, mLastCookedState.buttonState,
+                                     mCurrentCookedState.buttonState);
 
     // Dispatch the touches directly.
     if (!mCurrentMotionAborted) {
@@ -1487,9 +1488,10 @@ std::list<NotifyArgs> TouchInputMapper::cookAndDispatch(nsecs_t when, nsecs_t re
     }
 
     // Synthesize key up from raw buttons if needed.
-    out += synthesizeButtonKeys(getContext(), AKEY_EVENT_ACTION_UP, when, readTime, getDeviceId(),
-                                mSource, mViewport.displayId, policyFlags,
-                                mLastCookedState.buttonState, mCurrentCookedState.buttonState);
+    out += synthesizeButtonKeyEvents(getContext(), AKEY_EVENT_ACTION_UP, when, readTime,
+                                     getDeviceId(), mSource, mViewport.displayId, policyFlags,
+                                     /*flags=*/0, mLastCookedState.buttonState,
+                                     mCurrentCookedState.buttonState);
 
     if (mCurrentCookedState.cookedPointerData.pointerCount == 0) {
         mCurrentStreamModifiedByExternalStylus = false;

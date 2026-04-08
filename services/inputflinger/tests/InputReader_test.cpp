@@ -9429,6 +9429,9 @@ TEST_F(LightControllerTest, PlayerIdLight) {
  */
 TEST_F(InputReaderTest, MagicMouse_ConflictingEvents_legacy) {
     SCOPED_FLAG_OVERRIDE(enable_inbound_event_verification, false);
+    // The fix_mouse_pointer_capture_consistency flag removes a redundant reset event that we'd
+    // otherwise have to check for after adding the fake input device.
+    SCOPED_FLAG_OVERRIDE(fix_mouse_pointer_capture_consistency, true);
     constexpr int32_t deviceId = 1;
     mFakePolicy->addDisplayViewport(
             createViewport(DISPLAY_ID, DISPLAY_WIDTH, DISPLAY_HEIGHT, ui::ROTATION_0, true,
@@ -9461,6 +9464,10 @@ TEST_F(InputReaderTest, MagicMouse_ConflictingEvents_legacy) {
     ASSERT_EQ(1U, inputDevices.size());
     const DeviceId logicalDeviceId = inputDevices[0].getId();
 
+    ASSERT_NO_FATAL_FAILURE(
+            mFakeListener->assertNotifyDeviceResetWasCalled(WithDeviceId(logicalDeviceId)));
+    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());
+
     // 1. Simulate Touch Down (MultiTouch)
     const nsecs_t downTime = 1000;
     mFakeEventHub->enqueueEvent(downTime, downTime, deviceId, EV_ABS, ABS_MT_SLOT, 0);
@@ -9472,9 +9479,6 @@ TEST_F(InputReaderTest, MagicMouse_ConflictingEvents_legacy) {
     mReader->loopOnce();
 
     // Verify ACTION_DOWN was received
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled());
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled());
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());
     mFakeListener->assertNotifyMotionWasCalled(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
                                                      WithDeviceId(logicalDeviceId),
                                                      WithDownTime(downTime)));
@@ -9505,6 +9509,9 @@ TEST_F(InputReaderTest, MagicMouse_ConflictingEvents_legacy) {
  */
 TEST_F(InputReaderTest, MagicMouse_ConflictingEvents) {
     SCOPED_FLAG_OVERRIDE(enable_inbound_event_verification, true);
+    // The fix_mouse_pointer_capture_consistency flag removes a redundant reset event that we'd
+    // otherwise have to check for after adding the fake input device.
+    SCOPED_FLAG_OVERRIDE(fix_mouse_pointer_capture_consistency, true);
     constexpr int32_t deviceId = 1;
     mFakePolicy->addDisplayViewport(
             createViewport(DISPLAY_ID, DISPLAY_WIDTH, DISPLAY_HEIGHT, ui::ROTATION_0, true,
@@ -9537,6 +9544,10 @@ TEST_F(InputReaderTest, MagicMouse_ConflictingEvents) {
     ASSERT_EQ(1U, inputDevices.size());
     const DeviceId logicalDeviceId = inputDevices[0].getId();
 
+    ASSERT_NO_FATAL_FAILURE(
+            mFakeListener->assertNotifyDeviceResetWasCalled(WithDeviceId(logicalDeviceId)));
+    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());
+
     // 1. Simulate Touch Down (MultiTouch)
     const nsecs_t downTime = 1000;
     mFakeEventHub->enqueueEvent(downTime, downTime, deviceId, EV_ABS, ABS_MT_SLOT, 0);
@@ -9548,9 +9559,6 @@ TEST_F(InputReaderTest, MagicMouse_ConflictingEvents) {
     mReader->loopOnce();
 
     // Verify ACTION_DOWN was NOT received, because MultiTouchInputMapper is suppressed
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled());
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled());
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());
     mFakeListener->assertNotifyMotionWasNotCalled();
 
     // 2. Simulate Mouse Move (Cursor)
