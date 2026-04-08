@@ -1615,7 +1615,7 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
         auto initialDesiredMode = std::move(*initialDesiredModeOpt);
         const auto displaySynchronizationToken = initialDesiredMode.displaySynchronizationToken;
 
-        auto bundledModesetDisplaysIds = supportsMultiDisplay
+        auto bundledModesetDisplaysIds = supportsMultiDisplay && displaySynchronizationToken
                 ? mDisplayModeController.getDisplayIdForRequest(displaySynchronizationToken)
                 : std::vector<PhysicalDisplayId>({initialDisplayId});
         processedDisplayIds.insert(processedDisplayIds.end(), bundledModesetDisplaysIds.begin(),
@@ -1624,6 +1624,31 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
         ui::PhysicalDisplayMap<PhysicalDisplayId, display::DisplayModeRequest>
                 displayModeRequestMap;
         ui::PhysicalDisplayMap<PhysicalDisplayId, DisplayModeId> displayIdToModeIdMap;
+
+        bool allPendingDesiredModeMatch = true;
+        for (const auto& displayId : bundledModesetDisplaysIds) {
+            if (!shouldSyncResolutionSwitch()) {
+                // When not synchronizing, request can be processed even if they don't match.
+                break;
+            }
+            const auto display = getDisplayDeviceLocked(displayId);
+            if (!display) {
+                // One of the display is no longer relevant, the request needs to be cleared across
+                // all displays.
+                break;
+            }
+
+            if (!mDisplayModeController.desiredModeMatches(displayId, display->getSize())) {
+                // One of the display is not ready.
+                allPendingDesiredModeMatch = false;
+                break;
+            }
+        }
+
+        if (!allPendingDesiredModeMatch) {
+            // Retry once all the displays are ready.
+            continue;
+        }
 
         bool canApplyAllModes = true;
         bool shouldDropModeRequests = false;

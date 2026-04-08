@@ -125,9 +125,13 @@ auto DisplayModeController::setDesiredMode(PhysicalDisplayId displayId,
                 // A mode transition was already scheduled, so just override the desired mode.
                 const bool emitEvent = desiredModeOpt->emitEvent;
                 const bool force = desiredModeOpt->force;
+                const auto displaySynchronizationToken = desiredModeOpt->displaySynchronizationToken
+                        ? desiredModeOpt->displaySynchronizationToken
+                        : desiredMode.displaySynchronizationToken;
                 desiredModeOpt = std::move(desiredMode);
                 desiredModeOpt->emitEvent |= emitEvent;
                 desiredModeOpt->force |= force;
+                desiredModeOpt->displaySynchronizationToken = displaySynchronizationToken;
                 return DesiredModeAction::MergeDisplayModeSwitch;
             }
         }
@@ -177,6 +181,9 @@ auto DisplayModeController::getDesiredMode(PhysicalDisplayId displayId) const
 
 auto DisplayModeController::getDisplayIdForRequest(sp<IBinder> displaySynchronizationToken) const
         -> std::vector<PhysicalDisplayId> {
+    if (!displaySynchronizationToken) {
+        return {};
+    }
     std::lock_guard lock(mDisplayLock);
     std::vector<PhysicalDisplayId> result;
     for (const auto& [displayId, displayPtr] : mDisplays) {
@@ -206,6 +213,27 @@ bool DisplayModeController::isModeSetPending(PhysicalDisplayId displayId) const 
 
 scheduler::FrameRateMode DisplayModeController::getActiveMode(PhysicalDisplayId displayId) const {
     return selectorPtrFor(displayId)->getActiveMode();
+}
+
+auto DisplayModeController::desiredModeMatches(PhysicalDisplayId displayId,
+                                               ui::Size expectedResolution) -> bool {
+    std::lock_guard lock(mDisplayLock);
+    const auto& displayPtr = FTL_EXPECT(mDisplays.get(displayId).ok_or(false)).get();
+    {
+        std::scoped_lock lock(displayPtr->desiredModeLock);
+        if (const auto desiredModeOpt = displayPtr->desiredModeOpt.transform(
+                    [](const auto& request) { return request.mode; })) {
+            const bool activeResolutionMatch =
+                    displayPtr->selectorPtr->getActiveMode().matchesResolution(*desiredModeOpt);
+            // If the resolution doesn't match but the desired resolution matches the expected
+            // resolution, it should be forced and considered as matching.
+            const bool shouldForceDesiredMode =
+                    expectedResolution == desiredModeOpt->modePtr->getResolution();
+            return activeResolutionMatch || shouldForceDesiredMode;
+        }
+    }
+    // no desired mode;
+    return false;
 }
 
 auto DisplayModeController::takeDesiredModeIfMatches(PhysicalDisplayId displayId,

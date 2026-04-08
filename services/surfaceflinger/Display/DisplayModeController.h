@@ -93,6 +93,10 @@ public:
     // a given synchronization token.
     std::vector<PhysicalDisplayId> getDisplayIdForRequest(sp<IBinder>) const EXCLUDES(mDisplayLock);
 
+    // Indicates whether a pending desiredMode request matches the expected resolution.
+    bool desiredModeMatches(PhysicalDisplayId displayId, ui::Size expectedResolution)
+            EXCLUDES(mDisplayLock);
+
     // Consumes the display's desired mode if one exists. If it does not match the active resolution
     // (i.e. the DisplayModeRequest is a resolution switch), then it must match `expectedResolution`
     // for it to be consumed.
