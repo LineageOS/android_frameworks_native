@@ -28,6 +28,7 @@
 #include <ui/DisplayId.h>
 #include <ui/DisplayMap.h>
 
+#include "Display/DebugDisplayModeConstraints.h"
 #include "Display/DisplayModeRequest.h"
 #include "Display/DisplaySnapshotRef.h"
 #include "DisplayHardware/DisplayMode.h"
@@ -43,6 +44,8 @@ namespace android::display {
 
 // Selects the DisplayMode of each physical display, in accordance with DisplayManager policy and
 // certain heuristic signals.
+class DebugModeConstraintVerifier;
+
 class DisplayModeController {
 public:
     using ActiveModeListener = ftl::Function<void(PhysicalDisplayId, Fps vsyncRate, Fps renderFps)>;
@@ -105,6 +108,12 @@ public:
             EXCLUDES(mDisplayLock);
     bool isModeSetPending(PhysicalDisplayId) const REQUIRES(kMainThreadContext)
             EXCLUDES(mDisplayLock);
+
+    // Sets the debug mode constraints to reject specific display modes.
+    // This is used for testing purposes to simulate display constraints.
+    // Passing std::nullopt clears constraints.
+    void setDebugModeConstraints(
+            std::optional<std::vector<DebugDisplayModeConstraint>> constraints);
 
     scheduler::FrameRateMode getActiveMode(PhysicalDisplayId) const EXCLUDES(mDisplayLock);
 
@@ -210,6 +219,9 @@ private:
 
     mutable std::mutex mDisplayLock;
     ui::PhysicalDisplayMap<PhysicalDisplayId, DisplayPtr> mDisplays GUARDED_BY(mDisplayLock);
+
+    std::shared_ptr<DebugModeConstraintVerifier> mDebugModeConstraintVerifier
+            GUARDED_BY(mDisplayLock);
 };
 
 } // namespace android::display

@@ -134,6 +134,7 @@
 #include "Client.h"
 #include "ClientCache.h"
 #include "Colorizer.h"
+#include "Display/DebugDisplayModeConstraints.h"
 #include "Display/DisplayIdentification.h"
 #include "Display/PhysicalDisplay.h"
 #include "DisplayDevice.h"
@@ -9133,6 +9134,22 @@ status_t SurfaceFlinger::setGlobalShadowSettings(const half4& ambientColor, cons
     return NO_ERROR;
 }
 
+status_t SurfaceFlinger::setDebugDisplayModeConstraints(
+        const std::optional<std::string>& constraints) {
+    Mutex::Autolock _l(mStateLock);
+    if (!constraints) {
+        mDisplayModeController.setDebugModeConstraints(std::nullopt);
+    } else {
+        auto parsedConstraints = display::DebugModeRejectionParser::parse(*constraints);
+        if (parsedConstraints.empty()) {
+            mDisplayModeController.setDebugModeConstraints(std::nullopt);
+        } else {
+            mDisplayModeController.setDebugModeConstraints(std::move(parsedConstraints));
+        }
+    }
+    return NO_ERROR;
+}
+
 const std::unordered_map<std::string, uint32_t>& SurfaceFlinger::getGenericLayerMetadataKeyMap()
         const {
     // TODO(b/149500060): Remove this fixed/static mapping. Please prefer taking
@@ -10477,6 +10494,18 @@ binder::Status SurfaceComposerAIDL::setGlobalShadowSettings(const gui::Color& am
     half4 spotColorHalf = {spotColor.r, spotColor.g, spotColor.b, spotColor.a};
     status = mFlinger->setGlobalShadowSettings(ambientColorHalf, spotColorHalf, lightPosY,
                                                lightPosZ, lightRadius);
+    return binderStatusFromStatusT(status);
+}
+
+binder::Status SurfaceComposerAIDL::setDebugDisplayModeConstraints(
+        const std::optional<std::string>& constraints) {
+    const int uid = IPCThreadState::self()->getCallingUid();
+    if (uid != AID_ROOT &&
+        !PermissionCache::checkPermission(sHardwareTest, IPCThreadState::self()->getCallingPid(),
+                                          uid)) {
+        return binderStatusFromStatusT(PERMISSION_DENIED);
+    }
+    status_t status = mFlinger->setDebugDisplayModeConstraints(constraints);
     return binderStatusFromStatusT(status);
 }
 

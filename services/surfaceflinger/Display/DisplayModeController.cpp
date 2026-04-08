@@ -17,6 +17,7 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include "Display/DisplayModeController.h"
+#include "Display/DebugDisplayModeConstraints.h"
 #include "Display/DisplaySnapshot.h"
 #include "DisplayHardware/HWComposer.h"
 
@@ -75,6 +76,28 @@ void DisplayModeController::unregisterDisplay(PhysicalDisplayId displayId) {
     std::lock_guard lock(mDisplayLock);
     const bool ok = mDisplays.erase(displayId);
     ALOGE_IF(!ok, "%s: Unknown display %s", __func__, to_string(displayId).c_str());
+}
+
+void DisplayModeController::setDebugModeConstraints(
+        std::optional<std::vector<DebugDisplayModeConstraint>> constraints) {
+    std::lock_guard lock(mDisplayLock);
+    if (!constraints) {
+        mDebugModeConstraintVerifier.reset();
+        return;
+    }
+
+    auto isExternalLocked = [this](PhysicalDisplayId id) REQUIRES(mDisplayLock) {
+        return mDisplays.get(id)
+                .transform([](const DisplayPtr& display) {
+                    return display->snapshot.get().connectionType() ==
+                            ui::DisplayConnectionType::External;
+                })
+                .value_or(false);
+    };
+
+    mDebugModeConstraintVerifier =
+            std::make_shared<DebugModeConstraintVerifier>(std::move(*constraints),
+                                                          std::move(isExternalLocked));
 }
 
 auto DisplayModeController::selectorPtrFor(PhysicalDisplayId displayId) const
@@ -252,6 +275,24 @@ auto DisplayModeController::initiateModeChange(PhysicalDisplayId displayId,
 
     const auto& mode = *displayPtr->pendingModeOpt->mode.modePtr;
     status_t error;
+
+    if (CC_UNLIKELY(mDebugModeConstraintVerifier)) {
+        auto [width, height] = mode.getResolution();
+        std::vector<std::pair<PhysicalDisplayId, DisplayModePtr>> currentModes;
+        for (const auto& [id, disp] : mDisplays) {
+            currentModes.push_back({id, disp->selectorPtr->getActiveMode().modePtr.get()});
+        }
+
+        std::vector<std::pair<PhysicalDisplayId, DisplayModePtr>> proposedModes;
+        proposedModes.push_back({displayId, displayPtr->pendingModeOpt->mode.modePtr.get()});
+
+        if (!mDebugModeConstraintVerifier->shouldAccept(currentModes, proposedModes)) {
+            ALOGW("Proposed mode %dx%d @ %.2fHz on display %s rejected by debug constraints.",
+                  width, height, mode.getVsyncRate().getValue(), to_string(displayId).c_str());
+            return ModeChangeResult::Rejected;
+        }
+    }
+
     if (!mComposerPtr->getComposer()->isDisplayCommandModesetSupported()) {
         error = mComposerPtr->setActiveModeWithConstraints(displayId, mode.getHwcId(), constraints,
                                                            &outTimeline);

@@ -847,6 +847,11 @@ public:
         return binder::Status::ok();
     }
 
+    binder::Status setDebugDisplayModeConstraints(
+            const std::optional<std::string>& /*constraints*/) override {
+        return binder::Status::ok();
+    }
+
     binder::Status getHdrConversionCapabilities(
             std::vector<gui::HdrConversionCapability>*) override {
         return binder::Status::ok();

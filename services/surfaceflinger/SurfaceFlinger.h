@@ -616,6 +616,7 @@ private:
     status_t notifyPowerBoost(int32_t boostId);
     status_t setGlobalShadowSettings(const half4& ambientColor, const half4& spotColor,
                                      float lightPosY, float lightPosZ, float lightRadius);
+    status_t setDebugDisplayModeConstraints(const std::optional<std::string>& constraints);
     status_t getDisplayDecorationSupport(
             const sp<IBinder>& displayToken,
             std::optional<aidl::android::hardware::graphics::common::DisplayDecorationSupport>*
@@ -1877,6 +1878,8 @@ public:
     binder::Status setGlobalShadowSettings(const gui::Color& ambientColor,
                                            const gui::Color& spotColor, float lightPosY,
                                            float lightPosZ, float lightRadius) override;
+    binder::Status setDebugDisplayModeConstraints(
+            const std::optional<std::string>& constraints) override;
     binder::Status getDisplayDecorationSupport(
             const sp<IBinder>& displayToken,
             std::optional<gui::DisplayDecorationSupport>* outSupport) override;
