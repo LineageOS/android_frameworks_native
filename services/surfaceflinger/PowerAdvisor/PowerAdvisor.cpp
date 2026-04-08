@@ -810,7 +810,8 @@ void PowerAdvisor::setCommittedWorkload(ftl::Flags<Workload> workload) {
 
         // Provides a load up hint only for effects that require client
         // composition, such as blur or shadows.
-        if (mCommittedWorkload.any(adpf::Workload::EFFECTS)) {
+        if (!FlagManager::getInstance().workload_hints_disabled() &&
+            mCommittedWorkload.any(adpf::Workload::EFFECTS)) {
             notifyCpuLoadUp();
         }
     }
