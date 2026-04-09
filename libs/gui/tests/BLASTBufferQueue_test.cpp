@@ -30,6 +30,7 @@
 #include <gui/Surface.h>
 #include <gui/SurfaceComposerClient.h>
 #include <gui/SyncScreenCaptureListener.h>
+#include <gui/mock/IBLASTBufferQueue.h>
 #include <gui/test/CallbackUtils.h>
 #include <private/gui/ComposerService.h>
 #include <private/gui/ComposerServiceAIDL.h>
@@ -42,6 +43,7 @@
 #include <ui/Size.h>
 #include <ui/Transform.h>
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <com_android_graphics_libgui_flags.h>
@@ -1921,6 +1923,57 @@ TEST_F(BLASTFrameEventHistoryTest, FrameEventHistory_CompositorTimings) {
 
     // wait for any callbacks that have not been received
     adapter.waitForCallbacks();
+}
+
+TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_Success) {
+    auto bbq = sp<BLASTBufferQueue>::make("TestBBQ", true);
+    sp<gui::MockIBLASTBufferQueue> mockHost = sp<gui::MockIBLASTBufferQueue>::make();
+
+    EXPECT_CALL(*mockHost, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+
+    ASSERT_EQ(OK, bbq->setAsRemoteFor(mockHost));
+}
+
+TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_AlreadySet) {
+    auto bbq = sp<BLASTBufferQueue>::make("TestBBQ", true);
+    sp<gui::MockIBLASTBufferQueue> mockHost1 = sp<gui::MockIBLASTBufferQueue>::make();
+    sp<gui::MockIBLASTBufferQueue> mockHost2 = sp<gui::MockIBLASTBufferQueue>::make();
+
+    EXPECT_CALL(*mockHost1, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+    EXPECT_CALL(*mockHost2, setRemote(testing::_, testing::_)).Times(0);
+
+    ASSERT_EQ(OK, bbq->setAsRemoteFor(mockHost1));
+    ASSERT_EQ(ALREADY_EXISTS, bbq->setAsRemoteFor(mockHost2));
+}
+
+TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_NullHost) {
+    auto bbq = sp<BLASTBufferQueue>::make("TestBBQ", true);
+    sp<gui::MockIBLASTBufferQueue> mockHost = sp<gui::MockIBLASTBufferQueue>::make();
+
+    EXPECT_CALL(*mockHost, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+
+    ASSERT_EQ(OK, bbq->setAsRemoteFor(mockHost));
+    // Unset the host
+    ASSERT_EQ(OK, bbq->setAsRemoteFor(nullptr));
+
+    // If we set a new host, it should succeed now because mHostBBQ was cleared
+    sp<gui::MockIBLASTBufferQueue> mockHost2 = sp<gui::MockIBLASTBufferQueue>::make();
+    EXPECT_CALL(*mockHost2, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+    ASSERT_EQ(OK, bbq->setAsRemoteFor(mockHost2));
+}
+
+TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_HostError) {
+    auto bbq = sp<BLASTBufferQueue>::make("TestBBQ", true);
+    sp<gui::MockIBLASTBufferQueue> mockHost = sp<gui::MockIBLASTBufferQueue>::make();
+
+    EXPECT_CALL(*mockHost, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::fromStatusT(UNKNOWN_ERROR)));
+
+    ASSERT_EQ(NO_INIT, bbq->setAsRemoteFor(mockHost));
 }
 
 } // namespace android

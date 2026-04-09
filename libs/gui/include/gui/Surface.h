@@ -37,7 +37,9 @@
 
 namespace android {
 
+class BLASTBufferQueue;
 class GraphicBuffer;
+class SurfaceRemoteBBQTest;
 
 #ifndef NO_BINDER
 namespace hardware {
@@ -53,6 +55,7 @@ struct IGraphicBufferProducer;
 
 namespace gui {
 class FrameTimelineInfo;
+class IBLASTBufferQueue;
 class ISurfaceComposer;
 } // namespace gui
 
@@ -391,6 +394,8 @@ public:
 protected:
     virtual ~Surface();
 
+    static void setForceRemoteBBQForTest(bool force);
+
 #ifndef NO_BINDER
     // Virtual for testing.
     virtual sp<ISurfaceComposer> composerService() const;
@@ -399,6 +404,8 @@ protected:
     virtual nsecs_t now() const;
 
 private:
+    static bool sForceRemoteBBQForTest;
+
     // can't be copied
     Surface& operator = (const Surface& rhs);
     Surface(const Surface& rhs);
@@ -654,6 +661,7 @@ protected:
         wp<SurfaceListener> mSurfaceListener;
     };
     friend class ProducerDeathListenerProxy;
+    friend class SurfaceRemoteBBQTest;
 
     void querySupportedTimestampsLocked() const;
 
@@ -915,6 +923,11 @@ protected:
     // the GRALLOC_USAGE_CURSOR usage flag should be set on the buffer created when this surface is
     // locked.
     bool mIsForCursor = false;
+
+#ifndef NO_BINDER
+    sp<BLASTBufferQueue> mLocalBLASTBufferQueue = nullptr;
+    sp<gui::IBLASTBufferQueue> mHostBLASTBufferQueue = nullptr;
+#endif
 
     mutable std::mutex mDebugMutex;
     String8 mDebugName GUARDED_BY(mDebugMutex) = String8("not-connected");
