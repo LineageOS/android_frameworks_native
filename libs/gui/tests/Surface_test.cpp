@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <SurfaceFlingerProperties.h>
@@ -26,7 +25,6 @@
 #include <binder/ProcessState.h>
 #include <com_android_graphics_libgui_flags.h>
 #include <gui/AidlUtil.h>
-#include <gui/BLASTBufferQueue.h>
 #include <gui/BufferItemConsumer.h>
 #include <gui/BufferQueue.h>
 #include <gui/CpuConsumer.h>
@@ -39,8 +37,6 @@
 #include <gui/SurfaceComposerClient.h>
 #include <gui/SyncScreenCaptureListener.h>
 #include <gui/TransactionState.h>
-#include <gui/mock/GraphicBufferProducer.h>
-#include <gui/mock/IBLASTBufferQueue.h>
 #include <gui/view/Surface.h>
 #include <nativebase/nativebase.h>
 #include <private/gui/ComposerService.h>
@@ -3658,63 +3654,6 @@ TEST_F(SurfaceTest, PresentWaitANWOnBufferDroppedCallbackIsCalled) {
     }
 
     ASSERT_EQ(OK, consumer->releaseBuffer(item));
-    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
-}
-
-class SurfaceRemoteBBQTest : public ::testing::Test {
-public:
-    void SetUp() override {
-        Surface::setForceRemoteBBQForTest(true);
-        mMockProducer = sp<mock::GraphicBufferProducer>::make();
-        mMockHostBBQ = sp<gui::MockIBLASTBufferQueue>::make();
-        mMockHostBBQ->mIsLocal = false; // Make it look remote
-
-        EXPECT_CALL(*mMockProducer, getBLASTBufferQueue())
-                .WillRepeatedly(testing::Return(mMockHostBBQ));
-    }
-
-    void TearDown() override {
-        Surface::setForceRemoteBBQForTest(false);
-    }
-
-    static sp<BLASTBufferQueue> getLocalBBQ(const sp<Surface>& s) {
-        return s->mLocalBLASTBufferQueue;
-    }
-
-    static sp<gui::IBLASTBufferQueue> getHostBBQ(const sp<Surface>& s) {
-        return s->mHostBLASTBufferQueue;
-    }
-
-    sp<mock::GraphicBufferProducer> mMockProducer;
-    sp<gui::MockIBLASTBufferQueue> mMockHostBBQ;
-};
-
-TEST_F(SurfaceRemoteBBQTest, CreateSetsUpRemoteBBQ) {
-    sp<Surface> surface = Surface::create(mMockProducer);
-    ASSERT_NE(nullptr, surface);
-    ASSERT_NE(nullptr, getLocalBBQ(surface));
-    ASSERT_EQ(mMockHostBBQ, getHostBBQ(surface));
-}
-
-TEST_F(SurfaceRemoteBBQTest, ConnectSetsAsRemoteFor) {
-    sp<Surface> surface = Surface::create(mMockProducer);
-
-    EXPECT_CALL(*mMockHostBBQ, setRemote(testing::_, testing::_))
-            .WillOnce(testing::Return(binder::Status::ok()));
-
-    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
-}
-
-TEST_F(SurfaceRemoteBBQTest, DisconnectUnsetsRemoteBBQ) {
-    sp<Surface> surface = Surface::create(mMockProducer);
-
-    EXPECT_CALL(*mMockHostBBQ, setRemote(testing::_, testing::_))
-            .WillOnce(testing::Return(binder::Status::ok()));
-    surface->connect(NATIVE_WINDOW_API_CPU, nullptr);
-
-    EXPECT_CALL(*mMockHostBBQ, clearRemote(testing::_))
-            .WillOnce(testing::Return(binder::Status::ok()));
-
     ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
 }
 

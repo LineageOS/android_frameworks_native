@@ -306,56 +306,6 @@ binder::Status BLASTBufferQueue::clearRemote(const gui::BLASTBufferQueueState& s
     return binder::Status::ok();
 }
 
-status_t BLASTBufferQueue::setAsRemoteFor(const sp<gui::IBLASTBufferQueue>& host) {
-    std::lock_guard _lock{mMutex};
-    if (host != nullptr) {
-        if (mHostBBQ != nullptr) {
-            BQA_LOGE("Already set as a remote");
-            return ALREADY_EXISTS;
-        }
-
-        gui::BLASTBufferQueueState state;
-        auto result = host->setRemote(sp<gui::IBLASTBufferQueue>::fromExisting(this), &state);
-        if (!result.isOk()) {
-            BQA_LOGE("Failed to set self as remote BBQ: %s", result.toString8().c_str());
-            return NO_INIT;
-        }
-
-        mHostBBQ = host;
-        mState = state;
-
-        mState.producerId += 1;
-        sNextId = mState.producerId + 1;
-        std::string name = String8(mState.name).c_str();
-        mName = name + "#" + std::to_string(mState.producerId);
-
-        updateBufferReleaseProducer();
-
-        mQueuedBufferTrace =
-                "QueuedBuffer - " + mName + "BLAST#" + std::to_string(mState.producerId);
-
-        auto consumerName = mName + " (BLAST Consumer) " + std::to_string(mState.producerId);
-        mBufferItemConsumer->setName(String8(consumerName.c_str()));
-    } else {
-        if (mHostBBQ == nullptr) {
-            BQA_LOGE("Trying to clear remote BBQ when none is set");
-            return INVALID_OPERATION;
-        }
-
-        drainBufferReleaseConsumer();
-
-        auto result = mHostBBQ->clearRemote(mState);
-        if (!result.isOk()) {
-            BQA_LOGE("Failed to clear remote BBQ: %s", result.toString8().c_str());
-            return FAILED_TRANSACTION;
-        }
-
-        mHostBBQ = nullptr;
-    }
-
-    return OK;
-}
-
 BLASTBufferQueue::~BLASTBufferQueue() {
     TransactionCompletedListener::getInstance()->removeQueueStallListener(this);
 
