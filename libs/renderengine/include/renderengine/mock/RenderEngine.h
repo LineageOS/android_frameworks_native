@@ -42,24 +42,26 @@ public:
     MOCK_METHOD1(useProtectedContext, void(bool));
     MOCK_METHOD0(cleanupPostRender, void());
     MOCK_CONST_METHOD0(canSkipPostRenderCleanup, bool());
-    MOCK_METHOD4(drawLayers,
+    MOCK_METHOD5(drawLayers,
                  ftl::Future<FenceResult>(const DisplaySettings&, const std::vector<LayerSettings>&,
                                           const std::shared_ptr<ExternalTexture>&,
-                                          base::unique_fd&&));
-    MOCK_METHOD6(tonemapAndDrawGainmap,
+                                          base::unique_fd&&,
+                                          const ftl::Flags<DrawingOptions> options));
+    MOCK_METHOD7(tonemapAndDrawGainmap,
                  ftl::Future<FenceResult>(const std::shared_ptr<ExternalTexture>&,
                                           base::borrowed_fd&&, float, ui::Dataspace,
                                           const std::shared_ptr<ExternalTexture>&,
-                                          const std::shared_ptr<ExternalTexture>&));
-    MOCK_METHOD7(tonemapAndDrawGainmapInternal,
+                                          const std::shared_ptr<ExternalTexture>&,
+                                          const ftl::Flags<DrawingOptions> options));
+    MOCK_METHOD8(tonemapAndDrawGainmapInternal,
                  void(const std::shared_ptr<std::promise<FenceResult>>&&,
                       const std::shared_ptr<ExternalTexture>&, base::borrowed_fd&&, float,
                       ui::Dataspace, const std::shared_ptr<ExternalTexture>&,
-                      const std::shared_ptr<ExternalTexture>&));
-    MOCK_METHOD5(drawLayersInternal,
+                      const std::shared_ptr<ExternalTexture>&, const ftl::Flags<DrawingOptions>));
+    MOCK_METHOD6(drawLayersInternal,
                  void(const std::shared_ptr<std::promise<FenceResult>>&&, const DisplaySettings&,
                       const std::vector<LayerSettings>&, const std::shared_ptr<ExternalTexture>&,
-                      base::unique_fd&&));
+                      base::unique_fd&&, const ftl::Flags<DrawingOptions>));
     MOCK_METHOD0(getContextPriority, int());
     MOCK_METHOD0(supportsBackgroundBlur, bool());
     MOCK_METHOD1(onActiveDisplaySizeChanged, void(ui::Size));

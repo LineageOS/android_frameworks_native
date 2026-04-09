@@ -337,20 +337,22 @@ bool SkiaGLRenderEngine::useProtectedContextImpl(GrProtected isProtected) {
     const EGLSurface surface =
         (isProtected == GrProtected::kYes) ?
         mProtectedPlaceholderSurface : mPlaceholderSurface;
-    const EGLContext context = (isProtected == GrProtected::kYes) ?
-        mProtectedEGLContext : mEGLContext;
+    const EGLContext context =
+            (isProtected == GrProtected::kYes) ? mProtectedEGLContext : mEGLContext;
 
     return eglMakeCurrent(mEGLDisplay, surface, surface, context) == EGL_TRUE;
 }
 
-void SkiaGLRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fenceFd) {
+void SkiaGLRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fenceFd,
+                                       const ftl::Flags<DrawingOptions> /*options*/) {
     if (fenceFd.get() >= 0 && !waitGpuFence(fenceFd)) {
         SFTRACE_NAME("SkiaGLRenderEngine::waitFenceImpl");
         sync_wait(fenceFd.get(), -1);
     }
 }
 
-base::unique_fd SkiaGLRenderEngine::flushAndSubmit(SkiaGpuContext* context) {
+base::unique_fd SkiaGLRenderEngine::flushAndSubmit(SkiaGpuContext* context,
+                                                   const ftl::Flags<DrawingOptions> /*options*/) {
     sk_sp<GrDirectContext> grContext = context->grDirectContext();
     {
         SFTRACE_NAME("flush context");

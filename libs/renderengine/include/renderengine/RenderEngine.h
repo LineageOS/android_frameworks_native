@@ -19,6 +19,7 @@
 
 #include <android-base/unique_fd.h>
 #include <ftl/enum.h>
+#include <ftl/flags.h>
 #include <ftl/future.h>
 #include <math/mat4.h>
 #include <renderengine/DisplaySettings.h>
@@ -172,6 +173,17 @@ public:
         ftl_last = KawaseDualFilterV2
     };
 
+    enum class DrawingOptions : uint32_t {
+        None = 0,
+        // Allows RenderEngine to potentially skip actually submitting the GPU work required to draw
+        // to the given buffer, depending on the backend. Should ONLY be used to ensure that the
+        // resources required to make a given e.g. drawLayers(...) call in the future are prewarmed
+        // (shaders / pipelines, cacheable temporary resources, etc.)
+        CanDropGpuWork = 1 << 1,
+
+        ftl_last = CanDropGpuWork
+    };
+
     static std::unique_ptr<RenderEngine> create(const RenderEngineCreationArgs& args);
 
     // Check if the device supports the given GraphicsApi.
@@ -239,12 +251,14 @@ public:
     // ready once drawFence fires.
     // @param bufferFence Fence signalling that the buffer is ready to be drawn
     // to.
+    // @param options Options for this particular drawing operation, separate
+    // from the content itself.
     // @return A future object of FenceResult indicating whether drawing was
     // successful in async mode.
-    virtual ftl::Future<FenceResult> drawLayers(const DisplaySettings& display,
-                                                const std::vector<LayerSettings>& layers,
-                                                const std::shared_ptr<ExternalTexture>& buffer,
-                                                base::unique_fd&& bufferFence);
+    virtual ftl::Future<FenceResult> drawLayers(
+            const DisplaySettings& display, const std::vector<LayerSettings>& layers,
+            const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
+            const ftl::Flags<DrawingOptions> options = DrawingOptions::None);
 
     // Tonemaps an HDR input image and draws an SDR rendition, plus a gainmap
     // describing how to recover the HDR image.
@@ -256,7 +270,8 @@ public:
     virtual ftl::Future<FenceResult> tonemapAndDrawGainmap(
             const std::shared_ptr<ExternalTexture>& hdr, base::borrowed_fd&& hdrFence,
             float hdrSdrRatio, ui::Dataspace dataspace, const std::shared_ptr<ExternalTexture>& sdr,
-            const std::shared_ptr<ExternalTexture>& gainmap);
+            const std::shared_ptr<ExternalTexture>& gainmap,
+            const ftl::Flags<DrawingOptions> options = DrawingOptions::None);
 
     // Clean-up method that should be called on the main thread after the
     // drawFence returned by drawLayers fires. This method will free up
@@ -344,13 +359,15 @@ protected:
     virtual void drawLayersInternal(
             const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
             const DisplaySettings& display, const std::vector<LayerSettings>& layers,
-            const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence) = 0;
+            const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
+            const ftl::Flags<DrawingOptions> options) = 0;
 
     virtual void tonemapAndDrawGainmapInternal(
             const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
             const std::shared_ptr<ExternalTexture>& hdr, base::borrowed_fd&& hdrFence,
             float hdrSdrRatio, ui::Dataspace dataspace, const std::shared_ptr<ExternalTexture>& sdr,
-            const std::shared_ptr<ExternalTexture>& gainmap) = 0;
+            const std::shared_ptr<ExternalTexture>& gainmap,
+            const ftl::Flags<DrawingOptions> options) = 0;
 
     // Logs high-level state that may assist debugging intentional crashes. Should be kept
     // somewhat succinct to avoid overloading logcat.

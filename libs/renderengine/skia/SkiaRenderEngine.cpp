@@ -873,20 +873,22 @@ private:
     AutoBackendTexture::CleanupManager& mMgr;
 };
 
-void SkiaRenderEngine::waitFence(SkiaGpuContext* context, base::borrowed_fd fenceFd) {\
+void SkiaRenderEngine::waitFence(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                                 const ftl::Flags<DrawingOptions> options) {
     // If the fence is already signaled, we can skip waiting on it.
     if (fenceFd.get() >= 0) {
         if (sync_wait(fenceFd.get(), 0) >= 0) {
             return;
         }
     }
-    waitFenceImpl(context, fenceFd);
+    waitFenceImpl(context, fenceFd, options);
 }
 
 void SkiaRenderEngine::drawLayersInternal(
         const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
         const DisplaySettings& display, const std::vector<LayerSettings>& layers,
-        const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence) {
+        const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
+        const ftl::Flags<DrawingOptions> options) {
     SFTRACE_FORMAT("%s%s for %s", __func__, mInProtectedContext ? " (PROTECTED)" : "",
                    display.namePlusId.empty() ? "<unknown>" : display.namePlusId.c_str());
 
@@ -926,7 +928,7 @@ void SkiaRenderEngine::drawLayersInternal(
     auto surfaceTextureRef = getOrCreateBackendTexture(buffer->getBuffer(), true);
 
     // wait on the buffer to be ready to use prior to using it
-    waitFence(context, bufferFence);
+    waitFence(context, bufferFence, options);
 
     sk_sp<SkSurface> dstSurface = surfaceTextureRef->getOrCreateSurface(display.outputDataspace);
 
@@ -1401,7 +1403,7 @@ void SkiaRenderEngine::drawLayersInternal(
             // if the layer's buffer has a fence, then we must respect the fence prior to using
             // the buffer.
             if (layer.source.buffer.fence != nullptr) {
-                waitFence(context, layer.source.buffer.fence->get());
+                waitFence(context, layer.source.buffer.fence->get(), options);
             }
 
             // isOpaque means we need to ignore the alpha in the image,
@@ -1646,7 +1648,7 @@ void SkiaRenderEngine::drawLayersInternal(
 
     LOG_THREAD_STATE_AND_CRASH_IF(activeSurface != dstSurface);
 
-    auto drawFence = sp<Fence>::make(flushAndSubmit(context));
+    auto drawFence = sp<Fence>::make(flushAndSubmit(context, options));
     trace(drawFence);
     FenceTimePtr fenceTime = FenceTime::makeValid(drawFence);
     for (const auto& layer : layers) {
@@ -1670,7 +1672,7 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
         const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
         const std::shared_ptr<ExternalTexture>& hdr, base::borrowed_fd&& hdrFence,
         float hdrSdrRatio, ui::Dataspace dataspace, const std::shared_ptr<ExternalTexture>& sdr,
-        const std::shared_ptr<ExternalTexture>& gainmap) {
+        const std::shared_ptr<ExternalTexture>& gainmap, const ftl::Flags<DrawingOptions> options) {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
 
     ThreadStateCrashLogger parametersLogger([inProtectedContext = this->mInProtectedContext, &hdr,
@@ -1699,7 +1701,7 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
     auto sdrTextureRef = getOrCreateBackendTexture(sdr->getBuffer(), true);
     sk_sp<SkSurface> sdrSurface = sdrTextureRef->getOrCreateSurface(dataspace);
 
-    waitFence(context, hdrFence);
+    waitFence(context, hdrFence, options);
     const auto hdrTextureRef = getOrCreateBackendTexture(hdr->getBuffer(), false);
     const auto hdrImage = hdrTextureRef->makeImage(dataspace, kPremul_SkAlphaType);
     const auto hdrShader =
@@ -1728,7 +1730,7 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
         canvas->drawPaint(paint);
     }
 
-    auto sharedFence = sp<Fence>::make(flushAndSubmit(context));
+    auto sharedFence = sp<Fence>::make(flushAndSubmit(context, options));
     trace(sharedFence);
     resultPromise->set_value(std::move(sharedFence));
 }

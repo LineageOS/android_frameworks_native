@@ -65,7 +65,8 @@ std::unique_ptr<SkiaGpuContext> GaneshVkRenderEngine::createContext(
         cache);
 }
 
-void GaneshVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd) {
+void GaneshVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                                         const ftl::Flags<DrawingOptions> /*options*/) {
     if (fenceFd.get() < 0) return;
 
     const int dupedFd = dup(fenceFd.get());
@@ -83,7 +84,8 @@ void GaneshVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed
     context->grDirectContext()->wait(1, &beSemaphore, kDeleteAfterWait);
 }
 
-base::unique_fd GaneshVkRenderEngine::flushAndSubmit(SkiaGpuContext* context) {
+base::unique_fd GaneshVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
+                                                     const ftl::Flags<DrawingOptions> /*options*/) {
     sk_sp<GrDirectContext> grContext = context->grDirectContext();
     VulkanInterface& vi = getVulkanInterface(isProtected());
     VkSemaphore semaphore = vi.createExportableSemaphore();

@@ -132,7 +132,19 @@ std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(
                                                pipelineCallbackHandler);
 }
 
-void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fenceFd) {
+void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fenceFd,
+                                           const ftl::Flags<DrawingOptions> options) {
+    const bool canDropGpuWork = options.test(DrawingOptions::CanDropGpuWork);
+    if (mWaitFenceCanDropGpuWork.has_value()) {
+        LOG_THREAD_STATE_AND_CRASH_IF(canDropGpuWork != mWaitFenceCanDropGpuWork.value(),
+                                      "Calls to waitFence(...) between flushAndSubmit(...) calls "
+                                      "must set the same value for DrawingOptions::CanDropGpuWork");
+    }
+    mWaitFenceCanDropGpuWork = canDropGpuWork;
+    if (canDropGpuWork) {
+        return;
+    }
+
     if (fenceFd.get() < 0) return;
 
     int dupedFd = dup(fenceFd.get());
@@ -149,10 +161,26 @@ void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fe
     mStagedWaitSemaphores.push_back(beSemaphore);
 }
 
-base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context) {
+base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
+                                                       const ftl::Flags<DrawingOptions> options) {
+    std::unique_ptr<graphite::Recording> recording = context->graphiteRecorder()->snap();
+
+    // Skip insertRecording/submit, if possible (e.g. during pipeline prewarming).
+    const bool canDropGpuWork = options.test(DrawingOptions::CanDropGpuWork);
+    if (mWaitFenceCanDropGpuWork.has_value()) {
+        LOG_THREAD_STATE_AND_CRASH_IF(canDropGpuWork != mWaitFenceCanDropGpuWork.value(),
+                                      "Calls to flushAndSubmit(...) must pass the same "
+                                      "DrawingOptions::CanDropGpuWork value previously given to "
+                                      "waitFence(...)");
+        mWaitFenceCanDropGpuWork.reset();
+    }
+    if (canDropGpuWork) {
+        // Invariant: mStagedWaitSemaphores.empty() (no semaphore cleanup necessary)
+        return base::unique_fd();
+    }
+
     // Minimal Recording setup. Required even if there are no incoming semaphores to wait on, and if
     // creating the outgoing signaling semaphore fails.
-    std::unique_ptr<graphite::Recording> recording = context->graphiteRecorder()->snap();
     graphite::InsertRecordingInfo insertInfo;
     insertInfo.fRecording = recording.get();
 

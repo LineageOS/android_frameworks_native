@@ -104,8 +104,10 @@ protected:
     virtual bool supportsForwardPixelKill() const { return false; }
     virtual bool supportsFastRotatedClipRRectAA() const { return true; }
     virtual bool useProtectedContextImpl(GrProtected isProtected) = 0;
-    virtual void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd) = 0;
-    virtual base::unique_fd flushAndSubmit(SkiaGpuContext* context) = 0;
+    virtual void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                               const ftl::Flags<DrawingOptions> options) = 0;
+    virtual base::unique_fd flushAndSubmit(SkiaGpuContext* context,
+                                           const ftl::Flags<DrawingOptions> options) = 0;
     virtual void appendBackendSpecificInfoToDump(std::string& result) = 0;
 
     size_t getMaxTextureSize() const override final;
@@ -190,14 +192,17 @@ private:
                             const DisplaySettings& display,
                             const std::vector<LayerSettings>& layers,
                             const std::shared_ptr<ExternalTexture>& buffer,
-                            base::unique_fd&& bufferFence) override final;
+                            base::unique_fd&& bufferFence,
+                            const ftl::Flags<DrawingOptions> options) override final;
     void tonemapAndDrawGainmapInternal(
             const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
             const std::shared_ptr<ExternalTexture>& hdr, base::borrowed_fd&& hdrFence,
             float hdrSdrRatio, ui::Dataspace dataspace, const std::shared_ptr<ExternalTexture>& sdr,
-            const std::shared_ptr<ExternalTexture>& gainmap) override final;
+            const std::shared_ptr<ExternalTexture>& gainmap,
+            const ftl::Flags<DrawingOptions> options) override final;
 
-    void waitFence(SkiaGpuContext* context, base::borrowed_fd fenceFd);
+    void waitFence(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                   const ftl::Flags<DrawingOptions> options);
 
     void dump(std::string& result) override final;
 
