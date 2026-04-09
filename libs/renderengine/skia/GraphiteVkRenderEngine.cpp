@@ -149,7 +149,7 @@ void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fe
     mStagedWaitSemaphores.push_back(beSemaphore);
 }
 
-base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context, sk_sp<SkSurface>) {
+base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context) {
     // Minimal Recording setup. Required even if there are no incoming semaphores to wait on, and if
     // creating the outgoing signaling semaphore fails.
     std::unique_ptr<graphite::Recording> recording = context->graphiteRecorder()->snap();

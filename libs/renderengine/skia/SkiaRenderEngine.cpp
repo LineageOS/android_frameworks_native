@@ -1646,7 +1646,7 @@ void SkiaRenderEngine::drawLayersInternal(
 
     LOG_THREAD_STATE_AND_CRASH_IF(activeSurface != dstSurface);
 
-    auto drawFence = sp<Fence>::make(flushAndSubmit(context, dstSurface));
+    auto drawFence = sp<Fence>::make(flushAndSubmit(context));
     trace(drawFence);
     FenceTimePtr fenceTime = FenceTime::makeValid(drawFence);
     for (const auto& layer : layers) {
@@ -1712,17 +1712,12 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
     const auto gainmapShader =
             mGainmapFactory.createSkShader(tonemappedShader, hdrShader, hdrSdrRatio);
 
-    sp<Fence> drawFence;
-
     {
         const auto canvas = sdrSurface->getCanvas();
         SkPaint paint;
         paint.setShader(tonemappedShader);
         paint.setBlendMode(SkBlendMode::kSrc);
         canvas->drawPaint(paint);
-
-        drawFence = sp<Fence>::make(flushAndSubmit(context, sdrSurface));
-        trace(drawFence);
     }
 
     {
@@ -1731,12 +1726,11 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
         paint.setShader(gainmapShader);
         paint.setBlendMode(SkBlendMode::kSrc);
         canvas->drawPaint(paint);
-
-        auto gmFence = sp<Fence>::make(flushAndSubmit(context, gainmapSurface));
-        trace(gmFence);
-        drawFence = Fence::merge("gm-ss", drawFence, gmFence);
     }
-    resultPromise->set_value(std::move(drawFence));
+
+    auto sharedFence = sp<Fence>::make(flushAndSubmit(context));
+    trace(sharedFence);
+    resultPromise->set_value(std::move(sharedFence));
 }
 
 size_t SkiaRenderEngine::getMaxTextureSize() const {

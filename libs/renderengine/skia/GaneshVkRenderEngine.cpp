@@ -83,17 +83,8 @@ void GaneshVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed
     context->grDirectContext()->wait(1, &beSemaphore, kDeleteAfterWait);
 }
 
-base::unique_fd GaneshVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
-                                                     sk_sp<SkSurface> dstSurface) {
+base::unique_fd GaneshVkRenderEngine::flushAndSubmit(SkiaGpuContext* context) {
     sk_sp<GrDirectContext> grContext = context->grDirectContext();
-    {
-        SFTRACE_NAME("flush surface");
-        // TODO: Investigate feasibility of combining this "surface flush" into the "context flush"
-        // below.
-        auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_flush);
-        context->grDirectContext()->flush(dstSurface.get());
-    }
-
     VulkanInterface& vi = getVulkanInterface(isProtected());
     VkSemaphore semaphore = vi.createExportableSemaphore();
     GrBackendSemaphore backendSemaphore = GrBackendSemaphores::MakeVk(semaphore);
@@ -107,9 +98,16 @@ base::unique_fd GaneshVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
         flushInfo.fFinishedProc = unref_semaphore;
         flushInfo.fFinishedContext = destroySemaphoreInfo;
     }
-    auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_submit);
-    GrSemaphoresSubmitted submitted = grContext->flush(flushInfo);
-    grContext->submit(GrSyncCpu::kNo);
+    GrSemaphoresSubmitted submitted;
+    {
+        SFTRACE_NAME("flush context");
+        auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_flush);
+        submitted = grContext->flush(flushInfo);
+    }
+    {
+        auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_submit);
+        grContext->submit(GrSyncCpu::kNo);
+    }
     int drawFenceFd = -1;
     if (semaphore != VK_NULL_HANDLE) {
         if (GrSemaphoresSubmitted::kYes == submitted) {
