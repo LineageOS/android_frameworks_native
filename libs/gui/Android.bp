@@ -272,6 +272,7 @@ aidl_library {
         "libgui_aidl_hdrs",
         "libgui_aidl_private",
         "libgui_extra_unstructured_aidl_hdrs",
+        "libinput_aidl_constants",
     ],
 }
 

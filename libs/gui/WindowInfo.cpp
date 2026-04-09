@@ -144,7 +144,8 @@ bool WindowInfo::operator==(const WindowInfo& info) const {
             info.replaceTouchableRegionWithCrop == replaceTouchableRegionWithCrop &&
             info.applicationInfo == applicationInfo && info.layoutParamsType == layoutParamsType &&
             info.layoutParamsFlags == layoutParamsFlags &&
-            info.canOccludePresentation == canOccludePresentation && info.opaque == opaque;
+            info.canOccludePresentation == canOccludePresentation && info.opaque == opaque &&
+            info.focusGroup == focusGroup;
 }
 
 status_t WindowInfo::writeToParcel(android::Parcel* parcel) const {
@@ -195,7 +196,8 @@ status_t WindowInfo::writeToParcel(android::Parcel* parcel) const {
         parcel->writeStrongBinder(focusTransferTarget) ?:
         parcel->writeBool(canOccludePresentation) ?:
         parcel->writeBool(opaque) ?:
-        parcel->writeBool(cloneLayerStackTransform.has_value());
+        parcel->writeBool(cloneLayerStackTransform.has_value()) ?:
+        parcel->writeInt32(focusGroup);
     // clang-format on
     if (cloneLayerStackTransform) {
         status = status ?: writeTransform(parcel, *cloneLayerStackTransform);
@@ -248,7 +250,8 @@ status_t WindowInfo::readFromParcel(const android::Parcel* parcel) {
         parcel->readNullableStrongBinder(&focusTransferTarget) ?:
         parcel->readBool(&canOccludePresentation)?:
         parcel->readBool(&opaque) ?:
-        parcel->readBool(&hasCloneLayerStackTransform);
+        parcel->readBool(&hasCloneLayerStackTransform) ?:
+        parcel->readInt32(&focusGroup);
     // clang-format on
 
     if (status != OK) {
@@ -315,7 +318,8 @@ std::ostream& operator<<(std::ostream& out, const WindowInfo& info) {
         << ", ownerUid=" << info.ownerUid.toString() << ", dispatchingTimeout="
         << std::chrono::duration_cast<std::chrono::milliseconds>(info.dispatchingTimeout).count()
         << "ms, token=" << info.token.get()
-        << ", touchOcclusionMode=" << ftl::enum_string(info.touchOcclusionMode);
+        << ", touchOcclusionMode=" << ftl::enum_string(info.touchOcclusionMode)
+        << ", focusGroup=" << info.focusGroup;
     if (info.canOccludePresentation) out << ", canOccludePresentation";
     std::string transform;
     info.transform.dump(transform, "transform", "    ");

@@ -323,6 +323,7 @@ filegroup {
         "Scheduler/VsyncSchedule.cpp",
         "ScreenCaptureOutput.cpp",
         "ShaderRegistry.cpp",
+        "focus/FocusNavigator.cpp",
         "SurfaceFlinger.cpp",
         "SurfaceFlingerDefaultFactory.cpp",
         "Tracing/LayerDataSource.cpp",

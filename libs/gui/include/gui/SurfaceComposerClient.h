@@ -326,6 +326,8 @@ public:
 
     static void unregisterShader(const sp<IBinder> shader);
 
+    static status_t traverseFocusGroup(android::os::FocusDirection direction);
+
     /*
      * Sends a power boost to the composer. This function is asynchronous.
      *
@@ -566,6 +568,10 @@ public:
         // Returns the current id of the transaction.
         // The id is updated every time the transaction is applied.
         uint64_t getId();
+
+        // Sets the focus group ID for the surface, grouping it with other windows for focus
+        // navigation.
+        Transaction& setFocusGroup(const sp<SurfaceControl>& sc, int32_t focusGroup);
 
         std::vector<uint64_t> getMergedTransactionIds();
 

@@ -278,6 +278,8 @@ status_t layer_state_t::write(Parcel& output) const
     if (what & eSurfaceControlsToVerifyTransparencyChanged) {
         SAFE_PARCEL(output.writeParcelableVector, surfaceControlsToVerifyTransparency);
     }
+
+    SAFE_PARCEL(output.writeInt32, focusGroup);
     return NO_ERROR;
 }
 
@@ -497,6 +499,7 @@ status_t layer_state_t::read(const Parcel& input)
         SAFE_PARCEL(input.readParcelableVector, &surfaceControlsToVerifyTransparency);
     }
 
+    SAFE_PARCEL(input.readInt32, &focusGroup);
     return NO_ERROR;
 }
 
@@ -977,6 +980,10 @@ void layer_state_t::merge(const layer_state_t& other) {
         postProcessUniforms = other.postProcessUniforms;
         postProcessTarget = other.postProcessTarget;
     }
+    if (other.what & eFocusGroupChanged) {
+        what |= eFocusGroupChanged;
+        focusGroup = other.focusGroup;
+    }
     if ((other.what & what) != other.what) {
         ALOGE("Unmerged SurfaceComposer Transaction properties. LayerState::merge needs updating? "
               "unmerged flags=%s",
@@ -1084,6 +1091,7 @@ layer_state_t::LayerChangedSet layer_state_t::diff(const layer_state_t& other) c
     }
     CHECK_DIFF(diff, eCompositionFilterFlagChanged, other, compositionFilterFlag);
     if (other.what & ePostProcessChanged) diff |= ePostProcessChanged;
+    CHECK_DIFF(diff, eFocusGroupChanged, other, focusGroup);
 
     return diff;
 }
