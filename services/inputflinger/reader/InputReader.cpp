@@ -992,6 +992,12 @@ void InputReader::notifyMouseCursorFadedOnTyping() {
     mPreventingTouchpadTaps = true;
 }
 
+void InputReader::setInputMethodConnectionIsActive(bool isActive) {
+    if (mTracer) {
+        mTracer->setImeConnectionActive(isActive);
+    }
+}
+
 bool InputReader::setKernelWakeEnabled(DeviceId deviceId, bool enabled) {
     std::scoped_lock _l(mLock);
     InputDevice* device = findInputDeviceLocked(deviceId);

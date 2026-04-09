@@ -182,6 +182,10 @@ public:
 
     void notifyMouseCursorFadedOnTyping() override { reader->notifyMouseCursorFadedOnTyping(); }
 
+    void setInputMethodConnectionIsActive(bool isActive) override {
+        reader->setInputMethodConnectionIsActive(isActive);
+    }
+
     bool setKernelWakeEnabled(DeviceId deviceId, bool enabled) override {
         return reader->setKernelWakeEnabled(deviceId, enabled);
     }
