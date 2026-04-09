@@ -520,19 +520,19 @@ pub(crate) fn is_bpf_program_present() -> bool {
 }
 
 /// C-compatible wrapper for `is_rapl_available`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_is_rapl_available() -> bool {
     is_rapl_available()
 }
 
 /// C-compatible wrapper for `is_bpf_program_present`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_is_bpf_program_present() -> bool {
     is_bpf_program_present()
 }
 
 /// C-compatible wrapper for `start_tracking`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_start_tracking() -> bool {
     let mut guard = match TRACKER.lock() {
         Ok(g) => g,
@@ -566,7 +566,7 @@ pub extern "C" fn rust_start_tracking() -> bool {
 }
 
 /// C-compatible wrapper for `stop_tracking`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_stop_tracking() {
     let mut guard = match TRACKER.lock() {
         Ok(g) => g,
@@ -582,7 +582,7 @@ pub extern "C" fn rust_stop_tracking() {
 }
 
 /// C-compatible wrapper for `is_tracking`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_is_tracking() -> bool {
     let guard = match TRACKER.lock() {
         Ok(g) => g,
@@ -600,7 +600,7 @@ pub extern "C" fn rust_is_tracking() -> bool {
 }
 
 /// C-compatible wrapper for `read_package_power`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_read_package_power() -> i64 {
     let mut guard = match TRACKER.lock() {
         Ok(g) => g,
@@ -628,7 +628,7 @@ pub extern "C" fn rust_read_package_power() -> i64 {
 }
 
 /// C-compatible wrapper for `read_last_recorded_cycle`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_read_last_recorded_cycle() -> i64 {
     let mut guard = match TRACKER.lock() {
         Ok(g) => g,
@@ -656,7 +656,7 @@ pub extern "C" fn rust_read_last_recorded_cycle() -> i64 {
 }
 
 /// C-compatible wrapper for `read_desync_count`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_read_desync_count() -> i64 {
     let mut guard = match TRACKER.lock() {
         Ok(g) => g,
@@ -699,7 +699,7 @@ const FFI_ARRAY_SIZE: usize = MAX_TRACKED_UIDS * 2;
 /// can assume the returned number of elements are initialized.
 ///
 /// The buffer pointer is not retained beyond the lifetime of this function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_read_uid_cpu_cycles(buffer: *mut u64, buffer_len: usize) -> usize {
     if buffer.is_null() || buffer_len < FFI_ARRAY_SIZE {
         error!(
@@ -768,7 +768,7 @@ pub unsafe extern "C" fn rust_read_uid_cpu_cycles(buffer: *mut u64, buffer_len: 
 /// can assume the returned number of elements are initialized.
 ///
 /// The buffer pointer is not retained beyond the lifetime of this function.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_read_uid_power_delta(buffer: *mut u64, buffer_len: usize) -> usize {
     if buffer.is_null() || buffer_len < FFI_ARRAY_SIZE {
         error!(

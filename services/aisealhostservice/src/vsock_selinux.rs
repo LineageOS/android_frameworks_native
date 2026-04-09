@@ -44,7 +44,7 @@ fn vsock_stream_to_pfd(stream: VsockStream) -> ParcelFileDescriptor {
     ParcelFileDescriptor::new(f)
 }
 
-extern "C" {
+unsafe extern "C" {
     fn setsockcreatecon(context: *const ::std::os::raw::c_char) -> ::std::os::raw::c_int;
 }
 

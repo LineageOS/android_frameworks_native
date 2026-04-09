@@ -699,7 +699,7 @@ macro_rules! binder_fn_get_class {
         binder_fn_get_class!($crate::binder_impl::InterfaceClass::new::<$class>());
     };
 
-    ($constructor:expr) => {
+    ($constructor:expr_2021) => {
         fn get_class() -> $crate::binder_impl::InterfaceClass {
             static CLASS_INIT: $crate::binder_impl::Once = $crate::binder_impl::Once::new();
             static mut CLASS: Option<$crate::binder_impl::InterfaceClass> = None;
@@ -1012,11 +1012,11 @@ macro_rules! on_shell_command_impl {
 #[macro_export]
 macro_rules! declare_binder_interface {
     {
-        $interface:path[$descriptor:expr] {
+        $interface:path[$descriptor:expr_2021] {
             native: $native:ident($on_transact:path),
             proxy: $proxy:ident,
             $(async: $async_interface:ident $(($try_into_local_async:ident))?,)?
-             $(functionNames: [$($fn:expr),* $(,)?],)?
+             $(functionNames: [$($fn:expr_2021),* $(,)?],)?
         }
     } => {
         $crate::declare_binder_interface! {
@@ -1031,12 +1031,12 @@ macro_rules! declare_binder_interface {
     };
 
     {
-        $interface:path[$descriptor:expr] {
+        $interface:path[$descriptor:expr_2021] {
             native: $native:ident($on_transact:path),
             proxy: $proxy:ident,
             $(async: $async_interface:ident $(($try_into_local_async:ident))?,)?
-            stability: $stability:expr,
-             $(functionNames: [$($fn:expr),* $(,)?],)?
+            stability: $stability:expr_2021,
+             $(functionNames: [$($fn:expr_2021),* $(,)?],)?
         }
     } => {
         $crate::declare_binder_interface! {
@@ -1051,13 +1051,13 @@ macro_rules! declare_binder_interface {
     };
 
     {
-        $interface:path[$descriptor:expr] {
+        $interface:path[$descriptor:expr_2021] {
             native: $native:ident($on_transact:path),
             proxy: $proxy:ident {
-                $($fname:ident: $fty:ty = $finit:expr),*
+                $($fname:ident: $fty:ty = $finit:expr_2021),*
             },
             $(async: $async_interface:ident $(($try_into_local_async:ident))?,)?
-             $(functionNames: [$($fn:expr),* $(,)?],)?
+             $(functionNames: [$($fn:expr_2021),* $(,)?],)?
         }
     } => {
         $crate::declare_binder_interface! {
@@ -1074,14 +1074,14 @@ macro_rules! declare_binder_interface {
     };
 
     {
-        $interface:path[$descriptor:expr] {
+        $interface:path[$descriptor:expr_2021] {
             native: $native:ident($on_transact:path),
             proxy: $proxy:ident {
-                $($fname:ident: $fty:ty = $finit:expr),*
+                $($fname:ident: $fty:ty = $finit:expr_2021),*
             },
             $(async: $async_interface:ident $(($try_into_local_async:ident))?,)?
-            stability: $stability:expr,
-             $(functionNames: [$($fn:expr),* $(,)?],)?
+            stability: $stability:expr_2021,
+             $(functionNames: [$($fn:expr_2021),* $(,)?],)?
         }
     } => {
         $crate::declare_binder_interface! {
@@ -1100,19 +1100,19 @@ macro_rules! declare_binder_interface {
     };
 
     {
-        $interface:path[$descriptor:expr] {
-            @doc[$native_doc:expr]
+        $interface:path[$descriptor:expr_2021] {
+            @doc[$native_doc:expr_2021]
             native: $native:ident($on_transact:path),
 
-            @doc[$proxy_doc:expr]
+            @doc[$proxy_doc:expr_2021]
             proxy: $proxy:ident {
-                $($fname:ident: $fty:ty = $finit:expr),*
+                $($fname:ident: $fty:ty = $finit:expr_2021),*
             },
 
             $(async: $async_interface:ident $(($try_into_local_async:ident))?,)?
 
-            stability: $stability:expr,
-            $(functionNames: [$($fn:expr),* $(,)?],)?
+            stability: $stability:expr_2021,
+            $(functionNames: [$($fn:expr_2021),* $(,)?],)?
         }
     } => {
         #[doc = $proxy_doc]
@@ -1397,8 +1397,8 @@ macro_rules! declare_binder_interface {
 macro_rules! declare_binder_enum {
     {
         $( #[$attr:meta] )*
-        $enum:ident : [$backing:ty; $size:expr] {
-            $( $( #[$value_attr:meta] )* $name:ident = $value:expr, )*
+        $enum:ident : [$backing:ty; $size:expr_2021] {
+            $( $( #[$value_attr:meta] )* $name:ident = $value:expr_2021, )*
         }
     } => {
         $( #[$attr] )*

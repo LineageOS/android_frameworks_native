@@ -27,7 +27,7 @@ use std::os::raw::{c_char, c_int};
 /// # Safety
 ///
 /// service_name must be a valid, non-null C-style string (nul-terminated).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_call_ndk(service_name: *const c_char) -> c_int {
     // SAFETY: Our caller promises that service_name is a valid C string.
     let service_name = unsafe { CStr::from_ptr(service_name) }.to_str().unwrap();
@@ -85,7 +85,7 @@ impl Iface::IBinderRustNdkInteropTest for Service {
 /// # Safety
 ///
 /// service_name must be a valid, non-null C-style string (nul-terminated).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_start_service(service_name: *const c_char) -> c_int {
     // SAFETY: Our caller promises that service_name is a valid C string.
     let service_name = unsafe { CStr::from_ptr(service_name) }.to_str().unwrap();
@@ -97,7 +97,7 @@ pub unsafe extern "C" fn rust_start_service(service_name: *const c_char) -> c_in
 }
 
 /// Test the get_function_name API.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_test_get_function_name() -> c_int {
     let service = Iface::BnBinderRustNdkInteropTest::new_binder(Service, BinderFeatures::default());
     let code = Iface::transactions::r#echo;
