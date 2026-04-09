@@ -18,7 +18,6 @@
 
 #include <gmock/gmock.h>
 
-#include <android/gui/IBLASTBufferQueue.h>
 #include <gui/IGraphicBufferProducer.h>
 
 #include <utils/RefBase.h>
@@ -57,7 +56,6 @@ public:
     MOCK_METHOD1(getFrameTimestamps, void(FrameEventHistoryDelta*));
     MOCK_CONST_METHOD1(getUniqueId, status_t(uint64_t*));
     MOCK_CONST_METHOD1(getConsumerUsage, status_t(uint64_t*));
-    MOCK_CONST_METHOD0(getBLASTBufferQueue, sp<gui::IBLASTBufferQueue>());
 };
 
 } // namespace mock

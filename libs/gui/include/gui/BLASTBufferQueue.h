@@ -171,10 +171,6 @@ public:
                              gui::BLASTBufferQueueState* outState) override;
     binder::Status clearRemote(const gui::BLASTBufferQueueState& state) override;
 
-    // Sets this BBQ as the remote BBQ for the given host BBQ. This method is responsible for
-    // ensuring that the state handoff is performed correctly.
-    status_t setAsRemoteFor(const sp<gui::IBLASTBufferQueue>& host);
-
     virtual ~BLASTBufferQueue();
 
     void onFirstRef() override final;
@@ -362,7 +358,6 @@ private:
     std::shared_ptr<BufferReleaseReader> mBufferReleaseReader;
 
     sp<gui::IBLASTBufferQueue> mRemoteBBQ GUARDED_BY(mMutex);
-    sp<gui::IBLASTBufferQueue> mHostBBQ GUARDED_BY(mMutex);
 };
 
 } // namespace android
