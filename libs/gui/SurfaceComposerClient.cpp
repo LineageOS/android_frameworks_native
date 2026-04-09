@@ -3183,6 +3183,12 @@ bool SurfaceComposerClient::getProtectedContentSupport() {
     return supported;
 }
 
+bool SurfaceComposerClient::getMultiDisplayModeSetSupport() {
+    bool supported = false;
+    ComposerServiceAIDL::getComposerService()->getMultiDisplayModeSetSupport(&supported);
+    return supported;
+}
+
 status_t SurfaceComposerClient::clearAnimationFrameStats() {
     binder::Status status = ComposerServiceAIDL::getComposerService()->clearAnimationFrameStats();
     return statusTFromBinderStatus(status);
@@ -3372,6 +3378,20 @@ status_t SurfaceComposerClient::removeTunnelModeEnabledListener(
         const sp<gui::ITunnelModeEnabledListener>& listener) {
     binder::Status status =
             ComposerServiceAIDL::getComposerService()->removeTunnelModeEnabledListener(listener);
+    return statusTFromBinderStatus(status);
+}
+
+status_t SurfaceComposerClient::addDisplayEventListener(
+        const sp<gui::IDisplayEventListener>& listener) {
+    binder::Status status =
+            ComposerServiceAIDL::getComposerService()->addDisplayEventListener(listener);
+    return statusTFromBinderStatus(status);
+}
+
+status_t SurfaceComposerClient::removeDisplayEventListener(
+        const sp<gui::IDisplayEventListener>& listener) {
+    binder::Status status =
+            ComposerServiceAIDL::getComposerService()->removeDisplayEventListener(listener);
     return statusTFromBinderStatus(status);
 }
 
