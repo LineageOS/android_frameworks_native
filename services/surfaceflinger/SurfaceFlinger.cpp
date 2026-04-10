@@ -2719,10 +2719,17 @@ void SurfaceFlinger::configure() {
 }
 
 void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
+    // Cloned snapshots should be accounted for in layer history.
+    std::unordered_map<int32_t /*Layer::sequence*/, std::vector<LayerFilter>> cloneMap;
+    for (const auto& snapshot : mLayerSnapshotBuilder.getSnapshots()) {
+        if (snapshot->path.isClone()) {
+            cloneMap[snapshot->sequence].push_back(snapshot->outputFilter);
+        }
+    }
+
     for (const auto& snapshot : mLayerSnapshotBuilder.getSnapshots()) {
         using Changes = frontend::RequestedLayerState::Changes;
-        if (snapshot->path.isClone() &&
-            !FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined()) {
+        if (snapshot->path.isClone()) {
             continue;
         }
 
@@ -2763,6 +2770,7 @@ void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
                 .isFrontBuffered = snapshot->isFrontBuffered(),
                 .refreshRateSelector =
                         mScheduler->selectorPtrForLayerStack(snapshot->outputFilter.layerStack),
+                .clones = cloneMap[snapshot->sequence],
         };
 
         if (snapshot->changes.any(Changes::Geometry | Changes::Visibility)) {

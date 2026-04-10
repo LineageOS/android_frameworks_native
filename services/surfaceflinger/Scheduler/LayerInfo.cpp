@@ -461,6 +461,10 @@ LayerFilter LayerInfo::getLayerFilter() const {
     return mLayerProps->refreshRateSelector->getLayerFilter();
 }
 
+std::vector<LayerFilter> LayerInfo::getCloneFilters() const {
+    return mLayerProps->clones;
+}
+
 LayerInfo::RefreshRateHistory::HeuristicTraceTagData
 LayerInfo::RefreshRateHistory::makeHeuristicTraceTagData() const {
     const std::string prefix = "LFPS ";
