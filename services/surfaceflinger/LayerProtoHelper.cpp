@@ -424,10 +424,6 @@ void LayerProtoHelper::writeSnapshotToProto(perfetto::protos::LayerProto* layerI
     layerInfo->set_is_protected(snapshot.hasProtectedContent);
     layerInfo->set_dataspace(dataspaceDetails(static_cast<android_dataspace>(snapshot.dataspace)));
     layerInfo->set_curr_frame(requestedState.bufferData->frameNumber);
-    layerInfo->set_requested_corner_radius(requestedState.cornerRadii.topLeft.x);
-    layerInfo->set_corner_radius((snapshot.roundedCorner.sfDrawnRadii.topLeft.x +
-                                  snapshot.roundedCorner.sfDrawnRadii.topLeft.y) /
-                                 2.0);
     layerInfo->set_background_blur_radius(snapshot.backgroundBlurRadius);
     LayerProtoHelper::writeCornerRadiiToProto(snapshot.roundedCorner.sfDrawnRadii.topLeft.x,
                                               snapshot.roundedCorner.sfDrawnRadii.topRight.x,

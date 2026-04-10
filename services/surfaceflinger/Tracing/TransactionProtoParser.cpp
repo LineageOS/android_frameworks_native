@@ -135,14 +135,14 @@ perfetto::protos::LayerState TransactionProtoParser::toProto(
         radiiProto->set_tr(layer.cornerRadii.topRight.x);
         radiiProto->set_bl(layer.cornerRadii.bottomLeft.x);
         radiiProto->set_br(layer.cornerRadii.bottomRight.x);
-        // TODO(b/430109627): Remove usage of deprecated corner_radius field
-        proto.set_corner_radius(layer.cornerRadii.topLeft.x);
     }
     if (layer.what & layer_state_t::eClientDrawnCornerRadiusChanged) {
-        perfetto::protos::LayerState_CornerRadii* radiiProto = proto.mutable_corner_radii();
+        perfetto::protos::LayerState_CornerRadii* radiiProto
+                        = proto.mutable_client_drawn_corner_radii();
         radiiProto->set_tl(layer.clientDrawnCornerRadii.topLeft.x);
         radiiProto->set_tr(layer.clientDrawnCornerRadii.topRight.x);
         radiiProto->set_bl(layer.clientDrawnCornerRadii.bottomLeft.x);
+        radiiProto->set_br(layer.clientDrawnCornerRadii.bottomRight.x);
     }
     if (layer.what & layer_state_t::eBackgroundBlurRadiusChanged) {
         proto.set_background_blur_radius(layer.backgroundBlurRadius);
@@ -476,18 +476,24 @@ void TransactionProtoParser::fromProto(const perfetto::protos::LayerState& proto
     if (protoWhat & layer_state_t::eCornerRadiusChanged) {
         const perfetto::protos::LayerState_CornerRadii& radiiProto = proto.corner_radii();
         layer.cornerRadii.topLeft.x = radiiProto.tl();
+        layer.cornerRadii.topLeft.y = radiiProto.tl();
         layer.cornerRadii.topRight.x = radiiProto.tr();
+        layer.cornerRadii.topRight.y = radiiProto.tr();
         layer.cornerRadii.bottomLeft.x = radiiProto.bl();
+        layer.cornerRadii.bottomLeft.y = radiiProto.bl();
+        layer.cornerRadii.bottomRight.x = radiiProto.br();
         layer.cornerRadii.bottomRight.y = radiiProto.br();
-        // TODO(b/430109627): Remove usage of deprecated corner_radius field
-        layer.cornerRadii.topLeft.x = proto.corner_radius();
     }
     if (protoWhat & layer_state_t::eClientDrawnCornerRadiusChanged) {
         const perfetto::protos::LayerState_CornerRadii& radiiProto =
                 proto.client_drawn_corner_radii();
         layer.clientDrawnCornerRadii.topLeft.x = radiiProto.tl();
+        layer.clientDrawnCornerRadii.topLeft.y = radiiProto.tl();
         layer.clientDrawnCornerRadii.topRight.x = radiiProto.tr();
+        layer.clientDrawnCornerRadii.topRight.y = radiiProto.tr();
         layer.clientDrawnCornerRadii.bottomLeft.x = radiiProto.bl();
+        layer.clientDrawnCornerRadii.bottomLeft.y = radiiProto.bl();
+        layer.clientDrawnCornerRadii.bottomRight.x = radiiProto.br();
         layer.clientDrawnCornerRadii.bottomRight.y = radiiProto.br();
     }
     if (protoWhat & layer_state_t::eBackgroundBlurRadiusChanged) {
