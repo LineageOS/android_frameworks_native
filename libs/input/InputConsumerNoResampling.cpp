@@ -185,6 +185,11 @@ InputConsumerNoResampling::InputConsumerNoResampling(
         mLooper{looper},
         mCallbacks{callbacks},
         mResamplerCreator{std::move(resamplerCreator)},
+        mProcessingTraceTag(android::base::StringPrintf("InputConsumer processing on %s (%p)",
+                                                        mChannel->getName().c_str(), this)),
+        mLifetimeTraceTag(android::base::StringPrintf("InputConsumer lifetime on %s (%p)",
+                                                      mChannel->getName().c_str(), this)),
+        mLifetimeTraceCookie(static_cast<int32_t>(reinterpret_cast<std::uintptr_t>(this))),
         mTimelineMessageHandler(sp<TimelineMessageHandler>::make(*this)),
         mWeakTimelineMessageHandler(sp<WeakMessageHandler>::make(mTimelineMessageHandler)),
         mFdEvents(0) {
@@ -195,11 +200,13 @@ InputConsumerNoResampling::InputConsumerNoResampling(
     // In the beginning, there are no pending outbounds events; we only care about receiving
     // incoming data.
     setFdEvents(ALOOPER_EVENT_INPUT);
+    ATRACE_ASYNC_BEGIN(mLifetimeTraceTag.c_str(), /*cookie=*/mLifetimeTraceCookie);
 }
 
 InputConsumerNoResampling::~InputConsumerNoResampling() {
     ensureCalledOnLooperThread(__func__);
     stopProcessing();
+    ATRACE_ASYNC_END(mLifetimeTraceTag.c_str(), /*cookie=*/mLifetimeTraceCookie);
 }
 
 int InputConsumerNoResampling::handleReceiveCallback(int events) {
@@ -240,7 +247,7 @@ void InputConsumerNoResampling::processOutboundEvents() {
         const status_t result = mChannel->sendMessage(&outboundMsg);
         if (result == OK) {
             if (outboundMsg.header.type == InputMessage::Type::FINISHED) {
-                ATRACE_ASYNC_END("InputConsumer processing", /*cookie=*/outboundMsg.header.seq);
+                ATRACE_ASYNC_END(mProcessingTraceTag.c_str(), /*cookie=*/outboundMsg.header.seq);
             }
             // Successful send. Erase the entry and keep trying to send more
             mOutboundQueue.pop();
@@ -382,7 +389,7 @@ void InputConsumerNoResampling::consumeMessage(const InputMessage& msg) {
             mConsumeTimes.emplace(msg.header.seq, systemTime(SYSTEM_TIME_MONOTONIC));
     LOG_ALWAYS_FATAL_IF(!inserted, "Already have a consume time for seq=%" PRIu32, msg.header.seq);
 
-    ATRACE_ASYNC_BEGIN("InputConsumer processing", /*cookie=*/msg.header.seq);
+    ATRACE_ASYNC_BEGIN(mProcessingTraceTag.c_str(), /*cookie=*/msg.header.seq);
 
     if (msg.header.type == InputMessage::Type::MOTION) {
         const int32_t action = msg.body.motion.action;
