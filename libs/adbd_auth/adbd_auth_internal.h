@@ -42,6 +42,8 @@
 #include <variant>
 #include <vector>
 
+#include <adbd_auth.pb.h>
+
 struct AdbdAuthPacketAuthenticated {
   std::string public_key;
 };
@@ -79,11 +81,17 @@ struct AdbdPacketUnregisterService{
     std::string service_type;
 };
 
+// A packet containing serialized Protobuf data (AdbdToFrameworkMessage).
+struct AdbdPacketProtobuf {
+  std::string data;
+};
+
 using AdbdAuthPacket =
     std::variant<AdbdAuthPacketAuthenticated, AdbdAuthPacketDisconnected,
                  AdbdAuthPacketRequestAuthorization,
                  AdbdPacketTlsDeviceConnected, AdbdPacketTlsDeviceDisconnected,
-                 AdbdPacketTlsServerPort, AdbdPacketRegisterService, AdbdPacketUnregisterService>;
+                 AdbdPacketTlsServerPort, AdbdPacketRegisterService,
+                 AdbdPacketUnregisterService, AdbdPacketProtobuf>;
 
 struct AdbdAuthContext {
   static constexpr uint64_t kEpollConstSocket = 0;
@@ -127,6 +135,7 @@ struct AdbdAuthContext {
   void SendTLSServerPort(uint16_t port);
   void SendRegisterService(const char* instance_name, const char* service_type, uint16_t port);
   void SendUnregisterService(const char* instance_name, const char* service_type);
+  void SendMessage(const uint8_t* payload, size_t len);
   void Interrupt();
   virtual void InitFrameworkHandlers();
 

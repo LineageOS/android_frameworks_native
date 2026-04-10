@@ -53,6 +53,40 @@ cc_library {
         "libbase",
         "libcutils",
         "liblog",
+        "libadbd_auth_proto",
+        "libprotobuf-cpp-lite",
+    ],
+}
+
+cc_library_static {
+    name: "libadbd_auth_proto",
+    proto: {
+        type: "lite",
+        export_proto_headers: true,
+    },
+    srcs: ["adbd_auth.proto"],
+    host_supported: true,
+    recovery_available: true,
+    min_sdk_version: "31",
+    apex_available: [
+        "//apex_available:platform",
+        "com.android.adbd",
+    ],
+}
+
+java_library_static {
+    name: "adbd_auth_proto_java",
+    proto: {
+        type: "lite",
+    },
+    srcs: ["adbd_auth.proto"],
+    sdk_version: "core_current",
+    // We must jarjar protobuf classes. This library gets statically linked into
+    // the system server (services.jar), and the StrictJavaPackagesTest fails without it.
+    jarjar_rules: "jarjar-rules.txt",
+    apex_available: [
+        "//apex_available:platform",
+        "com.android.adbd",
     ],
 }
 
@@ -63,6 +97,8 @@ cc_test {
     ],
     static_libs: [
         "libadbd_auth",
+        "libadbd_auth_proto",
+        "libprotobuf-cpp-lite",
         "libbase",
         "libcutils",
         "liblog",
