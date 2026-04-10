@@ -25,9 +25,9 @@
 #include <cstring>
 #include "Base64.h"
 
-#define SK_BEGIN_REQUIRE_DENSE \
+#define RE_BEGIN_REQUIRE_DENSE \
     _Pragma("clang diagnostic push") _Pragma("clang diagnostic error \"-Wpadded\"")
-#define SK_END_REQUIRE_DENSE _Pragma("clang diagnostic pop")
+#define RE_END_REQUIRE_DENSE _Pragma("clang diagnostic pop")
 
 using android::uirenderer::skiapipeline::SerializedPipelineKeyCache;
 
@@ -215,14 +215,14 @@ namespace {
 static constexpr uint32_t kKeyCacheTag = SkSetFourByteTag('k', 'e', 'y', 's');
 static constexpr uint32_t kKeyCacheVersion = 1;
 
-SK_BEGIN_REQUIRE_DENSE
+RE_BEGIN_REQUIRE_DENSE
 struct HeaderInfo {
     uint32_t fKeyCacheTag = kKeyCacheTag;
     uint32_t fKeyCacheVersion = kKeyCacheVersion;
     uint32_t fEpochOfSave;
     uint32_t fNumPipelineKeys;
 };
-SK_END_REQUIRE_DENSE
+RE_END_REQUIRE_DENSE
 static constexpr uint32_t kHeaderSizeInBytes = sizeof(HeaderInfo);
 
 SkSpan<uint8_t> write_header(SkSpan<uint8_t> dst, const HeaderInfo& info) {
@@ -247,12 +247,12 @@ SkSpan<const uint8_t> read_header(SkSpan<const uint8_t> src, HeaderInfo* info) {
     return {src.data() + kHeaderSizeInBytes, src.size() - kHeaderSizeInBytes};
 }
 
-SK_BEGIN_REQUIRE_DENSE
+RE_BEGIN_REQUIRE_DENSE
 struct KeyPrefix {
     uint32_t fLastUseEpoch;
     uint32_t fKeySizeInBytes;
 };
-SK_END_REQUIRE_DENSE
+RE_END_REQUIRE_DENSE
 static constexpr uint32_t kKeyPrefixSizeInBytes = sizeof(KeyPrefix);
 
 SkSpan<uint8_t> write_key_prefix(SkSpan<uint8_t> dst, const KeyPrefix& prefix) {
