@@ -206,3 +206,14 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 }
+
+flag {
+  name: "cancel_touches_on_topology_change"
+  namespace: "input"
+  description: "Cancel all active touch and drag gestures on affected displays when display topology changes"
+  bug: "496774641"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+

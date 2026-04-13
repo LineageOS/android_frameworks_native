@@ -29,6 +29,7 @@
 #include <android-base/thread_annotations.h>
 #include <android/configuration.h>
 #include <binder/Binder.h>
+#include <com_android_input_flags.h>
 #include <fcntl.h>
 #include <flag_macros.h>
 #include <gmock/gmock.h>
@@ -16141,6 +16142,18 @@ protected:
 
         mDispatcher->setDisplayTopology(mTopology);
     }
+
+    void setSingleDisplayTopology(ui::LogicalDisplayId displayId) {
+        const DisplayTopologyGraph newTopology =
+                DisplayTopologyGraph::create(/*primaryDisplayId=*/displayId,
+                                             /*graph=*/
+                                             {{displayId,
+                                               {.adjacentDisplays = {},
+                                                .density = ACONFIGURATION_DENSITY_MEDIUM,
+                                                .boundsInGlobalDp = FloatRect(0, 0, 500, 500)}}})
+                        .value();
+        mDispatcher->setDisplayTopology(newTopology);
+    }
 };
 
 TEST_F(InputDispatcherConnectedDisplayTest, MultiDisplayMouseGesture) {
@@ -16335,6 +16348,25 @@ TEST_F(InputDispatcherConnectedDisplayTest, MultiDisplayMouseDragAndDropFromNonP
     mWindow->assertNoEvents();
     mSecondWindow->assertNoEvents();
     mWindowOnSecondDisplay->assertNoEvents();
+}
+
+TEST_F(InputDispatcherConnectedDisplayTest, TopologyChangeCancelsTouch) {
+    SCOPED_FLAG_OVERRIDE(cancel_touches_on_topology_change, true);
+    mWindow->setFrame({0, 0, 100, 100});
+    updateWindowInfos();
+
+    // Start touch on DISPLAY_ID
+    mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
+                                      .displayId(DISPLAY_ID)
+                                      .pointer(PointerBuilder(0, ToolType::FINGER).x(50).y(50))
+                                      .build());
+    mWindow->consumeMotionEvent(WithMotionAction(ACTION_DOWN));
+
+    // Change topology to remove SECOND_DISPLAY_ID
+    setSingleDisplayTopology(DISPLAY_ID);
+
+    // Expect CANCEL on DISPLAY_ID
+    mWindow->consumeMotionEvent(WithMotionAction(ACTION_CANCEL));
 }
 
 /**
