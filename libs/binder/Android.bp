@@ -132,6 +132,7 @@ cc_cmake_snapshot {
         "-DBINDER_ENABLE_LIBLOG_ASSERT",
         "-DBINDER_DISABLE_NATIVE_HANDLE",
         "-DBINDER_DISABLE_BLOB",
+        "-DBINDER_DISABLE_JAVA_BACKEND",
         "-DBINDER_NO_LIBBASE",
         "-DBINDER_NO_KERNEL_IPC_TESTING",
 
@@ -498,6 +499,7 @@ cc_defaults {
         "-DBINDER_ENABLE_LIBLOG_ASSERT",
         "-DBINDER_DISABLE_NATIVE_HANDLE",
         "-DBINDER_DISABLE_BLOB",
+        "-DBINDER_DISABLE_JAVA_BACKEND",
         "-DBINDER_NO_LIBBASE",
         // TODO: switch to "vendor: true" rather than copying this
         // Trusty libbinder uses vendor stability for its binders
@@ -696,6 +698,7 @@ cc_defaults {
         "-DBINDER_ENABLE_LIBLOG_ASSERT",
         "-DBINDER_DISABLE_NATIVE_HANDLE",
         "-DBINDER_DISABLE_BLOB",
+        "-DBINDER_DISABLE_JAVA_BACKEND",
         "-DBINDER_NO_LIBBASE",
     ],
 

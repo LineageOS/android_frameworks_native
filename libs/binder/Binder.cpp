@@ -27,9 +27,9 @@
 #include <binder/IResultReceiver.h>
 #include <binder/IShellCallback.h>
 
-#if !defined(TRUSTY_USERSPACE)
+#if !defined(BINDER_DISABLE_JAVA_BACKEND)
 #include <binder/internal/JavaBBinderBase.h>
-#endif // !defined(TRUSTY_USERSPACE)
+#endif // !defined(BINDER_DISABLE_JAVA_BACKEND)
 
 #include <binder/Parcel.h>
 #include <binder/RecordedTransaction.h>
@@ -63,9 +63,9 @@ constexpr uid_t kUidRoot = 0;
 
 static const char* UNKNOWN_CODE = "#";
 static const char* CPP_BACKEND = "cpp";
-#if !defined(TRUSTY_USERSPACE)
+#if !defined(BINDER_DISABLE_JAVA_BACKEND)
 static const char* JAVA_BACKEND = "java";
-#endif //! defined(TRUSTY_USERSPACE)
+#endif // !defined(BINDER_DISABLE_JAVA_BACKEND)
 static const size_t TRACE_BUFFER_SIZE = 512;
 
 // Internal 2-bit codes that we will store in the flags
@@ -741,13 +741,13 @@ status_t BBinder::getTraceName(uint32_t code, char* buffer, size_t bufferSize) {
     const char* backendType =
             transactionData != nullptr ? transactionData->backendType : CPP_BACKEND;
 
-#if !defined(TRUSTY_USERSPACE)
+#if !defined(BINDER_DISABLE_JAVA_BACKEND)
     bool isJavaBackend =
             this->checkSubclass(android::internal::JavaBBinderBase::getExtSubclassID());
     if (isJavaBackend) {
         backendType = JAVA_BACKEND;
     }
-#endif // !defined(TRUSTY_USERSPACE)
+#endif // !defined(BINDER_DISABLE_JAVA_BACKEND)
 
     int prefixLen = snprintf(buffer, bufferSize, "AIDL::%s::", backendType);
     if (prefixLen < 0 || static_cast<size_t>(prefixLen) >= bufferSize) {
@@ -794,13 +794,13 @@ status_t BBinder::getTraceName(uint32_t code, char* buffer, size_t bufferSize) {
         }
     };
 
-#if !defined(TRUSTY_USERSPACE)
+#if !defined(BINDER_DISABLE_JAVA_BACKEND)
     if (isJavaBackend) {
         static_cast<internal::JavaBBinderBase*>(this)
                 ->getFunctionName(code, [&appendSuffix](const char* name) { appendSuffix(name); });
         return status;
     }
-#endif // !defined(TRUSTY_USERSPACE)
+#endif // !defined(BINDER_DISABLE_JAVA_BACKEND)
 
     const char* functionNameStr = nullptr;
     if (transactionData != nullptr) {
