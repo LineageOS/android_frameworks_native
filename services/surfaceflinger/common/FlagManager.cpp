@@ -30,6 +30,7 @@
 #include <android_companion_virtualdevice_flags.h>
 #include <android_hardware_flags.h>
 #include <android_os.h>
+#include <android_view_flags.h>
 #include <com_android_graphics_libgui_flags.h>
 #include <com_android_graphics_surfaceflinger_flags.h>
 #include <com_android_server_display_feature_flags.h>
@@ -151,6 +152,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(mirror_with_crop);
     DUMP_ACONFIG_FLAG(monitor_buffer_fences);
     DUMP_ACONFIG_FLAG(mrr_full_frame_rate_list);
+    DUMP_ACONFIG_FLAG(no_more_resync);
     DUMP_ACONFIG_FLAG(offload_gpu_composition);
     DUMP_ACONFIG_FLAG(readback_screenshot);
     DUMP_ACONFIG_FLAG(re_powered_off_displays_inform_cache_budgets);
@@ -366,8 +368,9 @@ FLAG_MANAGER_ACONFIG_FLAG(workload_hints_disabled, "");
 
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(debug_gpu_present_times, "",
                                    com::android::graphics::libgui::flags);
-FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(luts_api, "", android::hardware::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(enable_user_preferred_hdr_mode, "", com::android::window::flags);
+FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(luts_api, "", android::hardware::flags);
+FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(no_more_resync, "", android::view::flags);
 
 bool FlagManager::follower_arbitrary_refresh_rate_selection_combined() const {
     return follower_arbitrary_refresh_rate_selection() ||
