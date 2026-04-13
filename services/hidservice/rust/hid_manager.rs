@@ -15,22 +15,76 @@
  */
 
 use android_hardware_hid::aidl::android::hardware::hid::{
-    HidDeviceInfo::HidDeviceInfo, IHidManager::IHidManagerAsyncServer,
+    HidDeviceInfo::HidDeviceInfo, IHidDeviceListener::IHidDeviceListener,
+    IHidManager::IHidManagerAsyncServer,
 };
 use async_trait::async_trait;
-use binder::{Interface, Result as BinderResult};
+use binder::{DeathRecipient, IBinder, Interface, Result as BinderResult, SpIBinder, Strong};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, Weak};
 
-use crate::hid_manager_native::HidManagerNative;
+use crate::hid_manager_native::{HidDeviceNativeListener, HidManagerNative};
+use std::any::Any;
+
+struct HidDeviceListenerContainer {
+    inner: Strong<dyn IHidDeviceListener>,
+    _death_recipient: DeathRecipient,
+}
+
+impl HidDeviceNativeListener for HidDeviceListenerContainer {
+    fn on_device_added(&self, info: &HidDeviceInfo) {
+        if let Err(e) = self.inner.onHidDeviceAdded(info) {
+            log::error!("Failed to notify listener of added device: {:?}", e);
+        }
+    }
+
+    fn on_device_removed(&self, info: &HidDeviceInfo) {
+        if let Err(e) = self.inner.onHidDeviceRemoved(info) {
+            log::error!("Failed to notify listener of removed device: {:?}", e);
+        }
+    }
+
+    fn equals(&self, other: &dyn HidDeviceNativeListener) -> bool {
+        let other_any: &dyn Any = other;
+        if let Some(other_container) = other_any.downcast_ref::<Self>() {
+            // compare the inner SpIBinder objects
+            return self.inner.as_binder() == other_container.inner.as_binder();
+        }
+        false
+    }
+}
 
 /// The `IHidManager` implementation.
 pub struct HidManager {
     native_manager: HidManagerNative,
+    listener_map: Arc<Mutex<BTreeMap<SpIBinder, Arc<HidDeviceListenerContainer>>>>,
+}
+
+#[derive(Clone)]
+struct HidDeathRecipientHandler {
+    weak_listener_map: Weak<Mutex<BTreeMap<SpIBinder, Arc<HidDeviceListenerContainer>>>>,
+    native_manager: HidManagerNative,
+}
+
+impl HidDeathRecipientHandler {
+    fn destroy_listener(&self, listener: &SpIBinder) {
+        if let Some(listener_map) = self.weak_listener_map.upgrade() {
+            if let Some(container) = listener_map.lock().unwrap().remove(listener) {
+                log::info!("Client died, cleaning up listener.");
+                self.native_manager
+                    .unregister_listener(&(container as Arc<dyn HidDeviceNativeListener>));
+            }
+        }
+    }
 }
 
 impl HidManager {
     /// Returns an instance of HidManager
     pub async fn new() -> Self {
-        HidManager { native_manager: HidManagerNative::new().await }
+        HidManager {
+            native_manager: HidManagerNative::new().await,
+            listener_map: Arc::new(Mutex::new(BTreeMap::new())),
+        }
     }
 }
 
@@ -40,5 +94,158 @@ impl Interface for HidManager {}
 impl IHidManagerAsyncServer for HidManager {
     async fn getDevices(&self) -> BinderResult<Vec<HidDeviceInfo>> {
         Ok(self.native_manager.get_devices())
+    }
+
+    async fn registerListener(
+        &self,
+        listener: &Strong<dyn IHidDeviceListener>,
+    ) -> BinderResult<()> {
+        let mut listener_binder = listener.as_binder();
+        {
+            let listener_map = self.listener_map.lock().unwrap();
+
+            if listener_map.contains_key(&listener_binder) {
+                log::error!("Attempted to register a listener that was already registered.");
+                return Err(binder::StatusCode::ALREADY_EXISTS.into());
+            }
+        }
+
+        let death_handler = HidDeathRecipientHandler {
+            weak_listener_map: Arc::downgrade(&self.listener_map),
+            native_manager: self.native_manager.clone(),
+        };
+
+        let listener_binder_clone = listener_binder.clone();
+        let mut death_recipient = DeathRecipient::new(move || {
+            death_handler.destroy_listener(&listener_binder_clone);
+        });
+
+        listener_binder.link_to_death(&mut death_recipient)?;
+
+        let mut listener_map = self.listener_map.lock().unwrap();
+        // in the time it took to link_to_death, another thread could have changed
+        // the listener_map so check once more
+        if listener_map.contains_key(&listener_binder) {
+            log::error!("Attempted to register a listener that was already registered.");
+            return Err(binder::StatusCode::ALREADY_EXISTS.into());
+        }
+        let container = Arc::new(HidDeviceListenerContainer {
+            inner: listener.clone(),
+            _death_recipient: death_recipient,
+        });
+        self.native_manager.register_listener(container.clone());
+        listener_map.insert(listener_binder, container);
+        Ok(())
+    }
+
+    async fn unregisterListener(
+        &self,
+        listener: &Strong<dyn IHidDeviceListener>,
+    ) -> BinderResult<()> {
+        let listener_binder = listener.as_binder();
+        if let Some(container) = self.listener_map.lock().unwrap().remove(&listener_binder) {
+            self.native_manager
+                .unregister_listener(&(container as Arc<dyn HidDeviceNativeListener>));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use android_hardware_hid::aidl::android::hardware::hid::IHidDeviceListener::{
+        BnHidDeviceListener, IHidDeviceListener,
+    };
+    use binder;
+
+    struct MockListener;
+    impl Interface for MockListener {}
+    impl IHidDeviceListener for MockListener {
+        fn onHidDeviceAdded(&self, _info: &HidDeviceInfo) -> BinderResult<()> {
+            Ok(())
+        }
+        fn onHidDeviceRemoved(&self, _info: &HidDeviceInfo) -> BinderResult<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_death_recipient_logic() {
+        let manager = HidManager::new().await;
+        let listener: Strong<dyn IHidDeviceListener> =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
+        let listener_binder = listener.as_binder();
+
+        // link_to_death fails with INVALID_OPERATION because we are using a local binder object.
+        let res = manager.registerListener(&listener).await;
+        match res {
+            Ok(()) => (),
+            Err(e) if e.transaction_error() == binder::StatusCode::INVALID_OPERATION => {
+                // Since registration failed before insertion, we manually insert it
+                // here so we can test the cleanup logic of the handler.
+                let death_handler = HidDeathRecipientHandler {
+                    weak_listener_map: Arc::downgrade(&manager.listener_map),
+                    native_manager: manager.native_manager.clone(),
+                };
+                let listener_binder_clone = listener_binder.clone();
+                let death_recipient = DeathRecipient::new(move || {
+                    death_handler.destroy_listener(&listener_binder_clone);
+                });
+                let container = Arc::new(HidDeviceListenerContainer {
+                    inner: listener.clone(),
+                    _death_recipient: death_recipient,
+                });
+                manager.native_manager.register_listener(container.clone());
+                manager.listener_map.lock().unwrap().insert(listener_binder.clone(), container);
+            }
+            Err(e) => panic!("Unexpected registration error: {:?}", e),
+        }
+
+        assert_eq!(manager.listener_map.lock().unwrap().len(), 1);
+        assert_eq!(manager.native_manager.get_listener_count(), 1);
+
+        let listener_binder = listener.as_binder();
+        let death_handler = HidDeathRecipientHandler {
+            weak_listener_map: Arc::downgrade(&manager.listener_map),
+            native_manager: manager.native_manager.clone(),
+        };
+
+        // Trigger death handler directly since we can't trigger a Binder thread dying manually.
+        death_handler.destroy_listener(&listener_binder);
+
+        assert_eq!(manager.listener_map.lock().unwrap().len(), 0);
+        assert_eq!(manager.native_manager.get_listener_count(), 0);
+    }
+
+    #[test]
+    fn test_listener_container_equals() {
+        let listener1: Strong<dyn IHidDeviceListener> =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
+        let listener1_clone = listener1.clone();
+        let listener2: Strong<dyn IHidDeviceListener> =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
+
+        let container1 = HidDeviceListenerContainer {
+            inner: listener1,
+            _death_recipient: DeathRecipient::new(|| {}),
+        };
+        let container1_same_binder = HidDeviceListenerContainer {
+            inner: listener1_clone,
+            _death_recipient: DeathRecipient::new(|| {}),
+        };
+        let container2 = HidDeviceListenerContainer {
+            inner: listener2,
+            _death_recipient: DeathRecipient::new(|| {}),
+        };
+
+        // Test equality with self
+        assert!(container1.equals(&container1));
+
+        // Test equality with different container but same underlying binder
+        assert!(container1.equals(&container1_same_binder));
+
+        // Test inequality with different binder
+        assert!(!container1.equals(&container2));
     }
 }
