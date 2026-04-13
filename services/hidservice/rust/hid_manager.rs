@@ -19,7 +19,9 @@ use android_hardware_hid::aidl::android::hardware::hid::{
     IHidManager::IHidManagerAsyncServer,
 };
 use async_trait::async_trait;
-use binder::{DeathRecipient, IBinder, Interface, Result as BinderResult, SpIBinder, Strong};
+use binder::{
+    DeathRecipient, IBinder, Interface, Result as BinderResult, SpIBinder, Status, Strong,
+};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -148,6 +150,18 @@ impl IHidManagerAsyncServer for HidManager {
                 .unregister_listener(&(container as Arc<dyn HidDeviceNativeListener>));
         }
         Ok(())
+    }
+
+    async fn open(&self, info: &HidDeviceInfo) -> BinderResult<()> {
+        self.native_manager.open_device(info).map_err(|e| {
+            Status::new_service_specific_error_str(-1, Some(format!("Error opening device: {}", e)))
+        })
+    }
+
+    async fn close(&self, info: &HidDeviceInfo) -> BinderResult<()> {
+        self.native_manager.close_device(info).map_err(|e| {
+            Status::new_service_specific_error_str(-1, Some(format!("Error closing device: {}", e)))
+        })
     }
 }
 
