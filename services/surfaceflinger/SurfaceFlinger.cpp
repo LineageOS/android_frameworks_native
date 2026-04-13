@@ -1613,10 +1613,10 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
         }
 
         auto initialDesiredMode = std::move(*initialDesiredModeOpt);
+        const auto displaySynchronizationToken = initialDesiredMode.displaySynchronizationToken;
 
         auto bundledModesetDisplaysIds = supportsMultiDisplay
-                ? mDisplayModeController.getDisplayIdForRequest(
-                          initialDesiredMode.displaySynchronizationToken)
+                ? mDisplayModeController.getDisplayIdForRequest(displaySynchronizationToken)
                 : std::vector<PhysicalDisplayId>({initialDisplayId});
         processedDisplayIds.insert(processedDisplayIds.end(), bundledModesetDisplaysIds.begin(),
                                    bundledModesetDisplaysIds.end());
@@ -1712,6 +1712,18 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
                     dropModeRequest(std::move(desiredMode));
                 }
             }
+            if (displaySynchronizationToken) {
+                // TODO(b/460127976): remove lock and move to invoker pattern.
+                BackgroundExecutor::getInstance().sendCallbacks(
+                        {[displaySynchronizationToken, this]() mutable {
+                            std::lock_guard<std::mutex> lock(mDisplayEventListenersLock);
+                            for (const auto& listener : mDisplayEventListeners) {
+                                listener->onDisplayModeChange(displaySynchronizationToken,
+                                                              gui::IDisplayEventListener::
+                                                                      ModeChangeResult::REJECTED);
+                            }
+                        }});
+            }
             continue;
         }
 
@@ -1738,6 +1750,27 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
             outTimeline.newVsyncAppliedTimeNanos = systemTime();
         }
 
+        gui::IDisplayEventListener::ModeChangeResult result;
+        switch (error) {
+            case display::DisplayModeController::ModeChangeResult::Changed:
+                result = gui::IDisplayEventListener::ModeChangeResult::SUCCESS;
+                break;
+            case display::DisplayModeController::ModeChangeResult::Rejected:
+                result = gui::IDisplayEventListener::ModeChangeResult::REJECTED;
+                break;
+            default:
+                result = gui::IDisplayEventListener::ModeChangeResult::FAILURE;
+        }
+        if (displaySynchronizationToken) {
+            // TODO(b/460127976): remove lock and move to invoker pattern.
+            BackgroundExecutor::getInstance().sendCallbacks(
+                    {[displaySynchronizationToken, this, result]() mutable {
+                        std::lock_guard<std::mutex> lock(mDisplayEventListenersLock);
+                        for (const auto& listener : mDisplayEventListeners) {
+                            listener->onDisplayModeChange(displaySynchronizationToken, result);
+                        }
+                    }});
+        }
         for (const auto& [displayId, desiredModeId] : displayIdToModeIdMap) {
             if (error != display::DisplayModeController::ModeChangeResult::Changed) {
                 mScheduler->setModeChangePending(displayId, false);
@@ -2272,6 +2305,31 @@ status_t SurfaceFlinger::removeTunnelModeEnabledListener(
     }
 
     mTunnelModeEnabledReporter->removeListener(listener);
+    return NO_ERROR;
+}
+
+status_t SurfaceFlinger::getMultiDisplayModeSetSupport(bool* outSupport) const {
+    if (!outSupport) {
+        return BAD_VALUE;
+    }
+
+    *outSupport = FlagManager::getInstance().modeset_multi_display() &&
+            getHwComposer().getComposer()->isDisplayCommandModesetSupported();
+
+    return NO_ERROR;
+}
+
+status_t SurfaceFlinger::addDisplayEventListener(const sp<gui::IDisplayEventListener>& listener) {
+    std::lock_guard<std::mutex> lock(mDisplayEventListenersLock);
+    mDisplayEventListeners.push_back(listener);
+    return NO_ERROR;
+}
+
+status_t SurfaceFlinger::removeDisplayEventListener(
+        const sp<gui::IDisplayEventListener>& listener) {
+    std::lock_guard<std::mutex> lock(mDisplayEventListenersLock);
+    auto it = std::remove(mDisplayEventListeners.begin(), mDisplayEventListeners.end(), listener);
+    mDisplayEventListeners.erase(it, mDisplayEventListeners.end());
     return NO_ERROR;
 }
 
@@ -8901,7 +8959,7 @@ ftl::Optional<scheduler::FrameRateMode> SurfaceFlinger::getPreferredDisplayMode(
 
 status_t SurfaceFlinger::setDesiredDisplayModeSpecsInternal(
         const sp<DisplayDevice>& display,
-        const scheduler::RefreshRateSelector::PolicyVariant& policy, sp<IBinder> displayToken) {
+        const scheduler::RefreshRateSelector::PolicyVariant& policy, sp<IBinder> displaySyncToken) {
     const auto displayId = display->getPhysicalId();
     SFTRACE_NAME(ftl::Concat(__func__, ' ', displayId.value).c_str());
 
@@ -8924,12 +8982,12 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecsInternal(
             break;
     }
 
-    return applyRefreshRateSelectorPolicy(displayId, selector, displayToken);
+    return applyRefreshRateSelectorPolicy(displayId, selector, displaySyncToken);
 }
 
 status_t SurfaceFlinger::applyRefreshRateSelectorPolicy(
         PhysicalDisplayId displayId, const scheduler::RefreshRateSelector& selector,
-        sp<IBinder> displayToken) {
+        sp<IBinder> displaySyncToken) {
     const scheduler::RefreshRateSelector::Policy currentPolicy = selector.getCurrentPolicy();
     ALOGV("Setting desired display mode specs: %s", currentPolicy.toString().c_str());
 
@@ -8966,7 +9024,8 @@ status_t SurfaceFlinger::applyRefreshRateSelectorPolicy(
         return NO_ERROR;
     }
 
-    setDesiredMode({preferredMode, .emitEvent = true, .displaySynchronizationToken = displayToken});
+    setDesiredMode(
+            {preferredMode, .emitEvent = true, .displaySynchronizationToken = displaySyncToken});
 
     // Update the frameRateOverride list as the display render rate might have changed
     mScheduler->updateFrameRateOverrides(scheduler::GlobalSignals{}, preferredFps);
@@ -9014,16 +9073,51 @@ void SurfaceFlinger::updateWorkDuration(const sp<DisplayDevice>& display,
     }
 }
 
+bool SurfaceFlinger::testDisplayModeSpecsForUnchanged(
+        const std::vector<gui::DisplayModeSpecs>& perDisplaySpecs) {
+    for (const auto& specs : perDisplaySpecs) {
+        const auto display = FTL_FAKE_GUARD(mStateLock, getDisplayDeviceLocked(specs.displayToken));
+        if (!display || display->isVirtual()) {
+            return false;
+        }
+
+        using SetPolicyResult = scheduler::RefreshRateSelector::SetPolicyResult;
+        using Policy = scheduler::RefreshRateSelector::DisplayManagerPolicy;
+        const Policy policy{DisplayModeId(specs.defaultMode), translate(specs.primaryRanges),
+                            translate(specs.appRequestRanges), specs.allowGroupSwitching,
+                            specs.idleScreenRefreshRateConfig};
+        auto& selector = display->refreshRateSelector();
+
+        switch (selector.testPolicy(policy)) {
+            case SetPolicyResult::Invalid:
+                return false;
+            case SetPolicyResult::Unchanged:
+                break;
+            case SetPolicyResult::Changed:
+                return false;
+        }
+    }
+    return true;
+}
+
 status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
-        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& perDisplaySpecs) {
+        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& perDisplaySpecs,
+        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult* result) {
     SFTRACE_CALL();
 
-    if (perDisplaySpecs.empty()) {
+    if (perDisplaySpecs.empty() || !result) {
         return BAD_VALUE;
     }
 
     auto future = mScheduler->schedule([=, this]() FTL_FAKE_GUARD(kMainThreadContext) -> status_t {
         status_t status = NO_ERROR;
+        bool allUnchanged = testDisplayModeSpecsForUnchanged(perDisplaySpecs);
+        if (allUnchanged) {
+            // skip if no policy will be applied. Failure may be due to invalid operation or bad
+            // display, so we still proceed.
+            *result = gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged;
+            return NO_ERROR;
+        }
         for (const auto& specs : perDisplaySpecs) {
             const auto display =
                     FTL_FAKE_GUARD(mStateLock, getDisplayDeviceLocked(specs.displayToken));
@@ -9067,7 +9161,11 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
         return status;
     });
 
-    return future.get();
+    status_t status = future.get();
+    *result = status == NO_ERROR
+            ? gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged
+            : gui::BnSurfaceComposer::ModeSpecsUpdateResult::failure;
+    return status;
 }
 
 status_t SurfaceFlinger::getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
@@ -10379,10 +10477,11 @@ binder::Status SurfaceComposerAIDL::removeTunnelModeEnabledListener(
 }
 
 binder::Status SurfaceComposerAIDL::setDesiredDisplayModeSpecs(
-        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& specs) {
+        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& specs,
+        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult* result) {
     status_t status = checkAccessPermission();
     if (status == OK) {
-        status = mFlinger->setDesiredDisplayModeSpecs(applyToken, specs);
+        status = mFlinger->setDesiredDisplayModeSpecs(applyToken, specs, result);
     }
     return binderStatusFromStatusT(status);
 }
@@ -10399,6 +10498,23 @@ binder::Status SurfaceComposerAIDL::getDesiredDisplayModeSpecs(const sp<IBinder>
     }
 
     status = mFlinger->getDesiredDisplayModeSpecs(displayToken, outSpecs);
+    return binderStatusFromStatusT(status);
+}
+
+binder::Status SurfaceComposerAIDL::getMultiDisplayModeSetSupport(bool* outSupport) {
+    status_t status = mFlinger->getMultiDisplayModeSetSupport(outSupport);
+    return binderStatusFromStatusT(status);
+}
+
+binder::Status SurfaceComposerAIDL::addDisplayEventListener(
+        const sp<gui::IDisplayEventListener>& listener) {
+    status_t status = mFlinger->addDisplayEventListener(listener);
+    return binderStatusFromStatusT(status);
+}
+
+binder::Status SurfaceComposerAIDL::removeDisplayEventListener(
+        const sp<gui::IDisplayEventListener>& listener) {
+    status_t status = mFlinger->removeDisplayEventListener(listener);
     return binderStatusFromStatusT(status);
 }
 

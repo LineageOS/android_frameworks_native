@@ -54,7 +54,9 @@ protected:
 
     void TearDown() override {
         sp<IBinder> applyToken = sp<BBinder>::make();
-        status_t res = SurfaceComposerClient::setDesiredDisplayModeSpecs(applyToken, {mSpecs});
+        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult result;
+        status_t res =
+                SurfaceComposerClient::setDesiredDisplayModeSpecs(applyToken, {mSpecs}, &result);
         ASSERT_EQ(res, NO_ERROR);
     }
 
@@ -77,7 +79,9 @@ protected:
             setSpecs.appRequestRanges = setSpecs.primaryRanges;
 
             sp<IBinder> applyToken = sp<BBinder>::make();
-            res = SurfaceComposerClient::setDesiredDisplayModeSpecs(applyToken, {setSpecs});
+            gui::ISurfaceComposerDefault::ModeSpecsUpdateResult result;
+            res = SurfaceComposerClient::setDesiredDisplayModeSpecs(applyToken, {setSpecs},
+                                                                    &result);
             ASSERT_EQ(res, NO_ERROR);
             gui::DisplayModeSpecs getSpecs;
             res = SurfaceComposerClient::getDesiredDisplayModeSpecs(mDisplayToken, &getSpecs);

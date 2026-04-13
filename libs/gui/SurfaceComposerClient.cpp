@@ -3015,10 +3015,11 @@ status_t SurfaceComposerClient::getActiveDisplayMode(const sp<IBinder>& display,
 }
 
 status_t SurfaceComposerClient::setDesiredDisplayModeSpecs(
-        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& specs) {
+        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& specs,
+        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult* result) {
     binder::Status status =
-            ComposerServiceAIDL::getComposerService()->setDesiredDisplayModeSpecs(applyToken,
-                                                                                  specs);
+            ComposerServiceAIDL::getComposerService()->setDesiredDisplayModeSpecs(applyToken, specs,
+                                                                                  result);
     return statusTFromBinderStatus(status);
 }
 

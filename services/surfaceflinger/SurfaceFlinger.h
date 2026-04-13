@@ -604,8 +604,12 @@ private:
     status_t addTunnelModeEnabledListener(const sp<gui::ITunnelModeEnabledListener>& listener);
     status_t removeTunnelModeEnabledListener(const sp<gui::ITunnelModeEnabledListener>& listener);
     status_t setDesiredDisplayModeSpecs(const sp<IBinder>& applyToken,
-                                        const std::vector<gui::DisplayModeSpecs>&);
+                                        const std::vector<gui::DisplayModeSpecs>&,
+                                        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*);
     status_t getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken, gui::DisplayModeSpecs*);
+    status_t getMultiDisplayModeSetSupport(bool* outSupport) const;
+    status_t addDisplayEventListener(const sp<gui::IDisplayEventListener>& listener);
+    status_t removeDisplayEventListener(const sp<gui::IDisplayEventListener>& listener);
     status_t getDisplayBrightnessSupport(const sp<IBinder>& displayToken, bool* outSupport) const;
     status_t setDisplayBrightness(const sp<IBinder>& displayToken,
                                   const gui::DisplayBrightness& brightness);
@@ -772,6 +776,10 @@ private:
             const sp<DisplayDevice>&, const scheduler::RefreshRateSelector::PolicyVariant&,
             sp<IBinder> displaySyncToken = nullptr) EXCLUDES(mStateLock, mModeTransitionMutex)
             REQUIRES(kMainThreadContext);
+
+    // Verifies if all the requested specs would result in unchanged policies.
+    bool testDisplayModeSpecsForUnchanged(const std::vector<gui::DisplayModeSpecs>& perDisplaySpecs)
+            EXCLUDES(mStateLock) REQUIRES(kMainThreadContext);
 
     // TODO(b/241285191): Look up RefreshRateSelector on Scheduler to remove redundant parameter.
     status_t applyRefreshRateSelectorPolicy(PhysicalDisplayId,
@@ -1634,6 +1642,11 @@ private:
     std::unordered_map<DisplayId, sp<HdrLayerInfoReporter>> mHdrLayerInfoListeners
             GUARDED_BY(mStateLock);
 
+    // TODO(b/460127976): remove lock and move to invoker pattern.
+    std::mutex mDisplayEventListenersLock;
+    std::vector<sp<gui::IDisplayEventListener>> mDisplayEventListeners
+            GUARDED_BY(mDisplayEventListenersLock);
+
     ActivePictureTracker mActivePictureTracker GUARDED_BY(kMainThreadContext);
     ActivePictureTracker::Listeners mActivePictureListenersToAdd GUARDED_BY(mStateLock);
     ActivePictureTracker::Listeners mActivePictureListenersToRemove GUARDED_BY(mStateLock);
@@ -1860,10 +1873,14 @@ public:
     binder::Status removeTunnelModeEnabledListener(
             const sp<gui::ITunnelModeEnabledListener>& listener) override;
     binder::Status setDesiredDisplayModeSpecs(
-            const sp<IBinder>& applyToken,
-            const std::vector<gui::DisplayModeSpecs>&) override;
+            const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>&,
+            gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*) override;
     binder::Status getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
                                               gui::DisplayModeSpecs* outSpecs) override;
+    binder::Status getMultiDisplayModeSetSupport(bool* outSupport) override;
+    binder::Status addDisplayEventListener(const sp<gui::IDisplayEventListener>& listener) override;
+    binder::Status removeDisplayEventListener(
+            const sp<gui::IDisplayEventListener>& listener) override;
     binder::Status getDisplayBrightnessSupport(const sp<IBinder>& displayToken,
                                                bool* outSupport) override;
     binder::Status setDisplayBrightness(const sp<IBinder>& displayToken,
