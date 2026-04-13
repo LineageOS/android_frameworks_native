@@ -535,6 +535,59 @@ TEST_F(TouchResamplingTest, PalmEventIsNotResampled) {
 }
 
 /**
+ * Test that the AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR axis is reset to 1.0f
+ * during resampling.
+ */
+TEST_F(TouchResamplingTest, PinchScaleFactorIsResetDuringResampling) {
+    std::chrono::nanoseconds frameTime;
+    std::vector<InputEventEntry> entries, expectedEntries;
+
+    // Initial ACTION_DOWN
+    entries = {
+            //      id  x   y
+            {0ms, {{0, 10, 20}}, AMOTION_EVENT_ACTION_DOWN},
+    };
+    publishInputEventEntries(entries);
+    frameTime = 5ms;
+    expectedEntries = {
+            //      id  x   y
+            {0ms, {{0, 10, 20}}, AMOTION_EVENT_ACTION_DOWN},
+    };
+    consumeInputEventEntries(expectedEntries, frameTime, /*consumeBatches=*/true);
+
+    // Two ACTION_MOVE events with pinch scale factor
+    entries = {
+            // id  x   y
+            {10ms,
+             {{0, 20, 30,
+               .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.1f}}}},
+             AMOTION_EVENT_ACTION_MOVE},
+            {20ms,
+             {{0, 30, 30,
+               .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.2f}}}},
+             AMOTION_EVENT_ACTION_MOVE},
+    };
+    publishInputEventEntries(entries);
+    frameTime = 35ms;
+    expectedEntries = {
+            // id  x   y
+            {10ms,
+             {{0, 20, 30,
+               .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.1f}}}},
+             AMOTION_EVENT_ACTION_MOVE},
+            {20ms,
+             {{0, 30, 30,
+               .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.2f}}}},
+             AMOTION_EVENT_ACTION_MOVE},
+            {25ms,
+             {{0, 35, 30, .isResampled = true,
+               .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.0f}}}},
+             AMOTION_EVENT_ACTION_MOVE},
+    };
+    consumeInputEventEntries(expectedEntries, frameTime, /*consumeBatches=*/true);
+}
+
+/**
  * Event should not be resampled when sample time is equal to event time.
  */
 TEST_F(TouchResamplingTest, SampleTimeEqualsEventTime) {

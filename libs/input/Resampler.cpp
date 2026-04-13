@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
+#include <map>
 #include <ostream>
 
 #include <android-base/logging.h>
@@ -73,17 +74,19 @@ inline float lerp(float a, float b, float alpha) {
 }
 
 // These axis values are relative to the previous event. When synthesizing a resampled event,
-// they are set to zero, so that consumers of these axis values can correctly accumulate the delta.
+// they are reset to their default values, so that consumers of these axis values can correctly
+// accumulate the delta.
 // Note that they are not cleared in `LegacyResampler::overwriteMotionEventSamples` because the
 // overwritten event there is a real event containing delta from the last real event.
-constexpr std::array<int32_t, 7> relativeAxesToClearOnResample{
-        AMOTION_EVENT_AXIS_RELATIVE_X,
-        AMOTION_EVENT_AXIS_RELATIVE_Y,
-        AMOTION_EVENT_AXIS_GESTURE_X_OFFSET,
-        AMOTION_EVENT_AXIS_GESTURE_Y_OFFSET,
-        AMOTION_EVENT_AXIS_GESTURE_SCROLL_X_DISTANCE,
-        AMOTION_EVENT_AXIS_GESTURE_SCROLL_Y_DISTANCE,
-        AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR,
+const std::map<int32_t, float> relativeAxesDefaultValues = {
+        {AMOTION_EVENT_AXIS_RELATIVE_X, 0.0f},
+        {AMOTION_EVENT_AXIS_RELATIVE_Y, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_X_OFFSET, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_Y_OFFSET, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_SCROLL_X_DISTANCE, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_SCROLL_Y_DISTANCE, 0.0f},
+        // Scale factor is multiplicative, so reset to 1.0.
+        {AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.0f},
 };
 
 PointerCoords calculateResampledCoords(const PointerCoords& a, const PointerCoords& b,
@@ -93,8 +96,8 @@ PointerCoords calculateResampledCoords(const PointerCoords& a, const PointerCoor
     resampledCoords.isResampled = true;
     resampledCoords.setAxisValue(AMOTION_EVENT_AXIS_X, lerp(a.getX(), b.getX(), alpha));
     resampledCoords.setAxisValue(AMOTION_EVENT_AXIS_Y, lerp(a.getY(), b.getY(), alpha));
-    for (int32_t axis : relativeAxesToClearOnResample) {
-        resampledCoords.setAxisValue(axis, 0);
+    for (const auto& [axis, defaultValue] : relativeAxesDefaultValues) {
+        resampledCoords.setAxisValue(axis, defaultValue);
     }
     return resampledCoords;
 }
