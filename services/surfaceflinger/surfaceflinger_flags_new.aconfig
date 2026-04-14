@@ -169,6 +169,13 @@ flag {
 } # display_command_modeset
 
 flag {
+  name: "exempt_cursor_layer_caching"
+  namespace: "core_graphics"
+  description: "Exempt cursor layers from being part of layer caching."
+  bug: "490128621"
+} # exempt_cursor_layer_caching
+
+flag {
   name: "fence_handling"
   namespace: "window_surfaces"
   description: "Unblock main thread with asynchronous fence handling"
