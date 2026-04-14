@@ -19,3 +19,11 @@ flag {
     bug: "124863878"
     is_exported: true
 }
+
+flag {
+  name: "egl_clean_up_angle_name_space"
+  namespace: "gpu"
+  description: "This flag controls if we are cleaning up angle namespace related code"
+  bug: "502329778"
+  is_fixed_read_only: true
+}
