@@ -288,11 +288,9 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format,
                 datasource::IncrementalState& incr_state) {
                 args_provider.newPass();
                 bool needsIncrementalState = false;
-                const char* p = format;
-                while (*p) {
-                    if (*p == '%') {
-                        p++;
-                        switch (*p) {
+                for (const char* p = format; *p; ++p) {
+                    if (p[0] == '%' && p[1] != '\0') {
+                        switch (*++p) {
                             case 'd':
                             case 'i':
                                 perfetto_protos_ProtoLogMessage_set_sint64_params(
@@ -328,7 +326,6 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format,
                                 break;
                         }
                     }
-                    p++;
                 }
 
                 args_provider.endPass();
