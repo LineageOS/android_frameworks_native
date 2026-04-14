@@ -1147,3 +1147,8 @@ cc_aconfig_library {
     native_bridge_supported: true,
     cmake_snapshot_supported: true,
 }
+
+java_aconfig_library {
+    name: "android.os.binder.flags-aconfig-java",
+    aconfig_declarations: "android.os.binder.flags-aconfig",
+}
