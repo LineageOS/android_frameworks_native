@@ -22,6 +22,7 @@
 #include <android-base/properties.h>
 #include <android/apexsupport.h>
 #include <android/dlext.h>
+#include <com_android_graphics_egl_flags.h>
 #include <cutils/properties.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -36,6 +37,8 @@
 #include "egl_platform_entries.h"
 #include "egl_trace.h"
 #include "egldefs.h"
+
+namespace egl_flags = com::android::graphics::egl::flags;
 
 namespace android {
 
@@ -188,7 +191,11 @@ static bool should_unload_system_driver(egl_connection_t* cnx) {
         // Unless the default GLES driver is ANGLE and the process should use system ANGLE, since
         // the intended GLES driver is already loaded.
         // This should be updated in a later patch that cleans up namespaces
-        if (!(cnx->angleLoaded && android::GraphicsEnv::getInstance().shouldUseSystemAngle())) {
+        if (!egl_flags::egl_clean_up_angle_name_space()) {
+            if (!(cnx->angleLoaded && android::GraphicsEnv::getInstance().shouldUseSystemAngle())) {
+                return true;
+            }
+        } else {
             return true;
         }
     }
