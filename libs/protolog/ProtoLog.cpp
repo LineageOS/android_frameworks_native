@@ -29,6 +29,7 @@
 #include <time.h>
 #include <cinttypes>
 #include <cstdarg>
+#include <cstdio>
 #include <string>
 #include <utility>
 #include <vector>
@@ -259,9 +260,7 @@ public:
 
     bool nextBool() override { return va_arg(current_args_, int) != 0; }
 
-    void reportInvalidFormatSpecifier(const char* format, const char specifier) override {
-        ALOGE("Unknown format specifier '%c' in format string '%s'", specifier, format);
-    }
+    void reportError(const std::string& message) override { ALOGE("%s", message.c_str()); }
 
     // Disallow copy and assignment.
     VarArgumentProvider(const VarArgumentProvider&) = delete;
@@ -293,44 +292,57 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format,
                 args_provider.newPass();
                 bool needsIncrementalState = false;
                 for (const char* p = format; *p; ++p) {
-                    if (p[0] == '%' && p[1] != '\0') {
-                        switch (*++p) {
-                            case 'd':
-                            case 'o':
-                            case 'x':
-                                perfetto_protos_ProtoLogMessage_set_sint64_params(
-                                        &protolog_msg, args_provider.nextInt());
-                                break;
-                            case 'e':
-                            case 'f':
-                            case 'g':
-                                perfetto_protos_ProtoLogMessage_set_double_params(
-                                        &protolog_msg, args_provider.nextDouble());
-                                break;
-                            case 's': {
-                                const char* str = args_provider.nextString();
-                                if (!str) {
-                                    str = "null";
-                                }
-                                auto res = incr_state.internString(str);
-                                if (res.is_new) {
-                                    new_strings.emplace_back(str, res);
-                                }
-                                args_provider.releaseString();
-                                perfetto_protos_ProtoLogMessage_set_str_param_iids(&protolog_msg,
-                                                                                   res.id);
-                                needsIncrementalState = true;
-                                break;
+                    if (*p != '%') {
+                        continue;
+                    }
+
+                    ++p;
+                    if (!*p) {
+                        args_provider.reportError("Invalid format string: trailing %%");
+                        break;
+                    }
+
+                    switch (*p) {
+                        case 'd':
+                        case 'o':
+                        case 'x':
+                            perfetto_protos_ProtoLogMessage_set_sint64_params(&protolog_msg,
+                                                                              args_provider
+                                                                                      .nextInt());
+                            break;
+                        case 'e':
+                        case 'f':
+                        case 'g':
+                            perfetto_protos_ProtoLogMessage_set_double_params(
+                                    &protolog_msg, args_provider.nextDouble());
+                            break;
+                        case 's': {
+                            const char* str = args_provider.nextString();
+                            if (!str) {
+                                str = "null";
                             }
-                            case 'b':
-                                perfetto_protos_ProtoLogMessage_set_boolean_params(
-                                        &protolog_msg, args_provider.nextBool());
-                                break;
-                            case '%':
-                                break; // Skip '%%'
-                            default:
-                                args_provider.reportInvalidFormatSpecifier(format, *p);
-                                break;
+                            auto res = incr_state.internString(str);
+                            if (res.is_new) {
+                                new_strings.emplace_back(str, res);
+                            }
+                            args_provider.releaseString();
+                            perfetto_protos_ProtoLogMessage_set_str_param_iids(&protolog_msg,
+                                                                               res.id);
+                            needsIncrementalState = true;
+                            break;
+                        }
+                        case 'b':
+                            perfetto_protos_ProtoLogMessage_set_boolean_params(&protolog_msg,
+                                                                               args_provider
+                                                                                       .nextBool());
+                            break;
+                        case '%':
+                            break; // Skip '%%'
+                        default: {
+                            args_provider.reportError("Unknown format specifier '%c' in format "
+                                                      "string '%s'",
+                                                      *p, format);
+                            break;
                         }
                     }
                 }

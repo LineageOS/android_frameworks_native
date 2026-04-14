@@ -45,6 +45,20 @@
 namespace android {
 namespace protolog {
 
+class TestArgumentProvider : public IArgumentProvider {
+public:
+    void newPass() override {}
+    void endPass() override {}
+    long long nextInt() override { return 0; }
+    double nextDouble() override { return 0.0; }
+    const char* nextString() override { return ""; }
+    void releaseString() override {}
+    bool nextBool() override { return false; }
+    void reportError(const std::string& message) override { errors.push_back(message); }
+
+    std::vector<std::string> errors;
+};
+
 const std::string DATASOURCE_NAME = "android.protolog";
 
 class ProtoLogTest : public ::testing::Test {
@@ -519,6 +533,32 @@ TEST_F_WITH_FLAGS(ProtoLogTest, StressTestConcurrentSessions,
     EXPECT_LT(range1.first, range2.first);
     // Session 1 stopped before session 2.
     EXPECT_LT(range1.second, range2.second);
+}
+
+TEST_F_WITH_FLAGS(ProtoLogTest, InvalidFormatStringTrailingPercent,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+    auto session = StartTracing();
+
+    TestArgumentProvider provider;
+    android::protolog::Log(android::protolog::ProtoLogLevel::ERROR, "TestGroup",
+                           "Invalid format string with trailing %", provider);
+
+    ASSERT_EQ(provider.errors.size(), 1);
+    EXPECT_EQ(provider.errors[0], "Invalid format string: trailing %");
+}
+
+TEST_F_WITH_FLAGS(ProtoLogTest, InvalidFormatStringUnsupportedSpecifier,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+    auto session = StartTracing();
+
+    TestArgumentProvider provider;
+    android::protolog::Log(android::protolog::ProtoLogLevel::ERROR, "TestGroup",
+                           "Invalid format string with unsupported %q specifier", provider);
+
+    ASSERT_EQ(provider.errors.size(), 1);
+    EXPECT_EQ(provider.errors[0],
+              "Unknown format specifier 'q' in format string 'Invalid format string with "
+              "unsupported %q specifier'");
 }
 
 } // namespace protolog
