@@ -919,6 +919,136 @@ TEST_F(BLASTBufferQueueTest, ScaleCroppedBufferToWindowSize) {
                                                /*border*/ 0, /*outsideRegion*/ true));
 }
 
+TEST_F(BLASTBufferQueueTest, ScalingModeScaleCrop_EmptyCrop) {
+    Rect windowSize(1000, 1000);
+    Rect bufferSize(800, 400);
+
+    BLASTBufferQueueHelper adapter(mSurfaceControl, windowSize.getWidth(), windowSize.getHeight());
+    sp<IGraphicBufferProducer> igbProducer;
+    setUpProducer(adapter, igbProducer);
+    int slot;
+    sp<Fence> fence;
+    sp<GraphicBuffer> buf;
+    auto ret = igbProducer->dequeueBuffer(&slot, &fence, bufferSize.getWidth(),
+                                          bufferSize.getHeight(), PIXEL_FORMAT_RGBA_8888,
+                                          GRALLOC_USAGE_SW_WRITE_OFTEN, nullptr, nullptr);
+    ASSERT_EQ(IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION, ret);
+    ASSERT_EQ(OK, igbProducer->requestBuffer(slot, &buf));
+
+    uint32_t* bufData;
+    buf->lock(static_cast<uint32_t>(GraphicBuffer::USAGE_SW_WRITE_OFTEN),
+              reinterpret_cast<void**>(&bufData));
+    fillBuffer(bufData, bufferSize, buf->getStride(), 0, 0, 255);
+    fillBuffer(bufData, Rect(200, 0, 600, 400), buf->getStride(), 255, 0, 0);
+    buf->unlock();
+
+    IGraphicBufferProducer::QueueBufferOutput qbOutput;
+    IGraphicBufferProducer::QueueBufferInput input(systemTime(), true /* autotimestamp */,
+                                                   HAL_DATASPACE_UNKNOWN, Rect(),
+                                                   NATIVE_WINDOW_SCALING_MODE_SCALE_CROP, 0,
+                                                   Fence::NO_FENCE);
+    igbProducer->queueBuffer(slot, input, &qbOutput);
+    ASSERT_NE(ui::Transform::ROT_INVALID, qbOutput.transformHint);
+
+    Transaction().apply(true /* synchronous */);
+
+    ASSERT_EQ(NO_ERROR, ScreenCapture::captureLayers(mCaptureArgs, mCaptureResults));
+
+    if (com_android_graphics_libgui_flags_bbq_support_scaling_modes()) {
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(255, 0, 0, {10, 10, 990, 990}));
+    } else {
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(255, 0, 0, {300, 10, 700, 990}));
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(0, 0, 255, {10, 10, 200, 990}));
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(0, 0, 255, {800, 10, 990, 990}));
+    }
+}
+
+TEST_F(BLASTBufferQueueTest, ScalingModeNoScaleCrop_BufferSmaller) {
+    Rect windowSize(1000, 1000);
+    Rect bufferSize(500, 500);
+
+    BLASTBufferQueueHelper adapter(mSurfaceControl, windowSize.getWidth(), windowSize.getHeight());
+    sp<IGraphicBufferProducer> igbProducer;
+    setUpProducer(adapter, igbProducer);
+    int slot;
+    sp<Fence> fence;
+    sp<GraphicBuffer> buf;
+    auto ret = igbProducer->dequeueBuffer(&slot, &fence, bufferSize.getWidth(),
+                                          bufferSize.getHeight(), PIXEL_FORMAT_RGBA_8888,
+                                          GRALLOC_USAGE_SW_WRITE_OFTEN, nullptr, nullptr);
+    ASSERT_EQ(IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION, ret);
+    ASSERT_EQ(OK, igbProducer->requestBuffer(slot, &buf));
+
+    uint32_t* bufData;
+    buf->lock(static_cast<uint32_t>(GraphicBuffer::USAGE_SW_WRITE_OFTEN),
+              reinterpret_cast<void**>(&bufData));
+    fillBuffer(bufData, bufferSize, buf->getStride(), 255, 0, 0);
+    buf->unlock();
+
+    IGraphicBufferProducer::QueueBufferOutput qbOutput;
+    IGraphicBufferProducer::QueueBufferInput input(systemTime(), true /* autotimestamp */,
+                                                   HAL_DATASPACE_UNKNOWN, Rect(),
+                                                   NATIVE_WINDOW_SCALING_MODE_NO_SCALE_CROP, 0,
+                                                   Fence::NO_FENCE);
+    igbProducer->queueBuffer(slot, input, &qbOutput);
+    ASSERT_NE(ui::Transform::ROT_INVALID, qbOutput.transformHint);
+
+    Transaction().apply(true /* synchronous */);
+
+    ASSERT_EQ(NO_ERROR, ScreenCapture::captureLayers(mCaptureArgs, mCaptureResults));
+
+    if (com_android_graphics_libgui_flags_bbq_support_scaling_modes()) {
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(255, 0, 0, {10, 10, 490, 490}));
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(0, 0, 0, {0, 0, 500, 500}, 0, true));
+    } else {
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(255, 0, 0, {10, 10, 990, 990}));
+    }
+}
+
+TEST_F(BLASTBufferQueueTest, ScalingModeNoScaleCrop_BufferLarger) {
+    Rect windowSize(500, 500);
+    Rect bufferSize(1000, 1000);
+
+    BLASTBufferQueueHelper adapter(mSurfaceControl, windowSize.getWidth(), windowSize.getHeight());
+    sp<IGraphicBufferProducer> igbProducer;
+    setUpProducer(adapter, igbProducer);
+    int slot;
+    sp<Fence> fence;
+    sp<GraphicBuffer> buf;
+    auto ret = igbProducer->dequeueBuffer(&slot, &fence, bufferSize.getWidth(),
+                                          bufferSize.getHeight(), PIXEL_FORMAT_RGBA_8888,
+                                          GRALLOC_USAGE_SW_WRITE_OFTEN, nullptr, nullptr);
+    ASSERT_EQ(IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION, ret);
+    ASSERT_EQ(OK, igbProducer->requestBuffer(slot, &buf));
+
+    uint32_t* bufData;
+    buf->lock(static_cast<uint32_t>(GraphicBuffer::USAGE_SW_WRITE_OFTEN),
+              reinterpret_cast<void**>(&bufData));
+    fillBuffer(bufData, bufferSize, buf->getStride(), 0, 0, 255);
+    fillBuffer(bufData, Rect(250, 250, 750, 750), buf->getStride(), 255, 0, 0);
+    buf->unlock();
+
+    IGraphicBufferProducer::QueueBufferOutput qbOutput;
+    IGraphicBufferProducer::QueueBufferInput input(systemTime(), true /* autotimestamp */,
+                                                   HAL_DATASPACE_UNKNOWN, Rect(),
+                                                   NATIVE_WINDOW_SCALING_MODE_NO_SCALE_CROP, 0,
+                                                   Fence::NO_FENCE);
+    igbProducer->queueBuffer(slot, input, &qbOutput);
+    ASSERT_NE(ui::Transform::ROT_INVALID, qbOutput.transformHint);
+
+    Transaction().apply(true /* synchronous */);
+
+    ASSERT_EQ(NO_ERROR, ScreenCapture::captureLayers(mCaptureArgs, mCaptureResults));
+
+    if (com_android_graphics_libgui_flags_bbq_support_scaling_modes()) {
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(255, 0, 0, {10, 10, 490, 490}));
+    } else {
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(255, 0, 0, {130, 130, 370, 370}));
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(0, 0, 255, {10, 10, 100, 490}));
+        ASSERT_NO_FATAL_FAILURE(checkScreenCapture(0, 0, 255, {400, 10, 490, 490}));
+    }
+}
+
 // b/196339769 verify we can can update the requested size while the in FREEZE scaling mode and
 // scale the buffer properly when the mode changes to SCALE_TO_WINDOW
 TEST_F(BLASTBufferQueueTest, ScalingModeChanges) {

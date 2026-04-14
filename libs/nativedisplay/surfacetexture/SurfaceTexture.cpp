@@ -538,7 +538,7 @@ void SurfaceTexture::dumpState(String8& result, const char* prefix) {
 sp<GraphicBuffer> SurfaceTexture::dequeueBuffer(int* outSlotid, android_dataspace* outDataspace,
                                                 HdrMetadata* outHdrMetadata,
                                                 float* outTransformMatrix, uint32_t* outTransform,
-                                                bool* outQueueEmpty,
+                                                uint32_t* outScalingMode, bool* outQueueEmpty,
                                                 SurfaceTexture_createReleaseFence createFence,
                                                 SurfaceTexture_fenceWait fenceWait,
                                                 void* fencePassThroughHandle, ARect* currentCrop) {
@@ -559,6 +559,7 @@ sp<GraphicBuffer> SurfaceTexture::dequeueBuffer(int* outSlotid, android_dataspac
                                           *this, createFence, fenceWait, fencePassThroughHandle);
     memcpy(outTransformMatrix, mCurrentTransformMatrix, sizeof(mCurrentTransformMatrix));
     *outTransform = mCurrentTransform;
+    *outScalingMode = mCurrentScalingMode;
     *currentCrop = mCurrentCrop;
     return buffer;
 }

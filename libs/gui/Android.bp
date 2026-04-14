@@ -427,6 +427,7 @@ cc_defaults {
         "libguiflags",
     ],
     shared_libs: [
+        "libaconfig_storage_read_api_cc",
         "libbinder",
         "libGLESv2",
     ],
@@ -473,10 +474,6 @@ cc_library_shared {
 
     static_libs: [
         "libsurfaceflingerflags",
-    ],
-
-    shared_libs: [
-        "libaconfig_storage_read_api_cc",
     ],
 
     afdo: true,
