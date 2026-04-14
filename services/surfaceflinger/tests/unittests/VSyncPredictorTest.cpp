@@ -1287,6 +1287,71 @@ TEST_F(VSyncPredictorTest, synchronizesWithSingleSample) {
     // Model still predicts based on the last valid sample
     EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(timestamp), Eq(timestamp + kPeriod));
 }
+
+TEST_F(VSyncPredictorTest, filterBadVsyncWithSingleSample) {
+    SET_FLAG_FOR_TEST(flags::use_last_vsync_predict, true);
+    auto constexpr kPeriod = 8'000'000;
+    auto constexpr kRefreshRate = Fps::fromPeriodNsecs(kPeriod);
+    hal::VrrConfig vrrConfig{.minFrameIntervalNs = kPeriod};
+    const auto mode =
+            ftl::as_non_null(createVrrDisplayMode(DisplayModeId(0), kRefreshRate, vrrConfig));
+
+    constexpr size_t kHistorySize = 1;
+    constexpr size_t kMinSamples = 1;
+    VSyncPredictor vrrTracker{std::make_unique<ClockWrapper>(mClock), mode, kHistorySize,
+                              kMinSamples, kOutlierTolerancePercent};
+
+    // Initial timestamp is accepted.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(0));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(0), Eq(kPeriod));
+
+    // ts=12 is rejected (not a multiple of 8ms from 0), but stored in history.
+    EXPECT_FALSE(vrrTracker.addVsyncTimestamp(12'000'000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(12'000'000), Eq(16'000'000));
+
+    // ts=16 aligns with 0ms (2 * 8ms), so it's accepted.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(16'000'000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(16'000'000), Eq(24'000'000));
+
+    // ts=24 aligns with 16ms, so it's accepted.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(24'000'000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(24'000'000), Eq(32'000'000));
+
+    // ts=28 is rejected (misaligned with 16ms and 24ms).
+    EXPECT_FALSE(vrrTracker.addVsyncTimestamp(28'000'000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(28'000'000), Eq(32'000'000));
+
+    // ts=36 aligns with the previously rejected 28ms (8ms apart), so it's accepted.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(36'000'000));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(36'000'000), Eq(44'000'000));
+
+    // Duplicate detection.
+    EXPECT_FALSE(vrrTracker.addVsyncTimestamp(36'100'000));
+
+    // Valid pulse after duplicate.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(44'000'000));
+
+    // Reset after idle gap (> 200ms).
+    mClock->setNow(300'000'000);
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(300'000'000));
+
+    // Mode switch: 125Hz (8ms) -> 60Hz (16.66ms).
+    auto constexpr kNewPeriod = 16'666'666;
+    auto constexpr kNewRefreshRate = Fps::fromPeriodNsecs(kNewPeriod);
+    hal::VrrConfig newVrrConfig{.minFrameIntervalNs = kNewPeriod};
+    const auto newMode =
+            ftl::as_non_null(createVrrDisplayMode(DisplayModeId(1), kNewRefreshRate, newVrrConfig));
+
+    vrrTracker.setDisplayModePtr(newMode);
+
+    // ts=310 is rejected (misaligned with 300ms using 16.66ms period).
+    EXPECT_FALSE(vrrTracker.addVsyncTimestamp(310'000'000));
+
+    // ts=326.66 aligns with 310ms, so it's accepted.
+    EXPECT_TRUE(vrrTracker.addVsyncTimestamp(310'000'000 + kNewPeriod));
+    EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(326'666'666),
+                Eq(310'000'000 + 2 * kNewPeriod));
+}
 } // namespace android::scheduler
 
 // TODO(b/129481165): remove the #pragma below and fix conversion issues

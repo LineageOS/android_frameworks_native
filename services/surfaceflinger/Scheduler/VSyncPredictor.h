@@ -66,6 +66,12 @@ public:
         nsecs_t intercept;
     };
 
+    enum class LastVsyncStatus {
+        Accepted,
+        Duplicated,
+        Unaligned,
+    };
+
     ModelAccuracy getModelAccuracy(nsecs_t timestamp) const final EXCLUDES(mMutex);
 
     VSyncPredictor::Model getVSyncPredictionModel() const EXCLUDES(mMutex);
@@ -149,6 +155,11 @@ private:
 
     size_t next(size_t i) const REQUIRES(mMutex);
     bool validate(nsecs_t timestamp) const REQUIRES(mMutex);
+    LastVsyncStatus validateLastVsync(nsecs_t timestamp) REQUIRES(mMutex);
+
+    bool updateOneSampleModel(nsecs_t timestamp) REQUIRES(mMutex);
+    bool updateRegressionModel(nsecs_t timestamp) REQUIRES(mMutex);
+
     Model getVSyncPredictionModelLocked() const REQUIRES(mMutex);
     ModelAccuracy getModelAccuracyLocked(nsecs_t knownVsync) const REQUIRES(mMutex);
     HwVsyncStability calculateVsyncStability(nsecs_t timestamp) const REQUIRES(mMutex);
@@ -179,6 +190,7 @@ private:
 
     size_t mLastTimestampIndex GUARDED_BY(mMutex) = 0;
     std::vector<nsecs_t> mTimestamps GUARDED_BY(mMutex);
+    ui::RingBuffer<nsecs_t, 2> mRecentTimestamps GUARDED_BY(mMutex);
 
     // Rolling buffer of the last n error samples relative to the ideal period.
     // Used to calculate the standard deviation (stability) of the hardware vsync signal.
