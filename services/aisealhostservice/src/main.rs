@@ -36,7 +36,7 @@ use aisealhostservice_aidl::aidl::android::aiseal::IAiSealHostService::{
 use android_os_permissions_aidl::aidl::android::os::IPermissionController::IPermissionController;
 use android_system_virtualizationcommon::aidl::android::system::virtualizationcommon::{
     ICEStoreKEK::{BnCEStoreKEK, ICEStoreKEK},
-    IGuestAgent::IGuestAgent,
+    IMicrodroidGuestAgent::{BpMicrodroidGuestAgent, IMicrodroidGuestAgent},
 };
 use android_system_virtualizationservice::aidl::android::system::virtualizationservice::{
     CpuOptions::CpuOptions,
@@ -448,12 +448,18 @@ impl AiSealInternalService {
         )
     }
 
-    fn get_guest_agent(&self) -> binder::Result<Strong<dyn IGuestAgent>> {
-        let Some(guest_agent) = self.instance.vm.getGuestAgent()? else {
-            return Err(anyhow!("No guest agent"))
-                .or_binder_exception(ExceptionCode::ILLEGAL_STATE);
-        };
-        Ok(guest_agent)
+    fn get_guest_agent(&self) -> binder::Result<Strong<dyn IMicrodroidGuestAgent>> {
+        let guest_agent = self.instance.get_guest_agent()?;
+
+        let ext_binder = guest_agent
+            .getAgentExtension(<BpMicrodroidGuestAgent as IMicrodroidGuestAgent>::get_descriptor())?
+            .ok_or_else(|| anyhow!("No IMicrodroidGuestAgent extension"))
+            .or_binder_exception(ExceptionCode::ILLEGAL_STATE)?;
+
+        ext_binder
+            .into_interface::<dyn IMicrodroidGuestAgent>()
+            .map_err(|_| anyhow!("Failed to cast extension to IMicrodroidGuestAgent"))
+            .or_binder_exception(ExceptionCode::ILLEGAL_STATE)
     }
 }
 
