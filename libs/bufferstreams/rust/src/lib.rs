@@ -24,7 +24,7 @@ use buffers::Buffer;
 pub use stream_config::*;
 
 /// This function will print Hello World.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn hello() -> bool {
     println!("Hello world.");
     true

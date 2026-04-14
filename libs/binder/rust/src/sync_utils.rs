@@ -3,7 +3,7 @@
 #[cfg(all(feature = "std", not(single_threaded)))]
 #[macro_export]
 macro_rules! panic_if_poisoned {
-    ( $poisonable:expr ) => {
+    ( $poisonable:expr_2021 ) => {
         $poisonable.unwrap()
     };
 }
@@ -13,7 +13,7 @@ macro_rules! panic_if_poisoned {
 #[cfg(single_threaded)]
 #[macro_export]
 macro_rules! panic_if_poisoned {
-    ( $unpoisonable:expr ) => {
+    ( $unpoisonable:expr_2021 ) => {
         // spin::Mutex does not support poisoning and returns
         // a MutexGuard directly
         $unpoisonable
