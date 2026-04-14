@@ -27,6 +27,7 @@
 #include <com_android_input_flags.h>
 #include <ftl/enum.h>
 #include <log/log_event_list.h>
+#include <expected>
 #if defined(__ANDROID__)
 #include <gui/SurfaceComposerClient.h>
 #endif
@@ -829,24 +830,6 @@ private:
     std::unique_ptr<trace::EventTrackerInterface> mEventTracker;
     const nsecs_t mProcessingTimestamp;
 };
-
-/**
- * This is needed to help use "InputEventInjectionResult" with base::Result.
- */
-template <typename T>
-struct EnumErrorWrapper {
-    T mVal;
-    EnumErrorWrapper(T&& e) : mVal(std::forward<T>(e)) {}
-    operator const T&() const { return mVal; }
-    T value() const { return mVal; }
-    std::string print() const { return ftl::enum_string(mVal); }
-};
-
-Error<EnumErrorWrapper<InputEventInjectionResult>> injectionError(InputEventInjectionResult&& e) {
-    LOG_ALWAYS_FATAL_IF(e == InputEventInjectionResult::SUCCEEDED);
-    return Error<EnumErrorWrapper<InputEventInjectionResult>>(
-            std::forward<InputEventInjectionResult>(e));
-}
 
 InputTarget createInputTarget(const std::shared_ptr<Connection>& connection,
                               const sp<android::gui::WindowInfoHandle>& windowHandle,
@@ -2034,14 +2017,14 @@ bool InputDispatcher::dispatchKeyLocked(nsecs_t currentTime, std::shared_ptr<con
     }
 
     // Identify targets.
-    Result<sp<WindowInfoHandle>, InputEventInjectionResult> result =
+    std::expected<sp<WindowInfoHandle>, InputEventInjectionResult> result =
             findFocusedWindowTargetLocked(currentTime, *entry, nextWakeupTime);
 
-    if (!result.ok()) {
-        if (result.error().code() == InputEventInjectionResult::PENDING) {
+    if (!result.has_value()) {
+        if (result.error() == InputEventInjectionResult::PENDING) {
             return false;
         }
-        setInjectionResult(*entry, result.error().code());
+        setInjectionResult(*entry, result.error());
         return true;
     }
     sp<WindowInfoHandle>& focusedWindow = *result;
@@ -2214,7 +2197,7 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
             pilferPointersLocked(mDragState->dragWindow->getToken());
         }
 
-        Result<std::vector<InputTarget>, InputEventInjectionResult> result =
+        std::expected<std::vector<InputTarget>, InputEventInjectionResult> result =
                 mTouchStates
                         .findTouchedWindowTargets(currentTime, *entry,
                                                   mDragState ? mDragState->dragWindow : nullptr,
@@ -2225,17 +2208,17 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
                                                                           logDispatchStateLocked,
                                                                   this, /*delay=*/0ms));
 
-        if (result.ok()) {
+        if (result.has_value()) {
             inputTargets = std::move(*result);
             injectionResult = InputEventInjectionResult::SUCCEEDED;
         } else {
-            injectionResult = result.error().code();
+            injectionResult = result.error();
         }
     } else {
         // Non touch event.  (eg. trackball)
-        Result<sp<WindowInfoHandle>, InputEventInjectionResult> result =
+        std::expected<sp<WindowInfoHandle>, InputEventInjectionResult> result =
                 findFocusedWindowTargetLocked(currentTime, *entry, nextWakeupTime);
-        if (result.ok()) {
+        if (result.has_value()) {
             sp<WindowInfoHandle>& focusedWindow = *result;
             LOG_ALWAYS_FATAL_IF(focusedWindow == nullptr);
             addWindowTargetLocked(focusedWindow, InputTarget::DispatchMode::AS_IS,
@@ -2243,7 +2226,7 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
                                   inputTargets);
             injectionResult = InputEventInjectionResult::SUCCEEDED;
         } else {
-            injectionResult = result.error().code();
+            injectionResult = result.error();
         }
     }
     if (injectionResult == InputEventInjectionResult::PENDING) {
@@ -2446,7 +2429,7 @@ bool InputDispatcher::shouldWaitToSendKeyLocked(nsecs_t currentTime,
     return false;
 }
 
-Result<sp<WindowInfoHandle>, InputEventInjectionResult>
+std::expected<sp<WindowInfoHandle>, InputEventInjectionResult>
 InputDispatcher::findFocusedWindowTargetLocked(nsecs_t currentTime, const EventEntry& entry,
                                                nsecs_t& nextWakeupTime) {
     ui::LogicalDisplayId displayId = getTargetDisplayId(entry);
@@ -2460,13 +2443,13 @@ InputDispatcher::findFocusedWindowTargetLocked(nsecs_t currentTime, const EventE
         ALOGI("Dropping %s event because there is no focused window or focused application in "
               "display %s.",
               ftl::enum_string(entry.type).c_str(), displayId.toString().c_str());
-        return injectionError(InputEventInjectionResult::FAILED);
+        return std::unexpected(InputEventInjectionResult::FAILED);
     }
 
     // Drop key events if requested by input feature
     if (focusedWindowHandle != nullptr &&
         shouldDropInput(entry, focusedWindowHandle, mWindowInfos)) {
-        return injectionError(InputEventInjectionResult::FAILED);
+        return std::unexpected(InputEventInjectionResult::FAILED);
     }
 
     // Compatibility behavior: raise ANR if there is a focused application, but no focused window.
@@ -2490,15 +2473,15 @@ InputDispatcher::findFocusedWindowTargetLocked(nsecs_t currentTime, const EventE
                   "window when it finishes starting up. Will wait for %" PRId64 "ms",
                   focusedApplicationHandle->getName().c_str(), millis(timeout));
             nextWakeupTime = std::min(nextWakeupTime, mNoFocusedWindowAnrState->timeoutEndTime);
-            return injectionError(InputEventInjectionResult::PENDING);
+            return std::unexpected(InputEventInjectionResult::PENDING);
         } else if (currentTime > mNoFocusedWindowAnrState->timeoutEndTime) {
             // Already raised ANR. Drop the event
             ALOGE("Dropping %s event because there is no focused window",
                   ftl::enum_string(entry.type).c_str());
-            return injectionError(InputEventInjectionResult::FAILED);
+            return std::unexpected(InputEventInjectionResult::FAILED);
         } else {
             // Still waiting for the focused window
-            return injectionError(InputEventInjectionResult::PENDING);
+            return std::unexpected(InputEventInjectionResult::PENDING);
         }
     }
 
@@ -2508,13 +2491,13 @@ InputDispatcher::findFocusedWindowTargetLocked(nsecs_t currentTime, const EventE
     // Verify targeted injection.
     if (const auto err = verifyTargetedInjection(focusedWindowHandle, entry); err) {
         ALOGW("Dropping injected event: %s", (*err).c_str());
-        return injectionError(InputEventInjectionResult::TARGET_MISMATCH);
+        return std::unexpected(InputEventInjectionResult::TARGET_MISMATCH);
     }
 
     if (focusedWindowHandle->getInfo()->inputConfig.test(
                 WindowInfo::InputConfig::PAUSE_DISPATCHING)) {
         ALOGI("Waiting because %s is paused", focusedWindowHandle->getName().c_str());
-        return injectionError(InputEventInjectionResult::PENDING);
+        return std::unexpected(InputEventInjectionResult::PENDING);
     }
 
     // If the event is a key event, then we must wait for all previous events to
@@ -2531,14 +2514,14 @@ InputDispatcher::findFocusedWindowTargetLocked(nsecs_t currentTime, const EventE
     if (entry.type == EventEntry::Type::KEY) {
         if (shouldWaitToSendKeyLocked(currentTime, focusedWindowHandle->getName().c_str())) {
             nextWakeupTime = std::min(nextWakeupTime, *mKeyIsWaitingForEventsTimeout);
-            return injectionError(InputEventInjectionResult::PENDING);
+            return std::unexpected(InputEventInjectionResult::PENDING);
         }
     }
     // Success!
     return focusedWindowHandle;
 }
 
-base::Result<std::vector<InputTarget>, os::InputEventInjectionResult>
+std::expected<std::vector<InputTarget>, InputEventInjectionResult>
 InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
         nsecs_t currentTime, const MotionEntry& entry,
         const sp<android::gui::WindowInfoHandle> dragWindow,
@@ -2585,7 +2568,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
             // Started hovering, but the device is already down: reject the hover event
             LOG(ERROR) << "Got hover event " << entry.getDescription()
                        << " but the device is already down " << oldState->dump();
-            return injectionError(InputEventInjectionResult::FAILED);
+            return std::unexpected(InputEventInjectionResult::FAILED);
         }
         // For hover actions, we will treat 'tempTouchState' as a new state, so let's erase
         // all of the existing hovering pointers and recompute.
@@ -2613,7 +2596,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
         // Verify targeted injection.
         if (const auto err = verifyTargetedInjection(newTouchedWindowHandle, entry); err) {
             ALOGW("Dropping injected touch event: %s", (*err).c_str());
-            return injectionError(InputEventInjectionResult::TARGET_MISMATCH);
+            return std::unexpected(InputEventInjectionResult::TARGET_MISMATCH);
         }
 
         if (newTouchedWindowHandle != nullptr &&
@@ -2644,7 +2627,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
         if (newTouchedWindows.empty()) {
             LOG(INFO) << "Dropping event because there is no touchable window at (" << x << ", "
                       << y << ") on display " << displayId << ": " << entry;
-            return injectionError(InputEventInjectionResult::FAILED);
+            return std::unexpected(InputEventInjectionResult::FAILED);
         }
 
         for (const sp<WindowInfoHandle>& windowHandle : newTouchedWindows) {
@@ -2734,7 +2717,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
                     << "Dropping event because the pointer for device " << entry.deviceId
                     << " is not down or we previously dropped the pointer down event in display "
                     << displayId << ": " << entry.getDescription();
-            return injectionError(InputEventInjectionResult::FAILED);
+            return std::unexpected(InputEventInjectionResult::FAILED);
         }
 
         // If the pointer is not currently hovering, then ignore the event.
@@ -2745,7 +2728,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
                 LOG(INFO) << "Dropping event because the hovering pointer is not in any windows in "
                              "display "
                           << displayId << ": " << entry.getDescription();
-                return injectionError(InputEventInjectionResult::FAILED);
+                return std::unexpected(InputEventInjectionResult::FAILED);
             }
             tempTouchState.removeHoveringPointer(entry.deviceId, pointerId);
         }
@@ -2766,7 +2749,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
             // Verify targeted injection.
             if (const auto err = verifyTargetedInjection(newTouchedWindowHandle, entry); err) {
                 ALOGW("Dropping injected event: %s", (*err).c_str());
-                return injectionError(InputEventInjectionResult::TARGET_MISMATCH);
+                return std::unexpected(InputEventInjectionResult::TARGET_MISMATCH);
             }
 
             // Do not slide events to the window which can not receive motion event
@@ -2857,7 +2840,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
             ALOGW("Dropping targeted injection: At least one touched window is not owned by uid "
                   "%s:%s",
                   entry.injectionState->targetUid->toString().c_str(), errs.c_str());
-            return injectionError(InputEventInjectionResult::TARGET_MISMATCH);
+            return std::unexpected(InputEventInjectionResult::TARGET_MISMATCH);
         }
     }
 
@@ -2915,7 +2898,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
 
     if (targets.empty()) {
         LOG(INFO) << "Dropping event because no targets were found: " << entry.getDescription();
-        return injectionError(InputEventInjectionResult::FAILED);
+        return std::unexpected(InputEventInjectionResult::FAILED);
     }
 
     // If we only have windows getting ACTION_OUTSIDE, then drop the event, because there is no
@@ -2925,7 +2908,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
         })) {
         LOG(INFO) << "Dropping event because all windows would just receive ACTION_OUTSIDE: "
                   << entry.getDescription();
-        return injectionError(InputEventInjectionResult::FAILED);
+        return std::unexpected(InputEventInjectionResult::FAILED);
     }
 
     // Now that we have generated all of the input targets for this event, reset the dispatch

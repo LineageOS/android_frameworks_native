@@ -17,6 +17,7 @@
 #pragma once
 
 #include <com_android_input_flags.h>
+#include <expected>
 
 #include "AnrTracker.h"
 #include "CancellationOptions.h"
@@ -407,7 +408,7 @@ private:
                                     std::function<void()> dump,
                                     std::vector<InputTarget>& inputTargets);
 
-        base::Result<std::vector<InputTarget>, android::os::InputEventInjectionResult>
+        std::expected<std::vector<InputTarget>, android::os::InputEventInjectionResult>
         findTouchedWindowTargets(nsecs_t currentTime, const MotionEntry& entry,
                                  const sp<android::gui::WindowInfoHandle> dragWindow,
                                  std::function<void(const MotionEntry&)> addDragEvent,
@@ -867,7 +868,7 @@ private:
     void resetNoFocusedWindowTimeoutLocked() REQUIRES(mLock);
 
     ui::LogicalDisplayId getTargetDisplayId(const EventEntry& entry);
-    base::Result<sp<android::gui::WindowInfoHandle>, android::os::InputEventInjectionResult>
+    std::expected<sp<android::gui::WindowInfoHandle>, android::os::InputEventInjectionResult>
     findFocusedWindowTargetLocked(nsecs_t currentTime, const EventEntry& entry,
                                   nsecs_t& nextWakeupTime) REQUIRES(mLock);
 
