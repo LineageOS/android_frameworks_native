@@ -84,9 +84,19 @@ binder_status_t AParcel_setDataPosition(const AParcel* _Nonnull parcel, int32_t 
  *
  * \return The size of the parcel. This will always be greater than 0. The values returned by this
  * function before and after calling various reads and writes are not defined. Only the delta
- * between two positions between a specific sequence of calls is defined. For instance, if position
- * is X, writeBool is called, and then position is Y, readBool can be called from position X will
- * return the same value, and then position will be Y.
+ * between two positions between a specific sequence of calls is defined.
+ *
+ * @code
+ * // For instance, if:
+ * int32_t X = AParcel_getDataPosition(parcel);
+ * AParcel_writeBool(parcel, b);
+ * int32_t Y = AParcel_getDataPosition(parcel);
+ * // ...
+ * AParcel_setDataPosition(parcel, X);
+ * AParcel_readBool(parcel, &b);
+ * int32_t Z = AParcel_getDataPosition(parcel);
+ * // then Y == Z
+ * @endcode
  */
 int32_t AParcel_getDataPosition(const AParcel* _Nonnull parcel) __INTRODUCED_IN(29);
 
@@ -442,7 +452,7 @@ binder_status_t AParcel_readStrongBinder(const AParcel* _Nonnull parcel,
  * Writes a file descriptor to the next location in a non-null parcel. This does not take ownership
  * of fd.
  *
- * This corresponds to the SDK's android.os.ParcelFileDescriptor.
+ * This corresponds to the SDK's `android.os.ParcelFileDescriptor`.
  *
  * Available since API level 29.
  *
@@ -459,7 +469,7 @@ binder_status_t AParcel_writeParcelFileDescriptor(AParcel* _Nonnull parcel, int 
  *
  * The returned fd must be closed.
  *
- * This corresponds to the SDK's android.os.ParcelFileDescriptor.
+ * This corresponds to the SDK's `android.os.ParcelFileDescriptor`.
  *
  * Available since API level 29.
  *

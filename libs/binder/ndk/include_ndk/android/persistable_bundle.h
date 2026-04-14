@@ -29,13 +29,12 @@
 
 __BEGIN_DECLS
 
-/*
+/**
  * A mapping from string keys to values of various types.
- * See frameworks/base/core/java/android/os/PersistableBundle.java
- * for the Java type than can be used in SDK APIs.
+ * See `android.os.PersistableBundle` for the Java type than can be used in SDK APIs.
  * APersistableBundle exists to be used in AIDL interfaces and seamlessly
  * interact with framework services.
- * frameworks/native/libs/binder/ndk/include_cpp/android/persistable_bundle_aidl.h
+ * `android/persistable_bundle_aidl.h`
  * contains the AIDL type used in the ndk backend of AIDL interfaces.
  */
 struct APersistableBundle;
