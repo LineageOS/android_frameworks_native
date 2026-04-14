@@ -20,9 +20,9 @@
 
 #define ASSERT_FOCUS_CHANGE(_changes, _oldFocus, _newFocus) \
     {                                                       \
-        ASSERT_TRUE(_changes.has_value());                  \
-        ASSERT_EQ(_oldFocus, _changes->oldFocus);           \
-        ASSERT_EQ(_newFocus, _changes->newFocus);           \
+        ASSERT_EQ(1u, _changes.size());                     \
+        ASSERT_EQ(_oldFocus, _changes[0].oldFocus);         \
+        ASSERT_EQ(_newFocus, _changes[0].newFocus);         \
     }
 
 // atest inputflinger_tests:FocusResolverTest
@@ -71,22 +71,22 @@ TEST(FocusResolverTest, SetFocusedWindow) {
     request.displayId = 42;
     request.token = focusableWindowToken;
     FocusResolver focusResolver;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, windows);
     ASSERT_FOCUS_CHANGE(changes, /*from*/ nullptr, /*to*/ focusableWindowToken);
-    ASSERT_EQ(ui::LogicalDisplayId{request.displayId}, changes->displayId);
+    ASSERT_EQ(ui::LogicalDisplayId{request.displayId}, changes[0].displayId);
 
     // invisible window cannot get focused
     request.token = invisibleWindowToken;
     changes = focusResolver.setFocusedWindow(request, windows);
-    ASSERT_EQ(focusableWindowToken, changes->oldFocus);
-    ASSERT_EQ(nullptr, changes->newFocus);
+    ASSERT_EQ(focusableWindowToken, changes[0].oldFocus);
+    ASSERT_EQ(nullptr, changes[0].newFocus);
     ASSERT_FOCUS_CHANGE(changes, /*from*/ focusableWindowToken, /*to*/ nullptr);
 
     // unfocusableWindowToken window cannot get focused
     request.token = unfocusableWindowToken;
     changes = focusResolver.setFocusedWindow(request, windows);
-    ASSERT_FALSE(changes);
+    ASSERT_TRUE(changes.empty());
 }
 
 TEST(FocusResolverTest, RemoveFocusFromFocusedWindow) {
@@ -101,15 +101,15 @@ TEST(FocusResolverTest, RemoveFocusFromFocusedWindow) {
     FocusResolver focusResolver;
     // Focusable window gets focus.
     request.token = focusableWindowToken;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, windows);
     ASSERT_FOCUS_CHANGE(changes, nullptr, focusableWindowToken);
 
     // Window token of a request is null, focus should be revoked.
     request.token = NULL;
     changes = focusResolver.setFocusedWindow(request, windows);
-    ASSERT_EQ(focusableWindowToken, changes->oldFocus);
-    ASSERT_EQ(nullptr, changes->newFocus);
+    ASSERT_EQ(focusableWindowToken, changes[0].oldFocus);
+    ASSERT_EQ(nullptr, changes[0].newFocus);
     ASSERT_FOCUS_CHANGE(changes, focusableWindowToken, nullptr);
 }
 
@@ -138,7 +138,7 @@ TEST(FocusResolverTest, SetFocusedMirroredWindow) {
     request.displayId = 42;
     request.token = focusableWindowToken;
     FocusResolver focusResolver;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, windows);
     ASSERT_FOCUS_CHANGE(changes, /*from*/ nullptr, /*to*/ focusableWindowToken);
 
@@ -164,22 +164,22 @@ TEST(FocusResolverTest, FocusTransferToMirror) {
     request.displayId = 42;
     request.token = focusableWindowToken;
     FocusResolver focusResolver;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, {window, mirror});
     ASSERT_FOCUS_CHANGE(changes, /*from*/ nullptr, /*to*/ focusableWindowToken);
 
     // The mirror window now comes on top, and the focus does not change
     changes = focusResolver.setInputWindows(ui::LogicalDisplayId{request.displayId},
                                             {mirror, window});
-    ASSERT_FALSE(changes.has_value());
+    ASSERT_TRUE(changes.empty());
 
     // The window now comes on top while the mirror is removed, and the focus does not change
     changes = focusResolver.setInputWindows(ui::LogicalDisplayId{request.displayId}, {window});
-    ASSERT_FALSE(changes.has_value());
+    ASSERT_TRUE(changes.empty());
 
     // The window is removed but the mirror is on top, and focus does not change
     changes = focusResolver.setInputWindows(ui::LogicalDisplayId{request.displayId}, {mirror});
-    ASSERT_FALSE(changes.has_value());
+    ASSERT_TRUE(changes.empty());
 
     // All windows removed
     changes = focusResolver.setInputWindows(ui::LogicalDisplayId{request.displayId}, {});
@@ -199,13 +199,13 @@ TEST(FocusResolverTest, SetInputWindows) {
     request.displayId = 42;
     request.token = focusableWindowToken;
     FocusResolver focusResolver;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, windows);
-    ASSERT_EQ(focusableWindowToken, changes->newFocus);
+    ASSERT_EQ(focusableWindowToken, changes[0].newFocus);
 
     // When there are no changes to the window, focus does not change
     changes = focusResolver.setInputWindows(ui::LogicalDisplayId{request.displayId}, windows);
-    ASSERT_FALSE(changes.has_value());
+    ASSERT_TRUE(changes.empty());
 
     // Window visibility changes and the window loses focus
     window->setVisible(false);
@@ -227,9 +227,9 @@ TEST(FocusResolverTest, FocusRequestsCanBePending) {
     request.displayId = 42;
     request.token = invisibleWindowToken;
     FocusResolver focusResolver;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, windows);
-    ASSERT_FALSE(changes);
+    ASSERT_TRUE(changes.empty());
 
     // Window visibility changes and the window gets focused
     invisibleWindow->setVisible(true);
@@ -251,9 +251,9 @@ TEST(FocusResolverTest, FocusRequestsArePersistent) {
     request.displayId = 42;
     request.token = windowToken;
     FocusResolver focusResolver;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, windows);
-    ASSERT_FALSE(changes);
+    ASSERT_TRUE(changes.empty());
 
     // Focusability changes and the window gets focused
     window->setFocusable(true);
@@ -301,7 +301,7 @@ TEST(FocusResolverTest, FocusTransferTarget) {
     hostWindow->editInfo()->focusTransferTarget = embeddedWindowToken;
 
     FocusResolver focusResolver;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, windows);
     // Embedded was not focusable so host gains focus.
     ASSERT_FOCUS_CHANGE(changes, /*from*/ nullptr, /*to*/ hostWindowToken);
@@ -329,7 +329,7 @@ TEST(FocusResolverTest, FocusTransferTarget) {
     // Set invalid token for focusTransferTarget. Host will remain focus
     hostWindow->editInfo()->focusTransferTarget = sp<BBinder>::make();
     changes = focusResolver.setInputWindows(ui::LogicalDisplayId{request.displayId}, windows);
-    ASSERT_FALSE(changes);
+    ASSERT_TRUE(changes.empty());
 }
 
 TEST(FocusResolverTest, FocusTransferMultipleInChain) {
@@ -360,7 +360,7 @@ TEST(FocusResolverTest, FocusTransferMultipleInChain) {
     embeddedWindow->editInfo()->focusTransferTarget = embeddedWindowToken2;
 
     FocusResolver focusResolver;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, windows);
     ASSERT_FOCUS_CHANGE(changes, /*from*/ nullptr, /*to*/ embeddedWindowToken2);
 }
@@ -394,7 +394,7 @@ TEST(FocusResolverTest, FocusTransferTargetCycle) {
     embeddedWindow2->editInfo()->focusTransferTarget = hostWindowToken;
 
     FocusResolver focusResolver;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, windows);
     // Cycle will be detected and stop right before trying to transfer token to host again.
     ASSERT_FOCUS_CHANGE(changes, /*from*/ nullptr, /*to*/ embeddedWindowToken2);
@@ -413,10 +413,10 @@ TEST(FocusResolverTest, FocusRequestsAreClearedWhenWindowIsRemoved) {
     request.displayId = 42;
     request.token = windowToken;
     FocusResolver focusResolver;
-    std::optional<FocusResolver::FocusChanges> changes =
+    std::vector<FocusResolver::FocusChanges> changes =
             focusResolver.setFocusedWindow(request, windows);
     ASSERT_FOCUS_CHANGE(changes, /*from*/ nullptr, /*to*/ windowToken);
-    ASSERT_EQ(ui::LogicalDisplayId{request.displayId}, changes->displayId);
+    ASSERT_EQ(ui::LogicalDisplayId{request.displayId}, changes[0].displayId);
 
     // When a display is removed, all windows are removed from the display
     // and our focused window loses focus
@@ -426,7 +426,7 @@ TEST(FocusResolverTest, FocusRequestsAreClearedWhenWindowIsRemoved) {
 
     // When a display is re-added, the window does not get focus since the request was cleared.
     changes = focusResolver.setInputWindows(ui::LogicalDisplayId{request.displayId}, windows);
-    ASSERT_FALSE(changes);
+    ASSERT_TRUE(changes.empty());
 }
 
 } // namespace android::inputdispatcher

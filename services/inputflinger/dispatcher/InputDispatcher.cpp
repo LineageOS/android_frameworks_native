@@ -5716,10 +5716,10 @@ void InputDispatcher::setInputWindowsLocked(
         const std::vector<sp<WindowInfoHandle>>& windowHandles =
                 mWindowInfos.getWindowHandlesForDisplay(displayId);
 
-        std::optional<FocusResolver::FocusChanges> changes =
+        std::vector<FocusResolver::FocusChanges> allChanges =
                 mFocusResolver.setInputWindows(displayId, windowHandles);
-        if (changes) {
-            onFocusChangedLocked(*changes, traceContext.getTracker(), removedFocusedWindowHandle);
+        for (const auto& changes : allChanges) {
+            onFocusChangedLocked(changes, traceContext.getTracker(), removedFocusedWindowHandle);
         }
 
         const std::list<CancellationOptions> cancellations =
@@ -7195,13 +7195,13 @@ bool InputDispatcher::waitForIdle() const {
 void InputDispatcher::setFocusedWindow(const FocusRequest& request) {
     { // acquire lock
         std::scoped_lock _l(mLock);
-        std::optional<FocusResolver::FocusChanges> changes =
+        std::vector<FocusResolver::FocusChanges> allChanges =
                 mFocusResolver.setFocusedWindow(request,
                                                 mWindowInfos.getWindowHandlesForDisplay(
                                                         ui::LogicalDisplayId{request.displayId}));
         ScopedSyntheticEventTracer traceContext(mTracer);
-        if (changes) {
-            onFocusChangedLocked(*changes, traceContext.getTracker());
+        for (const auto& changes : allChanges) {
+            onFocusChangedLocked(changes, traceContext.getTracker());
         }
     } // release lock
     // Wake up poll loop since it may need to make new input dispatching choices.

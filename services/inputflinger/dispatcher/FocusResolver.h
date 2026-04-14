@@ -58,10 +58,10 @@ public:
         ui::LogicalDisplayId displayId;
         std::string reason;
     };
-    std::optional<FocusResolver::FocusChanges> setInputWindows(
+    std::vector<FocusResolver::FocusChanges> setInputWindows(
             ui::LogicalDisplayId displayId,
             const std::vector<sp<android::gui::WindowInfoHandle>>& windows);
-    std::optional<FocusResolver::FocusChanges> setFocusedWindow(
+    std::vector<FocusResolver::FocusChanges> setFocusedWindow(
             const android::gui::FocusRequest& request,
             const std::vector<sp<android::gui::WindowInfoHandle>>& windows);
 
@@ -116,9 +116,10 @@ private:
     std::unordered_map<ui::LogicalDisplayId /* displayId */, Focusability>
             mLastFocusResultByDisplay;
 
-    std::optional<FocusResolver::FocusChanges> updateFocusedWindow(
-            ui::LogicalDisplayId displayId, const std::string& reason, const sp<IBinder>& token,
-            const std::string& tokenName = "");
+    std::vector<FocusResolver::FocusChanges> updateFocusedWindow(ui::LogicalDisplayId displayId,
+                                                                 const std::string& reason,
+                                                                 const sp<IBinder>& token,
+                                                                 const std::string& tokenName = "");
     std::optional<android::gui::FocusRequest> getFocusRequest(ui::LogicalDisplayId displayId);
 
     std::string dumpFocusedWindows() const;
