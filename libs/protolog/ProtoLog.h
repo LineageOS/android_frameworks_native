@@ -35,6 +35,7 @@ public:
     virtual const char* nextString() = 0;
     virtual void releaseString() = 0;
     virtual bool nextBool() = 0;
+    virtual void reportInvalidFormatSpecifier(const char* format, char specifier) = 0;
 };
 
 #ifdef __ANDROID__
