@@ -57,6 +57,7 @@ public:
         sp<IBinder> newFocus;
         ui::LogicalDisplayId displayId;
         std::string reason;
+        std::string tokenName;
     };
     std::vector<FocusResolver::FocusChanges> setInputWindows(
             const std::flat_map<ui::LogicalDisplayId,
