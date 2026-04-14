@@ -183,17 +183,19 @@ bool shouldResampleTool(ToolType toolType) {
 }
 
 // These axis values are relative to the previous event. When synthesizing a resampled event,
-// they are set to zero, so that consumers of these axis values can correctly accumulate the delta.
+// they are set to their default values, so that consumers of these axis values can correctly
+// accumulate the delta.
 // Note that they are not cleared in `InputConsumer::rewriteMessage` because the rewritten event
 // there is a real event containing delta from the last real event.
-constexpr std::array<int32_t, 7> relativeAxesToClearOnResample{
-        AMOTION_EVENT_AXIS_RELATIVE_X,
-        AMOTION_EVENT_AXIS_RELATIVE_Y,
-        AMOTION_EVENT_AXIS_GESTURE_X_OFFSET,
-        AMOTION_EVENT_AXIS_GESTURE_Y_OFFSET,
-        AMOTION_EVENT_AXIS_GESTURE_SCROLL_X_DISTANCE,
-        AMOTION_EVENT_AXIS_GESTURE_SCROLL_Y_DISTANCE,
-        AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR,
+const std::map<int32_t, float> kRelativeAxesResetValues = {
+        {AMOTION_EVENT_AXIS_RELATIVE_X, 0.0f},
+        {AMOTION_EVENT_AXIS_RELATIVE_Y, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_X_OFFSET, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_Y_OFFSET, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_SCROLL_X_DISTANCE, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_SCROLL_Y_DISTANCE, 0.0f},
+        // Scale factor is multiplicative
+        {AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.0f},
 };
 
 } // namespace
@@ -726,8 +728,8 @@ void InputConsumer::resampleTouchState(nsecs_t sampleTime, MotionEvent* event,
                                      lerp(currentCoords.getX(), otherCoords.getX(), alpha));
         resampledCoords.setAxisValue(AMOTION_EVENT_AXIS_Y,
                                      lerp(currentCoords.getY(), otherCoords.getY(), alpha));
-        for (int32_t axis : relativeAxesToClearOnResample) {
-            resampledCoords.setAxisValue(axis, 0);
+        for (const auto& [axis, resetValue] : kRelativeAxesResetValues) {
+            resampledCoords.setAxisValue(axis, resetValue);
         }
         ALOGD_IF(debugResampling(),
                  "[%d] - out (%0.3f, %0.3f), cur (%0.3f, %0.3f), "

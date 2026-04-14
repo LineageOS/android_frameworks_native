@@ -347,6 +347,45 @@ TEST_F(ResamplerTest, RelativeAxesAreCleared) {
                                                        {AMOTION_EVENT_AXIS_RELATIVE_Y, 1}}}});
 }
 
+TEST_F(ResamplerTest, PinchScaleFactorIsReset) {
+    MotionEvent motionEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 1.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0,
+                                       .x = 2.0f,
+                                       .y = 2.0f,
+                                       .isResampled = false,
+                                       .axisValues =
+                                               {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR,
+                                                 1.5f}}}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const InputMessage futureSample =
+            InputSample{15ms,
+                        {{.id = 0,
+                          .x = 3.0f,
+                          .y = 4.0f,
+                          .isResampled = false,
+                          .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.2f}}}}};
+
+    const MotionEvent originalMotionEvent = motionEvent;
+
+    mResampler->resampleMotionEvent(16ms, motionEvent, &futureSample);
+
+    // Resampled event should have the scale factor reset to 1.0f.
+    EXPECT_EQ(motionEvent.getAxisValue(AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 0), 1.0f);
+
+    // Historical values are preserved.
+    assertMotionEventHistoricalCoords(motionEvent, 1,
+                                      {{.id = 0,
+                                        .x = 2.0f,
+                                        .y = 2.0f,
+                                        .isResampled = false,
+                                        .axisValues = {
+                                                {AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR,
+                                                 1.5f}}}});
+}
+
 TEST_F(ResamplerTest, SinglePointerNotEnoughDataToResample) {
     MotionEvent motionEvent =
             InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 1.0f, .isResampled = false}}}},
