@@ -96,7 +96,7 @@ protected:
     impl::OutputCompositionState mOutputState;
 
     android::renderengine::mock::RenderEngine mRenderEngine;
-    TexturePool mTexturePool = TexturePool(mRenderEngine);
+    TexturePool mTexturePool = TexturePool(mRenderEngine, 3, 4);
 };
 
 void CachedSetTest::SetUp() {

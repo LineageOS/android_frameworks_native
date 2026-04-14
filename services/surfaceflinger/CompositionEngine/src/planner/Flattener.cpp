@@ -70,7 +70,9 @@ bool isSameStack(const std::vector<const LayerState*>& incomingLayers,
 } // namespace
 
 Flattener::Flattener(renderengine::RenderEngine& renderEngine, const Tunables& tunables)
-      : mRenderEngine(renderEngine), mTunables(tunables), mTexturePool(mRenderEngine) {}
+      : mRenderEngine(renderEngine),
+        mTunables(tunables),
+        mTexturePool(mRenderEngine, mTunables.mMinPoolSize, mTunables.mMaxPoolSize) {}
 
 NonBufferHash Flattener::flattenLayers(const std::vector<const LayerState*>& layers,
                                        NonBufferHash hash, time_point now) {
@@ -413,10 +415,11 @@ std::vector<Flattener::Run> Flattener::findCandidateRuns(time_point now) const {
 
         // Layers should also be considered inactive whenever their framerate is lower than 1fps.
         if (!layerIsInactive && currentSet->getLayerCount() == kNumLayersFpsConsideration) {
-            auto layerFps = currentSet->getFirstLayer().getState()->getFps();
-            if (layerFps > 0 && layerFps <= kFpsActiveThreshold) {
+            auto layerFps = Fps::fromValue(currentSet->getFirstLayer().getState()->getFps());
+            using namespace fps_approx_ops;
+            if (layerFps.isValid() && layerFps <= mTunables.mActiveFpsThreshold) {
                 SFTRACE_FORMAT("layer is considered inactive due to low FPS [%s] %f",
-                               currentSet->getFirstLayer().getName().c_str(), layerFps);
+                               currentSet->getFirstLayer().getName().c_str(), layerFps.getValue());
                 layerIsInactive = true;
             }
         }

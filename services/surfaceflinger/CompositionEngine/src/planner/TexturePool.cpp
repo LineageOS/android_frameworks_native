@@ -25,10 +25,9 @@ namespace android::compositionengine::impl::planner {
 void TexturePool::allocatePool() {
     mPool.clear();
     if (mEnabled && mSize.isValid()) {
-        mPool.resize(kMinPoolSize);
-        std::generate_n(mPool.begin(), kMinPoolSize, [&]() {
-            return Entry{genTexture(), nullptr};
-        });
+        mPool.resize(mMinPoolSize);
+        std::generate_n(mPool.begin(), mMinPoolSize,
+                        [&]() { return Entry{genTexture(), nullptr}; });
     }
 }
 
@@ -68,9 +67,9 @@ void TexturePool::returnTexture(std::shared_ptr<renderengine::ExternalTexture>&&
     }
 
     // Also ensure the pool does not grow beyond a maximum size.
-    if (mPool.size() == kMaxPoolSize) {
+    if (mPool.size() == mMaxPoolSize) {
         ALOGD("Deallocating texture from Planner's pool - max size [%" PRIu64 "] reached",
-              static_cast<uint64_t>(kMaxPoolSize));
+              static_cast<uint64_t>(mMaxPoolSize));
         return;
     }
 
