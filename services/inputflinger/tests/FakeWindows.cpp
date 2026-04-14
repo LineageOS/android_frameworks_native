@@ -259,11 +259,11 @@ void FakeInputReceiver::assertNoEvents(std::chrono::milliseconds timeout) {
 }
 
 sp<IBinder> FakeInputReceiver::getToken() {
-    return mConsumer.getChannel()->getConnectionToken();
+    return mConsumer.getInputChannelToken();
 }
 
 int FakeInputReceiver::getChannelFd() {
-    return mConsumer.getChannel()->getFd();
+    return mConsumer.getInputChannelFd();
 }
 
 // --- FakeWindowHandle ---

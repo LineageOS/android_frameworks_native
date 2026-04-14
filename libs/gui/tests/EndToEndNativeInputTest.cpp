@@ -127,7 +127,7 @@ public:
 
             mInputConsumer =
                     std::make_unique<InputConsumer>(InputChannel::create(std::move(tempChannel)));
-            mInputInfo->editInfo()->token = mInputConsumer->getChannel()->getConnectionToken();
+            mInputInfo->editInfo()->token = mInputConsumer->getInputChannelToken();
         }
 
         mInputInfo->editInfo()->name = "Test info";
@@ -280,7 +280,7 @@ public:
 
     virtual ~InputSurface() {
         if (mInputConsumer) {
-            mInputFlinger->removeInputChannel(mInputConsumer->getChannel()->getConnectionToken());
+            mInputFlinger->removeInputChannel(mInputConsumer->getInputChannelToken());
         }
     }
 
@@ -333,7 +333,7 @@ private:
         uint32_t seqId;
         const auto start = std::chrono::steady_clock::now();
         while (std::chrono::steady_clock::now() - start < timeout) {
-            mInputConsumer->getChannel()->waitForMessage(timeout);
+            mInputConsumer->waitForMessage(timeout);
 
             auto [result, unfinishedInputMessages] =
                     mInputConsumer->consume(&mInputEventFactory, true, -1, &seqId, &ev);
