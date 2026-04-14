@@ -218,9 +218,8 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LogsParametersCorrectly,
     int positive_int_param = 42;
     bool bool_param_true = true;
     bool bool_param_false = false;
-    PROTOLOG_W("MultiGroup", "Params: %s, %e, %f, %g, %d, %d, %o, %x, %b, %b", str_param,
-                double_param, double_param, double_param, negative_int_param, positive_int_param,
-                positive_int_param, positive_int_param, bool_param_true, bool_param_false);
+    PROTOLOG_W("MultiGroup", "Params: %s, %f, %d, %d, %b, %b", str_param, double_param,
+               negative_int_param, positive_int_param, bool_param_true, bool_param_false);
 
     std::string trace_str = StopAndReadTrace(session.get());
     auto tp = GetTraceProcessor(trace_str);
@@ -228,8 +227,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LogsParametersCorrectly,
     auto it = tp->ExecuteQuery("SELECT message FROM protolog WHERE tag = 'MultiGroup'");
     ASSERT_TRUE(it.Next());
     // Note: trace processor formats floating point numbers with up to 6 decimal places.
-    EXPECT_STREQ(it.Get(0).AsString(),
-            "Params: test_string, 3.140000e+00, 3.140000, 3.14, -42, 42, 52, 2a, true, false");
+    EXPECT_STREQ(it.Get(0).AsString(), "Params: test_string, 3.140000, -42, 42, true, false");
     ASSERT_FALSE(it.Next());
 }
 

@@ -259,10 +259,6 @@ public:
 
     bool nextBool() override { return va_arg(current_args_, int) != 0; }
 
-    void reportInvalidFormatSpecifier(const char* format, const char specifier) override {
-        ALOGE("Unknown format specifier '%c' in format string '%s'", specifier, format);
-    }
-
     // Disallow copy and assignment.
     VarArgumentProvider(const VarArgumentProvider&) = delete;
     VarArgumentProvider& operator=(const VarArgumentProvider&) = delete;
@@ -296,14 +292,11 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format,
                     if (p[0] == '%' && p[1] != '\0') {
                         switch (*++p) {
                             case 'd':
-                            case 'o':
-                            case 'x':
+                            case 'i':
                                 perfetto_protos_ProtoLogMessage_set_sint64_params(
                                         &protolog_msg, args_provider.nextInt());
                                 break;
-                            case 'e':
                             case 'f':
-                            case 'g':
                                 perfetto_protos_ProtoLogMessage_set_double_params(
                                         &protolog_msg, args_provider.nextDouble());
                                 break;
@@ -329,7 +322,7 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format,
                             case '%':
                                 break; // Skip '%%'
                             default:
-                                args_provider.reportInvalidFormatSpecifier(format, *p);
+                                ALOGE("Unknown format specifier: %c", *p);
                                 break;
                         }
                     }
