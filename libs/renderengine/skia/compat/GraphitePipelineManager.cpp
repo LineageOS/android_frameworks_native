@@ -257,6 +257,35 @@ skgpu::graphite::PaintOptions MouriMapToneMap(RuntimeEffectManager& effectManage
     return paintOptions;
 }
 
+skgpu::graphite::PaintOptions GainMap(RuntimeEffectManager& effectManager) {
+
+    SkColorInfo hdrCI { kRGBA_F16_SkColorType,
+                        kPremul_SkAlphaType,
+                        SkColorSpace::MakeSRGB() };
+    sk_sp<PrecompileShader> hdr = PrecompileShaders::Image(ImageShaderFlags::kExcludeCubic,
+                                                            { &hdrCI, 1 },
+                                                            {});
+
+    sk_sp<PrecompileShader> gainMap = PrecompileRuntimeEffects::MakePrecompileShader(
+            effectManager.mKnownEffects[kGainmapEffect],
+            {{ {{ create_tone_map(effectManager) }}, {{ std::move(hdr) }} }});
+
+    PaintOptions paintOptions;
+    paintOptions.setShaders({{ std::move(gainMap) }});
+    paintOptions.setBlendModes(SKSPAN_INIT_ONE( SkBlendMode::kSrc ));
+    return paintOptions;
+}
+
+skgpu::graphite::PaintOptions BoxShadow(RuntimeEffectManager& effectManager) {
+    sk_sp<PrecompileShader> boxShadow = PrecompileRuntimeEffects::MakePrecompileShader(
+            effectManager.mKnownEffects[kBoxShadowEffect]);
+
+    PaintOptions paintOptions;
+    paintOptions.setShaders({{ std::move(boxShadow) }});
+    paintOptions.setBlendModes(SKSPAN_INIT_ONE( SkBlendMode::kSrcOver ));
+    return paintOptions;
+}
+
 skgpu::graphite::PaintOptions BlurFilterMix(RuntimeEffectManager& effectManager) {
     sk_sp<SkRuntimeEffect> mixEffect = effectManager.mKnownEffects[kBlurFilter_MixEffect];
 
@@ -589,6 +618,13 @@ const skgpu::graphite::RenderPassProperties kRGBA_1_D_SRGB {
         kRGBA_8888_SkColorType,
         SkColorSpace::MakeSRGB(),
         /* fRequiresMSAA= */ false
+};
+
+const skgpu::graphite::RenderPassProperties kRGBA_1_D_Linear {
+    skgpu::graphite::DepthStencilFlags::kDepth,
+    kRGBA_8888_SkColorType,
+    SkColorSpace::MakeSRGBLinear(),
+    /* fRequiresMSAA= */ false
 };
 
 // MSAA RGBA w/ depth and stencil
@@ -1069,8 +1105,98 @@ void GraphitePipelineManager::PrecompilePipelines(
                        /* matrixColorFilter= */ false,
                        /* dither= */ false,
                        SkColorSpace::MakeSRGBLinear()),
+          kRRectAndNonAARect,
+          kCombo_RGBA_1D_SRGB_w16F },
+
+        { LinearEffect(effectManager, kUNKNOWN__SRGB__false__UNKNOWN__Shader,
+                       PrecompileShaders::Color(),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ true,
+                       /* matrixColorFilter= */ false,
+                       /* dither= */ false,
+                       SkColorSpace::MakeSRGBLinear()),
           DrawTypeFlags::kNonAAFillRect,
-          kRGBA_1_D_SRGB },
+          kRGBA16F_1_D_SRGB },
+
+        { LinearEffect(effectManager, kUNKNOWN__SRGB__false__UNKNOWN__Shader,
+                       create_hw_image_precompile_shader(),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ true,
+                       /* matrixColorFilter= */ false,
+                       /* dither= */ false,
+                       SkColorSpace::MakeSRGBLinear()),
+          DrawTypeFlags::kNonAAFillRect,
+          kRGBA16F_1_D_SRGB },
+
+        { LinearEffect(effectManager, k0x188a0000__DISPLAY_P3__false__0x90a0000__Shader,
+                       create_hw_image_precompile_shader(),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ false,
+                       /* matrixColorFilter= */ false,
+                       /* dither= */ false,
+                       SkColorSpace::MakeSRGB()), // note: not MakeSRGBLinear
+          kRRectAndNonAARect,
+          kRGBA_1_D },
+
+        { LinearEffect(effectManager, k0x188a0000__DISPLAY_P3__false__0x90a0000__Shader,
+                       create_hw_image_precompile_shader(),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ true,
+                       /* matrixColorFilter= */ true,
+                       /* dither= */ true,
+                       SkColorSpace::MakeSRGB()), // note: not MakeSRGBLinear
+          kRRectAndNonAARect,
+          kRGBA_1_D,
+          kWithAnalyticClip  },
+
+        { LinearEffect(effectManager, k0x188a0000__DISPLAY_P3__false__0x90a0000__Shader,
+                       create_hw_image_precompile_shader(),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ true,
+                       /* matrixColorFilter= */ true,
+                       /* dither= */ false,
+                       SkColorSpace::MakeSRGB()), // note: not MakeSRGBLinear
+          kRRectAndNonAARect,
+          kRGBA_1_D,
+          kWithAnalyticClip  },
+
+        { LinearEffect(effectManager, k0x188a0000__DISPLAY_P3__false__0x90a0000__Shader,
+                       create_hw_image_precompile_shader(),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ true,
+                       /* matrixColorFilter= */ false,
+                       /* dither= */ false,
+                       SkColorSpace::MakeSRGB()), // note: not MakeSRGBLinear
+          kRRectAndNonAARect,
+          kRGBA_1_D  },
+
+        { LinearEffect(effectManager, k0x188a0000__DISPLAY_P3__false__0x90a0000__Shader,
+                       create_hw_image_precompile_shader(),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ false,
+                       /* matrixColorFilter= */ true,
+                       /* dither= */ false,
+                       SkColorSpace::MakeSRGB()), // note: not MakeSRGBLinear
+          DrawTypeFlags::kNonAAFillRect,
+          kRGBA_1_D  },
+
+        { LinearEffect(effectManager, k0x188a0000__DISPLAY_P3__false__0x90a0000__Shader,
+                       create_hw_image_precompile_shader(),
+                       SkBlendMode::kSrcOver,
+                       /* paintColorIsOpaque= */ false,
+                       /* matrixColorFilter= */ true,
+                       /* dither= */ true,
+                       SkColorSpace::MakeSRGB()), // note: not MakeSRGBLinear
+          DrawTypeFlags::kNonAAFillRect,
+          kRGBA_1_D  },
+
+        { BoxShadow(effectManager),
+          DrawTypeFlags::kNonAAFillRect,
+          kRGBA_1_D  },
+
+        { GainMap(effectManager),
+          DrawTypeFlags::kNonAAFillRect,
+          kRGBA_1_D_Linear  },
 
 #if RE_ENABLE_EXTERNAL_FORMAT_PRECOMPILES
         // 238 Full range (kHIAAO4AAAAAAAAA) block ----------------
