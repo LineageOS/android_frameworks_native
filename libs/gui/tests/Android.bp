@@ -119,6 +119,7 @@ cc_test {
 
     static_libs: [
         "libgmock",
+        "libgui_mocks",
     ],
 
     header_libs: ["libsurfaceflinger_headers"],
