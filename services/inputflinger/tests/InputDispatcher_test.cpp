@@ -16410,6 +16410,25 @@ TEST_F(InputDispatcherConnectedDisplayTest, TopologyChangeCancelsTouch) {
     mWindow->consumeMotionEvent(WithMotionAction(ACTION_CANCEL));
 }
 
+TEST_F(InputDispatcherConnectedDisplayTest, TopologyChangeCancelsDrag) {
+    SCOPED_FLAG_OVERRIDE(cancel_touches_on_topology_change, true);
+    mWindow->setFrame({0, 0, 100, 100});
+    updateWindowInfos();
+
+    // Start drag
+    EXPECT_TRUE(startDrag(true, AINPUT_SOURCE_MOUSE));
+
+    // Change topology to remove SECOND_DISPLAY_ID
+    setSingleDisplayTopology(DISPLAY_ID);
+
+    // Expect drag window to receive CANCEL
+    mDragWindow->consumeMotionEvent(WithMotionAction(ACTION_CANCEL));
+
+    // Expect drag to be cancelled in policy
+    mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, nullptr, /*location=*/{0, 0},
+                                                 /*rawLocation=*/{0, 0}, AMETA_NONE);
+}
+
 /**
  * Test that touch state is maintained across windowInfo updates on the non-primary display.
  *
