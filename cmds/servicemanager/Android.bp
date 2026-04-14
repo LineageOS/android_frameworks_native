@@ -125,8 +125,7 @@ cc_fuzz {
             "max_len=50000",
         ],
         cc: [
-            "smoreland@google.com",
-            "waghpawan@google.com",
+            "devinmoore@google.com",
         ],
     },
 }

@@ -1131,8 +1131,7 @@ cc_defaults {
     corpus: ["corpus/*"],
     fuzz_config: {
         cc: [
-            "smoreland@google.com",
-            "waghpawan@google.com",
+            "devinmoore@google.com",
         ],
         // Adds bugs to hotlist "AIDL fuzzers bugs" on buganizer
         hotlists: ["4637097"],

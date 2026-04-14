@@ -18,7 +18,6 @@ cc_fuzz {
             "paulthomson@google.com",
             "pbaiget@google.com",
         ],
-        triage_assignee: "waghpawan@google.com",
     },
     include_dirs: ["frameworks/native/services/gpuservice/"],
     srcs: ["GpuServiceFuzzer.cpp"],

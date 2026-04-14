@@ -36,7 +36,6 @@ cc_fuzz {
 
     fuzz_config: {
         cc: [
-            "waghpawan@google.com",
             "devinmoore@google.com",
             "fmayle@google.com",
         ],
