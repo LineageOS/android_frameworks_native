@@ -65,6 +65,10 @@ using android::os::InputEventInjectionSync;
 namespace android::inputdispatcher {
 
 using namespace ftl::flag_operators;
+using android::WithDragCoords;
+using android::WithDragExiting;
+using android::WithDragMetaState;
+using android::WithSource;
 using testing::AllOf;
 using testing::Not;
 using testing::Pointee;
@@ -576,15 +580,16 @@ static InputEventInjectionResult injectMotionEvent(
         std::chrono::milliseconds injectionTimeout = INJECT_EVENT_TIMEOUT,
         InputEventInjectionSync injectionMode = InputEventInjectionSync::WAIT_FOR_RESULT,
         nsecs_t eventTime = systemTime(SYSTEM_TIME_MONOTONIC),
-        std::optional<gui::Uid> targetUid = {}, uint32_t policyFlags = DEFAULT_POLICY_FLAGS) {
+        std::optional<gui::Uid> targetUid = {}, uint32_t policyFlags = DEFAULT_POLICY_FLAGS,
+        const int32_t metaState = AMETA_NONE) {
     MotionEventBuilder motionBuilder =
             MotionEventBuilder(action, source)
                     .displayId(displayId)
                     .eventTime(eventTime)
                     .rawXCursorPosition(cursorPosition.x)
                     .rawYCursorPosition(cursorPosition.y)
-                    .pointer(
-                            PointerBuilder(/*id=*/0, ToolType::FINGER).x(position.x).y(position.y));
+                    .pointer(PointerBuilder(/*id=*/0, ToolType::FINGER).x(position.x).y(position.y))
+                    .metaState(metaState);
     if (MotionEvent::getActionMasked(action) == ACTION_DOWN) {
         motionBuilder.downTime(eventTime);
     }
@@ -13376,7 +13381,8 @@ TEST_F(InputDispatcherDragTests, DragAndDrop) {
                                       .build());
     mDragWindow->consumeMotionUp(ui::LogicalDisplayId::DEFAULT, MotionFlag::NO_FOCUS_CHANGE);
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, mSecondWindow->getToken(),
-                                                 /*location=*/{50, 50}, /*rawLocation=*/{150, 50});
+                                                 /*location=*/{50, 50}, /*rawLocation=*/{150, 50},
+                                                 AMETA_NONE);
     mWindow->assertNoEvents();
     mSecondWindow->assertNoEvents();
 }
@@ -13486,7 +13492,8 @@ TEST_F(InputDispatcherDragTests, StylusDragAndDrop) {
     mWindow->assertNoEvents();
     mSecondWindow->assertNoEvents();
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, mSecondWindow->getToken(),
-                                                 /*location=*/{50, 50}, /*rawLocation=*/{150, 50});
+                                                 /*location=*/{50, 50}, /*rawLocation=*/{150, 50},
+                                                 AMETA_NONE);
 
     // nothing to the window.
     mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_UP, AINPUT_SOURCE_STYLUS)
@@ -13533,7 +13540,7 @@ TEST_F(InputDispatcherDragTests, DragAndDropOnInvalidWindow) {
                                       .build());
     mDragWindow->consumeMotionUp(ui::LogicalDisplayId::DEFAULT, MotionFlag::NO_FOCUS_CHANGE);
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, nullptr, /*location=*/{0, 0},
-                                                 /*rawLocation=*/{150, 50});
+                                                 /*rawLocation=*/{150, 50}, AMETA_NONE);
     mWindow->assertNoEvents();
     mSecondWindow->assertNoEvents();
 }
@@ -13615,7 +13622,8 @@ TEST_F(InputDispatcherDragTests, DragAndDropWhenSplitTouch) {
                                 InputEventInjectionSync::WAIT_FOR_RESULT));
     mDragWindow->consumeMotionUp(ui::LogicalDisplayId::DEFAULT, MotionFlag::NO_FOCUS_CHANGE);
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, mWindow->getToken(),
-                                                 /*location=*/{50, 50}, /*rawLocation=*/{50, 50});
+                                                 /*location=*/{50, 50}, /*rawLocation=*/{50, 50},
+                                                 AMETA_NONE);
     mWindow->assertNoEvents();
     mSecondWindow->consumeMotionMove();
 }
@@ -13649,7 +13657,8 @@ TEST_F(InputDispatcherDragTests, DragAndDropCoordinatesWithDisplayTransform) {
     // The display coordinates are transformed by the display transform:
     // (150 + 10, 50 + 20) = (160, 70).
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, mSecondWindow->getToken(),
-                                                 /*location=*/{50, 50}, /*rawLocation=*/{160, 70});
+                                                 /*location=*/{50, 50}, /*rawLocation=*/{160, 70},
+                                                 AMETA_NONE);
 }
 
 TEST_F(InputDispatcherDragTests, DragAndDropWhenMultiDisplays) {
@@ -13704,7 +13713,8 @@ TEST_F(InputDispatcherDragTests, DragAndDropWhenMultiDisplays) {
                                       .build());
     mDragWindow->consumeMotionUp(ui::LogicalDisplayId::DEFAULT, MotionFlag::NO_FOCUS_CHANGE);
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, mSecondWindow->getToken(),
-                                                 /*location=*/{50, 50}, /*rawLocation=*/{150, 50});
+                                                 /*location=*/{50, 50}, /*rawLocation=*/{150, 50},
+                                                 AMETA_NONE);
     mWindow->assertNoEvents();
     mSecondWindow->assertNoEvents();
 }
@@ -13746,7 +13756,8 @@ TEST_F(InputDispatcherDragTests, MouseDragAndDrop) {
                     .build());
     mDragWindow->consumeMotionUp(ui::LogicalDisplayId::DEFAULT, MotionFlag::NO_FOCUS_CHANGE);
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, mSecondWindow->getToken(),
-                                                 /*location=*/{50, 50}, /*rawLocation=*/{150, 50});
+                                                 /*location=*/{50, 50}, /*rawLocation=*/{150, 50},
+                                                 AMETA_NONE);
     mWindow->assertNoEvents();
     mSecondWindow->assertNoEvents();
 }
@@ -13793,7 +13804,7 @@ TEST_F(InputDispatcherDragTests, DragAndDropFinishedWhenCancelCurrentTouch) {
     ASSERT_TRUE(mDispatcher->waitForIdle());
     // The D&D finished with nullptr
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, nullptr, /*location=*/{0, 0},
-                                                 /*rawLocation=*/{0, 0});
+                                                 /*rawLocation=*/{0, 0}, AMETA_NONE);
 
     // Remove drag window
     mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
@@ -13920,7 +13931,8 @@ TEST_F(InputDispatcherDragTests, DragAndDropWhenSplitTouchAndMultiDevice) {
                                           WithDisplayId(ui::LogicalDisplayId::DEFAULT),
                                           WithFlags(MotionFlag::NO_FOCUS_CHANGE)));
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, mWindow->getToken(),
-                                                 /*location=*/{51, 51}, /*rawLocation=*/{51, 51});
+                                                 /*location=*/{51, 51}, /*rawLocation=*/{51, 51},
+                                                 AMETA_NONE);
     mSecondWindow->consumeMotionEvent(AllOf(WithMotionAction(ACTION_MOVE), WithDeviceId(deviceA),
                                             WithDisplayId(ui::LogicalDisplayId::DEFAULT)));
 
@@ -13932,6 +13944,65 @@ TEST_F(InputDispatcherDragTests, DragAndDropWhenSplitTouchAndMultiDevice) {
     mSecondWindow->consumeMotionEvent(AllOf(WithMotionAction(ACTION_UP), WithDeviceId(deviceA),
                                             WithDisplayId(ui::LogicalDisplayId::DEFAULT)));
     mWindow->assertNoEvents();
+}
+
+TEST_F(InputDispatcherDragTests, DragEventIncludesSourceAndMetaState) {
+    const int32_t dragSource = AINPUT_SOURCE_MOUSE;
+    startDrag(true, dragSource);
+
+    // Move on window with SHIFT
+    const int32_t metaState1 = AMETA_SHIFT_ON;
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(ACTION_MOVE, dragSource)
+                    .buttonState(AMOTION_EVENT_BUTTON_PRIMARY)
+                    .pointer(PointerBuilder(MOUSE_POINTER_ID, ToolType::MOUSE).x(50).y(50))
+                    .metaState(metaState1)
+                    .build());
+    mDragWindow->consumeMotionEvent(testing::AllOf(WithMotionAction(AMOTION_EVENT_ACTION_MOVE),
+                                                   WithDisplayId(ui::LogicalDisplayId::DEFAULT),
+                                                   WithFlags(MotionFlag::NO_FOCUS_CHANGE)));
+
+    mWindow->consumeDragEvent(AllOf(WithDragExiting(false), WithDragCoords(50, 50),
+                                    WithSource(dragSource), WithDragMetaState(metaState1)));
+
+    // Move to another window with ALT
+    const int32_t metaState2 = AMETA_ALT_ON;
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(ACTION_MOVE, dragSource)
+                    .buttonState(AMOTION_EVENT_BUTTON_PRIMARY)
+                    .pointer(PointerBuilder(MOUSE_POINTER_ID, ToolType::MOUSE).x(150).y(50))
+                    .metaState(metaState2) // Change meta state while dragging
+                    .build());
+    mDragWindow->consumeMotionEvent(testing::AllOf(WithMotionAction(AMOTION_EVENT_ACTION_MOVE),
+                                                   WithDisplayId(ui::LogicalDisplayId::DEFAULT),
+                                                   WithFlags(MotionFlag::NO_FOCUS_CHANGE)));
+    mWindow->consumeDragEvent(AllOf(WithDragExiting(true), WithDragCoords(150, 50),
+                                    WithSource(dragSource), WithDragMetaState(metaState2)));
+    mSecondWindow->consumeDragEvent(AllOf(WithDragExiting(false), WithDragCoords(50, 50),
+                                          WithSource(dragSource), WithDragMetaState(metaState2)));
+
+    // Drop to another window
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(AMOTION_EVENT_ACTION_BUTTON_RELEASE, dragSource)
+                    .actionButton(AMOTION_EVENT_BUTTON_PRIMARY)
+                    .buttonState(0)
+                    .pointer(PointerBuilder(MOUSE_POINTER_ID, ToolType::MOUSE).x(150).y(50))
+                    .metaState(metaState2)
+                    .build());
+    mDragWindow->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_RELEASE));
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(AMOTION_EVENT_ACTION_UP, dragSource)
+                    .buttonState(0)
+                    .pointer(PointerBuilder(MOUSE_POINTER_ID, ToolType::MOUSE).x(150).y(50))
+                    .metaState(metaState2)
+                    .build());
+    mDragWindow->consumeMotionUp(ui::LogicalDisplayId::DEFAULT, MotionFlag::NO_FOCUS_CHANGE);
+    mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, mSecondWindow->getToken(),
+                                                 /*location=*/{50, 50}, /*rawLocation=*/{150, 50},
+                                                 metaState2);
+
+    mWindow->assertNoEvents();
+    mSecondWindow->assertNoEvents();
 }
 
 class InputDispatcherDropInputFeatureTest : public InputDispatcherTest {};
@@ -16297,7 +16368,8 @@ TEST_F(InputDispatcherConnectedDisplayTest, MultiDisplayMouseDragAndDropFromPrim
                     .build());
     mDragWindow->consumeMotionUp(SECOND_DISPLAY_ID, MotionFlag::NO_FOCUS_CHANGE);
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, mWindowOnSecondDisplay->getToken(),
-                                                 /*location=*/{50, 50}, /*rawLocation=*/{50, 450});
+                                                 /*location=*/{50, 50}, /*rawLocation=*/{50, 450},
+                                                 AMETA_NONE);
     mWindow->assertNoEvents();
     mSecondWindow->assertNoEvents();
     mWindowOnSecondDisplay->assertNoEvents();
@@ -16348,7 +16420,8 @@ TEST_F(InputDispatcherConnectedDisplayTest, MultiDisplayMouseDragAndDropFromNonP
                     .build());
     mDragWindow->consumeMotionUp(DISPLAY_ID, MotionFlag::NO_FOCUS_CHANGE);
     mFakePolicy->assertNotifyDropWindowWasCalled(*mDispatcher, mWindow->getToken(),
-                                                 /*location=*/{50, 50}, /*rawLocation=*/{50, 50});
+                                                 /*location=*/{50, 50}, /*rawLocation=*/{50, 50},
+                                                 AMETA_NONE);
     mWindow->assertNoEvents();
     mSecondWindow->assertNoEvents();
     mWindowOnSecondDisplay->assertNoEvents();

@@ -572,7 +572,8 @@ private:
                                  const std::string& reason) REQUIRES(mLock);
     // Enqueues a drag event.
     void enqueueDragEventLocked(const sp<android::gui::WindowInfoHandle>& windowToken,
-                                bool isExiting, const int32_t rawX, const int32_t rawY)
+                                bool isExiting, const int32_t rawX, const int32_t rawY,
+                                const uint32_t inputSource, const int32_t metaState)
             REQUIRES(mLock);
 
     // Adds an event to a queue of recent events for debugging purposes.
@@ -890,7 +891,8 @@ private:
     // Enqueue a drag event if needed, and update the touch state.
     // Uses findTouchedWindowTargetsLocked to make the decision
     void addDragEventLocked(const MotionEntry& entry) REQUIRES(mLock);
-    void finishDragAndDrop(ui::LogicalDisplayId displayId, float x, float y) REQUIRES(mLock);
+    void finishDragAndDrop(ui::LogicalDisplayId displayId, float x, float y, int32_t metaState)
+            REQUIRES(mLock);
 
     std::string getApplicationWindowLabel(const InputApplicationHandle* applicationHandle,
                                           const sp<android::gui::WindowInfoHandle>& windowHandle);
@@ -985,8 +987,8 @@ private:
             REQUIRES(mLock);
     void sendFocusChangedCommandLocked(const sp<IBinder>& oldToken, const sp<IBinder>& newToken)
             REQUIRES(mLock);
-    void sendDropWindowCommandLocked(const sp<IBinder>& token, vec2 location, vec2 rawLocation)
-            REQUIRES(mLock);
+    void sendDropWindowCommandLocked(const sp<IBinder>& token, vec2 location, vec2 rawLocation,
+                                     int32_t metaState) REQUIRES(mLock);
     void onAnrLocked(const std::shared_ptr<Connection>& connection) REQUIRES(mLock);
     void onAnrLocked(std::shared_ptr<InputApplicationHandle> application) REQUIRES(mLock);
     void updateLastAnrStateLocked(const sp<android::gui::WindowInfoHandle>& window,

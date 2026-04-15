@@ -23,6 +23,12 @@
 
 namespace android {
 
+using ::testing::AllOf;
+using ::testing::Eq;
+using ::testing::Field;
+using ::testing::FloatEq;
+using ::testing::Optional;
+
 // How long to wait when we are expecting an event to occur.
 // This should be long, so that tests are not flaky when the device is slow.
 static constexpr std::chrono::nanoseconds EVENT_SHOULD_OCCUR_TIMEOUT = 5s;
@@ -241,7 +247,7 @@ void FakeInputDispatcherPolicy::assertSetPointerCaptureNotCalled() {
 
 void FakeInputDispatcherPolicy::assertNotifyDropWindowWasCalled(
         const InputDispatcherInterface& dispatcher, const sp<IBinder>& targetToken, vec2 location,
-        vec2 rawLocation) {
+        vec2 rawLocation, int32_t metaState) {
     std::unique_lock lock(mLock);
     base::ScopedLockAssertion assumeLocked(mLock);
 
@@ -252,6 +258,7 @@ void FakeInputDispatcherPolicy::assertNotifyDropWindowWasCalled(
     ASSERT_EQ(targetToken, event->token);
     EXPECT_EQ(location, event->location);
     EXPECT_EQ(rawLocation, event->rawLocation);
+    EXPECT_EQ(metaState, event->metaState);
 }
 
 void FakeInputDispatcherPolicy::assertNotifyInputChannelBrokenWasCalled(const sp<IBinder>& token) {
@@ -567,9 +574,9 @@ void FakeInputDispatcherPolicy::setPointerCapture(const PointerCaptureRequest& r
 }
 
 void FakeInputDispatcherPolicy::notifyDropWindow(const sp<IBinder>& token, vec2 location,
-                                                 vec2 rawLocation) {
+                                                 vec2 rawLocation, int32_t metaState) {
     std::scoped_lock lock(mLock);
-    mDropEvents.push({token, location, rawLocation});
+    mDropEvents.push({token, location, rawLocation, metaState});
     mNotifyDropWindow.notify_all();
 }
 

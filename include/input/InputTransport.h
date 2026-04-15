@@ -198,6 +198,8 @@ struct InputMessage {
             float y;
             bool isExiting;
             uint8_t empty[3];
+            uint32_t source;
+            int32_t metaState;
 
             inline size_t size() const { return sizeof(Drag); }
         } drag;
@@ -405,7 +407,8 @@ public:
      * Returns DEAD_OBJECT if the channel's peer has been closed.
      * Other errors probably indicate that the channel is broken.
      */
-    status_t publishDragEvent(uint32_t seq, int32_t eventId, float x, float y, bool isExiting);
+    status_t publishDragEvent(uint32_t seq, int32_t eventId, float x, float y, bool isExiting,
+                              uint32_t source, int32_t metaState);
 
     /* Publishes a touch mode event to the input channel.
      *

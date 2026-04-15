@@ -218,6 +218,21 @@ void FakeInputReceiver::consumeDragEvent(bool isExiting, float x, float y) {
     EXPECT_EQ(y, dragEvent.getY());
 }
 
+void FakeInputReceiver::consumeDragEvent(const ::testing::Matcher<DragEvent>& matcher) {
+    std::unique_ptr<InputEvent> event = consume(CONSUME_TIMEOUT_EVENT_EXPECTED);
+    if (event == nullptr) {
+        FAIL() << mName << ": expected a DragEvent, but didn't get one.";
+        return;
+    }
+
+    if (event->getType() != InputEventType::DRAG) {
+        FAIL() << mName << ": expected a DragEvent, got " << *event;
+        return;
+    }
+    const auto dragEvent = std::unique_ptr<DragEvent>(static_cast<DragEvent*>(event.release()));
+    ASSERT_THAT(*dragEvent, matcher);
+}
+
 void FakeInputReceiver::consumeTouchModeEvent(bool inTouchMode) {
     std::unique_ptr<InputEvent> event = consume(CONSUME_TIMEOUT_EVENT_EXPECTED);
     ASSERT_NE(nullptr, event) << mName.c_str() << ": consumer should have returned non-NULL event.";

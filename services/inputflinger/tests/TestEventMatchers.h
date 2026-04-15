@@ -880,6 +880,73 @@ inline WithRelativeMotionMatcher WithPointerRelativeMotion(size_t pointerIndex, 
     return WithRelativeMotionMatcher(pointerIndex, relX, relY);
 }
 
+class WithDragExitingMatcher {
+public:
+    using is_gtest_matcher = void;
+    explicit WithDragExitingMatcher(bool expected) : mExpected(expected) {}
+    bool MatchAndExplain(const DragEvent& event, testing::MatchResultListener* listener) const {
+        if (event.isExiting() != mExpected) {
+            *listener << "expected isExiting to be " << mExpected << " but got "
+                      << event.isExiting();
+            return false;
+        }
+        return true;
+    }
+    void DescribeTo(std::ostream* os) const { *os << "isExiting is " << mExpected; }
+    void DescribeNegationTo(std::ostream* os) const { *os << "isExiting is not " << mExpected; }
+
+private:
+    const bool mExpected;
+};
+inline WithDragExitingMatcher WithDragExiting(bool expected) {
+    return WithDragExitingMatcher(expected);
+}
+
+class WithDragCoordsMatcher {
+public:
+    using is_gtest_matcher = void;
+    explicit WithDragCoordsMatcher(float x, float y) : mX(x), mY(y) {}
+    bool MatchAndExplain(const DragEvent& event, testing::MatchResultListener* listener) const {
+        if (std::abs(event.getX() - mX) > 0.001f || std::abs(event.getY() - mY) > 0.001f) {
+            *listener << "expected coords (" << mX << ", " << mY << ") but got (" << event.getX()
+                      << ", " << event.getY() << ")";
+            return false;
+        }
+        return true;
+    }
+    void DescribeTo(std::ostream* os) const { *os << "coords are (" << mX << ", " << mY << ")"; }
+    void DescribeNegationTo(std::ostream* os) const {
+        *os << "coords are not (" << mX << ", " << mY << ")";
+    }
+
+private:
+    const float mX, mY;
+};
+inline WithDragCoordsMatcher WithDragCoords(float x, float y) {
+    return WithDragCoordsMatcher(x, y);
+}
+
+class WithDragMetaStateMatcher {
+public:
+    using is_gtest_matcher = void;
+    explicit WithDragMetaStateMatcher(int32_t expected) : mExpected(expected) {}
+    bool MatchAndExplain(const DragEvent& event, testing::MatchResultListener* listener) const {
+        if (event.getMetaState() != mExpected) {
+            *listener << "expected metaState " << mExpected << " but got " << event.getMetaState();
+            return false;
+        }
+        return true;
+    }
+    void DescribeTo(std::ostream* os) const { *os << "metaState is " << mExpected; }
+    void DescribeNegationTo(std::ostream* os) const { *os << "metaState is not " << mExpected; }
+
+private:
+    const int32_t mExpected;
+};
+inline WithDragMetaStateMatcher WithDragMetaState(int32_t expected) {
+    return WithDragMetaStateMatcher(expected);
+}
+
 MATCHER_P3(WithGestureOffset, dx, dy, epsilon,
            "InputEvent with specified touchpad gesture offset") {
     const auto argGestureX = arg.pointerCoords[0].getAxisValue(AMOTION_EVENT_AXIS_GESTURE_X_OFFSET);

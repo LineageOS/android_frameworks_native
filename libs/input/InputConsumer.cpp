@@ -94,7 +94,7 @@ void initializeCaptureEvent(CaptureEvent& event, const InputMessage& msg) {
 
 void initializeDragEvent(DragEvent& event, const InputMessage& msg) {
     event.initialize(msg.body.drag.eventId, msg.body.drag.x, msg.body.drag.y,
-                     msg.body.drag.isExiting);
+                     msg.body.drag.isExiting, msg.body.drag.source, msg.body.drag.metaState);
 }
 
 void initializeMotionEvent(MotionEvent& event, const InputMessage& msg) {

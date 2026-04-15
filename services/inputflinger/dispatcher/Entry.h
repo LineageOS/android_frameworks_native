@@ -106,9 +106,11 @@ struct DragEntry : EventEntry {
     sp<IBinder> connectionToken;
     bool isExiting;
     float x, y;
+    uint32_t source;
+    int32_t metaState;
 
     DragEntry(int32_t id, nsecs_t eventTime, sp<IBinder> connectionToken, bool isExiting, float x,
-              float y);
+              float y, uint32_t source, int32_t metaState);
     std::string getDescription() const override;
 };
 

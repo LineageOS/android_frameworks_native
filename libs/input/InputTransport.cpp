@@ -309,6 +309,8 @@ void InputMessage::getSanitizedCopy(InputMessage* msg) const {
             msg->body.drag.x = body.drag.x;
             msg->body.drag.y = body.drag.y;
             msg->body.drag.isExiting = body.drag.isExiting;
+            msg->body.drag.source = body.drag.source;
+            msg->body.drag.metaState = body.drag.metaState;
             break;
         }
         case InputMessage::Type::TIMELINE: {
@@ -711,13 +713,17 @@ status_t InputPublisher::publishCaptureEvent(uint32_t seq, int32_t eventId,
 }
 
 status_t InputPublisher::publishDragEvent(uint32_t seq, int32_t eventId, float x, float y,
-                                          bool isExiting) {
+                                          bool isExiting, uint32_t source, int32_t metaState) {
     ATRACE_NAME_IF(ATRACE_ENABLED(),
-                   StringPrintf("publishDragEvent(inputChannel=%s, x=%f, y=%f, isExiting=%s)",
-                                mChannel->getName().c_str(), x, y, toString(isExiting)));
+                   StringPrintf("publishDragEvent(inputChannel=%s, x=%f, y=%f, isExiting=%s, "
+                                "source=%d, metaState=%d)",
+                                mChannel->getName().c_str(), x, y, toString(isExiting), source,
+                                metaState));
     ALOGD_IF(debugTransportPublisher(),
-             "channel '%s' publisher ~ %s: seq=%u, id=%d, x=%f, y=%f, isExiting=%s",
-             mChannel->getName().c_str(), __func__, seq, eventId, x, y, toString(isExiting));
+             "channel '%s' publisher ~ %s: seq=%u, id=%d, x=%f, y=%f, isExiting=%s, source=%d, "
+             "metaState=%d",
+             mChannel->getName().c_str(), __func__, seq, eventId, x, y, toString(isExiting), source,
+             metaState);
 
     InputMessage msg;
     msg.header.type = InputMessage::Type::DRAG;
@@ -726,6 +732,8 @@ status_t InputPublisher::publishDragEvent(uint32_t seq, int32_t eventId, float x
     msg.body.drag.isExiting = isExiting;
     msg.body.drag.x = x;
     msg.body.drag.y = y;
+    msg.body.drag.source = source;
+    msg.body.drag.metaState = metaState;
     return mChannel->sendMessage(&msg);
 }
 
