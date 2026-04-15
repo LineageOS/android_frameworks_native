@@ -171,6 +171,22 @@ flag {
 } # wb_biometrics
 
 flag {
+  name: "wb_surfacecomposer"
+  namespace: "core_graphics"
+  description: "Remove usage of IGBPs in SurfaceControl and related classes."
+  bug: "470086291"
+  is_fixed_read_only: true
+} # wb_surfacecomposer
+
+flag {
+  name: "wb_surfacecontrol"
+  namespace: "core_graphics"
+  description: "Remove usage of IGBPs in SurfaceControl and related classes."
+  bug: "470086291"
+  is_fixed_read_only: true
+} # wb_surfacecomposer
+
+flag {
   name: "debug_gpu_present_times"
   namespace: "core_graphics"
   description: "Add traces for debugging GPU present times"
