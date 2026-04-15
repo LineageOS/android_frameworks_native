@@ -39,6 +39,7 @@ cc_test {
         "RenderEngineThreadedTest.cpp",
         "SerializedPipelineKeyCacheTest.cpp",
         "SharedSkiaDiskCacheTest.cpp",
+        "VulkanMemoryTrackerTest.cpp",
     ],
     include_dirs: [
         "external/skia/src/gpu",

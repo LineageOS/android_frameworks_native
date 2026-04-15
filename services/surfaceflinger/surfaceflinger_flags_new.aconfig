@@ -418,6 +418,13 @@ flag {
 } # renderengine_gpu_stats_desktop_rollout
 
 flag {
+    name: "renderengine_track_vulkan_gpu_memory"
+    namespace: "core_graphics"
+    description: "Track GPU memory allocated by the Vulkan driver from RenderEngine/Skia calls. Adds reports to dumpsys, on certain crashes, and causes unrecoverable allocation failures to crash earlier (with more context)."
+    bug: "503031507"
+} # renderengine_track_vulkan_gpu_memory
+
+flag {
   name: "rounded_corner_opaque_optimization"
   namespace: "window_surfaces"
   description: "Accurately calculate opaque region for rounded corner layers to enable skip-layer optimization."

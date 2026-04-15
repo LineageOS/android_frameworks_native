@@ -95,6 +95,7 @@ filegroup {
         "skia/SkiaVkRenderEngine.cpp",
         "skia/SharedSkiaDiskCache.cpp",
         "skia/VulkanInterface.cpp",
+        "skia/VulkanMemoryTracker.cpp",
         "skia/compat/Base64.cpp",
         "skia/compat/GaneshBackendTexture.cpp",
         "skia/compat/GaneshGpuContext.cpp",

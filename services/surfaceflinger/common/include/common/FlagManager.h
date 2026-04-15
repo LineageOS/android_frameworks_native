@@ -88,6 +88,7 @@ public:
     bool readback_screenshot() const;
     bool refresh_rate_overlay_on_external_display() const;
     bool renderengine_gpu_stats_desktop_rollout() const;
+    bool renderengine_track_vulkan_gpu_memory() const;
     bool rounded_corner_opaque_optimization() const;
     bool set_power_mode_async() const;
     bool use_content_priority_for_jank_classification() const;
