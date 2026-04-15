@@ -112,7 +112,6 @@ public:
     bool parse_edid_version_and_input_type_v2() const;
     bool protected_if_client() const;
     bool renderable_buffer_usage() const;
-    bool restore_blur_step() const;
     bool shader_disk_cache() const;
     bool small_blur_region_improvements() const;
     bool skip_invisible_windows_in_input() const;
