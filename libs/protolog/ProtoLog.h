@@ -38,6 +38,41 @@ public:
     virtual void reportInvalidFormatSpecifier(const char* format, char specifier) = 0;
 };
 
+#define PROTOLOG_SUPPORTED_SPECIFIERS_MSG \
+    "Unsupported ProtoLog format specifier. Supported specifiers are: b, d, o, x, f, e, g, s"
+
+constexpr bool isValidProtoLogFormat(const char* format) {
+    if (!format) return false;
+    const char* p = format;
+    while (*p) {
+        if (*p == '%') {
+            p++;
+            if (!*p) {
+                return false;
+            }
+            if (*p == '%') {
+                p++;
+                continue;
+            }
+            switch (*p) {
+                case 'b':
+                case 'd':
+                case 'o':
+                case 'x':
+                case 'f':
+                case 'e':
+                case 'g':
+                case 's':
+                    break;
+                default:
+                    return false;
+            }
+        }
+        p++;
+    }
+    return true;
+}
+
 #ifdef __ANDROID__
 /**
  * Initializes the C++ ProtoLog data source and registers it with Perfetto.
@@ -59,7 +94,9 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format,
 void Log(ProtoLogLevel level, const std::string_view group, uint64_t messageHash,
          uint64_t paramsMask, int argCount, IArgumentProvider& provider);
 
-#define PROTOLOG(level, group, format, ...) \
+#define PROTOLOG(level, group, format, ...)                         \
+    static_assert(android::protolog::isValidProtoLogFormat(format), \
+                  PROTOLOG_SUPPORTED_SPECIFIERS_MSG);               \
     android::protolog::Log(level, group, format, ##__VA_ARGS__)
 
 #define PROTOLOG_V(group, format, ...) \
