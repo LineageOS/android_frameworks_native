@@ -7532,6 +7532,18 @@ void InputDispatcher::setInputMethodConnectionIsActive(bool isActive) {
 void InputDispatcher::setDisplayTopology(
         const android::DisplayTopologyGraph& displayTopologyGraph) {
     std::scoped_lock _l(mLock);
+
+    if (input_flags::cancel_touches_on_topology_change()) {
+        std::vector<ui::LogicalDisplayId> displaysToCancel = mWindowInfos.getDisplaysInTopology();
+        ScopedSyntheticEventTracer traceContext(mTracer);
+        for (ui::LogicalDisplayId displayId : displaysToCancel) {
+            CancellationOptions options(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
+                                        "display topology changed", traceContext.getTracker());
+            options.displayId = displayId;
+            synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
+        }
+    }
+
     mWindowInfos.setDisplayTopology(displayTopologyGraph);
 }
 
@@ -7676,6 +7688,15 @@ void InputDispatcher::DispatcherWindowInfo::setMaximumObscuringOpacityForTouch(f
 void InputDispatcher::DispatcherWindowInfo::setDisplayTopology(
         const DisplayTopologyGraph& displayTopologyGraph) {
     mTopology = displayTopologyGraph;
+}
+
+std::vector<ui::LogicalDisplayId> InputDispatcher::DispatcherWindowInfo::getDisplaysInTopology()
+        const {
+    std::vector<ui::LogicalDisplayId> displays;
+    for (const auto& [displayId, _] : mTopology.graph) {
+        displays.push_back(displayId);
+    }
+    return displays;
 }
 
 InputDispatcher::DispatcherTouchState::DispatcherTouchState(const DispatcherWindowInfo& windowInfos,

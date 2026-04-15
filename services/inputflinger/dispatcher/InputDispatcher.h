@@ -301,6 +301,8 @@ private:
 
         void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph);
 
+        std::vector<ui::LogicalDisplayId> getDisplaysInTopology() const;
+
         // Get a reference to window handles by display, return an empty vector if not found.
         const std::vector<sp<android::gui::WindowInfoHandle>>& getWindowHandlesForDisplay(
                 ui::LogicalDisplayId displayId) const;
