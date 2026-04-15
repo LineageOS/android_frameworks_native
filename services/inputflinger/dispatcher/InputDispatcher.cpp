@@ -924,6 +924,7 @@ InputDispatcher::InputDispatcher(
         mTouchStates(mWindowInfos, mConnectionManager),
         mNextUnblockedEvent(nullptr),
         mMonitorDispatchingTimeout(DEFAULT_INPUT_DISPATCHING_TIMEOUT),
+        mPreAnrTimeoutWindow(DEFAULT_PRE_ANR_TIMEOUT_WINDOW),
         mDispatchEnabled(false),
         mDispatchFrozen(false),
         mInputFilterEnabled(false),
@@ -1086,7 +1087,7 @@ nsecs_t InputDispatcher::processNoFocusedWindowPreAnrLocked() {
     // We notify the policy for pre-ANR at half of the timeout duration, or at least the default
     // pre-ANR timeout window, whichever is longer.
     const std::chrono::nanoseconds preAnrTimeout =
-            std::max(mNoFocusedWindowAnrState->timeoutDuration / 2, DEFAULT_PRE_ANR_TIMEOUT_WINDOW);
+            std::max(mNoFocusedWindowAnrState->timeoutDuration / 2, mPreAnrTimeoutWindow);
     const nsecs_t preAnrTime = mNoFocusedWindowAnrState->timeoutEndTime - preAnrTimeout.count();
 
     // In the common case, we are not yet in the pre-ANR window.
@@ -7388,6 +7389,11 @@ void InputDispatcher::cancelCurrentTouch() {
 void InputDispatcher::setMonitorDispatchingTimeoutForTest(std::chrono::nanoseconds timeout) {
     std::scoped_lock _l(mLock);
     mMonitorDispatchingTimeout = timeout;
+}
+
+void InputDispatcher::setPreAnrTimeoutWindowForTest(std::chrono::milliseconds timeout) {
+    std::scoped_lock _l(mLock);
+    mPreAnrTimeoutWindow = timeout;
 }
 
 void InputDispatcher::DispatcherTouchState::slipWallpaperTouch(
