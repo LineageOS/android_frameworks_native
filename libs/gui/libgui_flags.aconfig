@@ -117,17 +117,6 @@ flag {
 } # consumer_present_modes
 
 flag {
-  name: "surface_texture_updateteximage_stop_early"
-  namespace: "core_graphics"
-  description: "SurfaceTexture should not cycle buffers when disconnected and UpdateTexImage is called, and it should always return INVALID_OPERATION."
-  bug: "452084143"
-  metadata {
-      purpose: PURPOSE_BUGFIX
-  }
-  is_fixed_read_only: true
-} # surface_texture_updateteximage_stop_early
-
-flag {
   name: "out_of_process_rendering"
   namespace: "window_surfaces"
   description: "Enable out of process rendering"

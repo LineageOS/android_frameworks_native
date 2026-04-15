@@ -29,7 +29,6 @@
 #include <ui/GraphicBuffer.h>
 #include <utils/Trace.h>
 
-#include <com_android_graphics_libgui_flags.h>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -110,12 +109,10 @@ status_t SurfaceTexture::updateTexImage() {
 
     clearPendingFreedBuffersLocked();
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(SURFACE_TEXTURE_UPDATETEXIMAGE_STOP_EARLY)
     if (mOpMode != OpMode::attachedToGL) {
         SFT_LOGE("updateTexImage: SurfaceTexture is not attached!");
         return INVALID_OPERATION;
     }
-#endif
     return mEGLConsumer.updateTexImage(*this);
 }
 
