@@ -217,3 +217,9 @@ flag {
   }
 }
 
+flag {
+  name: "migrate_to_new_input_consumer"
+  namespace: "input"
+  description: "Migrate InputEventReceiver to new InputConsumer."
+  bug: "440008217"
+}
