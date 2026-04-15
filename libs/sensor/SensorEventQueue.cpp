@@ -17,7 +17,6 @@
 #define LOG_TAG "Sensors"
 #define ATRACE_TAG ATRACE_TAG_SYSTEM_SERVER
 
-#include <com_android_hardware_libsensor_flags.h>
 #include <cutils/trace.h>
 #include <hardware/sensors-base.h>
 #include <sensor/BitTube.h>
@@ -34,7 +33,6 @@
 #include <string>
 
 using std::min;
-namespace libsensor_flags = com::android::hardware::libsensor::flags;
 
 // ----------------------------------------------------------------------------
 namespace android {
@@ -107,8 +105,7 @@ ssize_t SensorEventQueue::read(ASensorEvent* events, size_t numEvents) {
         }
     }
 
-    if (CC_UNLIKELY(ATRACE_ENABLED()) &&
-        libsensor_flags::sensor_event_queue_report_sensor_usage_in_tracing()) {
+    if (CC_UNLIKELY(ATRACE_ENABLED())) {
         for (size_t i = 0; i < count; i++) {
             std::optional<std::string_view> sensorName =
                     mSensorManager.getSensorNameByHandle(events[i].sensor);
