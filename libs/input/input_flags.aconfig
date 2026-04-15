@@ -144,17 +144,6 @@ flag {
   bug: "341717757"
 }
 
-
-flag {
-  name: "prevent_merging_input_pointer_devices"
-  namespace: "desktop_input"
-  description: "Prevent merging input sub-devices that provide pointer input streams"
-  bug: "389689566"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-}
-
 flag {
   name: "low_level_tracing"
   namespace: "input"
