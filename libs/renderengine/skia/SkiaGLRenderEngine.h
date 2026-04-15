@@ -63,8 +63,10 @@ protected:
     bool supportsFastRotatedClipRRectAA() const override;
     bool supportsProtectedContentImpl() const override;
     bool useProtectedContextImpl(GrProtected isProtected) override;
-    void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd) override;
-    base::unique_fd flushAndSubmit(SkiaGpuContext* context) override;
+    void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                       const ftl::Flags<DrawingOptions> /*options*/) override;
+    base::unique_fd flushAndSubmit(SkiaGpuContext* context,
+                                   const ftl::Flags<DrawingOptions> /*options*/) override;
     void appendBackendSpecificInfoToDump(std::string& result) override;
 
 private:

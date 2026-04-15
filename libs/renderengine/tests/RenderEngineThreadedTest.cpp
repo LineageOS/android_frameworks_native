@@ -26,6 +26,7 @@
 namespace android {
 
 using renderengine::PrimeCacheConfig;
+using DrawingOptions = renderengine::RenderEngine::DrawingOptions;
 using testing::_;
 using testing::Eq;
 using testing::Mock;
@@ -133,11 +134,13 @@ TEST_F(RenderEngineThreadedTest, PostRenderCleanup_notSkipped) {
 
     EXPECT_CALL(*mRenderEngine, useProtectedContext(false));
     EXPECT_CALL(*mRenderEngine, drawLayersInternal)
-        .WillOnce([&](const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
+            .WillOnce([&](const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
                           const renderengine::DisplaySettings&,
                           const std::vector<renderengine::LayerSettings>&,
-                          const std::shared_ptr<renderengine::ExternalTexture>&,
-                          base::unique_fd&&) { resultPromise->set_value(Fence::NO_FENCE); });
+                          const std::shared_ptr<renderengine::ExternalTexture>&, base::unique_fd&&,
+                          const ftl::Flags<DrawingOptions>) {
+                resultPromise->set_value(Fence::NO_FENCE);
+            });
     EXPECT_CALL(*mRenderEngine, cleanupPostRender()).WillOnce(Return());
     ftl::Future<FenceResult> future =
             mThreadedRE->drawLayers(settings, layers, buffer, std::move(bufferFence));
@@ -175,8 +178,10 @@ TEST_F(RenderEngineThreadedTest, drawLayers) {
             .WillOnce([&](const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
                           const renderengine::DisplaySettings&,
                           const std::vector<renderengine::LayerSettings>&,
-                          const std::shared_ptr<renderengine::ExternalTexture>&,
-                          base::unique_fd&&) { resultPromise->set_value(Fence::NO_FENCE); });
+                          const std::shared_ptr<renderengine::ExternalTexture>&, base::unique_fd&&,
+                          const ftl::Flags<DrawingOptions>) {
+                resultPromise->set_value(Fence::NO_FENCE);
+            });
 
     ftl::Future<FenceResult> future =
             mThreadedRE->drawLayers(settings, layers, buffer, std::move(bufferFence));
@@ -208,8 +213,10 @@ TEST_F(RenderEngineThreadedTest, drawLayers_protectedLayer) {
             .WillOnce([&](const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
                           const renderengine::DisplaySettings&,
                           const std::vector<renderengine::LayerSettings>&,
-                          const std::shared_ptr<renderengine::ExternalTexture>&,
-                          base::unique_fd&&) { resultPromise->set_value(Fence::NO_FENCE); });
+                          const std::shared_ptr<renderengine::ExternalTexture>&, base::unique_fd&&,
+                          const ftl::Flags<DrawingOptions>) {
+                resultPromise->set_value(Fence::NO_FENCE);
+            });
 
     ftl::Future<FenceResult> future =
             mThreadedRE->drawLayers(settings, layers, buffer, std::move(bufferFence));
@@ -236,8 +243,10 @@ TEST_F(RenderEngineThreadedTest, drawLayers_protectedOutputBuffer) {
             .WillOnce([&](const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
                           const renderengine::DisplaySettings&,
                           const std::vector<renderengine::LayerSettings>&,
-                          const std::shared_ptr<renderengine::ExternalTexture>&,
-                          base::unique_fd&&) { resultPromise->set_value(Fence::NO_FENCE); });
+                          const std::shared_ptr<renderengine::ExternalTexture>&, base::unique_fd&&,
+                          const ftl::Flags<DrawingOptions>) {
+                resultPromise->set_value(Fence::NO_FENCE);
+            });
 
     ftl::Future<FenceResult> future =
             mThreadedRE->drawLayers(settings, layers, buffer, std::move(bufferFence));

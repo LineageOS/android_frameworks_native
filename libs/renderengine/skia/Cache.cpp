@@ -80,6 +80,13 @@ const std::array<float, 3> kLayerWhitePoints = {
 };
 } // namespace
 
+static ftl::Future<FenceResult> drawLayersFastPrewarm(
+        SkiaRenderEngine* re, const DisplaySettings& display,
+        const std::vector<LayerSettings>& layers, const std::shared_ptr<ExternalTexture>& buffer) {
+    return re->drawLayers(display, layers, buffer, base::unique_fd(),
+                          RenderEngine::DrawingOptions::CanDropGpuWork);
+}
+
 static void drawElevationShadowLayers(SkiaRenderEngine* renderengine,
                                       const DisplaySettings& display,
                                       const std::shared_ptr<ExternalTexture>& dstTexture) {
@@ -144,7 +151,7 @@ static void drawElevationShadowLayers(SkiaRenderEngine* renderengine,
         caster.geometry.positionTransform = transform;
 
         auto layers = std::vector<LayerSettings>{layer, caster};
-        renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+        drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
     }
 }
 
@@ -206,17 +213,17 @@ static void drawBoxShadowLayers(SkiaRenderEngine* renderengine, const DisplaySet
         SFTRACE_NAME("RotatedClip");
         // This triggers quite a few shaders, not quite sure what they all are.
         layer.geometry.positionTransform = kFlip;
-        renderengine->drawLayers(display, {layer}, dstTexture, base::unique_fd());
+        drawLayersFastPrewarm(renderengine, display, {layer}, dstTexture);
     }
     {
         SFTRACE_NAME("RRectBlur_NinePatch");
         layer.geometry.positionTransform = mat4();
-        renderengine->drawLayers(display, {layer}, dstTexture, base::unique_fd());
+        drawLayersFastPrewarm(renderengine, display, {layer}, dstTexture);
     }
     {
         SFTRACE_NAME("ConcavePath_Tessellate");
         layer.geometry.positionTransform = mat4::scale(vec4(1.5f, 1.5f, 1.0f, 1.0f)) * kFlip;
-        renderengine->drawLayers(display, {layer}, dstTexture, base::unique_fd());
+        drawLayersFastPrewarm(renderengine, display, {layer}, dstTexture);
     }
 }
 
@@ -254,7 +261,7 @@ static void drawImageLayers(SkiaRenderEngine* renderengine, const DisplaySetting
                     for (auto alpha : {half(.2f), half(1.0f)}) {
                         layer.alpha = alpha;
                         auto layers = std::vector<LayerSettings>{layer};
-                        renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+                        drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
                     }
                 }
             }
@@ -283,7 +290,7 @@ static void drawSolidLayers(SkiaRenderEngine* renderengine, const DisplaySetting
         for (float roundedCornersRadius : {0.0f, 50.f}) {
             layer.geometry.roundedCornersRadii = android::gui::CornerRadii(roundedCornersRadius);
             auto layers = std::vector<LayerSettings>{layer};
-            renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+            drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
         }
     }
 }
@@ -306,7 +313,7 @@ static void drawBlurLayers(SkiaRenderEngine* renderengine, const DisplaySettings
     for (int radius : {9, 60}) {
         layer.backgroundBlurRadius = radius;
         auto layers = std::vector<LayerSettings>{layer};
-        renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+        drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
     }
 }
 
@@ -352,7 +359,7 @@ static void drawClippedLayers(SkiaRenderEngine* renderengine, const DisplaySetti
                 for (float alpha : {0.5f, 1.f}) {
                     layer.alpha = alpha;
                     auto layers = std::vector<LayerSettings>{layer};
-                    renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+                    drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
                 }
             }
         }
@@ -389,7 +396,7 @@ static void drawPIPImageLayer(SkiaRenderEngine* renderengine, const DisplaySetti
     };
 
     auto layers = std::vector<LayerSettings>{layer};
-    renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+    drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
 }
 
 static void drawHolePunchLayer(SkiaRenderEngine* renderengine, const DisplaySettings& display,
@@ -418,7 +425,7 @@ static void drawHolePunchLayer(SkiaRenderEngine* renderengine, const DisplaySett
     };
 
     auto layers = std::vector<LayerSettings>{layer};
-    renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+    drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
 }
 
 static void drawImageDimmedLayers(SkiaRenderEngine* renderengine, const DisplaySettings& display,
@@ -450,7 +457,7 @@ static void drawImageDimmedLayers(SkiaRenderEngine* renderengine, const DisplayS
         layer.whitePointNits = layerWhitePoint;
         layers.push_back(layer);
     }
-    renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+    drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
 }
 
 static void drawTransparentImageDimmedLayers(SkiaRenderEngine* renderengine,
@@ -493,7 +500,7 @@ static void drawTransparentImageDimmedLayers(SkiaRenderEngine* renderengine,
                     layer.whitePointNits = layerWhitePoint;
                     layers.push_back(layer);
                 }
-                renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+                drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
             }
         }
     }
@@ -542,7 +549,7 @@ static void drawClippedDimmedImageLayers(SkiaRenderEngine* renderengine,
             layer.whitePointNits = layerWhitePoint;
             layers.push_back(layer);
         }
-        renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+        drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
     }
 }
 
@@ -569,7 +576,7 @@ static void drawSolidDimmedLayers(SkiaRenderEngine* renderengine, const DisplayS
         layer.whitePointNits = layerWhitePoint;
         layers.push_back(layer);
     }
-    renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+    drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
 }
 
 static void drawBT2020ImageLayers(SkiaRenderEngine* renderengine, const DisplaySettings& display,
@@ -601,7 +608,7 @@ static void drawBT2020ImageLayers(SkiaRenderEngine* renderengine, const DisplayS
         layer.whitePointNits = -1.f;
         layers.push_back(layer);
 
-        renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+        drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
     }
 }
 static void drawBT2020ClippedImageLayers(SkiaRenderEngine* renderengine,
@@ -635,7 +642,7 @@ static void drawBT2020ClippedImageLayers(SkiaRenderEngine* renderengine,
     };
 
     std::vector<LayerSettings> layers = {layer};
-    renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+    drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
 }
 
 static void drawExtendedHDRImageLayers(SkiaRenderEngine* renderengine,
@@ -672,7 +679,7 @@ static void drawExtendedHDRImageLayers(SkiaRenderEngine* renderengine,
                 layer.whitePointNits = layerWhitePoint;
                 layers.push_back(layer);
             }
-            renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+            drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
         }
     }
 }
@@ -708,7 +715,7 @@ static void drawP3ImageLayers(SkiaRenderEngine* renderengine, const DisplaySetti
             layer.whitePointNits = layerWhitePoint;
             layers.push_back(layer);
         }
-        renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+        drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
     }
 }
 
@@ -734,7 +741,7 @@ static void drawEdgeExtensionLayers(SkiaRenderEngine* renderengine, const Displa
     for (float alpha : {0.5, 0.0, 1.0}) {
         layer.alpha = alpha;
         auto layers = std::vector<LayerSettings>{layer};
-        renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+        drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
     }
 }
 
@@ -771,7 +778,7 @@ static void drawExtendedHDRFilteredImageLayers(SkiaRenderEngine* renderengine, c
                 layer.whitePointNits = layerWhitePoint;
                 layers.push_back(layer);
             }
-            renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+            drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
         }
     }
 }
@@ -828,7 +835,7 @@ static void drawExtendedHDRFilteredImageShadowLayers(SkiaRenderEngine* rendereng
                 layer.whitePointNits = layerWhitePoint;
 
                 auto layers = std::vector<LayerSettings>{layer, caster};
-                renderengine->drawLayers(display, layers, dstTexture, base::unique_fd());
+                drawLayersFastPrewarm(renderengine, display, layers, dstTexture);
             }
         }
     }
@@ -1055,7 +1062,7 @@ void Cache::primeShaderCache(SkiaRenderEngine* renderengine, PrimeCacheConfig co
         // call get() to make it synchronous
         {
             SFTRACE_NAME("finalLayer");
-            renderengine->drawLayers(display, layers, dstTexture, base::unique_fd()).get();
+            drawLayersFastPrewarm(renderengine, display, layers, dstTexture).get();
         }
 
         const nsecs_t timeAfter = systemTime();
