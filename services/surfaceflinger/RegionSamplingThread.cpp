@@ -361,7 +361,7 @@ void RegionSamplingThread::captureSample() {
                                                    static_cast<ui::PixelFormat>(
                                                            buffer->getPixelFormat()));
     FenceResult fenceResult = mFlinger.captureScreenshot(screenshotArgs, buffer, nullptr).get();
-    if (fenceResult.ok()) {
+    if (fenceResult.has_value()) {
         fenceResult.value()->waitForever(LOG_TAG);
     }
 

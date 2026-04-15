@@ -102,7 +102,7 @@ void MultiTouchMotionAccumulator::syncSlots(const InputDeviceContext& deviceCont
             continue;
         }
         const auto result = deviceContext.getMtSlotValues(axisCode, numSlots);
-        if (result.ok()) {
+        if (result.has_value()) {
             const std::vector<int32_t>& mtSlotValues = result.value();
             for (size_t i = 1; i <= numSlots; ++i) {
                 // The returned slot values are in a 1-indexed vector of size numSlots + 1.

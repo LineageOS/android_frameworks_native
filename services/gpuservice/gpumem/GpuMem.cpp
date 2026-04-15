@@ -92,7 +92,7 @@ void GpuMem::dump(const Vector<String16>& /* args */, std::string* result) {
     }
 
     auto res = mGpuMemTotalMap.getFirstKey();
-    if (!res.ok()) {
+    if (!res.has_value()) {
         result->append("GPU memory total usage map is empty\n");
         return;
     }
@@ -104,13 +104,13 @@ void GpuMem::dump(const Vector<String16>& /* args */, std::string* result) {
         uint32_t pid = key;
 
         res = mGpuMemTotalMap.readValue(key);
-        if (!res.ok()) break;
+        if (!res.has_value()) break;
         uint64_t size = res.value();
 
         dumpMap[gpu_id].emplace_back(pid, size);
 
         res = mGpuMemTotalMap.getNextKey(key);
-        if (!res.ok()) break;
+        if (!res.has_value()) break;
         key = res.value();
     }
 
@@ -138,19 +138,19 @@ void GpuMem::dump(const Vector<String16>& /* args */, std::string* result) {
 void GpuMem::traverseGpuMemTotals(const std::function<void(int64_t ts, uint32_t gpuId, uint32_t pid,
                                                            uint64_t size)>& callback) {
     auto res = mGpuMemTotalMap.getFirstKey();
-    if (!res.ok()) return;
+    if (!res.has_value()) return;
     uint64_t key = res.value();
     while (true) {
         uint32_t gpu_id = key >> 32;
         uint32_t pid = key;
 
         res = mGpuMemTotalMap.readValue(key);
-        if (!res.ok()) break;
+        if (!res.has_value()) break;
         uint64_t size = res.value();
 
         callback(systemTime(), gpu_id, pid, size);
         res = mGpuMemTotalMap.getNextKey(key);
-        if (!res.ok()) break;
+        if (!res.has_value()) break;
         key = res.value();
     }
 }

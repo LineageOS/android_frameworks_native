@@ -143,7 +143,7 @@ Status Lshal::emitDebugInfo(
     }
 
     auto relay = PipeRelay::create(out, err, interfaceName + "/" + instanceName);
-    if (!relay.ok()) {
+    if (!relay.has_value()) {
         err << "Unable to create PipeRelay: " << relay.error() << std::endl;
         LOG(ERROR) << "Unable to create PipeRelay: " << relay.error();
         return IO_ERROR;

@@ -41,7 +41,7 @@ InputReaderTracer::InputReaderTracer(
 #if defined(__ANDROID__)
                     android::base::Result<gui::WindowInfosUpdate> result =
                             SurfaceComposerClient::getDefault()->addWindowInfosListener(listener);
-                    if (result.ok()) {
+                    if (result.has_value()) {
                         return result->windowInfos;
                     }
                     LOG(ERROR) << "Failed to register WindowInfosListener in InputReaderTracer: "

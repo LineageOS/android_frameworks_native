@@ -150,7 +150,7 @@ base::Result<std::shared_ptr<KeyLayoutMap>> KeyLayoutMap::load(const std::string
     }
     std::unique_ptr<Tokenizer> t(tokenizer);
     auto ret = load(t.get());
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret;
     }
     const std::shared_ptr<KeyLayoutMap>& map = *ret;

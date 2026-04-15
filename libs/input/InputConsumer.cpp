@@ -248,7 +248,7 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
         } else {
             // Receive a fresh message.
             android::base::Result<InputMessage> result = mChannel->receiveMessage();
-            if (result.ok()) {
+            if (result.has_value()) {
                 mMsg = std::move(result.value());
                 const auto [_, inserted] =
                         mConsumeTimes.emplace(mMsg.header.seq, systemTime(SYSTEM_TIME_MONOTONIC));
