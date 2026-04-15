@@ -59,6 +59,10 @@ class IBLASTBufferQueue;
 class ISurfaceComposer;
 } // namespace gui
 
+namespace view {
+class Surface;
+} // namespace view
+
 class ISurfaceComposer;
 
 using gui::FrameTimelineInfo;
@@ -662,6 +666,7 @@ protected:
     };
     friend class ProducerDeathListenerProxy;
     friend class SurfaceRemoteBBQTest;
+    friend class view::Surface;
 
     void querySupportedTimestampsLocked() const;
 
@@ -927,6 +932,11 @@ protected:
 #ifndef NO_BINDER
     sp<BLASTBufferQueue> mLocalBLASTBufferQueue = nullptr;
     sp<gui::IBLASTBufferQueue> mHostBLASTBufferQueue = nullptr;
+
+    // Store the IGraphicBufferProducer and SurfaceControl handle initially received when setting
+    // up a local BLASTBufferQueue in case we need to forward them when parceling a view::Surface
+    sp<IGraphicBufferProducer> mHostIGraphicBufferProducer = nullptr;
+    sp<IBinder> mHostSurfaceControlHandle = nullptr;
 #endif
 
     mutable std::mutex mDebugMutex;

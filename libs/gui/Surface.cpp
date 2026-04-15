@@ -217,6 +217,8 @@ sp<Surface> Surface::create(const sp<IGraphicBufferProducer>& bufferProducer, bo
             auto surface = localBBQ->getSurface(true);
             surface->mLocalBLASTBufferQueue = localBBQ;
             surface->mHostBLASTBufferQueue = blastBufferQueue;
+            surface->mHostIGraphicBufferProducer = bufferProducer;
+            surface->mHostSurfaceControlHandle = surfaceControlHandle;
             return surface;
         }
     }
@@ -264,6 +266,11 @@ sp<Surface> Surface::createEvilTwin() {
     SURF_LOGE("Surface::createEvilTwin created. Previous surface %s connected. This operation is "
               "unsupported and the behavior is undefined.",
               mConnectedToCpu ? "was" : "was not");
+
+#if !defined(NO_BINDER)
+    SURF_LOG_ALWAYS_FATAL_IF(mLocalBLASTBufferQueue != nullptr,
+                             "createEvilTwin called on a Surface with a local BLASTBufferQueue.");
+#endif // !defined(NO_BINDER)
 
     return sp<Surface>::make(mGraphicBufferProducer, mProducerControlledByApp,
                              mSurfaceControlHandle);

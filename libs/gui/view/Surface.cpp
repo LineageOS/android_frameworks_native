@@ -128,8 +128,19 @@ Surface Surface::fromSurface(const sp<android::Surface>& surface) {
     }
     Surface s;
     s.name = String16(surface->getConsumerName());
-    s.graphicBufferProducer = surface->getIGraphicBufferProducer();
-    s.surfaceControlHandle = surface->getSurfaceControlHandle();
+
+    if (surface->mLocalBLASTBufferQueue != nullptr) {
+        ALOGW("Forwarding local BLASTBufferQueue from Surface via view::Surface");
+
+        // Forward the original IGBP and SurfaceControl handle if this Surface is backed by a local
+        // BLASTBufferQueue so that a further remote client can create a local BBQ as well
+        s.graphicBufferProducer = surface->mHostIGraphicBufferProducer;
+        s.surfaceControlHandle = surface->mHostSurfaceControlHandle;
+    } else {
+        s.graphicBufferProducer = surface->getIGraphicBufferProducer();
+        s.surfaceControlHandle = surface->getSurfaceControlHandle();
+    }
+
     ALOGW_IF(surface->isForCursor(), "%s: Unexpectedly encountered cursor surface.", __FUNCTION__);
     return s;
 }
