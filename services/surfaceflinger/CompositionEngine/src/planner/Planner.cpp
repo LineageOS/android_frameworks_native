@@ -58,13 +58,25 @@ Flattener::Tunables buildFlattenerTuneables() {
             base::GetIntProperty<int32_t>(std::string(
                                                   "debug.sf.layer_caching_active_layer_timeout_ms"),
                                           Flattener::Tunables::kDefaultActiveLayerTimeout.count()));
+    const Fps activeFpsThreshold = Fps::fromValue(static_cast<float>(
+            base::GetIntProperty(std::string("debug.sf.layer_caching_active_fps_threshold"),
+                                 Flattener::Tunables::kDefaultActiveFpsThreshold.getIntValue())));
     const auto enableHolePunch =
             base::GetBoolProperty(std::string("debug.sf.enable_hole_punch_pip"),
                                   Flattener::Tunables::kDefaultEnableHolePunch);
+    const auto minPoolSize =
+            base::GetUintProperty<size_t>(std::string("debug.sf.layer_caching_min_pool_size"),
+                                          Flattener::Tunables::kDefaultMinPoolSize);
+    const auto maxPoolSize =
+            base::GetUintProperty<size_t>(std::string("debug.sf.layer_caching_max_pool_size"),
+                                          Flattener::Tunables::kDefaultMaxPoolSize);
     return Flattener::Tunables{
             .mActiveLayerTimeout = activeLayerTimeout,
+            .mActiveFpsThreshold = activeFpsThreshold,
             .mRenderScheduling = buildRenderSchedulingTunables(),
             .mEnableHolePunch = enableHolePunch,
+            .mMinPoolSize = minPoolSize,
+            .mMaxPoolSize = maxPoolSize,
     };
 }
 

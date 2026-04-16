@@ -19,6 +19,7 @@
 #include <compositionengine/Output.h>
 #include <compositionengine/impl/planner/CachedSet.h>
 #include <compositionengine/impl/planner/LayerState.h>
+#include <scheduler/Fps.h>
 
 #include <chrono>
 #include <numeric>
@@ -72,12 +73,21 @@ public:
 
         static const constexpr std::chrono::milliseconds kDefaultActiveLayerTimeout = 150ms;
 
+        static const constexpr Fps kDefaultActiveFpsThreshold = Fps::fromValue(1.f);
+
         static const constexpr bool kDefaultEnableHolePunch = true;
+
+        static const constexpr size_t kDefaultMinPoolSize = 3;
+
+        static const constexpr size_t kDefaultMaxPoolSize = 4;
 
         // Threshold for determing whether a layer is active. A layer whose properties, including
         // the buffer, have not changed in at least this time is considered inactive and is
         // therefore a candidate for flattening.
         const std::chrono::milliseconds mActiveLayerTimeout;
+
+        // Threshold for determining whether a layer is active based on its FPS.
+        const Fps mActiveFpsThreshold;
 
         // Toggles for scheduling when it's safe to render a cached set.
         // See: RenderScheduling
@@ -85,14 +95,18 @@ public:
 
         // True if the hole punching feature should be enabled.
         const bool mEnableHolePunch;
+
+        // Minimum number of textures preallocated in the texture pool.
+        const size_t mMinPoolSize;
+
+        // Maximum number of textures retained in the texture pool.
+        const size_t mMaxPoolSize;
     };
 
     // Constants not yet backed by a sysprop
     // CachedSets that contain no more than this many layers may be considered inactive on the basis
     // of FPS.
     static constexpr int kNumLayersFpsConsideration = 1;
-    // Frames/Second threshold below which these CachedSets may be considered inactive.
-    static constexpr float kFpsActiveThreshold = 1.f;
 
     Flattener(renderengine::RenderEngine& renderEngine, const Tunables& tunables);
 

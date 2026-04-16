@@ -61,8 +61,11 @@ public:
     FlattenerTest()
           : FlattenerTest(Flattener::Tunables{
                     .mActiveLayerTimeout = 100ms,
+                    .mActiveFpsThreshold = Fps::fromValue(1.f),
                     .mRenderScheduling = std::nullopt,
                     .mEnableHolePunch = true,
+                    .mMinPoolSize = 3,
+                    .mMaxPoolSize = 4,
             }) {}
     void SetUp() override;
 
@@ -236,8 +239,10 @@ TEST_F(FlattenerTest, flattenLayers_ActiveLayersWithLowFpsAreFlattened) {
 
     initializeFlattener(layers);
 
-    mTestLayers[0]->layerFECompositionState.fps = Flattener::kFpsActiveThreshold / 2;
-    mTestLayers[1]->layerFECompositionState.fps = Flattener::kFpsActiveThreshold;
+    mTestLayers[0]->layerFECompositionState.fps =
+            Flattener::Tunables::kDefaultActiveFpsThreshold.getValue() / 2.0f;
+    mTestLayers[1]->layerFECompositionState.fps =
+            Flattener::Tunables::kDefaultActiveFpsThreshold.getValue();
 
     expectAllLayersFlattened(layers);
 }
