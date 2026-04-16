@@ -503,6 +503,24 @@ static std::unordered_map<int32_t /*lightId*/, RawLightInfo> readLightsConfigura
     return lightInfos;
 }
 
+static std::optional<std::filesystem::path> findWakeupEventCountPath(
+        const std::filesystem::path& sysfsRoot) {
+    if (!com::android::input::flags::enable_read_input_device_wakeup_event_count()) {
+        return std::nullopt;
+    }
+    // Search for event_count file in wakeup subdirectories.
+    const auto& paths = findSysfsNodes(sysfsRoot, SysfsClass::WAKEUP);
+    for (const auto& path : paths) {
+        std::filesystem::path eventCountPath = path / "event_count";
+        if (std::filesystem::exists(eventCountPath)) {
+            return eventCountPath;
+        }
+    }
+
+    // Not found
+    return std::nullopt;
+}
+
 // --- Global Functions ---
 
 ftl::Flags<InputDeviceClass> getAbsAxisUsage(int32_t axis,
@@ -1801,7 +1819,8 @@ EventHub::AssociatedDevice::AssociatedDevice(const std::filesystem::path& sysfsR
         baseDevConfig(std::move(config)),
         batteryInfos(readBatteryConfiguration(sysfsRootPath)),
         lightInfos(readLightsConfiguration(sysfsRootPath, baseDevConfig)),
-        layoutInfo(readLayoutConfiguration(sysfsRootPath)) {}
+        layoutInfo(readLayoutConfiguration(sysfsRootPath)),
+        kernelWakeupEventCountPath(findWakeupEventCountPath(sysfsRootPath)) {}
 
 std::string EventHub::AssociatedDevice::dump() const {
     return StringPrintf("path=%s, numBatteries=%zu, numLight=%zu", sysfsRootPath.c_str(),
@@ -3159,6 +3178,37 @@ bool EventHub::setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) {
     return false;
 }
 
+std::optional<int64_t> EventHub::getKernelWakeupEventCount(RawDeviceId deviceId) const {
+    std::optional<std::filesystem::path> eventCountPath;
+    {
+        std::scoped_lock _l(mLock);
+        Device* device = getDeviceLocked(deviceId);
+        if (device == nullptr) {
+            ALOGE("Device Id %d does not exist for getting wakeup event_count", deviceId);
+            return std::nullopt;
+        }
+        if (device->associatedDevice == nullptr) {
+            ALOGE("Device Id %d has no associated sysfs path for getting wakeup event_count",
+                  deviceId);
+            return std::nullopt;
+        }
+        eventCountPath = device->associatedDevice->kernelWakeupEventCountPath;
+    } // release lock
+
+    if (eventCountPath) {
+        std::string content;
+        if (base::ReadFileToString(*eventCountPath, &content)) {
+            int64_t count;
+            if (android::base::ParseInt(base::Trim(content), &count)) {
+                return count;
+            } else {
+                ALOGE("Failed to parse event_count content: %s", content.c_str());
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 void EventHub::dump(std::string& dump) const {
     dump += "Event Hub State:\n";
 
@@ -3212,6 +3262,10 @@ void EventHub::dump(std::string& dump) const {
                                  device->associatedDevice
                                          ? device->associatedDevice->sysfsRootPath.c_str()
                                          : "<none>");
+            if (device->associatedDevice && device->associatedDevice->kernelWakeupEventCountPath) {
+                dump += StringPrintf(INDENT3 "KernelWakeupEventCountPath: %s\n",
+                                     device->associatedDevice->kernelWakeupEventCountPath->c_str());
+            }
             if (device->keyBitmask.any(0, KEY_MAX + 1)) {
                 const auto pressedKeys = device->keyState.dumpSetIndices(", ", [](int i) {
                     return InputEventLookup::getLinuxEvdevLabel(EV_KEY, i, 1).code;
