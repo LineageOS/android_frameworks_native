@@ -27,11 +27,18 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <vector>
 #include "ProtoLogConfig.h"
 #include "ProtoLogTypes.h"
 
 namespace android {
 namespace protolog {
+
+using OnTracingStartCallback =
+        std::function<void(int inst_id, const void* config, size_t config_size)>;
+using OnTracingStopCallback =
+        std::function<void(int inst_id, const void* config, size_t config_size)>;
+
 namespace datasource {
 
 inline constexpr std::string_view NAME = "android.protolog";
@@ -84,6 +91,7 @@ private:
 
 struct InstanceContext {
     PerfettoDsInstanceIndex inst_id;
+    std::vector<uint8_t> config_bytes;
 };
 
 struct ProtoLogTlsState {

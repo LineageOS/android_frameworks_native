@@ -18,8 +18,10 @@
 #define ANDROID_INTERNAL_PROTOLOG_H
 
 #include <cstdarg>
+#include <functional>
 #include <string>
 #include <vector>
+#include "DataSource.h"
 #include "ProtoLogTypes.h"
 
 namespace android {
@@ -104,6 +106,14 @@ void Initialize();
  * Initializes the C++ ProtoLog data source with specific backends.
  */
 void Initialize(uint32_t backends);
+
+using CallbackHandle = int;
+
+CallbackHandle RegisterOnTracingInstanceStartCallback(OnTracingStartCallback cb);
+void UnregisterOnTracingInstanceStartCallback(CallbackHandle handle);
+
+CallbackHandle RegisterOnTracingInstanceStopCallback(OnTracingStopCallback cb);
+void UnregisterOnTracingInstanceStopCallback(CallbackHandle handle);
 
 /**
  * The core logging function. Called by the macros.
