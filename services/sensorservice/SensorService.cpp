@@ -19,7 +19,6 @@
 #include <android-base/strings.h>
 #include <android/content/pm/IPackageManagerNative.h>
 #include <android/util/ProtoOutputStream.h>
-#include <android_hardware_flags.h>
 #include <binder/ActivityManager.h>
 #include <binder/BinderService.h>
 #include <binder/IServiceManager.h>
@@ -574,27 +573,25 @@ bool SensorService::registerVirtualSensor(std::shared_ptr<SensorInterface> s, bo
 
 SensorService::~SensorService() {
     ALOGI("SensorService destructor starting");
-    if (android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
 
-        std::vector<sp<hardware::sensor::ISensorClientListener>> listenersToUnregister;
-        {
-            Mutex::Autolock _l(mBinderStateRecipientsLock);
-            listenersToUnregister.reserve(mBinderStateRecipients.size());
-            for (const auto& pair : mBinderStateRecipients) {
-                listenersToUnregister.push_back(pair.first);
-            }
+    std::vector<sp<hardware::sensor::ISensorClientListener>> listenersToUnregister;
+    {
+        Mutex::Autolock _l(mBinderStateRecipientsLock);
+        listenersToUnregister.reserve(mBinderStateRecipients.size());
+        for (const auto& pair : mBinderStateRecipients) {
+            listenersToUnregister.push_back(pair.first);
         }
+    }
 
-        if (!listenersToUnregister.empty()) {
-            ALOGI("Unregistering %zu client listeners during shutdown.",
-                  listenersToUnregister.size());
-            for (const auto& listener : listenersToUnregister) {
-                // unregisterClientListener locks mStateLock internally, but it's fine as
-                // the destructor does not hold the lock in this loop.
-                unregisterClientListener(listener);
-            }
-            ALOGI("Finished unregistering all client listeners.");
+    if (!listenersToUnregister.empty()) {
+        ALOGI("Unregistering %zu client listeners during shutdown.",
+              listenersToUnregister.size());
+        for (const auto& listener : listenersToUnregister) {
+            // unregisterClientListener locks mStateLock internally, but it's fine as
+            // the destructor does not hold the lock in this loop.
+            unregisterClientListener(listener);
         }
+        ALOGI("Finished unregistering all client listeners.");
     }
 
     for (auto && entry : mRecentEvent) {
@@ -709,24 +706,23 @@ status_t SensorService::dump(int fd, const Vector<String16>& args) {
             }
             result.appendFormat("Sensor Privacy: %s\n",
                     mSensorPrivacyPolicy->isSensorPrivacyEnabled() ? "enabled" : "disabled");
-            if (android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
-                Mutex::Autolock _l(mBinderStateRecipientsLock);
-                result.appendFormat("\n--- Client Listeners (%zu registered) ---\n",
-                                    mBinderStateRecipients.size());
-                if (mBinderStateRecipients.empty()) {
-                    result.append("  (No clients registered)\n");
-                } else {
-                    int i = 0;
-                    for (const auto& entry : mBinderStateRecipients) {
-                        const sp<ClientStateRecipient>& recipient = entry.second;
 
-                        const ClientStateRecipient* clientRecipient =
-                                static_cast<const ClientStateRecipient*>(recipient.get());
+            Mutex::Autolock _l(mBinderStateRecipientsLock);
+            result.appendFormat("\n--- Client Listeners (%zu registered) ---\n",
+                                mBinderStateRecipients.size());
+            if (mBinderStateRecipients.empty()) {
+                result.append("  (No clients registered)\n");
+            } else {
+                int i = 0;
+                for (const auto& entry : mBinderStateRecipients) {
+                    const sp<ClientStateRecipient>& recipient = entry.second;
 
-                        result.appendFormat(" Client %d [PID: %d, UID: %d, IsFrozen: %s]\n", i++,
-                                            clientRecipient->getPid(), clientRecipient->getUid(),
-                                            clientRecipient->isFrozen() ? "true" : "false");
-                    }
+                    const ClientStateRecipient* clientRecipient =
+                            static_cast<const ClientStateRecipient*>(recipient.get());
+
+                    result.appendFormat(" Client %d [PID: %d, UID: %d, IsFrozen: %s]\n", i++,
+                                        clientRecipient->getPid(), clientRecipient->getUid(),
+                                        clientRecipient->isFrozen() ? "true" : "false");
                 }
             }
 
@@ -1920,9 +1916,6 @@ int SensorService::setOperationParameter(
 }
 
 void SensorService::ClientStateRecipient::binderDied(const wp<IBinder>& /*who*/) {
-    if (!android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
-        return;
-    }
     sp<SensorService> service = mService.promote();
     if (service != nullptr) {
         service->onClientDied(mListener);
@@ -1932,9 +1925,6 @@ void SensorService::ClientStateRecipient::binderDied(const wp<IBinder>& /*who*/)
 }
 
 void SensorService::ClientStateRecipient::onStateChanged(const wp<IBinder>& /*who*/, State state) {
-    if (!android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
-        return;
-    }
     bool isFrozen = (state == IBinder::FrozenStateChangeCallback::State::FROZEN);
 
     Mutex::Autolock _l(mFrozenStateLock);
@@ -1954,9 +1944,6 @@ void SensorService::ClientStateRecipient::onStateChanged(const wp<IBinder>& /*wh
 }
 
 void SensorService::onClientFrozenStateChange(pid_t pid, bool isFrozen) {
-    if (!android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
-        return;
-    }
     SensorDevice& dev(SensorDevice::getInstance());
     std::vector<void*> connectionIdents;
 
@@ -1969,17 +1956,11 @@ void SensorService::onClientFrozenStateChange(pid_t pid, bool isFrozen) {
 }
 
 void SensorService::onClientDied(const sp<hardware::sensor::ISensorClientListener>& listener) {
-    if (!android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
-        return;
-    }
     unregisterClientListener(listener);
 }
 
 status_t SensorService::registerClientListener(
         const sp<android::hardware::sensor::ISensorClientListener>& listener) {
-    if (!android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
-        return INVALID_OPERATION;
-    }
     if (listener == nullptr) {
         return BAD_VALUE;
     }
@@ -2022,10 +2003,6 @@ status_t SensorService::registerClientListener(
 
 status_t SensorService::unregisterClientListener(
         const sp<android::hardware::sensor::ISensorClientListener>& listener) {
-    if (!android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
-        return UNKNOWN_TRANSACTION;
-    }
-
     if (listener == nullptr) {
         return BAD_VALUE;
     }
