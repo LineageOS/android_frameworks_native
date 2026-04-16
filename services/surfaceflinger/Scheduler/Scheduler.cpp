@@ -1040,7 +1040,12 @@ void Scheduler::onLayerDestroyed(Layer* layer) {
 
 void Scheduler::recordLayerHistory(int32_t id, const LayerProps& layerProps, nsecs_t presentTime,
                                    nsecs_t now, LayerHistory::LayerUpdateType updateType) {
-    if (pacesetterSelectorPtr()->canSwitch()) {
+    const bool canSwitch =
+            FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined()
+            ? canAnySelectorSwitch()
+            : pacesetterSelectorPtr()->canSwitch();
+
+    if (canSwitch) {
         mLayerHistory.record(id, layerProps, presentTime, now, updateType);
     }
 }

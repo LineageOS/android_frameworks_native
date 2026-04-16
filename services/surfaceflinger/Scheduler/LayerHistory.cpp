@@ -223,6 +223,17 @@ auto LayerHistory::summarize(nsecs_t now) -> Summary {
                     .layerFilter = info->getLayerFilter(),
             });
 
+            // Account for mirrored layers and add identical requirement with different for layer
+            // stacks.
+            const auto& clones = info->getCloneFilters();
+            if (!clones.empty()) {
+                RefreshRateSelector::LayerRequirement requirement = summary.back();
+                for (const auto& filter : clones) {
+                    requirement.layerFilter = filter;
+                    summary.push_back(requirement);
+                }
+            }
+
             if (CC_UNLIKELY(mTraceEnabled)) {
                 trace(*info, vote.type, vote.fps.getIntValue());
             }
