@@ -88,6 +88,8 @@
 struct ANativeWindowBuffer;
 
 namespace android {
+struct IPCServerResourceCache;
+class RenderCommandBufferConsumer;
 
 class Rect;
 class Region;
@@ -259,6 +261,14 @@ public:
             const DisplaySettings& display, const std::vector<LayerSettings>& layers,
             const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
             const ftl::Flags<DrawingOptions> options = DrawingOptions::None);
+
+    struct OOPRLayer {
+        std::shared_ptr<IPCServerResourceCache> cache;
+        std::shared_ptr<RenderCommandBufferConsumer> consumer;
+        uint64_t targetFrameId;
+    };
+
+    virtual void drainOOPRBuffers(const std::vector<OOPRLayer>&) {}
 
     // Tonemaps an HDR input image and draws an SDR rendition, plus a gainmap
     // describing how to recover the HDR image.

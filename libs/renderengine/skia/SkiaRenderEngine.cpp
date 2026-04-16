@@ -1582,36 +1582,6 @@ void SkiaRenderEngine::drawLayersInternal(
         if (layer.renderCommandBufferFrameId && layer.renderResourceCache &&
             layer.renderCommandBufferConsumer) {
             SFTRACE_NAME("RenderCommandBuffer");
-            if (layer.renderResourceCache) {
-                for (auto& [id, bitmap] : layer.renderResourceCache->bitmaps) {
-                    if (!bitmap.buffer) {
-                        // This could be a heap based bitmap which is uploaded by
-                        // renderCommandBufferToCanvas
-                        continue;
-                    }
-
-                    bool isRenderTarget =
-                            bitmap.buffer->getUsage() & GraphicBuffer::USAGE_HW_RENDER;
-
-                    std::shared_ptr<AutoBackendTexture::LocalRef> imageTextureRef;
-                    if (bitmap.textureRef) {
-                        imageTextureRef = std::static_pointer_cast<AutoBackendTexture::LocalRef>(
-                                bitmap.textureRef);
-                    } else {
-                        imageTextureRef = getOrCreateBackendTexture(bitmap.buffer, isRenderTarget);
-                        bitmap.textureRef = imageTextureRef;
-                    }
-
-                    if (!bitmap.image) {
-                        bitmap.image =
-                                imageTextureRef->makeImage(layerDataspace, kPremul_SkAlphaType);
-                    }
-
-                    if (isRenderTarget && !bitmap.surface) {
-                        bitmap.surface = imageTextureRef->getOrCreateSurface(layerDataspace);
-                    }
-                }
-            }
 
             if (!bounds.isEmpty()) {
                 // Clip rect could be converted to bounds by getBoundsAndClip.
@@ -1909,6 +1879,44 @@ void SkiaRenderEngine::dump(std::string& result) {
         }
     }
     StringAppendF(&result, "\n");
+}
+
+void SkiaRenderEngine::drainOOPRBuffers(const std::vector<OOPRLayer>& layers) {
+    std::lock_guard<std::mutex> lock(mRenderingMutex);
+
+    for (const auto& layer : layers) {
+        if (layer.cache) {
+            for (auto& [id, bitmap] : layer.cache->bitmaps) {
+                if (!bitmap.buffer) {
+                    // This could be a heap based bitmap which is uploaded by
+                    // renderCommandBufferToCanvas
+                    continue;
+                }
+
+                bool isRenderTarget = bitmap.buffer->getUsage() & GraphicBuffer::USAGE_HW_RENDER;
+
+                std::shared_ptr<AutoBackendTexture::LocalRef> imageTextureRef;
+                if (bitmap.textureRef) {
+                    imageTextureRef = std::static_pointer_cast<AutoBackendTexture::LocalRef>(
+                            bitmap.textureRef);
+                } else {
+                    imageTextureRef = getOrCreateBackendTexture(bitmap.buffer, isRenderTarget);
+                    bitmap.textureRef = imageTextureRef;
+                }
+
+                if (!bitmap.image) {
+                    bitmap.image =
+                            imageTextureRef->makeImage(ui::Dataspace::SRGB, kPremul_SkAlphaType);
+                }
+
+                if (isRenderTarget && !bitmap.surface) {
+                    bitmap.surface = imageTextureRef->getOrCreateSurface(ui::Dataspace::SRGB);
+                }
+            }
+        }
+
+        drainRenderCommandBuffer(layer.cache.get(), layer.consumer.get(), layer.targetFrameId);
+    }
 }
 
 } // namespace skia

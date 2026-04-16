@@ -51,6 +51,8 @@ public:
     bool supportsProtectedContent() const override;
     void cleanupPostRender() override;
 
+    void drainOOPRBuffers(const std::vector<OOPRLayer>& layers) override;
+
     ftl::Future<FenceResult> drawLayers(
             const DisplaySettings& display, const std::vector<LayerSettings>& layers,
             const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,

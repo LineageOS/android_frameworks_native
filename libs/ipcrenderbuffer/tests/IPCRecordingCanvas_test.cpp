@@ -563,29 +563,53 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
     auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
     auto region = producer->getRenderRegion();
 
-    // Frame 1
-
     mIPCRecordingCanvas.startRecording(512, 512);
 
-    // Simulate an offscreen resource upload or command
-    mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_OFFSCREEN);
-    mIPCRecordingCanvas.drawRect(SkRect::MakeWH(10, 10), SkPaint());
+    // 2. Create an offscreen buffer and surface
+    uint64_t offscreenBufferId = 2002;
+    SkImageInfo offscreenInfo = SkImageInfo::MakeN32Premul(100, 100);
+    sk_sp<SkSurface> offscreenSurface = SkSurfaces::Raster(offscreenInfo);
+    sk_sp<SkImage> offscreenImage = offscreenSurface->makeImageSnapshot();
+    uint32_t offscreenImageId = offscreenImage->uniqueID();
 
-    mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_MAIN);
-    SkPaint p1;
-    p1.setColor(SK_ColorRED);
-    mIPCRecordingCanvas.drawRect(SkRect::MakeWH(512, 512), p1);
-    mIPCRecordingCanvas.endRecording();
+    // Register in Client Cache (so canvas can serialize it)
+    mClientCache.bitmaps[offscreenImageId] = IPCClientBitmap{offscreenBufferId};
+    // Register in Server Cache (so renderer can find the surface)
+    mServerCache.bitmaps[offscreenBufferId] =
+            IPCServerBitmap{nullptr, offscreenImage, offscreenSurface};
+
+    // Frame 1 offscreen
+    {
+        mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_OFFSCREEN);
+
+        mIPCRecordingCanvas.beginRenderTarget(offscreenBufferId);
+        SkPaint pOffscreen;
+        pOffscreen.setColor(SK_ColorGREEN);
+        mIPCRecordingCanvas.drawRect(SkRect::MakeWH(10, 10), pOffscreen);
+        mIPCRecordingCanvas.endRenderTarget();
+    }
+
+    // Frame 1 main render target drawing (skipped)
+    {
+        mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_MAIN);
+        SkPaint p1;
+        p1.setColor(SK_ColorRED);
+        mIPCRecordingCanvas.drawRect(SkRect::MakeWH(512, 512), p1);
+        mIPCRecordingCanvas.endRecording();
+    }
 
     // Frame 2
+    {
+        mIPCRecordingCanvas.startRecording(512, 512);
+        SkPaint p2;
+        p2.setColor(SK_ColorBLUE);
+        mIPCRecordingCanvas.drawRect(SkRect::MakeWH(512, 512), p2);
+        mIPCRecordingCanvas.endRecording();
+    }
 
-    mIPCRecordingCanvas.startRecording(512, 512);
-    SkPaint p2;
-    p2.setColor(SK_ColorBLUE);
-    mIPCRecordingCanvas.drawRect(SkRect::MakeWH(512, 512), p2);
-    mIPCRecordingCanvas.endRecording();
+    // Skip 1st frame and render frame id 2
+    drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, 2);
 
-    // Render with target FrameId 2
     renderCommandBufferToCanvas(
             &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {}, 2);
 
@@ -597,6 +621,16 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
 
     EXPECT_TRUE(compareSurfaces(expectedCanvas.surface, mIPCCanvasBackend.surface, "FrameSkipping"))
             << "Canvas did not contain Frame 2's blue color. Frame skipping may have failed.";
+
+    SoftwareSurfaceAndCanvas expectedOffscreenCanvas(100, 100);
+    SkPaint pOffscreenExpected;
+    pOffscreenExpected.setColor(SK_ColorGREEN);
+    expectedOffscreenCanvas.canvas->drawRect(SkRect::MakeWH(10, 10), pOffscreenExpected);
+
+    EXPECT_TRUE(compareSurfaces(expectedOffscreenCanvas.surface, offscreenSurface,
+                                "FrameSkippingOffscreen"))
+            << "Offscreen surface did not contain green rect. Offscreen drawing may have been "
+               "skipped.";
 }
 
 TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) {
@@ -643,7 +677,7 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) {
                                       nullptr, SkCanvas::kStrict_SrcRectConstraint);
     mIPCRecordingCanvas.endRecording();
 
-    // Render with target FrameId 1
+
     renderCommandBufferToCanvas(
             &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {}, 1);
 
