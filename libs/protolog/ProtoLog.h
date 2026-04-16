@@ -35,7 +35,28 @@ public:
     virtual const char* nextString() = 0;
     virtual void releaseString() = 0;
     virtual bool nextBool() = 0;
-    virtual void reportInvalidFormatSpecifier(const char* format, char specifier) = 0;
+    virtual void reportError(const std::string& message) = 0;
+
+    void reportError(const char* format, ...) __attribute__((format(printf, 2, 3))) {
+        va_list args;
+        va_start(args, format);
+
+        va_list args_copy;
+        va_copy(args_copy, args);
+        int len = vsnprintf(nullptr, 0, format, args_copy);
+        va_end(args_copy);
+
+        if (len > 0) {
+            std::string result(len + 1, '\0');
+            vsnprintf(&result[0], len + 1, format, args);
+            result.resize(len);
+            reportError(result);
+        } else if (len == 0) {
+            reportError("");
+        }
+
+        va_end(args);
+    }
 };
 
 #define PROTOLOG_SUPPORTED_SPECIFIERS_MSG \
