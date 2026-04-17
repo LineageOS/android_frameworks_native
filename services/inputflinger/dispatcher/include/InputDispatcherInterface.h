@@ -184,7 +184,8 @@ public:
      * This method may be called on any thread (usually by the input manager).
      */
     virtual base::Result<std::unique_ptr<InputChannel>> createFocusInputMonitor(
-            ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid) = 0;
+            ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid,
+            std::chrono::nanoseconds timeout) = 0;
 
     /* Removes input channels that will no longer receive input events.
      *

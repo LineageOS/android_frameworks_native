@@ -16,10 +16,15 @@
 
 #include "Monitor.h"
 
+#include <gui/PidUid.h>
+#include <chrono>
+#include "Connection.h"
+
 namespace android::inputdispatcher {
 
 // --- Monitor ---
-Monitor::Monitor(const std::shared_ptr<Connection>& connection, gui::Pid pid)
-      : connection(connection), pid(pid) {}
+Monitor::Monitor(const std::shared_ptr<Connection>& connection, gui::Pid pid,
+                 std::chrono::nanoseconds timeout)
+      : connection(connection), pid(pid), timeout(timeout) {}
 
 } // namespace android::inputdispatcher
