@@ -95,16 +95,15 @@ bool VSyncPredictor::validate(nsecs_t timestamp) const {
         return true;
     }
 
+    const auto period = idealPeriod();
     const auto aValidTimestamp = mTimestamps[mLastTimestampIndex];
-    const auto percent =
-            (timestamp - aValidTimestamp) % idealPeriod() * kMaxPercent / idealPeriod();
+    const auto percent = (timestamp - aValidTimestamp) % period * kMaxPercent / period;
     if (percent >= kOutlierTolerancePercent &&
         percent <= (kMaxPercent - kOutlierTolerancePercent)) {
         SFTRACE_FORMAT_INSTANT("timestamp not aligned with model. aValidTimestamp %.2fms ago"
                                ", timestamp %.2fms ago, idealPeriod=%.2 percent=%d",
                                (mClock->now() - aValidTimestamp) / 1e6f,
-                               (mClock->now() - timestamp) / 1e6f,
-                               idealPeriod() / 1e6f, percent);
+                               (mClock->now() - timestamp) / 1e6f, period / 1e6f, percent);
         return false;
     }
 
@@ -119,10 +118,10 @@ bool VSyncPredictor::validate(nsecs_t timestamp) const {
                 }
                 return diffA < diffB;
             });
-    const auto distancePercent = std::abs(*iter - timestamp) * kMaxPercent / idealPeriod();
+    const auto distancePercent = std::abs(*iter - timestamp) * kMaxPercent / period;
     if (distancePercent < kOutlierTolerancePercent) {
         // duplicate timestamp
-        SFTRACE_FORMAT_INSTANT("duplicate timestamp");
+        SFTRACE_INSTANT("duplicate timestamp");
         return false;
     }
     return true;
