@@ -316,12 +316,13 @@ SkPaint fromShmemPaint(const ShmemPaint& paint, IPCServerResourceCache* serverCa
     reader.setAllowSkSL(true);
     SkDeserialProcs procs;
     procs.fImageCtx = serverCache;
-    procs.fImageProc = [](const void* data, size_t length, void* ctx) -> sk_sp<SkImage> {
-        if (length != sizeof(uint64_t)) {
+    procs.fImageDataProc =
+            [](sk_sp<SkData> data, std::optional<SkAlphaType>, void* ctx) -> sk_sp<SkImage> {
+        if (data->size() != sizeof(uint64_t)) {
             return nullptr;
         }
         uint64_t id;
-        memcpy(&id, data, sizeof(id));
+        memcpy(&id, data->data(), sizeof(id));
         auto* cache = static_cast<IPCServerResourceCache*>(ctx);
         auto it = cache->bitmaps.find(id);
         if (it == cache->bitmaps.end()) {
