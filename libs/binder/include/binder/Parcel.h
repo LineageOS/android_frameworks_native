@@ -17,6 +17,7 @@
 #pragma once
 
 #include <array>
+#include <iosfwd>
 #include <limits>
 #include <map> // for legacy reasons
 #include <optional>
@@ -651,7 +652,7 @@ public:
     // uid.
     LIBBINDER_EXPORTED uid_t readCallingWorkSourceUid() const;
 
-    LIBBINDER_EXPORTED void print(std::ostream& to, uint32_t flags = 0) const;
+    LIBBINDER_EXPORTED std::string toString() const;
 
     // This API is to quickly become a view of another Parcel, so that we can also
     // test 'owner' paths quickly. It's extremely dangerous to use this API in
@@ -1748,9 +1749,12 @@ status_t Parcel::readNullableStrongBinder(sp<T>* val) const {
 
 // ---------------------------------------------------------------------------
 
-inline std::ostream& operator<<(std::ostream& to, const Parcel& parcel) {
-    parcel.print(to);
-    return to;
+template <typename Stream,
+          typename = std::enable_if_t<std::is_same_v<Stream, ::std::stringstream> ||
+                                      std::is_same_v<Stream, ::std::ostream>>>
+Stream& operator<<(Stream& os, const Parcel& parcel) {
+    os << parcel.toString();
+    return os;
 }
 
 } // namespace android
