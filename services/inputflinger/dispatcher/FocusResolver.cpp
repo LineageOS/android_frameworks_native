@@ -27,6 +27,7 @@
 #include <ftl/enum.h>
 #include <ftl/expected.h>
 #include <gui/WindowInfo.h>
+#include <flat_map>
 #include <unordered_set>
 
 #include "DebugConfig.h"

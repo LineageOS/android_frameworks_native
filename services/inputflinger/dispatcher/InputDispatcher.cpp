@@ -46,6 +46,7 @@
 #include <climits>
 #include <cstddef>
 #include <ctime>
+#include <flat_map>
 #include <queue>
 #include <sstream>
 #include <variant>
@@ -352,6 +353,12 @@ std::string dumpQueue(const std::deque<std::unique_ptr<DispatchEntry>>& queue,
  */
 template <typename K, typename V>
 V getValueByKey(const std::unordered_map<K, V>& map, K key) {
+    auto it = map.find(key);
+    return it != map.end() ? it->second : V{};
+}
+
+template <typename K, typename V>
+V getValueByKey(const std::flat_map<K, V>& map, K key) {
     auto it = map.find(key);
     return it != map.end() ? it->second : V{};
 }
@@ -858,8 +865,9 @@ std::string dumpWindowForTouchOcclusion(const WindowInfo& info, bool isTouchedWi
                         binderToString(info.applicationInfo.token).c_str());
 }
 
-void checkInputWindowPreconditions(const std::map<ui::LogicalDisplayId,
-        std::vector<sp<WindowInfoHandle>>>& handlesPerDisplay) {
+void checkInputWindowPreconditions(
+        const std::flat_map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>>&
+                handlesPerDisplay) {
     for (const auto& [_, windowInfoHandles] : handlesPerDisplay) {
         for (const sp<WindowInfoHandle>& window : windowInfoHandles) {
             const WindowInfo& info = *window->getInfo();
@@ -4881,8 +4889,8 @@ void InputDispatcher::notifyDeviceReset(const NotifyDeviceResetArgs& args) {
                 std::make_unique<DeviceResetEntry>(args.id, args.eventTime, args.deviceId);
         needWake = enqueueInboundEventLocked(std::move(newEntry));
 
-        for (auto& [_, verifier] : mVerifiersByDisplay) {
-            verifier.resetDevice(args.deviceId);
+        for (auto it = mVerifiersByDisplay.begin(); it != mVerifiersByDisplay.end(); ++it) {
+            it->second.resetDevice(args.deviceId);
         }
     } // release lock
 
@@ -5691,7 +5699,7 @@ void InputDispatcher::updateWindowHandlesForDisplayLocked(
  * Any existing displays missing from the map are excluded from the operation remain unchanged.
  */
 void InputDispatcher::setInputWindowsLocked(
-        const std::map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>>&
+        const std::flat_map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>>&
                 handlesPerDisplay) {
     if (DEBUG_FOCUS) {
         for (const auto& [displayId, windowInfoHandles] : handlesPerDisplay) {
@@ -6298,7 +6306,7 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
 
     if (!mFocusedApplicationHandlesByDisplay.empty()) {
         dump += StringPrintf(INDENT "FocusedApplications:\n");
-        for (auto& it : mFocusedApplicationHandlesByDisplay) {
+        for (const auto& it : mFocusedApplicationHandlesByDisplay) {
             const ui::LogicalDisplayId displayId = it.first;
             const std::shared_ptr<InputApplicationHandle>& applicationHandle = it.second;
             const std::chrono::duration timeout =
@@ -6486,7 +6494,7 @@ status_t InputDispatcher::removeInputChannelLocked(const std::shared_ptr<Connect
 void InputDispatcher::ConnectionManager::removeMonitorChannel(const sp<IBinder>& connectionToken) {
     for (auto it = mFocusInputMonitorsByDisplay.begin();
          it != mFocusInputMonitorsByDisplay.end();) {
-        auto& [displayId, monitors] = *it;
+        std::vector<Monitor>& monitors = it->second;
         std::erase_if(monitors, [connectionToken](const Monitor& monitor) {
             return monitor.connection->getToken() == connectionToken;
         });
@@ -7323,7 +7331,7 @@ void InputDispatcher::onWindowInfosChanged(const gui::WindowInfosUpdate& update)
     };
     // The listener sends the windows as a flattened array. Separate the windows by display for
     // more convenient parsing.
-    std::map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>> handlesPerDisplay;
+    std::flat_map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>> handlesPerDisplay;
     for (const auto& info : update.windowInfos) {
         handlesPerDisplay[info.displayId].push_back(sp<WindowInfoHandle>::make(info));
     }
@@ -7895,12 +7903,12 @@ void InputDispatcher::DispatcherTouchState::forTouchAndCursorStatesOnDisplay(
 
 void InputDispatcher::DispatcherTouchState::forAllTouchAndCursorStates(
         std::function<bool(ui::LogicalDisplayId, const TouchState&)> f) const {
-    for (auto& [displayId, state] : mTouchStatesByDisplay) {
+    for (const auto& [displayId, state] : mTouchStatesByDisplay) {
         if (f(displayId, state)) {
             return;
         }
     }
-    for (auto& [displayId, state] : mCursorStateByDisplay) {
+    for (const auto& [displayId, state] : mCursorStateByDisplay) {
         if (f(displayId, state)) {
             return;
         }

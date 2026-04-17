@@ -18,6 +18,7 @@
 
 #include <com_android_input_flags.h>
 #include <expected>
+#include <flat_map>
 
 #include "AnrTracker.h"
 #include "CancellationOptions.h"
@@ -270,7 +271,7 @@ private:
 
         // Input channels that will receive a copy of all non-pointer input events sent to the
         // focused window on the provided display.
-        std::unordered_map<ui::LogicalDisplayId, std::vector<Monitor>> mFocusInputMonitorsByDisplay;
+        std::flat_map<ui::LogicalDisplayId, std::vector<Monitor>> mFocusInputMonitorsByDisplay;
 
         void removeMonitorChannel(const sp<IBinder>& connectionToken);
     };
@@ -375,11 +376,9 @@ private:
         sp<android::gui::WindowInfoHandle> findWindowHandleOnDisplay(
                 const sp<IBinder>& windowHandleToken, ui::LogicalDisplayId displayId) const;
 
-        std::unordered_map<ui::LogicalDisplayId /*displayId*/,
-                           std::vector<sp<android::gui::WindowInfoHandle>>>
+        std::flat_map<ui::LogicalDisplayId, std::vector<sp<android::gui::WindowInfoHandle>>>
                 mWindowHandlesByDisplay;
-        std::unordered_map<ui::LogicalDisplayId /*displayId*/, android::gui::DisplayInfo>
-                mDisplayInfos;
+        std::flat_map<ui::LogicalDisplayId, android::gui::DisplayInfo> mDisplayInfos;
         float mMaximumObscuringOpacityForTouch{1.0f};
 
         // Topology is initialized with default-constructed value, which is an empty topology until
@@ -460,14 +459,14 @@ private:
         void clear();
 
     private:
-        std::unordered_map<ui::LogicalDisplayId, TouchState> mTouchStatesByDisplay;
+        std::flat_map<ui::LogicalDisplayId, TouchState> mTouchStatesByDisplay;
 
         // As there can be only one CursorState per topology group, we will treat all displays in
         // the topology as one connected display-group. These will be identified by
         // DisplayTopologyGraph::primaryDisplayId.
         // Cursor on the any of the displays that are not part of the topology will be identified by
         // the displayId similar to mTouchStatesByDisplay.
-        std::unordered_map<ui::LogicalDisplayId, TouchState> mCursorStateByDisplay;
+        std::flat_map<ui::LogicalDisplayId, TouchState> mCursorStateByDisplay;
 
         // The supplied lambda is invoked for each touch and cursor state of the display.
         // The function iterates until the lambda returns true, effectively performing a 'break'
@@ -601,7 +600,7 @@ private:
                                                 const ui::Transform& injectedTransform) const
             REQUIRES(mLock);
     // Per-display correction of injected events
-    std::map<android::ui::LogicalDisplayId, InputVerifier> mInputFilterVerifiersByDisplay
+    std::flat_map<android::ui::LogicalDisplayId, InputVerifier> mInputFilterVerifiersByDisplay
             GUARDED_BY(mLock);
     std::condition_variable mInjectionSyncFinished;
     void incrementPendingForegroundDispatches(const EventEntry& entry);
@@ -655,7 +654,7 @@ private:
     // This map is not really needed, but it helps a lot with debugging (dumpsys input).
     // In the java layer, touch mode states are spread across multiple DisplayContent objects,
     // making harder to snapshot and retrieve them.
-    std::map<ui::LogicalDisplayId /*displayId*/, bool /*inTouchMode*/> mTouchModePerDisplay
+    std::flat_map<ui::LogicalDisplayId, uint8_t /*inTouchMode*/> mTouchModePerDisplay
             GUARDED_BY(mLock);
 
     class DispatcherWindowListener : public gui::WindowInfosListener {
@@ -669,8 +668,9 @@ private:
     sp<gui::WindowInfosListener> mWindowInfoListener;
 
     void setInputWindowsLocked(
-            const std::map<ui::LogicalDisplayId, std::vector<sp<android::gui::WindowInfoHandle>>>&
-                    handlesPerDisplay) REQUIRES(mLock);
+            const std::flat_map<ui::LogicalDisplayId,
+                                std::vector<sp<android::gui::WindowInfoHandle>>>& handlesPerDisplay)
+            REQUIRES(mLock);
 
     sp<android::gui::WindowInfoHandle> getFocusedWindowHandleLocked(
             ui::LogicalDisplayId displayId) const REQUIRES(mLock);
@@ -694,7 +694,7 @@ private:
             ui::LogicalDisplayId displayId,
             const std::shared_ptr<InputApplicationHandle>& inputApplicationHandle) REQUIRES(mLock);
     // Focused applications.
-    std::unordered_map<ui::LogicalDisplayId /*displayId*/, std::shared_ptr<InputApplicationHandle>>
+    std::flat_map<ui::LogicalDisplayId, std::shared_ptr<InputApplicationHandle>>
             mFocusedApplicationHandlesByDisplay GUARDED_BY(mLock);
 
     // Top focused display.
@@ -734,8 +734,7 @@ private:
 
     // The connection tokens of the channels that the user last interacted (used for debugging and
     // when switching touch mode state).
-    std::unordered_map<ui::LogicalDisplayId,
-                       std::unordered_set<sp<IBinder>, StrongPointerHash<IBinder>>>
+    std::flat_map<ui::LogicalDisplayId, std::unordered_set<sp<IBinder>, StrongPointerHash<IBinder>>>
             mInteractionConnectionTokensByDisplay GUARDED_BY(mLock);
 
     void processInteractionsLocked(const EventEntry& entry, const std::vector<InputTarget>& targets)
@@ -1001,7 +1000,7 @@ private:
     // Input verifiers for each display.
     // In the case of mouse/touchpad cursor events, the verifier on the primary display
     // in the topology group will be used.
-    std::map<ui::LogicalDisplayId, InputVerifier> mVerifiersByDisplay;
+    std::flat_map<ui::LogicalDisplayId, InputVerifier> mVerifiersByDisplay;
     // Returns a fallback KeyEntry that should be sent to the connection, if required.
     std::unique_ptr<const KeyEntry> afterKeyEventLockedInterruptable(
             const std::shared_ptr<Connection>& connection, DispatchEntry* dispatchEntry,
