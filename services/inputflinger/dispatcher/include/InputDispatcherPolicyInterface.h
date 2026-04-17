@@ -75,6 +75,9 @@ public:
             const std::shared_ptr<InputApplicationHandle>& inputApplicationHandle, int32_t eventId,
             std::chrono::milliseconds elapsedDuration,
             std::chrono::milliseconds timeoutDuration) = 0;
+    virtual void notifyPreWindowUnresponsive(const sp<IBinder>& token, std::optional<gui::Pid> pid,
+                                             int32_t eventId, std::chrono::milliseconds elapsedMs,
+                                             std::chrono::milliseconds timeoutDuration) = 0;
 
     /* Notifies the system that an input channel is unrecoverably broken. */
     virtual void notifyInputChannelBroken(const sp<IBinder>& token) = 0;

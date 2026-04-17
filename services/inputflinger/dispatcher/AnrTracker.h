@@ -28,7 +28,7 @@ namespace android::inputdispatcher {
  */
 class AnrTracker {
 public:
-    void insert(nsecs_t timeoutTime, sp<IBinder> token);
+    void insert(nsecs_t timeoutTime, nsecs_t preAnrTime, sp<IBinder> token);
     void erase(nsecs_t timeoutTime, const sp<IBinder>& token);
     void eraseToken(const sp<IBinder>& token);
     void clear();
@@ -40,11 +40,25 @@ public:
     // Return the token of the next connection that should cause an ANR.
     // Do not call this unless empty() is false, you will encounter undefined behaviour.
     const sp<IBinder>& firstToken() const;
+    /**
+     * Return the timeout of the next entry that will be returned by {@link popNextPreAnr}.
+     * If there are no more entries to check, return LLONG_MAX.
+     */
+    nsecs_t firstPreAnrTimeout() const;
+
+    /**
+     * Return the token of the next entry whose timeout is within the pre-ANR window.
+     *
+     * Returns nullptr if there are no entries.
+     */
+    sp<IBinder> popNextPreAnr();
 
 private:
     struct Entry {
         nsecs_t timeoutTime;
         sp<IBinder> token;
+        // Carried along for cross-erasure only, not used for comparison
+        nsecs_t preAnrTime;
         bool operator<(const Entry& other) const {
             return std::tie(timeoutTime, token) < std::tie(other.timeoutTime, other.token);
         }
@@ -60,6 +74,10 @@ private:
     // from the same connection and same timestamp, but different sequence numbers.
     // We are not tracking sequence numbers, and just allow duplicates to exist.
     std::multiset<Entry> mAnrTimeouts;
+
+    // We keep a separate multiset of pre-ANR timeouts.
+    std::multiset<std::pair<nsecs_t /*preAnrTime*/, sp<IBinder> /*connectionToken*/>>
+            mPreAnrTimeouts;
 };
 
 } // namespace android::inputdispatcher

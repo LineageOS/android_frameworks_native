@@ -15733,6 +15733,140 @@ TEST_F(InputDispatcherTest, DispatchSimultaneousActionOutsideAndHoverExit) {
     spy->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
 }
 
+class InputDispatcherPreWindowAnrTest : public InputDispatcherTest {
+    FIXTURE_FLAG_OVERRIDE(enable_anr_warning_callback_input_dispatcher, true);
+};
+
+TEST_F(InputDispatcherPreWindowAnrTest, PreWindowUnresponsive_FiredBeforeAnr) {
+    auto app = std::make_shared<FakeApplicationHandle>();
+    app->setDispatchingTimeout(200ms);
+
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(app, mDispatcher, "Window", ui::LogicalDisplayId::DEFAULT);
+    window->setFrame(Rect(0, 0, 30, 30));
+    window->setDispatchingTimeout(200ms);
+    window->setFocusable(true);
+
+    mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, app);
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    setFocusedWindow(window);
+    window->consumeFocusEvent(true);
+    ASSERT_TRUE(mDispatcher->waitForIdle());
+
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
+                    .pointer(PointerBuilder(/*id=*/0, ToolType::FINGER).x(15).y(15))
+                    .build());
+
+    // Pre-ANR should fire before the full ANR.
+    mFakePolicy->assertNotifyPreWindowUnresponsiveWasCalled(500ms, window);
+    mFakePolicy->assertNotifyWindowUnresponsiveWasCalled(100ms, window);
+    ASSERT_TRUE(mDispatcher->waitForIdle());
+}
+
+/**
+ * When a window with a shorter timeout is added after an event is already pending on a
+ * longer-timeout window, the shorter window's pre-ANR should still fire first. This tests
+ * the cursor rewind logic
+ */
+TEST_F(InputDispatcherPreWindowAnrTest,
+       PreWindowUnresponsive_LaterWindowWithShorterTimeout_FiresFirst) {
+    auto app = std::make_shared<FakeApplicationHandle>();
+    app->setDispatchingTimeout(30s);
+
+    sp<FakeWindowHandle> focused =
+            sp<FakeWindowHandle>::make(app, mDispatcher, "Focused", ui::LogicalDisplayId::DEFAULT);
+    focused->setFrame(Rect(50, 50, 100, 100));
+    focused->setDispatchingTimeout(10s);
+    focused->setFocusable(true);
+
+    sp<FakeWindowHandle> unfocused = sp<FakeWindowHandle>::make(app, mDispatcher, "Unfocused",
+                                                                ui::LogicalDisplayId::DEFAULT);
+    unfocused->setFrame(Rect(0, 0, 30, 30));
+    unfocused->setDispatchingTimeout(200ms);
+
+    mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, app);
+    mDispatcher->onWindowInfosChanged({{*unfocused->getInfo(), *focused->getInfo()}, {}, 0, 0});
+    setFocusedWindow(focused);
+    focused->consumeFocusEvent(true);
+    ASSERT_TRUE(mDispatcher->waitForIdle());
+
+    mDispatcher->notifyKey(KeyArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_KEYBOARD).build());
+
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
+                    .pointer(PointerBuilder(/*id=*/0, ToolType::FINGER).x(20).y(20))
+                    .build());
+
+    mFakePolicy->assertNotifyPreWindowUnresponsiveWasCalled(500ms, unfocused);
+}
+
+/**
+ * Verify that no pre-ANR fires when the window consumes the event before the pre-ANR window.
+ */
+TEST_F(InputDispatcherPreWindowAnrTest, PreWindowUnresponsive_NotFiredWhenWindowRespondsInTime) {
+    auto app = std::make_shared<FakeApplicationHandle>();
+    app->setDispatchingTimeout(200ms);
+
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(app, mDispatcher, "Window", ui::LogicalDisplayId::DEFAULT);
+    window->setFrame(Rect(0, 0, 30, 30));
+    window->setDispatchingTimeout(200ms);
+    window->setFocusable(true);
+
+    mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, app);
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    setFocusedWindow(window);
+    window->consumeFocusEvent(true);
+    ASSERT_TRUE(mDispatcher->waitForIdle());
+
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
+                    .pointer(PointerBuilder(/*id=*/0, ToolType::FINGER).x(20).y(20))
+                    .build());
+
+    window->consumeMotionDown();
+    ASSERT_TRUE(mDispatcher->waitForIdle());
+
+    mFakePolicy->assertNotifyPreWindowUnresponsiveWasNotCalled(100ms);
+    mFakePolicy->assertNotifyAnrWasNotCalled();
+}
+
+/**
+ * When a spy window has a shorter timeout than the underlying window, its pre-ANR should
+ * fire first since the pre-ANR window is relative to each window's own timeout.
+ */
+TEST_F(InputDispatcherPreWindowAnrTest, PreWindowUnresponsive_ShortTimeoutWindowFiresFirst) {
+    auto app = std::make_shared<FakeApplicationHandle>();
+    app->setDispatchingTimeout(200ms);
+
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(app, mDispatcher, "Window", ui::LogicalDisplayId::DEFAULT);
+    window->setFrame(Rect(0, 0, 30, 30));
+    window->setDispatchingTimeout(400ms);
+    window->setFocusable(true);
+
+    sp<FakeWindowHandle> spy =
+            sp<FakeWindowHandle>::make(app, mDispatcher, "Spy", ui::LogicalDisplayId::DEFAULT);
+    spy->setTrustedOverlay(true);
+    spy->setFocusable(false);
+    spy->setSpy(true);
+    spy->setDispatchingTimeout(200ms);
+
+    mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, app);
+    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    setFocusedWindow(window);
+    window->consumeFocusEvent(true);
+    ASSERT_TRUE(mDispatcher->waitForIdle());
+
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
+                    .pointer(PointerBuilder(/*id=*/0, ToolType::FINGER).x(20).y(20))
+                    .build());
+
+    mFakePolicy->assertNotifyPreWindowUnresponsiveWasCalled(500ms, spy);
+}
+
 class InputDispatcherObscuredFlagTest : public InputDispatcherTest {
 protected:
     std::shared_ptr<FakeApplicationHandle> mApplication;

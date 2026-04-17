@@ -1063,6 +1063,33 @@ void InputDispatcher::processNoFocusedWindowAnrLocked() {
     onAnrLocked(mNoFocusedWindowAnrState->applicationHandle);
 }
 
+nsecs_t InputDispatcher::processConnectionPreAnrsLocked() {
+    const nsecs_t preAnrTime = mAnrTracker.firstPreAnrTimeout();
+    if (preAnrTime == LLONG_MAX) {
+        return LLONG_MAX;
+    }
+
+    const nsecs_t currentTime = now();
+    if (currentTime < preAnrTime) {
+        return preAnrTime;
+    }
+
+    const sp<IBinder> connectionToken = mAnrTracker.popNextPreAnr();
+    if (connectionToken == nullptr) {
+        return LLONG_MAX;
+    }
+    std::shared_ptr<Connection> connection = mConnectionManager.getConnection(connectionToken);
+    if (connection == nullptr) {
+        return LLONG_MAX;
+    }
+    LOG_IF(INFO, DEBUG_FOCUS) << "Potential ANR on connection "
+                              << connection->getInputChannelName().c_str()
+                              << " soon. Triggering pre-ANR tracing.";
+    onPreAnrLocked(connection);
+    // We have enqueued a pre-ANR command, so we need to wake up immediately for the next poll.
+    return LLONG_MIN;
+}
+
 /**
  * Processes a potential "No Focused Window" pre-ANR and sends a notification if the timeout
  * is approaching.
@@ -1128,7 +1155,7 @@ nsecs_t InputDispatcher::processPreAnrsLocked() {
     if (!mAnrWarningCallbackInputDispatcherEnabled) {
         return LLONG_MAX;
     }
-    return std::min(nsecs_t{LLONG_MAX}, processNoFocusedWindowPreAnrLocked());
+    return std::min(processConnectionPreAnrsLocked(), processNoFocusedWindowPreAnrLocked());
 }
 
 void InputDispatcher::onPreAnrLocked(
@@ -1139,6 +1166,37 @@ void InputDispatcher::onPreAnrLocked(
         scoped_unlock unlock(mLock);
         mPolicy.notifyPreNoFocusedWindowAnr(app, eventId, elapsedDuration, timeoutDuration);
     };
+    postCommandLocked(std::move(command));
+}
+
+void InputDispatcher::onPreAnrLocked(const std::shared_ptr<Connection>& connection) {
+    if (connection == nullptr) {
+        ALOGI("Pre ANR notification was requested with a null connection, skipping");
+        return;
+    }
+
+    if (connection->waitQueue.empty()) {
+        ALOGI("Connection %s has recovered, skipping pre-ANR notification",
+              connection->getInputChannelName().c_str());
+        return;
+    }
+
+    const sp<IBinder>& connectionToken = connection->getToken();
+    DispatchEntry& oldestEntry = *connection->waitQueue.front();
+
+    const int32_t eventId = oldestEntry.eventEntry->id;
+    const std::chrono::milliseconds elapsedMs =
+            std::chrono::milliseconds(ns2ms(now() - oldestEntry.deliveryTime));
+    const std::chrono::milliseconds timeoutDuration =
+            duration_cast<std::chrono::milliseconds>(getDispatchingTimeoutLocked(connection));
+    const std::optional<gui::Pid> pid = getReportedPidLocked(*connection);
+
+    auto command = [this, connectionToken, pid, eventId, elapsedMs, timeoutDuration]()
+                           REQUIRES(mLock) {
+                               scoped_unlock unlock(mLock);
+                               mPolicy.notifyPreWindowUnresponsive(connectionToken, pid, eventId,
+                                                                   elapsedMs, timeoutDuration);
+                           };
     postCommandLocked(std::move(command));
 }
 
@@ -4046,7 +4104,8 @@ void InputDispatcher::startDispatchCycleLocked(nsecs_t currentTime,
         connection->outboundQueue.erase(connection->outboundQueue.begin());
         traceOutboundQueueLength(*connection);
         if (connection->responsive) {
-            mAnrTracker.insert(timeoutTime, connection->getToken());
+            const nsecs_t preAnrTime = timeoutTime - timeout.count() / 2;
+            mAnrTracker.insert(timeoutTime, preAnrTime, connection->getToken());
         }
         traceWaitQueueLength(*connection);
     }
