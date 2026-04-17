@@ -207,6 +207,5 @@ cc_fuzz {
         cc: [
             "android-package-manager-team@google.com",
         ],
-        triage_assignee: "waghpawan@google.com",
     },
 }

@@ -75,6 +75,5 @@ cc_fuzz {
         "surfaceflinger_service_fuzzer.cpp",
     ],
     fuzz_config: {
-        triage_assignee: "waghpawan@google.com",
     },
 }
