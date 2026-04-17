@@ -169,8 +169,6 @@ public:
 
     void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph) override;
 
-    void setPreAnrTimeoutWindowForTest(std::chrono::milliseconds timeout);
-
 private:
     enum class DropReason {
         NOT_DROPPED,
@@ -630,9 +628,6 @@ private:
 
     // The dispatching timeout to use for Monitors.
     std::chrono::nanoseconds mMonitorDispatchingTimeout GUARDED_BY(mLock);
-
-    // The pre-ANR timeout window.
-    std::chrono::milliseconds mPreAnrTimeoutWindow GUARDED_BY(mLock);
 
     nsecs_t processPreAnrsLocked() REQUIRES(mLock);
 

@@ -11025,51 +11025,15 @@ TEST_F(InputDispatcherSingleWindowAnr, FocusedApplication_NoFocusedWindow_AnrWar
     mFakePolicy->assertNotifyNoFocusedWindowAnrWasCalled(timeout, mApplication);
 }
 
-TEST_F(InputDispatcherSingleWindowAnr,
-       NoFocusedWindow_PreAnrFiresAtHalfTimeout_WhenHalfGreaterThanDefaultWindow) {
+TEST_F(InputDispatcherSingleWindowAnr, NoFocusedWindow_PreAnrFiresAtHalfTimeout) {
     SCOPED_FLAG_OVERRIDE(enable_anr_warning_callback_input_dispatcher, true);
 
-    constexpr auto testTimeout = 100ms;
-    mDispatcher->setPreAnrTimeoutWindowForTest(testTimeout);
-
-    // Pick a timeout where half clearly exceeds the default pre-ANR window.
-    const auto anrTimeout = testTimeout * 4;
-
+    // Pick a timeout for the application.
+    const auto anrTimeout = 400ms;
     mApplication->setDispatchingTimeout(anrTimeout);
 
-    // half > defaultPreAnrWindow, so the half-timeout path wins.
+    // The pre-ANR window should be half of the timeout.
     const auto preAnrWindow = anrTimeout / 2;
-    const auto preAnrDelay = anrTimeout - preAnrWindow;
-
-    mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
-    mWindow->consumeFocusEvent(false);
-
-    mDispatcher->notifyKey(generateKeyArgs(AKEY_EVENT_ACTION_DOWN, ui::LogicalDisplayId::DEFAULT));
-
-    // Before pre-ANR point: must NOT fire.
-    mFakePolicy->assertNotifyPreNoFocusedWindowAnrWasNotCalled(preAnrDelay - 100ms);
-
-    // Shortly after: must fire.
-    mFakePolicy->assertNotifyPreNoFocusedWindowAnrWasCalled(200ms, anrTimeout, mApplication);
-
-    // Full ANR after the remaining time.
-    mFakePolicy->assertNotifyNoFocusedWindowAnrWasCalled(preAnrWindow, mApplication);
-}
-
-TEST_F(InputDispatcherSingleWindowAnr,
-       NoFocusedWindow_PreAnrUsesDefaultMinimumWindow_WhenHalfLessThanDefaultWindow) {
-    SCOPED_FLAG_OVERRIDE(enable_anr_warning_callback_input_dispatcher, true);
-
-    // Pick a pre-ANR window and timeout where anrTimeout/2 < preAnrWindow,
-    // so the default window path wins over the half-timeout path.
-    static constexpr auto preAnrWindow = 400ms;
-    mDispatcher->setPreAnrTimeoutWindowForTest(preAnrWindow);
-
-    const auto anrTimeout = preAnrWindow + 200ms;
-    mApplication->setDispatchingTimeout(anrTimeout);
-
-    // half < defaultPreAnrWindow, so the default window wins.
     const auto preAnrDelay = anrTimeout - preAnrWindow;
 
     mWindow->setFocusable(false);
@@ -11092,11 +11056,11 @@ TEST_F(InputDispatcherSingleWindowAnr,
        NoFocusedWindow_PreAnrCancelledWhenWindowBecomesFocusableBeforePreWindow) {
     SCOPED_FLAG_OVERRIDE(enable_anr_warning_callback_input_dispatcher, true);
 
-    const auto preAnrWindow = 100ms;
-    mDispatcher->setPreAnrTimeoutWindowForTest(preAnrWindow);
-
-    const auto anrTimeout = preAnrWindow * 4;
+    const auto anrTimeout = 400ms;
     mApplication->setDispatchingTimeout(anrTimeout);
+
+    const auto preAnrWindow = anrTimeout / 2;
+    const auto preAnrDelay = anrTimeout - preAnrWindow;
 
     mWindow->setFocusable(false);
     mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});

@@ -128,11 +128,6 @@ const std::chrono::duration DEFAULT_INPUT_DISPATCHING_TIMEOUT = std::chrono::mil
         android::os::IInputConstants::UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS *
         HwTimeoutMultiplier());
 
-// Pre-ANR timeout is the time we wait before sending a pre-ANR signal to the application.
-const std::chrono::milliseconds DEFAULT_PRE_ANR_TIMEOUT_WINDOW = std::chrono::milliseconds(
-        android::os::IInputConstants::UNMULTIPLIED_DEFAULT_PRE_ANR_TIMEOUT_WINDOW_MILLIS *
-        HwTimeoutMultiplier());
-
 // The default minimum time gap between two user activity poke events.
 const std::chrono::milliseconds DEFAULT_USER_ACTIVITY_POKE_INTERVAL = 100ms;
 
@@ -924,7 +919,6 @@ InputDispatcher::InputDispatcher(
         mTouchStates(mWindowInfos, mConnectionManager),
         mNextUnblockedEvent(nullptr),
         mMonitorDispatchingTimeout(DEFAULT_INPUT_DISPATCHING_TIMEOUT),
-        mPreAnrTimeoutWindow(DEFAULT_PRE_ANR_TIMEOUT_WINDOW),
         mDispatchEnabled(false),
         mDispatchFrozen(false),
         mInputFilterEnabled(false),
@@ -1084,10 +1078,8 @@ nsecs_t InputDispatcher::processNoFocusedWindowPreAnrLocked() {
 
     const nsecs_t currentTime = now();
 
-    // We notify the policy for pre-ANR at half of the timeout duration, or at least the default
-    // pre-ANR timeout window, whichever is longer.
-    const std::chrono::nanoseconds preAnrTimeout =
-            std::max(mNoFocusedWindowAnrState->timeoutDuration / 2, mPreAnrTimeoutWindow);
+    // We notify the policy for pre-ANR at half of the timeout duration.
+    const std::chrono::nanoseconds preAnrTimeout = mNoFocusedWindowAnrState->timeoutDuration / 2;
     const nsecs_t preAnrTime = mNoFocusedWindowAnrState->timeoutEndTime - preAnrTimeout.count();
 
     // In the common case, we are not yet in the pre-ANR window.
@@ -7403,11 +7395,6 @@ void InputDispatcher::cancelCurrentTouch() {
 void InputDispatcher::setMonitorDispatchingTimeoutForTest(std::chrono::nanoseconds timeout) {
     std::scoped_lock _l(mLock);
     mMonitorDispatchingTimeout = timeout;
-}
-
-void InputDispatcher::setPreAnrTimeoutWindowForTest(std::chrono::milliseconds timeout) {
-    std::scoped_lock _l(mLock);
-    mPreAnrTimeoutWindow = timeout;
 }
 
 void InputDispatcher::DispatcherTouchState::slipWallpaperTouch(
