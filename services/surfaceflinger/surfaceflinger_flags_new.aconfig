@@ -457,14 +457,6 @@ flag {
 } # synced_resolution_switch
 
 flag {
-  name: "true_hdr_screenshots"
-  namespace: "core_graphics"
-  description: "Enables screenshotting display content in HDR, sans tone mapping"
-  bug: "329470026"
-  is_fixed_read_only: true
-} # true_hdr_screenshots
-
-flag {
     name: "use_content_priority_for_jank_classification"
     namespace: "core_graphics"
     description: "Use content priority for jank classification"

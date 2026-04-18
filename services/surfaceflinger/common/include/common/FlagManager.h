@@ -117,7 +117,6 @@ public:
     bool small_blur_region_improvements() const;
     bool skip_invisible_windows_in_input() const;
     bool synced_resolution_switch() const;
-    bool true_hdr_screenshots() const;
     bool vulkan_renderengine() const;
     bool wb_framebuffersurface2() const;
     bool wb_virtualdisplay2() const;

@@ -8574,8 +8574,7 @@ void SurfaceFlinger::captureScreenCommon(ScreenshotArgs& args, ui::PixelFormat r
     std::shared_ptr<renderengine::impl::ExternalTexture> hdrTexture;
     std::shared_ptr<renderengine::impl::ExternalTexture> gainmapTexture;
 
-    if (layersHasHdrLayer(args.layers) && !args.preserveDisplayColors &&
-        FlagManager::getInstance().true_hdr_screenshots()) {
+    if (layersHasHdrLayer(args.layers) && !args.preserveDisplayColors) {
         const auto hdrBuffer =
                 getFactory().createGraphicBuffer(buffer->getWidth(), buffer->getHeight(),
                                                  HAL_PIXEL_FORMAT_RGBA_FP16, 1 /* layerCount */,
