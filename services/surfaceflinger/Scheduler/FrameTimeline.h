@@ -40,6 +40,7 @@
 
 #include <scheduler/Fps.h>
 
+#include "../QueuedTransactionState.h"
 #include "../TimeStats/TimeStats.h"
 
 namespace android::scheduler {
@@ -205,7 +206,7 @@ public:
                  PredictionState predictionState, TimelineItem&& predictions,
                  std::shared_ptr<TimeStats> timeStats, JankClassificationThresholds thresholds,
                  TraceCookieCounter* traceCookieCounter, bool isBuffer, GameMode,
-                 int32_t systemContentPriority);
+                 int32_t systemContentPriority, LatchedFenceState latchedFenceState);
     ~SurfaceFrame() = default;
 
     bool isSelfJanky() const;
@@ -281,6 +282,7 @@ public:
     FramePresentMetadata getFramePresentMetadata() const;
     nsecs_t getDropTime() const;
     bool getIsBuffer() const;
+    LatchedFenceState getLatchedFenceState() const { return mLatchedFenceState; }
 
     void setPreviousSurfaceFrame(const std::weak_ptr<SurfaceFrame>&);
 
@@ -384,6 +386,7 @@ private:
     // GameMode from the layer. Used in metrics.
     GameMode mGameMode = GameMode::Unsupported;
     int32_t mSystemContentPriority = gui::ISystemContentPriorityConstants::Unset;
+    const LatchedFenceState mLatchedFenceState;
 
     std::weak_ptr<SurfaceFrame> mPreviousSurfaceFrame GUARDED_BY(mMutex);
 
@@ -420,7 +423,7 @@ public:
     virtual std::shared_ptr<SurfaceFrame> createSurfaceFrameForToken(
             const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid, uid_t ownerUid,
             int32_t layerId, std::string layerName, std::string debugName, bool isBuffer, GameMode,
-            int32_t systemContentPriority) = 0;
+            int32_t systemContentPriority, LatchedFenceState latchedFenceState) = 0;
 
     // Adds a new SurfaceFrame to the current DisplayFrame. Frames from multiple layers can be
     // composited into one display frame.
@@ -560,6 +563,11 @@ public:
             return mSurfaceFrames;
         }
 
+        uint32_t getLatchedUnsignaledCount() const { return mLatchedUnsignaledCount; }
+        uint32_t getAddressableUnsignaledLatchCount() const {
+            return mAddressableUnsignaledLatchCount;
+        }
+
     private:
         template <typename Period>
         void dump(std::string& result, nsecs_t baseTime) const;
@@ -613,6 +621,9 @@ public:
         // DisplayFrame.
         TraceCookieCounter& mTraceCookieCounter;
 
+        uint32_t mLatchedUnsignaledCount = 0;
+        uint32_t mAddressableUnsignaledLatchCount = 0;
+
         // Alternative jank classification, Experimental for now.
         nsecs_t mPresentDelay = 0;
         float mJankDebugMetadata = 0.0f;
@@ -632,7 +643,7 @@ public:
     std::shared_ptr<SurfaceFrame> createSurfaceFrameForToken(
             const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid, uid_t ownerUid,
             int32_t layerId, std::string layerName, std::string debugName, bool isBuffer, GameMode,
-            int32_t systemContentPriority) override;
+            int32_t systemContentPriority, LatchedFenceState latchedFenceState) override;
     void addSurfaceFrame(std::shared_ptr<scheduler::SurfaceFrame> surfaceFrame) override;
     void setSfWakeUp(int64_t token, nsecs_t wakeupTime, Fps refreshRate, Fps renderRate,
                      FrameTimelineDisplayState displayState = {}) override;

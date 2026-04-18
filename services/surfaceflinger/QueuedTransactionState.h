@@ -36,6 +36,14 @@ enum TraverseBuffersReturnValues {
     DELETE_AND_CONTINUE_TRAVERSAL,
 };
 
+enum class LatchedFenceState {
+    Unset,
+    LatchedSignaled,           // The fence state was signaled when latched
+    LatchedUnsignaled,         // The fence state was unsignaled when latched (latched unsignaled)
+    DelayLatchFenceUnsignaled, // The fence was unsignaled which caused a delay in latching the
+                               // buffer (latched signaled)
+};
+
 // Extends the client side composer state by resolving buffer.
 class ResolvedComposerState : public ComposerState {
 public:
@@ -149,6 +157,7 @@ struct QueuedTransactionState {
     int originUid;
     uint64_t id;
     bool sentFenceTimeoutWarning = false;
+    LatchedFenceState latchedFenceState = LatchedFenceState::Unset;
     std::vector<uint64_t> mergedTransactionIds;
     std::vector<gui::EarlyWakeupInfo> earlyWakeupInfos;
     std::vector<gui::TransactionBarrier> transactionBarriers;

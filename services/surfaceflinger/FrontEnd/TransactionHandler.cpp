@@ -132,6 +132,9 @@ void TransactionHandler::applyUnsignaledBufferTransaction(
                                     "Could not find queue with unsignaled buffer!");
 
     auto& queue = it->second;
+    if (queue.front().latchedFenceState == LatchedFenceState::Unset) {
+        queue.front().latchedFenceState = LatchedFenceState::LatchedUnsignaled;
+    }
     popTransactionFromPending(transactions, flushState, queue);
     if (queue.empty()) {
         it = mPendingTransactionQueues.erase(it);
@@ -177,17 +180,32 @@ TransactionHandler::TransactionReadiness TransactionHandler::applyFilters(
     for (auto& filter : mTransactionReadyFilters) {
         auto perFilterReady = filter(flushState);
         switch (perFilterReady) {
+            case TransactionReadiness::NotReadyUnsignaledDisallowed:
+                if (flushState.transaction->latchedFenceState == LatchedFenceState::Unset) {
+                    flushState.transaction->latchedFenceState =
+                            LatchedFenceState::DelayLatchFenceUnsignaled;
+                }
+                return TransactionReadiness::NotReady;
             case TransactionReadiness::NotReady:
             case TransactionReadiness::NotReadyBarrier:
                 return perFilterReady;
 
             case TransactionReadiness::NotReadyUnsignaled:
+                if (flushState.transaction->latchedFenceState == LatchedFenceState::Unset) {
+                    flushState.transaction->latchedFenceState =
+                            LatchedFenceState::LatchedUnsignaled;
+                }
                 // If one of the filters allows latching an unsignaled buffer, latch this ready
                 // state.
                 ready = perFilterReady;
                 break;
             case TransactionReadiness::Ready:
                 continue;
+        }
+    }
+    if (ready == TransactionReadiness::Ready) {
+        if (flushState.transaction->latchedFenceState == LatchedFenceState::Unset) {
+            flushState.transaction->latchedFenceState = LatchedFenceState::LatchedSignaled;
         }
     }
     return ready;
