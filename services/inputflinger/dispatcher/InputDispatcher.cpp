@@ -1203,6 +1203,19 @@ std::chrono::nanoseconds InputDispatcher::getDispatchingTimeoutLocked(
     return DEFAULT_INPUT_DISPATCHING_TIMEOUT;
 }
 
+std::optional<gui::Pid> InputDispatcher::getReportedPidLocked(const Connection& connection) const {
+    const sp<IBinder>& connectionToken = connection.getToken();
+    if (connection.isFocusMonitor) {
+        return mConnectionManager.findMonitorPidByToken(connectionToken);
+    }
+
+    const sp<WindowInfoHandle> handle = mWindowInfos.findWindowHandle(connectionToken);
+    if (handle == nullptr) {
+        return std::nullopt;
+    }
+    return handle->getInfo()->ownerPid;
+}
+
 void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
     nsecs_t currentTime = now();
 
@@ -6885,20 +6898,10 @@ void InputDispatcher::processConnectionUnresponsiveLocked(
         const Connection& connection, std::string reason, int32_t eventId, nsecs_t eventTime,
         std::chrono::milliseconds timeoutDuration) {
     const sp<IBinder>& connectionToken = connection.getToken();
-    std::optional<gui::Pid> pid;
-    if (connection.isFocusMonitor) {
-        ALOGW("Monitor %s is unresponsive: %s", connection.getInputChannelName().c_str(),
-              reason.c_str());
-        pid = mConnectionManager.findMonitorPidByToken(connectionToken);
-    } else {
-        // The connection is a window
-        ALOGW("Window %s is unresponsive: %s", connection.getInputChannelName().c_str(),
-              reason.c_str());
-        const sp<WindowInfoHandle> handle = mWindowInfos.findWindowHandle(connectionToken);
-        if (handle != nullptr) {
-            pid = handle->getInfo()->ownerPid;
-        }
-    }
+    LOG(WARNING) << (connection.isFocusMonitor ? "Monitor " : "Window ")
+                 << connection.getInputChannelName() << " is unresponsive: " << reason;
+
+    const std::optional<gui::Pid> pid = getReportedPidLocked(connection);
     sendWindowUnresponsiveCommandLocked(connectionToken, pid, std::move(reason), eventId, eventTime,
                                         timeoutDuration);
 }
@@ -6908,16 +6911,7 @@ void InputDispatcher::processConnectionUnresponsiveLocked(
  */
 void InputDispatcher::processConnectionResponsiveLocked(const Connection& connection) {
     const sp<IBinder>& connectionToken = connection.getToken();
-    std::optional<gui::Pid> pid;
-    if (connection.isFocusMonitor) {
-        pid = mConnectionManager.findMonitorPidByToken(connectionToken);
-    } else {
-        // The connection is a window
-        const sp<WindowInfoHandle> handle = mWindowInfos.findWindowHandle(connectionToken);
-        if (handle != nullptr) {
-            pid = handle->getInfo()->ownerPid;
-        }
-    }
+    const std::optional<gui::Pid> pid = getReportedPidLocked(connection);
     sendWindowResponsiveCommandLocked(connectionToken, pid);
 }
 
