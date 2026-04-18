@@ -36,19 +36,6 @@ aidl_interface {
     },
 }
 
-aconfig_declarations {
-    name: "libsensor_flags",
-    package: "com.android.hardware.libsensor.flags",
-    container: "system",
-    srcs: ["libsensor_flags.aconfig"],
-}
-
-cc_aconfig_library {
-    name: "libsensor_flags_c_lib",
-    host_supported: true,
-    aconfig_declarations: "libsensor_flags",
-}
-
 cc_library {
     name: "libsensor",
 
@@ -83,7 +70,6 @@ cc_library {
     ],
 
     static_libs: [
-        "libsensor_flags_c_lib",
         "android.permission.flags-aconfig-cc",
         "libsensor_aidl-cpp",
     ],

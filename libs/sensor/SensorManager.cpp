@@ -37,9 +37,6 @@
 #include <sensor/Sensor.h>
 #include <sensor/SensorEventQueue.h>
 
-#include <com_android_hardware_libsensor_flags.h>
-namespace libsensor_flags = com::android::hardware::libsensor::flags;
-
 // ----------------------------------------------------------------------------
 namespace android {
 // ----------------------------------------------------------------------------
