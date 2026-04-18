@@ -21,12 +21,9 @@
 #include <vector>
 
 #include <android-base/stringprintf.h>
-#include <com_android_input_flags.h>
 #include <input/PrintTools.h>
 #include <linux/input-event-codes.h>
 #include <log/log_main.h>
-
-namespace input_flags = com::android::input::flags;
 
 namespace android {
 
@@ -171,8 +168,7 @@ void AbsoluteTouchpadEventConverter::tryAddRawMotionRangeWithRelative(InputDevic
 
 std::list<NotifyArgs> AbsoluteTouchpadEventConverter::reset(nsecs_t when) {
     std::list<NotifyArgs> out;
-    if (input_flags::cancel_touches_on_absolute_capture_release() &&
-        !mPointerIdForSlotNumber.empty()) {
+    if (!mPointerIdForSlotNumber.empty()) {
         size_t pointerCount = mPointerIdsInUse.count();
         std::vector<PointerCoords> coords;
         std::vector<PointerProperties> properties;

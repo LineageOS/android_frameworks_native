@@ -440,7 +440,6 @@ TEST_F(TouchpadInputMapperTest, ThreeFingerSwipeDisabledDuringRelativeCapture) {
 }
 
 TEST_F(TouchpadInputMapperTest, ExitingAbsoluteCaptureCancelsFingers) {
-    SCOPED_FLAG_OVERRIDE(cancel_touches_on_absolute_capture_release, true);
     // Enter absolute capture mode and put some fingers down.
     mReaderConfiguration.pointerCaptureRequest.mode = PointerCaptureMode::ABSOLUTE;
     reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,

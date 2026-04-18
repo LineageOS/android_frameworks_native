@@ -45,8 +45,6 @@
 #include "gestures/TimerProvider.h"
 #include "ui/Rotation.h"
 
-namespace input_flags = com::android::input::flags;
-
 namespace android {
 
 namespace {
@@ -432,12 +430,10 @@ std::list<NotifyArgs> TouchpadInputMapper::reconfigure(nsecs_t when,
                 out += mGestureConverter.reset(when);
                 break;
             case PointerCaptureMode::ABSOLUTE:
-                if (input_flags::cancel_touches_on_absolute_capture_release()) {
-                    out += mAbsoluteModeEventConverter.reset(when);
-                    // We've just had a period during which events weren't being sent to the
-                    // HardwareStateConverter, so we need to reset it.
-                    mStateConverter.reset();
-                }
+                out += mAbsoluteModeEventConverter.reset(when);
+                // We've just had a period during which events weren't being sent to the
+                // HardwareStateConverter, so we need to reset it.
+                mStateConverter.reset();
                 break;
             case PointerCaptureMode::RELATIVE:
                 // mRelativeModeGestureConverter is stateless, and so doesn't need resetting, but we
@@ -451,12 +447,6 @@ std::list<NotifyArgs> TouchpadInputMapper::reconfigure(nsecs_t when,
         // Set up for the new capture mode.
         switch (mCaptureMode) {
             case PointerCaptureMode::ABSOLUTE:
-                if (!input_flags::cancel_touches_on_absolute_capture_release()) {
-                    out += mAbsoluteModeEventConverter.reset(when);
-                    // We've just had a period during which events weren't being sent to the
-                    // HardwareStateConverter, so we need to reset it.
-                    mStateConverter.reset();
-                }
                 break;
             case PointerCaptureMode::RELATIVE:
                 // We don't use three-finger swipes in relative capture mode, so stop the Gestures
