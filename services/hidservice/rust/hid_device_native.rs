@@ -17,13 +17,13 @@
 //! Representation of a connected human interface device (HID).
 use crate::raw_hid;
 use android_hardware_hid::aidl::android::hardware::hid::{
-    HidDeviceInfo::HidDeviceInfo, HidTransport::HidTransport,
+    HidDeviceInfo::HidDeviceInfo, HidReport::HidReport, HidTransport::HidTransport,
 };
 
 use anyhow::{Error, Result};
 use nix::libc;
 use std::fs::OpenOptions;
-use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{Arc, Mutex};
 
@@ -207,6 +207,108 @@ impl HidDeviceNative {
         *open_fd = None;
         Ok(())
     }
+
+    fn with_locked_fd<F, R>(&self, f: F) -> Result<R>
+    where
+        F: FnOnce(RawFd) -> Result<R>,
+    {
+        let guard = self.open_fd.lock().unwrap();
+        let owned_fd = guard.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("Device is not open: {}", self.device_info.hidrawPath)
+        })?;
+        f(owned_fd.as_raw_fd())
+    }
+
+    pub fn send_feature_report(&self, report: &HidReport) -> Result<()> {
+        let report_id: u8 = report.reportId.try_into().map_err(|_| {
+            anyhow::anyhow!("Report ID {} is out of bounds (0-255)", report.reportId)
+        })?;
+        self.with_locked_fd(|raw_fd| {
+            let mut report_buffer = Vec::with_capacity(report.data.len() + 1);
+            // first byte should be report id
+            report_buffer.push(report_id);
+            // the rest should be the report data
+            report_buffer.extend_from_slice(&report.data);
+
+            // SAFETY:
+            // `raw_fd` is derived from `open_fd` which is guaranteed to be a valid file
+            // descriptor as long as the device is open and the lock is held.
+            unsafe { raw_hid::write_feature_report(raw_fd, &report_buffer) }.map_err(|e| {
+                log::error!("Error writing a feature report, received error: {}", e);
+                anyhow::anyhow!(e)
+            })?;
+            Ok(())
+        })
+    }
+
+    pub fn get_feature_report(&self, report_id: i32) -> Result<HidReport> {
+        let report_id: u8 = report_id
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Report ID {} is out of bounds (0-255)", report_id))?;
+        self.with_locked_fd(|raw_fd| {
+            // TODO: b/502947755 - allocate buffer size dynamically via report descriptor
+            // buffer length is 256 + 1 byte for report id.
+            let mut report_buffer = vec![0u8; 257];
+            // first byte is report id
+            report_buffer[0] = report_id;
+
+            // SAFETY:
+            // `raw_fd` is derived from `open_fd` which is guaranteed to be a valid file
+            // descriptor as long as the device is open and the lock is held.
+            let bytes_read = unsafe { raw_hid::read_feature_report(raw_fd, &mut report_buffer) }
+                .map_err(|e| {
+                    log::error!("Error reading a feature report, received error: {}", e);
+                    anyhow::anyhow!(e)
+                })?;
+
+            let bytes_read: usize = bytes_read.try_into().map_err(|_| {
+                anyhow::anyhow!("Invalid (negative) bytes read from device: {}", bytes_read)
+            })?;
+
+            if bytes_read == 0 {
+                return Err(anyhow::anyhow!("Error reading a feature report: 0 bytes read"));
+            }
+
+            if report_id != report_buffer[0] {
+                log::warn!(
+                    "The input report ID {} and the report ID returned from device {} do not match",
+                    report_id,
+                    report_buffer[0]
+                );
+            }
+
+            Ok(HidReport {
+                reportId: report_buffer[0] as i32,
+                data: if bytes_read > 1 {
+                    report_buffer[1..bytes_read].to_vec()
+                } else {
+                    Vec::new()
+                },
+            })
+        })
+    }
+
+    pub fn send_output_report(&self, report: &HidReport) -> Result<()> {
+        let report_id: u8 = report.reportId.try_into().map_err(|_| {
+            anyhow::anyhow!("Report ID {} is out of bounds (0-255)", report.reportId)
+        })?;
+        self.with_locked_fd(|raw_fd| {
+            let mut report_buffer = Vec::with_capacity(report.data.len() + 1);
+            // first byte should be report id
+            report_buffer.push(report_id);
+            // the rest should be the report data
+            report_buffer.extend_from_slice(&report.data);
+
+            // SAFETY:
+            // `raw_fd` is derived from `open_fd` which is guaranteed to be a valid file
+            // descriptor as long as the device is open and the lock is held.
+            unsafe { raw_hid::write_output_report(raw_fd, &report_buffer) }.map_err(|e| {
+                log::error!("Error writing an output report, received error: {}", e);
+                anyhow::anyhow!(e)
+            })?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
@@ -214,6 +316,22 @@ mod tests {
     use super::*;
     use std::fs::File;
     use tempfile::tempdir;
+
+    fn create_fake_device(name: &str, path: &str) -> HidDeviceNative {
+        HidDeviceNative {
+            device_info: HidDeviceInfo {
+                vendorId: 0x1234,
+                productId: 0x5678,
+                physicalAddress: "fake".to_string(),
+                uniqueId: "fake".to_string(),
+                reportDescriptor: vec![0x01],
+                transport: HidTransport::USB,
+                name: name.to_string(),
+                hidrawPath: path.to_string(),
+            },
+            open_fd: Arc::new(Mutex::new(None)),
+        }
+    }
 
     #[test]
     fn test_create_device_from_path_success() {
@@ -296,19 +414,7 @@ mod tests {
         let file_path = dir.path().join("hidraw0");
         File::create(&file_path).unwrap();
 
-        let mut device = HidDeviceNative {
-            device_info: HidDeviceInfo {
-                vendorId: 0x1234,
-                productId: 0x5678,
-                physicalAddress: "fake".to_string(),
-                uniqueId: "fake".to_string(),
-                reportDescriptor: vec![0x01],
-                transport: HidTransport::USB,
-                name: "test".to_string(),
-                hidrawPath: file_path.to_str().unwrap().to_string(),
-            },
-            open_fd: Arc::new(Mutex::new(None)),
-        };
+        let mut device = create_fake_device("test", file_path.to_str().unwrap());
 
         assert!(device.open_fd.lock().unwrap().is_none());
 
@@ -323,21 +429,60 @@ mod tests {
 
     #[test]
     fn test_open_failure() {
-        let mut device = HidDeviceNative {
-            device_info: HidDeviceInfo {
-                vendorId: 0x1234,
-                productId: 0x5678,
-                physicalAddress: "fake".to_string(),
-                uniqueId: "fake".to_string(),
-                reportDescriptor: vec![0x01],
-                transport: HidTransport::USB,
-                name: "test".to_string(),
-                hidrawPath: "/non/existent/path".to_string(),
-            },
-            open_fd: Arc::new(Mutex::new(None)),
-        };
-
+        let mut device = create_fake_device("test", "/non/existent/path");
         let result = device.open();
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_send_feature_report_not_open() {
+        let device = create_fake_device("test", "/dev/hidraw0");
+        let report = HidReport { reportId: 1, data: vec![0x01, 0x02] };
+        let result = device.send_feature_report(&report);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+    }
+
+    #[test]
+    fn test_send_feature_report_out_of_bounds() {
+        let device = create_fake_device("test", "/dev/hidraw0");
+        let report = HidReport { reportId: 256, data: vec![0x01] };
+        let result = device.send_feature_report(&report);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("out of bounds"));
+    }
+
+    #[test]
+    fn test_get_feature_report_not_open() {
+        let device = create_fake_device("test", "/dev/hidraw0");
+        let result = device.get_feature_report(1);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+    }
+
+    #[test]
+    fn test_get_feature_report_out_of_bounds() {
+        let device = create_fake_device("test", "/dev/hidraw0");
+        let result = device.get_feature_report(-1);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("out of bounds"));
+    }
+
+    #[test]
+    fn test_send_output_report_not_open() {
+        let device = create_fake_device("test", "/dev/hidraw0");
+        let report = HidReport { reportId: 1, data: vec![0x01] };
+        let result = device.send_output_report(&report);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+    }
+
+    #[test]
+    fn test_send_output_report_out_of_bounds() {
+        let device = create_fake_device("test", "/dev/hidraw0");
+        let report = HidReport { reportId: -5, data: vec![0x01] };
+        let result = device.send_output_report(&report);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("out of bounds"));
     }
 }

@@ -15,7 +15,7 @@
  */
 
 use android_hardware_hid::aidl::android::hardware::hid::{
-    HidDeviceInfo::HidDeviceInfo, IHidDeviceListener::IHidDeviceListener,
+    HidDeviceInfo::HidDeviceInfo, HidReport::HidReport, IHidDeviceListener::IHidDeviceListener,
     IHidManager::IHidManagerAsyncServer,
 };
 use async_trait::async_trait;
@@ -161,6 +161,41 @@ impl IHidManagerAsyncServer for HidManager {
     async fn close(&self, info: &HidDeviceInfo) -> BinderResult<()> {
         self.native_manager.close_device(info).map_err(|e| {
             Status::new_service_specific_error_str(-1, Some(format!("Error closing device: {}", e)))
+        })
+    }
+
+    async fn sendFeatureReport(
+        &self,
+        info: &HidDeviceInfo,
+        report: &HidReport,
+    ) -> BinderResult<()> {
+        self.native_manager.send_feature_report(info, report).map_err(|e| {
+            Status::new_service_specific_error_str(
+                -1,
+                Some(format!("Error sending feature report: {}", e)),
+            )
+        })
+    }
+
+    async fn getFeatureReport(
+        &self,
+        info: &HidDeviceInfo,
+        report_id: i32,
+    ) -> BinderResult<HidReport> {
+        self.native_manager.get_feature_report(info, report_id).map_err(|e| {
+            Status::new_service_specific_error_str(
+                -1,
+                Some(format!("Error getting feature report: {}", e)),
+            )
+        })
+    }
+
+    async fn sendOutputReport(&self, info: &HidDeviceInfo, report: &HidReport) -> BinderResult<()> {
+        self.native_manager.send_output_report(info, report).map_err(|e| {
+            Status::new_service_specific_error_str(
+                -1,
+                Some(format!("Error sending output report: {}", e)),
+            )
         })
     }
 }
