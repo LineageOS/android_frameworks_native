@@ -66,6 +66,7 @@ public:
     bool color_transform_translation() const;
     bool debug_gpu_present_times() const;
     bool disable_transparent_region_hint() const;
+    bool early_rt_boost() const;
     bool enable_always_on_layer_tracing() const;
     bool enable_color_correction_bugfix() const;
     bool exempt_cursor_layer_caching() const;

@@ -173,6 +173,16 @@ flag {
 } # enable_focus_navigator
 
 flag {
+  name: "early_rt_boost"
+  namespace: "watch_software_performance"
+  description: "Immediately boost SurfaceFlinger main thread to SCHED_FIFO when PowerMode::ON request is received"
+  bug: "503817748"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # early_rt_boost
+
+flag {
   name: "improve_color_correction_non_desktop"
   namespace: "accessibility"
   description: "Improve color correction for non-desktop"
