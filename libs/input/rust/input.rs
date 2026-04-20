@@ -226,6 +226,12 @@ bitflags! {
         const StylusPrimary = input_bindgen::AMOTION_EVENT_BUTTON_STYLUS_PRIMARY;
         /// Secondary stylus button
         const StylusSecondary = input_bindgen::AMOTION_EVENT_BUTTON_STYLUS_SECONDARY;
+        /// Extra button
+        const Extra = input_bindgen::AMOTION_EVENT_BUTTON_EXTRA;
+        /// Side button
+        const Side = input_bindgen::AMOTION_EVENT_BUTTON_SIDE;
+        /// Task button
+        const Task = input_bindgen::AMOTION_EVENT_BUTTON_TASK;
     }
 }
 
@@ -378,9 +384,9 @@ pub enum KeyboardType {
 
 #[cfg(test)]
 mod tests {
-    use crate::input::SourceClass;
     use crate::MotionFlags;
     use crate::Source;
+    use crate::input::SourceClass;
     use inputconstants::aidl::android::os::MotionEventFlag::MotionEventFlag;
 
     #[test]

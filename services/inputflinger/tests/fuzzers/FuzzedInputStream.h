@@ -25,9 +25,9 @@ static constexpr int32_t MAX_RANDOM_DEVICES = 4;
 // bits to be set for this since we're just trying to generate a fuzzed event stream that doesn't
 // cause crashes when enum values are converted to Rust — we don't necessarily want it to be valid.)
 //
-// AMOTION_EVENT_BUTTON_STYLUS_SECONDARY should be replaced with whatever AMOTION_EVENT_BUTTON_
+// AMOTION_EVENT_BUTTON_TASK should be replaced with whatever AMOTION_EVENT_BUTTON_
 // value is highest if the enum is edited.
-static constexpr int8_t MAX_ACTION_BUTTON_VALUE = (AMOTION_EVENT_BUTTON_STYLUS_SECONDARY << 1) - 1;
+static constexpr int8_t MAX_ACTION_BUTTON_VALUE = (AMOTION_EVENT_BUTTON_TASK << 1) - 1;
 
 int getFuzzedMotionAction(FuzzedDataProvider& fdp) {
     int actionMasked = fdp.PickValueInArray<int>({
@@ -80,6 +80,7 @@ int getFuzzedSource(FuzzedDataProvider& fdp) {
 int getFuzzedButtonState(FuzzedDataProvider& fdp) {
     return fdp.PickValueInArray<int>({
             0,
+            // LINT.IfChange(AMOTION_EVENT_BUTTON)
             // AMOTION_EVENT_BUTTON_PRIMARY,
             // AMOTION_EVENT_BUTTON_SECONDARY,
             // AMOTION_EVENT_BUTTON_TERTIARY,
@@ -87,6 +88,10 @@ int getFuzzedButtonState(FuzzedDataProvider& fdp) {
             // AMOTION_EVENT_BUTTON_FORWARD,
             // AMOTION_EVENT_BUTTON_STYLUS_PRIMARY,
             // AMOTION_EVENT_BUTTON_STYLUS_SECONDARY,
+            // AMOTION_EVENT_BUTTON_EXTRA,
+            // AMOTION_EVENT_BUTTON_SIDE,
+            // AMOTION_EVENT_BUTTON_TASK,
+            // LINT.ThenChange(/frameworks/native/include/android/input.h)
     });
 }
 
