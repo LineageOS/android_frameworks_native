@@ -39,6 +39,7 @@ namespace android {
 [[clang::no_destroy]] static const String16StaticStorage kBinderStatsServiceName_static(
         u"binder_stats_consumer");
 [[clang::no_destroy]] static const String16 kBinderStatsServiceName(kBinderStatsServiceName_static);
+constexpr bool kEnableParcelStats = android::os::binder::flags::binder_stats_v3();
 
 sp<os::binder::IBinderStatsConsumerService> BinderStatsPusher::getBinderStatsServiceLocked(
         const int64_t nowSec) {
@@ -66,6 +67,8 @@ sp<os::binder::IBinderStatsConsumerService> BinderStatsPusher::getBinderStatsSer
 #if defined(LIBBINDER_BINDER_OBSERVER_V2)
 constexpr int64_t kNanosPerSecond = 1000'000'000;
 constexpr bool kBinderStatsLatencyHistogram = android::os::binder::flags::binder_stats_v3();
+
+inline constexpr std::size_t kSize100KB = 100 * 1024;
 
 struct BinderCallDataByEndTimeLess {
     bool operator()(const BinderCallData& a, const BinderCallData& b) const {
@@ -115,6 +118,14 @@ void BinderStatsPusher::aggregateSingleCallDataLocked(const BinderCallData& datu
             increment_or_wrap_around(mDroppedStats.integerOverflowCount, 1);
         } else {
             addBounded(stat.cpuTimeMicrosSquaredSum, square, mDroppedStats.integerOverflowCount);
+        }
+    }
+    if (kEnableParcelStats) {
+        addBounded(stat.parcelSizeSum, datum.parcelSize, mDroppedStats.integerOverflowCount);
+        addBounded(stat.parcelSizeCount, 1, mDroppedStats.integerOverflowCount);
+
+        if (datum.parcelSize > kSize100KB) {
+            addBounded(stat.parcelsWithOver100KibData, 1, mDroppedStats.integerOverflowCount);
         }
     }
 }
