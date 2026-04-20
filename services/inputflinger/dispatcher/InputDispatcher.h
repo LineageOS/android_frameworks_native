@@ -688,6 +688,8 @@ private:
             const std::vector<sp<android::gui::WindowInfoHandle>>& inputWindowHandles,
             ui::LogicalDisplayId displayId) REQUIRES(mLock);
 
+    void cancelDragOnDisplaysLocked(const std::vector<ui::LogicalDisplayId>& displays)
+            REQUIRES(mLock);
     std::unique_ptr<DragState> mDragState GUARDED_BY(mLock);
 
     void setFocusedApplicationLocked(

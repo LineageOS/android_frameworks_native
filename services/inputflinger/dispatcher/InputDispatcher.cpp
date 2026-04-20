@@ -7408,6 +7408,21 @@ void InputDispatcher::cancelCurrentTouch() {
     mLooper->wake();
 }
 
+void InputDispatcher::cancelDragOnDisplaysLocked(
+        const std::vector<ui::LogicalDisplayId>& displays) {
+    if (!mDragState || !mDragState->dragWindow) {
+        return;
+    }
+    ui::LogicalDisplayId dragDisplayId = mDragState->dragWindow->getInfo()->displayId;
+    if (std::ranges::contains(displays, dragDisplayId)) {
+        LOG(INFO) << "Canceling drag gesture on display " << dragDisplayId.toString()
+                  << " due to topology change";
+        sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0}, /*rawLocation=*/{0, 0},
+                                    mDragState->metaState);
+        mDragState.reset();
+    }
+}
+
 void InputDispatcher::setMonitorDispatchingTimeoutForTest(std::chrono::nanoseconds timeout) {
     std::scoped_lock _l(mLock);
     mMonitorDispatchingTimeout = timeout;
@@ -7565,6 +7580,7 @@ void InputDispatcher::setDisplayTopology(
             options.displayId = displayId;
             synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
         }
+        cancelDragOnDisplaysLocked(displaysToCancel);
     }
 
     mWindowInfos.setDisplayTopology(displayTopologyGraph);
