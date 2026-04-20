@@ -59,8 +59,8 @@ public:
         std::string reason;
     };
     std::vector<FocusResolver::FocusChanges> setInputWindows(
-            ui::LogicalDisplayId displayId,
-            const std::vector<sp<android::gui::WindowInfoHandle>>& windows);
+            const std::flat_map<ui::LogicalDisplayId,
+                                std::vector<sp<android::gui::WindowInfoHandle>>>& windowsByDisplay);
     std::vector<FocusResolver::FocusChanges> setFocusedWindow(
             const android::gui::FocusRequest& request,
             const std::vector<sp<android::gui::WindowInfoHandle>>& windows);

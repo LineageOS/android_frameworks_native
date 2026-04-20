@@ -5712,50 +5712,64 @@ void InputDispatcher::setInputWindowsLocked(
     }
     ScopedSyntheticEventTracer traceContext(mTracer);
 
+    std::flat_map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>> updatedWindowsByDisplay;
+    std::vector<sp<WindowInfoHandle>> oldWindowHandles;
+    std::flat_map<ui::LogicalDisplayId, sp<WindowInfoHandle>> oldFocusedWindows;
+
+    // Phase 1: Update window handles and capture old focus states.
     for (const auto& [displayId, windowInfoHandles] : handlesPerDisplay) {
+        oldFocusedWindows[displayId] = getFocusedWindowHandleLocked(displayId);
+
         // Copy old handles for release if they are no longer present.
-        const std::vector<sp<WindowInfoHandle>> oldWindowHandles =
+        const std::vector<sp<WindowInfoHandle>> oldHandles =
                 mWindowInfos.getWindowHandlesForDisplay(displayId);
-        const sp<WindowInfoHandle> removedFocusedWindowHandle =
-                getFocusedWindowHandleLocked(displayId);
+        oldWindowHandles.insert(oldWindowHandles.end(), oldHandles.begin(), oldHandles.end());
 
         updateWindowHandlesForDisplayLocked(windowInfoHandles, displayId);
+        updatedWindowsByDisplay[displayId] = mWindowInfos.getWindowHandlesForDisplay(displayId);
+    }
 
+    // Phase 2: Update focus based on the new window configuration.
+    std::vector<FocusResolver::FocusChanges> allChanges =
+            mFocusResolver.setInputWindows(updatedWindowsByDisplay);
+    for (const auto& change : allChanges) {
+        sp<WindowInfoHandle> oldFocusedWindow = nullptr;
+        if (auto it = oldFocusedWindows.find(change.displayId); it != oldFocusedWindows.end()) {
+            oldFocusedWindow = it->second;
+        }
+        onFocusChangedLocked(change, traceContext.getTracker(), oldFocusedWindow);
+    }
+
+    // Phase 3: Update touch and drag states based on the window changes.
+    for (const auto& [displayId, _] : handlesPerDisplay) {
         const std::vector<sp<WindowInfoHandle>>& windowHandles =
                 mWindowInfos.getWindowHandlesForDisplay(displayId);
-
-        std::vector<FocusResolver::FocusChanges> allChanges =
-                mFocusResolver.setInputWindows(displayId, windowHandles);
-        for (const auto& changes : allChanges) {
-            onFocusChangedLocked(changes, traceContext.getTracker(), removedFocusedWindowHandle);
-        }
-
         const std::list<CancellationOptions> cancellations =
                 mTouchStates.updateFromWindowInfo(displayId, traceContext.getTracker());
         for (const auto& cancellationOption : cancellations) {
             synthesizeCancellationEventsForWindowLocked(cancellationOption);
         }
 
-    // If drag window is gone, it would receive a cancel event and broadcast the DRAG_END. We
-    // could just clear the state here.
-    if (mDragState && mDragState->dragWindow->getInfo()->displayId == displayId &&
-        std::find(windowHandles.begin(), windowHandles.end(), mDragState->dragWindow) ==
-                windowHandles.end()) {
-        ALOGI("Drag window went away: %s", mDragState->dragWindow->getName().c_str());
-        sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0}, /*rawLocation=*/{0, 0},
-                                    mDragState->metaState);
-        mDragState.reset();
+        // If drag window is gone, it would receive a cancel event and broadcast the DRAG_END. We
+        // could just clear the state here.
+        if (mDragState && mDragState->dragWindow->getInfo()->displayId == displayId &&
+            std::find(windowHandles.begin(), windowHandles.end(), mDragState->dragWindow) ==
+                    windowHandles.end()) {
+            ALOGI("Drag window went away: %s", mDragState->dragWindow->getName().c_str());
+            sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0}, /*rawLocation=*/{0, 0},
+                                        mDragState->metaState);
+            mDragState.reset();
+        }
     }
 
-        // Release information for windows that are no longer present.
-        // This ensures that unused input channels are released promptly.
-        // Otherwise, they might stick around until the window handle is destroyed
-        // which might not happen until the next GC.
-        for (const sp<WindowInfoHandle>& oldWindowHandle : oldWindowHandles) {
-            if (!mWindowInfos.isWindowPresent(oldWindowHandle)) {
-                LOG_IF(INFO, DEBUG_FOCUS) << "Window went away: " << oldWindowHandle->getName();
-                oldWindowHandle->releaseChannel();
-            }
+    // Phase 4: Release channels for windows that are no longer present.
+    // This ensures that unused input channels are released promptly.
+    // Otherwise, they might stick around until the window handle is destroyed
+    // which might not happen until the next GC.
+    for (const sp<WindowInfoHandle>& oldWindowHandle : oldWindowHandles) {
+        if (!mWindowInfos.isWindowPresent(oldWindowHandle)) {
+            LOG_IF(INFO, DEBUG_FOCUS) << "Window went away: " << oldWindowHandle->getName();
+            oldWindowHandle->releaseChannel();
         }
     }
 }
