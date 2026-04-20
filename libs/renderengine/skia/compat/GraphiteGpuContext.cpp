@@ -30,6 +30,7 @@
 #include "graphite/ImageProvider.h"
 #include "skia/compat/GraphiteBackendTexture.h"
 #include "skia/compat/PipelineCallbackHandler.h"
+#include "tools/SkSharingProc.h"
 
 #include <android-base/macros.h>
 #include <common/trace.h>
@@ -201,6 +202,10 @@ void GraphiteGpuContext::reportStatsForEachCache(
     SkiaMemoryReporter recorderReporter(resourceMap, true);
     mRecorder->dumpMemoryStatistics(&recorderReporter);
     reportStats(recorderReporter, "recorder", mRecorder->maxBudgetedBytes());
+}
+
+void GraphiteGpuContext::setupForCapture(SkSharingSerialContext& serialContext) {
+    serialContext.setGraphiteContext(this->mContext.get());
 }
 
 } // namespace android::renderengine::skia
