@@ -1032,24 +1032,22 @@ VkResult GetPhysicalDeviceSurfaceFormatsKHR(VkPhysicalDevice pdev,
         add_color_spaces(format, colorSpaceSupportedByVkEXTSwapchainColorspace);
     }
 
-    if (flags::swapchain_r8g8b8_format()) {
-        // R8G8B8 is not supported everywhere, check for UNORM and SRGB.
-        desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8_UNORM;
-        if (AHardwareBuffer_isSupported(&desc)) {
-            format = VK_FORMAT_R8G8B8_UNORM;
-            if (SupportsSurfaceFormat(driver, pdev, format)) {
-                all_formats.emplace_back(VkSurfaceFormatKHR{
-                    format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
-                add_color_spaces(format,
-                                 colorSpaceSupportedByVkEXTSwapchainColorspace);
-            }
-            format = VK_FORMAT_R8G8B8_SRGB;
-            if (SupportsSurfaceFormat(driver, pdev, format)) {
-                all_formats.emplace_back(VkSurfaceFormatKHR{
-                    format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
-                add_color_spaces(format,
-                                 colorSpaceSupportedByVkEXTSwapchainColorspace);
-            }
+    // R8G8B8 is not supported everywhere, check for UNORM and SRGB.
+    desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8_UNORM;
+    if (AHardwareBuffer_isSupported(&desc)) {
+        format = VK_FORMAT_R8G8B8_UNORM;
+        if (SupportsSurfaceFormat(driver, pdev, format)) {
+            all_formats.emplace_back(VkSurfaceFormatKHR{
+                format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
+            add_color_spaces(format,
+                             colorSpaceSupportedByVkEXTSwapchainColorspace);
+        }
+        format = VK_FORMAT_R8G8B8_SRGB;
+        if (SupportsSurfaceFormat(driver, pdev, format)) {
+            all_formats.emplace_back(VkSurfaceFormatKHR{
+                format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
+            add_color_spaces(format,
+                             colorSpaceSupportedByVkEXTSwapchainColorspace);
         }
     }
 
