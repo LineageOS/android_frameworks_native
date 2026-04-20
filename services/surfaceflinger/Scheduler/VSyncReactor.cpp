@@ -173,7 +173,8 @@ bool VSyncReactor::periodConfirmed(nsecs_t vsync_timestamp, std::optional<nsecs_
         return true;
     }
 
-    if (!mLastHwVsync.get() && !HwcVsyncPeriod) {
+    auto const lastHwVsync = mLastHwVsync.get();
+    if (!lastHwVsync && !HwcVsyncPeriod) {
         return false;
     }
 
@@ -184,6 +185,9 @@ bool VSyncReactor::periodConfirmed(nsecs_t vsync_timestamp, std::optional<nsecs_
     if (mSupportKernelIdleTimer && !periodIsChanging) {
         // Clear out the Composer-provided period and use the allowance logic below
         HwcVsyncPeriod = {};
+        if (!lastHwVsync) {
+            return false;
+        }
     }
 
     auto const period = newPeriod ? newPeriod->ns() : mTracker.currentPeriod();
@@ -194,7 +198,7 @@ bool VSyncReactor::periodConfirmed(nsecs_t vsync_timestamp, std::optional<nsecs_
         return std::abs(*HwcVsyncPeriod - period) < allowance;
     }
 
-    auto const distance = vsync_timestamp - *mLastHwVsync.get();
+    auto const distance = vsync_timestamp - *lastHwVsync;
     return std::abs(distance - period) < allowance;
 }
 
