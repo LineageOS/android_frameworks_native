@@ -78,7 +78,7 @@ public:
     void SetUp() override {
         auto debuggableResult = execute(Split("adb shell getprop ro.debuggable", " "), nullptr);
         ASSERT_TRUE(debuggableResult.has_value());
-        ASSERT_EQ(0, debuggableResult->exitCode) << *debuggableResult;
+        ASSERT_EQ(0, debuggableResult->exitCode) << debuggableResult->toString();
         auto debuggableBool = ParseBool(Trim(debuggableResult->stdoutStr));
         ASSERT_NE(ParseBoolResult::kError, debuggableBool) << Trim(debuggableResult->stdoutStr);
         if (debuggableBool == ParseBoolResult::kFalse) {
@@ -108,7 +108,7 @@ public:
         auto service = execute({"adb", "shell", binary, kServiceName, kDescriptor},
                                &CommandResult::stdoutEndsWithNewLine);
         ASSERT_TRUE(service.has_value());
-        ASSERT_EQ(std::nullopt, service->exitCode) << *service;
+        ASSERT_EQ(std::nullopt, service->exitCode) << service->toString();
         mService = std::move(*service);
     }
     void TearDown() override { mService.reset(); }
