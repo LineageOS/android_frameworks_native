@@ -17,8 +17,8 @@
 #pragma once
 
 #include <stdint.h>
+#include <flat_map>
 #include <optional>
-#include <unordered_map>
 
 #include <android/gui/FocusRequest.h>
 #include <binder/Binder.h>
@@ -58,10 +58,10 @@ public:
         ui::LogicalDisplayId displayId;
         std::string reason;
     };
-    std::optional<FocusResolver::FocusChanges> setInputWindows(
+    std::vector<FocusResolver::FocusChanges> setInputWindows(
             ui::LogicalDisplayId displayId,
             const std::vector<sp<android::gui::WindowInfoHandle>>& windows);
-    std::optional<FocusResolver::FocusChanges> setFocusedWindow(
+    std::vector<FocusResolver::FocusChanges> setFocusedWindow(
             const android::gui::FocusRequest& request,
             const std::vector<sp<android::gui::WindowInfoHandle>>& windows);
 
@@ -103,22 +103,21 @@ private:
     // the same token. Focus is tracked by the token per display and the events are dispatched
     // to the channel associated by this token.
     typedef std::pair<std::string /* name */, sp<IBinder>> NamedToken;
-    std::unordered_map<ui::LogicalDisplayId /* displayId */, NamedToken>
-            mFocusedWindowTokenByDisplay;
+    std::flat_map<ui::LogicalDisplayId /* displayId */, NamedToken> mFocusedWindowTokenByDisplay;
 
     // This map will store the focus request per display. When the input window handles are updated,
     // the current request will be checked to see if it can be processed at that time.
-    std::unordered_map<ui::LogicalDisplayId /* displayId */, android::gui::FocusRequest>
+    std::flat_map<ui::LogicalDisplayId /* displayId */, android::gui::FocusRequest>
             mFocusRequestByDisplay;
 
     // Last reason for not granting a focus request. This is used to add more debug information
     // in the event logs.
-    std::unordered_map<ui::LogicalDisplayId /* displayId */, Focusability>
-            mLastFocusResultByDisplay;
+    std::flat_map<ui::LogicalDisplayId /* displayId */, Focusability> mLastFocusResultByDisplay;
 
-    std::optional<FocusResolver::FocusChanges> updateFocusedWindow(
-            ui::LogicalDisplayId displayId, const std::string& reason, const sp<IBinder>& token,
-            const std::string& tokenName = "");
+    std::vector<FocusResolver::FocusChanges> updateFocusedWindow(ui::LogicalDisplayId displayId,
+                                                                 const std::string& reason,
+                                                                 const sp<IBinder>& token,
+                                                                 const std::string& tokenName = "");
     std::optional<android::gui::FocusRequest> getFocusRequest(ui::LogicalDisplayId displayId);
 
     std::string dumpFocusedWindows() const;

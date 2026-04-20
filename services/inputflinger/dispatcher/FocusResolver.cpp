@@ -27,6 +27,7 @@
 #include <ftl/enum.h>
 #include <ftl/expected.h>
 #include <gui/WindowInfo.h>
+#include <flat_map>
 #include <unordered_set>
 
 #include "DebugConfig.h"
@@ -61,7 +62,7 @@ std::optional<FocusRequest> FocusResolver::getFocusRequest(ui::LogicalDisplayId 
  * for focus ('isTokenFocusable' returns OK), then we will continue to grant it focus otherwise
  * we will check if the previous focus request is eligible to receive focus.
  */
-std::optional<FocusResolver::FocusChanges> FocusResolver::setInputWindows(
+std::vector<FocusResolver::FocusChanges> FocusResolver::setInputWindows(
         ui::LogicalDisplayId displayId, const std::vector<sp<WindowInfoHandle>>& windows) {
     std::string removeFocusReason;
 
@@ -75,7 +76,7 @@ std::optional<FocusResolver::FocusChanges> FocusResolver::setInputWindows(
         ftl::Expected<sp<WindowInfoHandle>, Focusability> result =
                 getResolvedFocusWindow(requestedFocus, windows);
         if (result.has_value() && result.value()->getToken() == currentFocus) {
-            return std::nullopt;
+            return {};
         }
         const Focusability previousResult = mLastFocusResultByDisplay[displayId];
         mLastFocusResultByDisplay[displayId] =
@@ -98,14 +99,14 @@ std::optional<FocusResolver::FocusChanges> FocusResolver::setInputWindows(
     return updateFocusedWindow(displayId, removeFocusReason, nullptr);
 }
 
-std::optional<FocusResolver::FocusChanges> FocusResolver::setFocusedWindow(
+std::vector<FocusResolver::FocusChanges> FocusResolver::setFocusedWindow(
         const FocusRequest& request, const std::vector<sp<WindowInfoHandle>>& windows) {
     const ui::LogicalDisplayId displayId = ui::LogicalDisplayId{request.displayId};
     const sp<IBinder> currentFocus = getFocusedWindowToken(displayId);
     if (currentFocus == request.token) {
         ALOGD_IF(DEBUG_FOCUS, "setFocusedWindow %s on display %s ignored, reason: already focused",
                  request.windowName.c_str(), displayId.toString().c_str());
-        return std::nullopt;
+        return {};
     }
 
     ftl::Expected<sp<WindowInfoHandle>, Focusability> result =
@@ -202,12 +203,12 @@ FocusResolver::isTokenFocusable(const sp<IBinder>& token,
     return visibleWindowHandle;
 }
 
-std::optional<FocusResolver::FocusChanges> FocusResolver::updateFocusedWindow(
+std::vector<FocusResolver::FocusChanges> FocusResolver::updateFocusedWindow(
         ui::LogicalDisplayId displayId, const std::string& reason, const sp<IBinder>& newFocus,
         const std::string& tokenName) {
     sp<IBinder> oldFocus = getFocusedWindowToken(displayId);
     if (newFocus == oldFocus) {
-        return std::nullopt;
+        return {};
     }
     if (newFocus) {
         mFocusedWindowTokenByDisplay[displayId] = {tokenName, newFocus};
