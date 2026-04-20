@@ -22,16 +22,8 @@ package {
     default_team: "trendy_team_android_core_graphics_stack",
 }
 
-cc_test {
-    name: "SurfaceFlinger_test",
-    defaults: [
-        "android.hardware.graphics.common-ndk_shared",
-        "surfaceflinger_defaults",
-        "libsurfaceflinger_common_test_deps",
-        "libsurfaceflinger_proto_deps",
-        "skia_deps",
-    ],
-    test_suites: ["device-tests"],
+filegroup {
+    name: "SurfaceFlinger_test_srcs",
     srcs: [
         "BootDisplayMode_test.cpp",
         "Binder_test.cpp",
@@ -48,7 +40,6 @@ cc_test {
         "LayerRenderTypeTransaction_test.cpp",
         "LayerState_test.cpp",
         "LayerTransaction_test.cpp",
-        "LayerRenderComparison_test.cpp",
         "LayerTrustedPresentationListener_test.cpp",
         "LayerTypeAndRenderTypeTransaction_test.cpp",
         "LayerTypeTransaction_test.cpp",
@@ -56,7 +47,6 @@ cc_test {
         "MirrorLayer_test.cpp",
         "MultiDisplay_test.cpp",
         "RefreshRateOverlay_test.cpp",
-        "RenderCommandBufferLayer_test.cpp",
         "RelativeZ_test.cpp",
         "ReleaseBufferCallback_test.cpp",
         "ScreenCapture_test.cpp",
@@ -66,15 +56,31 @@ cc_test {
         "VirtualDisplay_test.cpp",
         "WindowInfosListener_test.cpp",
     ],
-    data: [
-        "SurfaceFlinger_test.filter",
-        "testdata/*",
+}
+
+filegroup {
+    name: "SurfaceFlingerOOPR_test_srcs",
+    srcs: [
+        "RenderCommandBufferLayer_test.cpp",
+        "LayerRenderComparison_test.cpp",
+    ],
+}
+
+cc_defaults {
+    name: "surfaceflinger_test_defaults",
+    defaults: [
+        "android.hardware.graphics.common-ndk_shared",
+        "surfaceflinger_defaults",
+        "libsurfaceflinger_common_test_deps",
+        "libsurfaceflinger_proto_deps",
+        "skia_deps",
     ],
     static_libs: [
         "android.hardware.graphics.composer@2.1",
         "libsurfaceflinger_common",
         "libipcrenderbuffer_static",
         "libskia",
+        "libflagtest",
     ],
     shared_libs: [
         "android.hardware.graphics.common@1.2",
@@ -96,6 +102,21 @@ cc_test {
     ],
     header_libs: [
         "libnativewindow_headers",
+    ],
+    data: [
+        "testdata/*",
+    ],
+}
+
+cc_test {
+    name: "SurfaceFlinger_test",
+    defaults: ["surfaceflinger_test_defaults"],
+    test_suites: ["device-tests"],
+    srcs: [
+        ":SurfaceFlinger_test_srcs",
+    ],
+    data: [
+        "SurfaceFlinger_test.filter",
     ],
 }
 
@@ -144,6 +165,7 @@ cc_test {
 
 subdirs = [
     "hwc2",
+    "oopr",
     "unittests",
     "utils",
     "vsync",

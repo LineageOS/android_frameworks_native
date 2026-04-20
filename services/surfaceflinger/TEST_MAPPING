@@ -42,6 +42,9 @@
     },
     {
       "name": "CtsScreenRecordTestCases"
+    },
+    {
+      "name": "SurfaceFlingerOOPR_test"
     }
   ],
   "hwasan-presubmit": [
@@ -50,6 +53,22 @@
     },
     {
       "name": "libsurfaceflinger_unittest"
+    }
+  ],
+  "presubmit": [
+    {
+      "name": "SurfaceFlingerOOPR_test"
+    }
+  ],
+  "hwasan-postsubmit": [
+    {
+      "name": "SurfaceFlingerOOPR_test"
+    }
+  ],
+  "postsubmit": [
+    {
+      "name": "SurfaceFlingerOOPR_test",
+      "keywords": [ "primary-device" ]
     }
   ]
 }
