@@ -21,6 +21,8 @@
 namespace android {
 void renderOpToCanvas(IPCServerResourceCache* cache, IPCRenderBufferOp* op, SkCanvas* canvas,
                       const std::function<void(int)>& renderProxyCallback, uint64_t targetFrameId);
+void drainRenderCommandBuffer(IPCServerResourceCache* cache, RenderCommandBufferConsumer* consumer,
+                              uint64_t targetFrameId);
 bool renderCommandBufferToCanvas(IPCServerResourceCache* cache,
                                  RenderCommandBufferConsumer* consumer, SkCanvas* canvas,
                                  const std::function<void(int)>& renderProxyCallback,

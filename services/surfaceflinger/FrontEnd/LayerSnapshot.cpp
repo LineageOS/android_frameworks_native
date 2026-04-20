@@ -276,7 +276,8 @@ std::string LayerSnapshot::getIsVisibleReason() const {
     if (sidebandStream != nullptr) reason << " sidebandStream";
     if (externalTexture != nullptr)
         reason << " buffer=" << externalTexture->getId() << " frame=" << frameNumber;
-    if (renderCommandBufferFrameId) reason << " renderCommandBufferFrameId";
+    if (renderCommandBufferFrameId)
+        reason << " renderCommandBufferFrameId=" << renderCommandBufferFrameId;
     if (fillsColor()) reason << " color{" << color << "}";
     if (color.a < 1.0f) reason << " alpha=" << color.a;
     if (drawShadows()) reason << " shadowSettings.length=" << shadowSettings.length;

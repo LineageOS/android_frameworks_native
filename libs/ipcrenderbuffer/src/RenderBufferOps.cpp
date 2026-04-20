@@ -425,49 +425,16 @@ bool renderCommandBufferToCanvas(IPCServerResourceCache* cache,
     SkRect rootClip = SkRect::Make(canvas->getDeviceClipBounds());
 
     // Skip all maincmds frames except for the latest (up to targetFrameId)
-    IPCRenderCommandFrame* frame = nullptr;
-    while (auto* entry = ipcRegion->mCmds.peek()) {
-        IPCRenderCommandFrame* cur = static_cast<IPCRenderCommandFrame*>(entry);
-        if (cur->frameId > targetFrameId) {
-            if constexpr (DUMP_OPS) {
-                ALOGE("Stopping at future frame %" PRIu64 " (target: %" PRIu64 ")", cur->frameId,
-                      targetFrameId);
-            }
-            // Stop, we hit a future frame
-            break;
-        } else if (cur->frameId < targetFrameId) {
-            if constexpr (DUMP_OPS) {
-                ALOGE("Skipping frame %" PRIu64 " (target: %" PRIu64 ")", cur->frameId,
-                      targetFrameId);
-            }
-            // Skip this frame we know there will be another frame afterwards otherwise
-            // the client would not send a greater target frame
-
-            {
-                std::string skipName = "SkipFrame " + std::to_string(cur->frameId);
-                ATRACE_NAME(skipName.c_str());
-
-                // Execute the pre and post draw ops since they may have side effects
-                renderOps(&cur->mPreDrawOps, cache, canvas, renderProxyCallback, rootMatrix,
-                          rootClip);
-                renderOps(&cur->mPostDrawOps, cache, canvas, renderProxyCallback, rootMatrix,
-                          rootClip);
-            }
-
-            ipcRegion->mCmds.pop();
-            continue;
-        } else {
-            if constexpr (DUMP_OPS) {
-                ALOGE("Found target frame %" PRIu64, cur->frameId);
-            }
-            ipcRegion->mConsumerFrameId = cur->frameId;
-            // We found the target frame
-            frame = cur;
-            break;
-        }
+    auto* entry = ipcRegion->mCmds.peek();
+    if (!entry) {
+        return false;
     }
-
-    if (!frame) return false;
+    IPCRenderCommandFrame* frame = static_cast<IPCRenderCommandFrame*>(entry);
+    if (targetFrameId != frame->frameId) {
+        ALOGE("Expected frameId=%" PRIu64 ", actual frameId=%" PRIu64, targetFrameId,
+              frame->frameId);
+    }
+    ipcRegion->mConsumerFrameId = frame->frameId;
 
     {
         std::string frameName = "RenderCommandBufferFrame " + std::to_string(frame->frameId);
@@ -486,6 +453,30 @@ bool renderCommandBufferToCanvas(IPCServerResourceCache* cache,
         ALOGE("Ending IPC rendering");
     }
     return true;
+}
+
+void drainRenderCommandBuffer(IPCServerResourceCache* cache, RenderCommandBufferConsumer* consumer,
+                              uint64_t targetFrameId) {
+    IpcRenderRegion* ipcRegion = consumer->getRenderRegion();
+
+    std::string funcName = "drainRenderCommandBuffer targetFrame " + std::to_string(targetFrameId);
+    ATRACE_NAME(funcName.c_str());
+
+    SkMatrix rootMatrix = SkMatrix::I();
+    SkRect rootClip = SkRect::MakeEmpty();
+    auto dummyProxyCallback = [](int) {};
+
+    while (auto* entry = ipcRegion->mCmds.peek()) {
+        IPCRenderCommandFrame* cur = static_cast<IPCRenderCommandFrame*>(entry);
+        if (cur->frameId >= targetFrameId) {
+            break;
+        }
+
+        ipcRegion->mConsumerFrameId = cur->frameId;
+        renderOps(&cur->mPreDrawOps, cache, nullptr, dummyProxyCallback, rootMatrix, rootClip);
+        renderOps(&cur->mPostDrawOps, cache, nullptr, dummyProxyCallback, rootMatrix, rootClip);
+        ipcRegion->mCmds.pop();
+    }
 }
 
 bool toShmemPaint(RenderCommandBuffer& region, const SkPaint& paint, ShmemPaint& outPaint,
@@ -525,6 +516,12 @@ T* allocOp(RenderCommandBuffer& region) {
     T* op = region.append<T>();
     if (op) {
         region.getCurrent<IPCRenderCommandFrame>()->mRecordingList->pushBack(op);
+    } else {
+        double freeKiB = static_cast<double>(region.getFreeSpace()) / 1024.0;
+        double capKiB = static_cast<double>(region.getCapacity()) / 1024.0;
+        ALOGE("OOPR command buffer full: failed to allocate %zu bytes. "
+              "Free space: %.2f / %.2f KiB.",
+              sizeof(T), freeKiB, capKiB);
     }
     return op;
 }

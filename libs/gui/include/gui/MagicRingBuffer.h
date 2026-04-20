@@ -161,6 +161,12 @@ struct MagicRingBuffer {
     };
 
     Iterator begin() { return Iterator(this); }
+    int64_t getFreeSpace() const {
+        int64_t currentLo = mLo.load(std::memory_order_relaxed);
+        int64_t currentHi = mHi.load(std::memory_order_relaxed);
+        return N - (currentHi - currentLo);
+    }
+    int64_t getCapacity() const { return N; }
 
 private:
     alignas(PAGE_ALIGNMENT) uint8_t mBytes[2 * N];

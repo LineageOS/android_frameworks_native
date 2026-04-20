@@ -234,6 +234,16 @@ bool RenderEngineThreaded::supportsProtectedContent() const {
     return mRenderEngine->supportsProtectedContent();
 }
 
+void RenderEngineThreaded::drainOOPRBuffers(const std::vector<OOPRLayer>& layers) {
+    {
+        std::lock_guard lock(mThreadMutex);
+        mFunctionCalls.push([layers](renderengine::RenderEngine& instance) {
+            instance.drainOOPRBuffers(layers);
+        });
+    }
+    mCondition.notify_one();
+}
+
 void RenderEngineThreaded::cleanupPostRender() {
     if (canSkipPostRenderCleanup()) {
         return;
