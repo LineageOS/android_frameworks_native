@@ -3699,6 +3699,15 @@ public:
         return s->mHostBLASTBufferQueue;
     }
 
+    static void setHostSurfaceControlHandle(const sp<Surface>& s, const sp<IBinder>& handle) {
+        s->mHostSurfaceControlHandle = handle;
+    }
+
+    static void setHostIGraphicBufferProducer(const sp<Surface>& s,
+                                              const sp<IGraphicBufferProducer>& producer) {
+        s->mHostIGraphicBufferProducer = producer;
+    }
+
     sp<mock::GraphicBufferProducer> mMockProducer;
     sp<gui::MockIBLASTBufferQueue> mMockHostBBQ;
 };
@@ -3730,6 +3739,64 @@ TEST_F(SurfaceRemoteBBQTest, DisconnectUnsetsRemoteBBQ) {
             .WillOnce(testing::Return(binder::Status::ok()));
 
     ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
+TEST_F(SurfaceRemoteBBQTest, CreateEvilTwinWithLocalBBQCrashes) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    ASSERT_NE(nullptr, getLocalBBQ(surface));
+
+    // Surface backed by BBQ should crash when createEvilTwin is called
+    ASSERT_DEATH(surface->createEvilTwin(),
+                 "createEvilTwin called on a Surface with a local BLASTBufferQueue");
+}
+
+TEST_F(SurfaceRemoteBBQTest, ViewSurfaceFromSurfaceWithLocalBBQ) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    sp<IBinder> mockControlHandle = sp<BBinder>::make();
+    setHostSurfaceControlHandle(surface, mockControlHandle);
+    setHostIGraphicBufferProducer(surface, mMockProducer);
+
+    view::Surface viewSurface = view::Surface::fromSurface(surface);
+    EXPECT_EQ(IInterface::asBinder(mMockProducer),
+              IInterface::asBinder(viewSurface.graphicBufferProducer));
+    EXPECT_EQ(mockControlHandle, viewSurface.surfaceControlHandle);
+}
+
+TEST_F(SurfaceRemoteBBQTest, ViewSurfaceParcelStandard) {
+    sp<IGraphicBufferProducer> producer;
+    sp<IGraphicBufferConsumer> consumer;
+    BufferQueue::createBufferQueue(&producer, &consumer);
+    sp<Surface> surface = sp<Surface>::make(producer);
+
+    view::Surface viewSurface = view::Surface::fromSurface(surface);
+    Parcel parcel;
+    viewSurface.writeToParcel(&parcel);
+    parcel.setDataPosition(0);
+
+    view::Surface parceledSurface;
+    parceledSurface.readFromParcel(&parcel);
+
+    EXPECT_EQ(IInterface::asBinder(producer),
+              IInterface::asBinder(parceledSurface.graphicBufferProducer));
+}
+
+TEST_F(SurfaceRemoteBBQTest, ViewSurfaceParcelWithBLASTBufferQueue) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    sp<IBinder> mockControlHandle = sp<BBinder>::make();
+    setHostSurfaceControlHandle(surface, mockControlHandle);
+    setHostIGraphicBufferProducer(surface, mMockProducer);
+
+    view::Surface viewSurface = view::Surface::fromSurface(surface);
+    Parcel parcel;
+    viewSurface.writeToParcel(&parcel);
+    parcel.setDataPosition(0);
+
+    view::Surface parceledSurface;
+    parceledSurface.readFromParcel(&parcel);
+
+    EXPECT_EQ(IInterface::asBinder(mMockProducer),
+              IInterface::asBinder(parceledSurface.graphicBufferProducer));
+    EXPECT_EQ(mockControlHandle, parceledSurface.surfaceControlHandle);
 }
 
 } // namespace android
