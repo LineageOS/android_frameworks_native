@@ -133,12 +133,10 @@ status_t LegacySurfaceTexture::updateTexImage() {
         return NO_INIT;
     }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(SURFACE_TEXTURE_UPDATETEXIMAGE_STOP_EARLY)
     if (mOpMode != OpMode::attachedToGL) {
         SFT_LOGE("updateTexImage: LegacySurfaceTexture is not attached!");
         return INVALID_OPERATION;
     }
-#endif
     return mEGLConsumer.updateTexImage(*this);
 }
 
