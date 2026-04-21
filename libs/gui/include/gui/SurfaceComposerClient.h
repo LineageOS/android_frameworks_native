@@ -46,6 +46,7 @@
 #include <ui/StaticDisplayInfo.h>
 
 #include <android/gui/BnJankListener.h>
+#include <android/gui/IDisplayEventListener.h>
 #include <android/gui/ISurfaceComposerClient.h>
 #include <android/gui/RegionSamplingDescriptor.h>
 #include <android/gui/TransactionBarrier.h>
@@ -260,6 +261,13 @@ public:
      * Requires the ACCESS_SURFACE_FLINGER permission.
      */
     static bool getProtectedContentSupport();
+
+    /*
+     * Gets whether the device supports atomic multi-display mode sets.
+     * If this returns false, the clients should send only single display mode specs at a time.
+     * @see setDesiredDisplayModeSpecs
+     */
+    static bool getMultiDisplayModeSetSupport();
 
     /**
      * Gets the context priority of surface flinger's render engine.
@@ -1019,6 +1027,9 @@ public:
             const sp<gui::ITunnelModeEnabledListener>& listener);
     static status_t removeTunnelModeEnabledListener(
             const sp<gui::ITunnelModeEnabledListener>& listener);
+
+    static status_t addDisplayEventListener(const sp<gui::IDisplayEventListener>& listener);
+    static status_t removeDisplayEventListener(const sp<gui::IDisplayEventListener>& listener);
 
     android::base::Result<gui::WindowInfosUpdate> addWindowInfosListener(
             sp<gui::WindowInfosListener> windowInfosListener);
