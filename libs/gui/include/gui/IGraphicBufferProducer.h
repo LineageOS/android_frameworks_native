@@ -110,7 +110,11 @@ public:
         USE_BUFFER_HUB = 0x62687562, // 'bhub'
     };
 
+#ifndef NO_BINDER
     struct SurfaceConfig : public Parcelable {
+#else
+    struct SurfaceConfig {
+#endif
         SurfaceConfig() = default;
 
         // Moveable.
@@ -124,8 +128,10 @@ public:
         size_t slotCount = BufferQueueDefs::NUM_BUFFER_SLOTS;
         bool isSlotExpansionAllowed = false;
 
+#ifndef NO_BINDER
         virtual status_t writeToParcel(android::Parcel* parcel) const override;
         virtual status_t readFromParcel(const android::Parcel* parcel) override;
+#endif
     };
 
     virtual status_t getConfigForSurface(SurfaceConfig* outConfig);
