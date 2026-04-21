@@ -58,6 +58,7 @@ cc_test {
     ],
     srcs: [
         "tests/FrameTargeterTest.cpp",
+        "tests/FpsRangesTest.cpp",
         "tests/PresentLatencyTrackerTest.cpp",
         "tests/TimerTest.cpp",
     ],
