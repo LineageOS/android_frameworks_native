@@ -267,6 +267,11 @@ private:
      * Checks if a given input event is okay to be added to an existing batch or not.
      */
     bool isBatchableEvent(const InputMessage& message) const;
+
+    /**
+     * Notifies the receiver about pending batches.
+     */
+    void notifyBatchedInputPending();
 };
 
 } // namespace android
