@@ -42,6 +42,14 @@ public:
     const sp<IBinder>& firstToken() const;
 
 private:
+    struct Entry {
+        nsecs_t timeoutTime;
+        sp<IBinder> token;
+        bool operator<(const Entry& other) const {
+            return std::tie(timeoutTime, token) < std::tie(other.timeoutTime, other.token);
+        }
+    };
+
     // Optimization: use a multiset to keep track of the event timeouts. When an event is sent
     // to the InputConsumer, we add an entry to this structure. We look at the smallest value to
     // determine if any of the connections is unresponsive, and to determine when we should wake
@@ -51,7 +59,7 @@ private:
     // We must use a multi-set, because it is plausible (although highly unlikely) to have entries
     // from the same connection and same timestamp, but different sequence numbers.
     // We are not tracking sequence numbers, and just allow duplicates to exist.
-    std::multiset<std::pair<nsecs_t /*timeoutTime*/, sp<IBinder> /*connectionToken*/>> mAnrTimeouts;
+    std::multiset<Entry> mAnrTimeouts;
 };
 
 } // namespace android::inputdispatcher
