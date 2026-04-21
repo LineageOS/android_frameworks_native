@@ -141,30 +141,9 @@ private:
     void updateSnapshot(LayerSnapshot&, const Args&, const RequestedLayerState&,
                         const LayerSnapshot& parentSnapshot, const LayerHierarchy::TraversalPath&,
                         bool forMergedSnapshot = false);
-    static void updateRelativeState(LayerSnapshot& snapshot, const LayerSnapshot& parentSnapshot,
-                                    bool parentIsRelative, const Args& args);
-    static void resetRelativeState(LayerSnapshot& snapshot);
-    static void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& layerState,
-                                    const LayerSnapshot& parentSnapshot, const Args& args);
-    static void scaleRadii(gui::CornerRadii& radii, float scaleX, float scaleY);
 
-    static bool shouldDisableCornerRounding(LayerSnapshot& snapshot,
-                                            const RequestedLayerState& requested);
-    static RoundedCornerState calculateLayerRoundedCornerSettings(
-            LayerSnapshot& snapshot, const RequestedLayerState& requested);
-    static RoundedCornerState calculateParentRoundedCornerSettings(
-            const LayerSnapshot& parentSnapshot, const LayerSnapshot& snapshot);
-    static gui::CornerRadii getClippedClientRadii(const gui::CornerRadii& requestedRadii,
-                                                  const FloatRect& layerCropRect,
-                                                  const FloatRect& layerBounds);
-    static bool childOverlapsParentCornerRegion(const FloatRect& childCropRect,
-                                                const FloatRect& parentCropRect,
-                                                const gui::CornerRadii& parentRadii);
-    static void updateBoundsForEdgeExtension(LayerSnapshot& snapshot);
     void updateLayerBounds(LayerSnapshot& snapshot, const RequestedLayerState& layerState,
                            const LayerSnapshot& parentSnapshot, uint32_t displayRotationFlags);
-    static void updateShadows(LayerSnapshot& snapshot, const RequestedLayerState& requested,
-                              const ShadowSettings& globalShadowSettings);
     void updateInput(LayerSnapshot& snapshot, const RequestedLayerState& requested,
                      const LayerSnapshot& parentSnapshot, const LayerHierarchy::TraversalPath& path,
                      const Args& args, bool forMergedSnapshot = false);

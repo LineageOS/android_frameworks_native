@@ -341,6 +341,250 @@ void clearChanges(LayerSnapshot& snapshot) {
     snapshot.surfaceDamage.clear();
 }
 
+void updateRelativeState(LayerSnapshot& snapshot, const LayerSnapshot& parentSnapshot,
+                         bool parentIsRelative, const LayerSnapshotBuilder::Args& args) {
+    if (parentIsRelative) {
+        snapshot.isHiddenByPolicyFromRelativeParent =
+                parentSnapshot.isHiddenByPolicyFromParent || parentSnapshot.invalidTransform;
+        if (args.includeMetadata) {
+            snapshot.relativeLayerMetadata = parentSnapshot.layerMetadata;
+        }
+    } else {
+        snapshot.isHiddenByPolicyFromRelativeParent =
+                parentSnapshot.isHiddenByPolicyFromRelativeParent;
+        if (args.includeMetadata) {
+            snapshot.relativeLayerMetadata = parentSnapshot.relativeLayerMetadata;
+        }
+    }
+    if (snapshot.reachability == LayerSnapshot::Reachability::Unreachable) {
+        snapshot.reachability = LayerSnapshot::Reachability::ReachableByRelativeParent;
+    }
+}
+
+void resetRelativeState(LayerSnapshot& snapshot) {
+    snapshot.isHiddenByPolicyFromRelativeParent = false;
+    snapshot.relativeLayerMetadata.mMap.clear();
+}
+
+RoundedCornerState calculateParentRoundedCornerSettings(const LayerSnapshot& parentSnapshot,
+                                                        const LayerSnapshot& snapshot) {
+    RoundedCornerState parentSettings;
+
+    const auto& parentRoundedCorner = parentSnapshot.roundedCorner;
+    // Always inherit the disableClientDrawnRadii flag. During transitions, WindowManager
+    // may disable the optimization on a parent (like a Task) that does not have rounded
+    // corners itself. This flag must propagate down to children (like Activities) that
+    // actually draw the corners to ensure consistent composition state.
+    parentSettings.disableClientDrawnRadii = parentRoundedCorner.disableClientDrawnRadii;
+
+    if (parentRoundedCorner.hasEffectiveRadii()) {
+        ui::Transform t = snapshot.localTransform.inverse();
+        parentSettings.cropRect = t.transform(parentRoundedCorner.cropRect);
+        parentSettings.effectiveRadii = parentRoundedCorner.effectiveRadii;
+        parentSettings.effectiveRadii.transform(t);
+    }
+    return parentSettings;
+}
+
+RoundedCornerState calculateLayerRoundedCornerSettings(LayerSnapshot& snapshot,
+                                                       const RequestedLayerState& requested) {
+    RoundedCornerState layerSettings;
+    layerSettings.effectiveRadii = requested.cornerRadii;
+    layerSettings.requestedRadii = requested.cornerRadii;
+    layerSettings.cropRect = snapshot.croppedBufferSize;
+    return layerSettings;
+}
+
+bool childOverlapsParentCornerRegion(const FloatRect& childCropRect,
+                                     const FloatRect& parentCropRect,
+                                     const gui::CornerRadii& parentRadii) {
+    if (childCropRect.isEmpty()) {
+        // If either child crop is empty then assume there is overlap
+        // so that child can inherit parent rounded corner state. Otherwise, the
+        // overlap computation will return false.
+        return true;
+    }
+    // TODO(452272969): refactor to compute corner region in separate function
+    FloatRect parentCornerRegionTL(parentCropRect.left, parentCropRect.top,
+                                   parentCropRect.left + parentRadii.topLeft.x,
+                                   parentCropRect.top + parentRadii.topLeft.y);
+    FloatRect parentCornerRegionTR(parentCropRect.right - parentRadii.topRight.x,
+                                   parentCropRect.top, parentCropRect.right,
+                                   parentCropRect.top + parentRadii.topRight.y);
+    FloatRect parentCornerRegionBL(parentCropRect.left,
+                                   parentCropRect.bottom - parentRadii.bottomLeft.y,
+                                   parentCropRect.left + parentRadii.bottomLeft.x,
+                                   parentCropRect.bottom);
+    FloatRect parentCornerRegionBR(parentCropRect.right - parentRadii.bottomRight.x,
+                                   parentCropRect.bottom - parentRadii.bottomRight.y,
+                                   parentCropRect.right, parentCropRect.bottom);
+
+    return !childCropRect.intersect(parentCornerRegionTL).isEmpty() ||
+            !childCropRect.intersect(parentCornerRegionTR).isEmpty() ||
+            !childCropRect.intersect(parentCornerRegionBL).isEmpty() ||
+            !childCropRect.intersect(parentCornerRegionBR).isEmpty();
+}
+
+gui::CornerRadii getClippedClientRadii(const gui::CornerRadii& requestedRadii,
+                                       const FloatRect& layerCropRect,
+                                       const FloatRect& layerBounds) {
+    gui::CornerRadii clippedRadii;
+    android::gui::Vec2 zeroVec;
+    zeroVec.x = 0.f;
+    zeroVec.y = 0.f;
+
+    auto calculateClippedCorner = [&](const android::gui::Vec2& cornerRadius, float left, float top,
+                                      float right, float bottom) {
+        FloatRect cornerRegion(left, top, right, bottom);
+        return layerBounds.intersect(cornerRegion).isEmpty() ? zeroVec : cornerRadius;
+    };
+
+    // TODO(452272969): refactor to compute corner region in separate function
+    clippedRadii.topLeft =
+            calculateClippedCorner(requestedRadii.topLeft, layerCropRect.left, layerCropRect.top,
+                                   layerCropRect.left + requestedRadii.topLeft.x,
+                                   layerCropRect.top + requestedRadii.topLeft.y);
+
+    clippedRadii.topRight = calculateClippedCorner(requestedRadii.topRight,
+                                                   layerCropRect.right - requestedRadii.topRight.x,
+                                                   layerCropRect.top, layerCropRect.right,
+                                                   layerCropRect.top + requestedRadii.topRight.y);
+
+    clippedRadii.bottomLeft =
+            calculateClippedCorner(requestedRadii.bottomLeft, layerCropRect.left,
+                                   layerCropRect.bottom - requestedRadii.bottomLeft.y,
+                                   layerCropRect.left + requestedRadii.bottomLeft.x,
+                                   layerCropRect.bottom);
+
+    clippedRadii.bottomRight =
+            calculateClippedCorner(requestedRadii.bottomRight,
+                                   layerCropRect.right - requestedRadii.bottomRight.x,
+                                   layerCropRect.bottom - requestedRadii.bottomRight.y,
+                                   layerCropRect.right, layerCropRect.bottom);
+
+    return clippedRadii;
+}
+
+bool shouldDisableCornerRounding(LayerSnapshot& snapshot, const RequestedLayerState& requested) {
+    bool radiiMatch =
+            snapshot.roundedCorner.clientDrawnRadii == snapshot.roundedCorner.reportedRadii;
+    bool boundsMatch = snapshot.geomLayerBounds == requested.clientDrawnCornerRadiusCrop;
+    return !snapshot.roundedCorner.clientDrawnRadii.isEmpty() && radiiMatch && boundsMatch;
+}
+
+void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& requested,
+                         const LayerSnapshot& parentSnapshot,
+                         const LayerSnapshotBuilder::Args& args) {
+    if (args.skipRoundCornersWhenProtected && requested.isProtected()) {
+        snapshot.roundedCorner = RoundedCornerState();
+        return;
+    }
+
+    RoundedCornerState finalSettings = RoundedCornerState();
+    // Populate parent settings to inherit
+    RoundedCornerState parentSettings =
+            calculateParentRoundedCornerSettings(parentSnapshot, snapshot);
+    const bool parentSettingsValid = !parentSettings.effectiveRadii.isEmpty();
+
+    // Populate layer settings
+    RoundedCornerState layerSettings = calculateLayerRoundedCornerSettings(snapshot, requested);
+    const bool layerSettingsValid =
+            layerSettings.hasRequestedRadius() && !layerSettings.cropRect.isEmpty();
+
+    if (layerSettingsValid && parentSettingsValid) {
+        // If the parent and the layer have rounded corner settings, use the parent settings if
+        // the parent crop is entirely inside the layer crop. This has limitations and cause
+        // rendering artifacts. See b/200300845 for correct fix.
+        if (parentSettings.cropRect.left > layerSettings.cropRect.left &&
+            parentSettings.cropRect.top > layerSettings.cropRect.top &&
+            parentSettings.cropRect.right < layerSettings.cropRect.right &&
+            parentSettings.cropRect.bottom < layerSettings.cropRect.bottom) {
+            finalSettings = parentSettings;
+        } else {
+            finalSettings = layerSettings;
+        }
+    } else if (layerSettingsValid) {
+        finalSettings = layerSettings;
+    } else if (parentSettingsValid &&
+               childOverlapsParentCornerRegion(snapshot.geomLayerBounds, parentSettings.cropRect,
+                                               parentSettings.effectiveRadii)) {
+        finalSettings = parentSettings;
+    }
+    snapshot.roundedCorner = finalSettings;
+
+    snapshot.roundedCorner.disableClientDrawnRadii =
+            requested.flags & layer_state_t::eRoundedCornerOptDisabled ||
+            parentSettings.disableClientDrawnRadii;
+
+    if (snapshot.clientChanges & layer_state_t::eClientDrawnCornerRadiusChanged) {
+        snapshot.roundedCorner.clientDrawnRadii = requested.clientDrawnCornerRadii;
+    }
+
+    if (snapshot.roundedCorner.disableClientDrawnRadii) {
+        // We are in a transition. Force Client to 0 and let SF handle it.
+        snapshot.roundedCorner.reportedRadii = gui::CornerRadii(0.f);
+        snapshot.roundedCorner.sfDrawnRadii = snapshot.roundedCorner.effectiveRadii;
+    } else {
+        snapshot.roundedCorner.reportedRadii =
+                getClippedClientRadii(snapshot.roundedCorner.effectiveRadii,
+                                      snapshot.roundedCorner.cropRect, snapshot.sourceBounds());
+        if (shouldDisableCornerRounding(snapshot, requested)) {
+            // Optimization ENABLED: Client draws, SF is 0.
+            snapshot.roundedCorner.sfDrawnRadii = gui::CornerRadii(0.f);
+        } else {
+            // Optimization DISABLED: Client is 0, SF draws.
+            snapshot.roundedCorner.sfDrawnRadii = snapshot.roundedCorner.effectiveRadii;
+        }
+    }
+}
+
+/**
+ * According to the edges that we are requested to extend, we increase the bounds to the maximum
+ * extension allowed by the crop (parent crop + requested crop). The animation that called
+ * Transition#setEdgeExtensionEffect is in charge of setting the requested crop.
+ * @param snapshot
+ */
+void updateBoundsForEdgeExtension(LayerSnapshot& snapshot) {
+    EdgeExtensionEffect& effect = snapshot.edgeExtensionEffect;
+
+    if (effect.extendsEdge(LEFT)) {
+        snapshot.geomLayerBounds.left = snapshot.geomLayerCrop.left;
+    }
+    if (effect.extendsEdge(RIGHT)) {
+        snapshot.geomLayerBounds.right = snapshot.geomLayerCrop.right;
+    }
+    if (effect.extendsEdge(TOP)) {
+        snapshot.geomLayerBounds.top = snapshot.geomLayerCrop.top;
+    }
+    if (effect.extendsEdge(BOTTOM)) {
+        snapshot.geomLayerBounds.bottom = snapshot.geomLayerCrop.bottom;
+    }
+
+    snapshot.transformedBounds = snapshot.geomLayerTransform.transform(snapshot.geomLayerBounds);
+}
+
+void updateShadows(LayerSnapshot& snapshot, const RequestedLayerState&,
+                   const ShadowSettings& globalShadowSettings) {
+    if (snapshot.shadowSettings.length > 0.f) {
+        snapshot.shadowSettings.ambientColor = globalShadowSettings.ambientColor;
+        snapshot.shadowSettings.spotColor = globalShadowSettings.spotColor;
+        snapshot.shadowSettings.lightPos = globalShadowSettings.lightPos;
+        snapshot.shadowSettings.lightRadius = globalShadowSettings.lightRadius;
+
+        // Note: this preserves existing behavior of shadowing the entire layer and not cropping
+        // it if transparent regions are present. This may not be necessary since shadows are
+        // typically cast by layers without transparent regions.
+        snapshot.shadowSettings.boundaries = snapshot.geomLayerBounds;
+
+        // If the casting layer is translucent, we need to fill in the shadow underneath the
+        // layer. Otherwise the generated shadow will only be shown around the casting layer.
+        snapshot.shadowSettings.casterIsTranslucent =
+                !snapshot.isContentOpaque() || (snapshot.alpha < 1.0f);
+        snapshot.shadowSettings.ambientColor *= snapshot.alpha;
+        snapshot.shadowSettings.spotColor *= snapshot.alpha;
+    }
+}
+
 } // namespace
 
 LayerSnapshot LayerSnapshotBuilder::getRootSnapshot() {
@@ -708,27 +952,6 @@ bool LayerSnapshotBuilder::sortSnapshotsByZ(const Args& args) {
     return hasUnreachableSnapshots;
 }
 
-void LayerSnapshotBuilder::updateRelativeState(LayerSnapshot& snapshot,
-                                               const LayerSnapshot& parentSnapshot,
-                                               bool parentIsRelative, const Args& args) {
-    if (parentIsRelative) {
-        snapshot.isHiddenByPolicyFromRelativeParent =
-                parentSnapshot.isHiddenByPolicyFromParent || parentSnapshot.invalidTransform;
-        if (args.includeMetadata) {
-            snapshot.relativeLayerMetadata = parentSnapshot.layerMetadata;
-        }
-    } else {
-        snapshot.isHiddenByPolicyFromRelativeParent =
-                parentSnapshot.isHiddenByPolicyFromRelativeParent;
-        if (args.includeMetadata) {
-            snapshot.relativeLayerMetadata = parentSnapshot.relativeLayerMetadata;
-        }
-    }
-    if (snapshot.reachability == LayerSnapshot::Reachability::Unreachable) {
-        snapshot.reachability = LayerSnapshot::Reachability::ReachableByRelativeParent;
-    }
-}
-
 void LayerSnapshotBuilder::updateFrameRateFromChildSnapshot(
         LayerSnapshot& snapshot, const LayerSnapshot& childSnapshot,
         const RequestedLayerState& /* requestedChildState */, const Args& args,
@@ -773,11 +996,6 @@ void LayerSnapshotBuilder::updateFrameRateFromChildSnapshot(
         snapshot.frameRate = snapshot.inheritedFrameRate;
         snapshot.changes |= RequestedLayerState::Changes::FrameRate;
     }
-}
-
-void LayerSnapshotBuilder::resetRelativeState(LayerSnapshot& snapshot) {
-    snapshot.isHiddenByPolicyFromRelativeParent = false;
-    snapshot.relativeLayerMetadata.mMap.clear();
 }
 
 int multiplyAlpha(int color, float alpha) {
@@ -1137,205 +1355,6 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
           requested.what.to_string().c_str(), parentSnapshot.getDebugString().c_str());
 }
 
-void LayerSnapshotBuilder::updateRoundedCorner(LayerSnapshot& snapshot,
-                                               const RequestedLayerState& requested,
-                                               const LayerSnapshot& parentSnapshot,
-                                               const Args& args) {
-    if (args.skipRoundCornersWhenProtected && requested.isProtected()) {
-        snapshot.roundedCorner = RoundedCornerState();
-        return;
-    }
-
-    RoundedCornerState finalSettings = RoundedCornerState();
-    // Populate parent settings to inherit
-    RoundedCornerState parentSettings =
-            calculateParentRoundedCornerSettings(parentSnapshot, snapshot);
-    const bool parentSettingsValid = !parentSettings.effectiveRadii.isEmpty();
-
-    // Populate layer settings
-    RoundedCornerState layerSettings = calculateLayerRoundedCornerSettings(snapshot, requested);
-    const bool layerSettingsValid =
-            layerSettings.hasRequestedRadius() && !layerSettings.cropRect.isEmpty();
-
-    if (layerSettingsValid && parentSettingsValid) {
-        // If the parent and the layer have rounded corner settings, use the parent settings if
-        // the parent crop is entirely inside the layer crop. This has limitations and cause
-        // rendering artifacts. See b/200300845 for correct fix.
-        if (parentSettings.cropRect.left > layerSettings.cropRect.left &&
-            parentSettings.cropRect.top > layerSettings.cropRect.top &&
-            parentSettings.cropRect.right < layerSettings.cropRect.right &&
-            parentSettings.cropRect.bottom < layerSettings.cropRect.bottom) {
-            finalSettings = parentSettings;
-        } else {
-            finalSettings = layerSettings;
-        }
-    } else if (layerSettingsValid) {
-        finalSettings = layerSettings;
-    } else if (parentSettingsValid &&
-               childOverlapsParentCornerRegion(snapshot.geomLayerBounds, parentSettings.cropRect,
-                                               parentSettings.effectiveRadii)) {
-        finalSettings = parentSettings;
-    }
-    snapshot.roundedCorner = finalSettings;
-
-    snapshot.roundedCorner.disableClientDrawnRadii =
-            requested.flags & layer_state_t::eRoundedCornerOptDisabled ||
-            parentSettings.disableClientDrawnRadii;
-
-    if (snapshot.clientChanges & layer_state_t::eClientDrawnCornerRadiusChanged) {
-        snapshot.roundedCorner.clientDrawnRadii = requested.clientDrawnCornerRadii;
-    }
-
-    if (snapshot.roundedCorner.disableClientDrawnRadii) {
-        // We are in a transition. Force Client to 0 and let SF handle it.
-        snapshot.roundedCorner.reportedRadii = gui::CornerRadii(0.f);
-        snapshot.roundedCorner.sfDrawnRadii = snapshot.roundedCorner.effectiveRadii;
-    } else {
-        snapshot.roundedCorner.reportedRadii =
-                getClippedClientRadii(snapshot.roundedCorner.effectiveRadii,
-                                      snapshot.roundedCorner.cropRect, snapshot.sourceBounds());
-        if (shouldDisableCornerRounding(snapshot, requested)) {
-            // Optimization ENABLED: Client draws, SF is 0.
-            snapshot.roundedCorner.sfDrawnRadii = gui::CornerRadii(0.f);
-        } else {
-            // Optimization DISABLED: Client is 0, SF draws.
-            snapshot.roundedCorner.sfDrawnRadii = snapshot.roundedCorner.effectiveRadii;
-        }
-    }
-}
-
-bool LayerSnapshotBuilder::shouldDisableCornerRounding(LayerSnapshot& snapshot,
-                                                       const RequestedLayerState& requested) {
-    bool radiiMatch =
-            snapshot.roundedCorner.clientDrawnRadii == snapshot.roundedCorner.reportedRadii;
-    bool boundsMatch = snapshot.geomLayerBounds == requested.clientDrawnCornerRadiusCrop;
-    return !snapshot.roundedCorner.clientDrawnRadii.isEmpty() && radiiMatch && boundsMatch;
-}
-
-RoundedCornerState LayerSnapshotBuilder::calculateLayerRoundedCornerSettings(
-        LayerSnapshot& snapshot, const RequestedLayerState& requested) {
-    RoundedCornerState layerSettings;
-    layerSettings.effectiveRadii = requested.cornerRadii;
-    layerSettings.requestedRadii = requested.cornerRadii;
-    layerSettings.cropRect = snapshot.croppedBufferSize;
-    return layerSettings;
-}
-
-RoundedCornerState LayerSnapshotBuilder::calculateParentRoundedCornerSettings(
-        const LayerSnapshot& parentSnapshot, const LayerSnapshot& snapshot) {
-    RoundedCornerState parentSettings;
-
-    const auto& parentRoundedCorner = parentSnapshot.roundedCorner;
-    // Always inherit the disableClientDrawnRadii flag. During transitions, WindowManager
-    // may disable the optimization on a parent (like a Task) that does not have rounded
-    // corners itself. This flag must propagate down to children (like Activities) that
-    // actually draw the corners to ensure consistent composition state.
-    parentSettings.disableClientDrawnRadii = parentRoundedCorner.disableClientDrawnRadii;
-
-    if (parentRoundedCorner.hasEffectiveRadii()) {
-        ui::Transform t = snapshot.localTransform.inverse();
-        parentSettings.cropRect = t.transform(parentRoundedCorner.cropRect);
-        parentSettings.effectiveRadii = parentRoundedCorner.effectiveRadii;
-        parentSettings.effectiveRadii.transform(t);
-    }
-    return parentSettings;
-}
-
-bool LayerSnapshotBuilder::childOverlapsParentCornerRegion(const FloatRect& childCropRect,
-                                                           const FloatRect& parentCropRect,
-                                                           const gui::CornerRadii& parentRadii) {
-    if (childCropRect.isEmpty()) {
-        // If either child crop is empty then assume there is overlap
-        // so that child can inherit parent rounded corner state. Otherwise, the
-        // overlap computation will return false.
-        return true;
-    }
-    // TODO(452272969): refactor to compute corner region in separate function
-    FloatRect parentCornerRegionTL(parentCropRect.left, parentCropRect.top,
-                                   parentCropRect.left + parentRadii.topLeft.x,
-                                   parentCropRect.top + parentRadii.topLeft.y);
-    FloatRect parentCornerRegionTR(parentCropRect.right - parentRadii.topRight.x,
-                                   parentCropRect.top, parentCropRect.right,
-                                   parentCropRect.top + parentRadii.topRight.y);
-    FloatRect parentCornerRegionBL(parentCropRect.left,
-                                   parentCropRect.bottom - parentRadii.bottomLeft.y,
-                                   parentCropRect.left + parentRadii.bottomLeft.x,
-                                   parentCropRect.bottom);
-    FloatRect parentCornerRegionBR(parentCropRect.right - parentRadii.bottomRight.x,
-                                   parentCropRect.bottom - parentRadii.bottomRight.y,
-                                   parentCropRect.right, parentCropRect.bottom);
-
-    return !childCropRect.intersect(parentCornerRegionTL).isEmpty() ||
-            !childCropRect.intersect(parentCornerRegionTR).isEmpty() ||
-            !childCropRect.intersect(parentCornerRegionBL).isEmpty() ||
-            !childCropRect.intersect(parentCornerRegionBR).isEmpty();
-}
-
-gui::CornerRadii LayerSnapshotBuilder::getClippedClientRadii(const gui::CornerRadii& requestedRadii,
-                                                             const FloatRect& layerCropRect,
-                                                             const FloatRect& layerBounds) {
-    gui::CornerRadii clippedRadii;
-    android::gui::Vec2 zeroVec;
-    zeroVec.x = 0.f;
-    zeroVec.y = 0.f;
-
-    auto calculateClippedCorner = [&](const android::gui::Vec2& cornerRadius, float left, float top,
-                                      float right, float bottom) {
-        FloatRect cornerRegion(left, top, right, bottom);
-        return layerBounds.intersect(cornerRegion).isEmpty() ? zeroVec : cornerRadius;
-    };
-
-    // TODO(452272969): refactor to compute corner region in separate function
-    clippedRadii.topLeft =
-            calculateClippedCorner(requestedRadii.topLeft, layerCropRect.left, layerCropRect.top,
-                                   layerCropRect.left + requestedRadii.topLeft.x,
-                                   layerCropRect.top + requestedRadii.topLeft.y);
-
-    clippedRadii.topRight = calculateClippedCorner(requestedRadii.topRight,
-                                                   layerCropRect.right - requestedRadii.topRight.x,
-                                                   layerCropRect.top, layerCropRect.right,
-                                                   layerCropRect.top + requestedRadii.topRight.y);
-
-    clippedRadii.bottomLeft =
-            calculateClippedCorner(requestedRadii.bottomLeft, layerCropRect.left,
-                                   layerCropRect.bottom - requestedRadii.bottomLeft.y,
-                                   layerCropRect.left + requestedRadii.bottomLeft.x,
-                                   layerCropRect.bottom);
-
-    clippedRadii.bottomRight =
-            calculateClippedCorner(requestedRadii.bottomRight,
-                                   layerCropRect.right - requestedRadii.bottomRight.x,
-                                   layerCropRect.bottom - requestedRadii.bottomRight.y,
-                                   layerCropRect.right, layerCropRect.bottom);
-
-    return clippedRadii;
-}
-
-/**
- * According to the edges that we are requested to extend, we increase the bounds to the maximum
- * extension allowed by the crop (parent crop + requested crop). The animation that called
- * Transition#setEdgeExtensionEffect is in charge of setting the requested crop.
- * @param snapshot
- */
-void LayerSnapshotBuilder::updateBoundsForEdgeExtension(LayerSnapshot& snapshot) {
-    EdgeExtensionEffect& effect = snapshot.edgeExtensionEffect;
-
-    if (effect.extendsEdge(LEFT)) {
-        snapshot.geomLayerBounds.left = snapshot.geomLayerCrop.left;
-    }
-    if (effect.extendsEdge(RIGHT)) {
-        snapshot.geomLayerBounds.right = snapshot.geomLayerCrop.right;
-    }
-    if (effect.extendsEdge(TOP)) {
-        snapshot.geomLayerBounds.top = snapshot.geomLayerCrop.top;
-    }
-    if (effect.extendsEdge(BOTTOM)) {
-        snapshot.geomLayerBounds.bottom = snapshot.geomLayerCrop.bottom;
-    }
-
-    snapshot.transformedBounds = snapshot.geomLayerTransform.transform(snapshot.geomLayerBounds);
-}
-
 void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
                                              const RequestedLayerState& requested,
                                              const LayerSnapshot& parentSnapshot,
@@ -1427,28 +1446,6 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
     if (requested.croppedByLayerId != UNASSIGNED_LAYER_ID &&
         requested.layerIdToMirror != UNASSIGNED_LAYER_ID) {
         mHasMirrorRequests = true;
-    }
-}
-
-void LayerSnapshotBuilder::updateShadows(LayerSnapshot& snapshot, const RequestedLayerState&,
-                                         const ShadowSettings& globalShadowSettings) {
-    if (snapshot.shadowSettings.length > 0.f) {
-        snapshot.shadowSettings.ambientColor = globalShadowSettings.ambientColor;
-        snapshot.shadowSettings.spotColor = globalShadowSettings.spotColor;
-        snapshot.shadowSettings.lightPos = globalShadowSettings.lightPos;
-        snapshot.shadowSettings.lightRadius = globalShadowSettings.lightRadius;
-
-        // Note: this preserves existing behavior of shadowing the entire layer and not cropping
-        // it if transparent regions are present. This may not be necessary since shadows are
-        // typically cast by layers without transparent regions.
-        snapshot.shadowSettings.boundaries = snapshot.geomLayerBounds;
-
-        // If the casting layer is translucent, we need to fill in the shadow underneath the
-        // layer. Otherwise the generated shadow will only be shown around the casting layer.
-        snapshot.shadowSettings.casterIsTranslucent =
-                !snapshot.isContentOpaque() || (snapshot.alpha < 1.0f);
-        snapshot.shadowSettings.ambientColor *= snapshot.alpha;
-        snapshot.shadowSettings.spotColor *= snapshot.alpha;
     }
 }
 
