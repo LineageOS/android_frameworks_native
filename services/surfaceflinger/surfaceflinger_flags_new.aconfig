@@ -401,6 +401,13 @@ flag {
 } # readback_screenshot
 
 flag {
+  name: "rounded_corner_opaque_optimization"
+  namespace: "window_surfaces"
+  description: "Accurately calculate opaque region for rounded corner layers to enable skip-layer optimization."
+  bug: "504717765"
+} # rounded_corner_opaque_optimization
+
+flag {
   name: "set_client_drawn_corner_radii"
   namespace: "window_surfaces"
   description: "Add support for API to set distinct radii for each corner"

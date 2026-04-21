@@ -86,6 +86,7 @@ public:
     bool re_powered_off_displays_inform_cache_budgets() const;
     bool readback_screenshot() const;
     bool refresh_rate_overlay_on_external_display() const;
+    bool rounded_corner_opaque_optimization() const;
     bool set_power_mode_async() const;
     bool use_content_priority_for_jank_classification() const;
     bool use_experimental_jank_classification() const;
