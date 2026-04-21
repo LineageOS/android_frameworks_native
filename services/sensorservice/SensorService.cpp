@@ -338,9 +338,7 @@ void SensorService::onFirstRef() {
                         hasGyroUncalibrated = true;
                         break;
                     case SENSOR_TYPE_DYNAMIC_SENSOR_META:
-                        if (sensorservice_flags::dynamic_sensor_hal_reconnect_handling()) {
-                            mDynamicMetaSensorHandle = list[i].handle;
-                        }
+                        mDynamicMetaSensorHandle = list[i].handle;
                       break;
                     case SENSOR_TYPE_GRAVITY:
                     case SENSOR_TYPE_LINEAR_ACCELERATION:
@@ -1146,26 +1144,24 @@ void SensorService::disconnectDynamicSensor(
 }
 
 void SensorService::handleDeviceReconnection(SensorDevice& device) {
-    if (sensorservice_flags::dynamic_sensor_hal_reconnect_handling()) {
-        const std::vector<sp<SensorEventConnection>> activeConnections =
-                mConnectionHolder.lock(mLock).getActiveConnections();
+    const std::vector<sp<SensorEventConnection>> activeConnections =
+            mConnectionHolder.lock(mLock).getActiveConnections();
 
-        for (int32_t handle : device.getDynamicSensorHandles()) {
-            if (mDynamicMetaSensorHandle.has_value()) {
-                // Sending one event at a time to prevent the number of handle is more than the
-                // buffer can hold.
-                mSensorEventBuffer[0].type = SENSOR_TYPE_DYNAMIC_SENSOR_META;
-                mSensorEventBuffer[0].sensor = *mDynamicMetaSensorHandle;
-                mSensorEventBuffer[0].dynamic_sensor_meta.connected = false;
-                mSensorEventBuffer[0].dynamic_sensor_meta.handle = handle;
-                mMapFlushEventsToConnections[0] = nullptr;
+    for (int32_t handle : device.getDynamicSensorHandles()) {
+        if (mDynamicMetaSensorHandle.has_value()) {
+            // Sending one event at a time to prevent the number of handle is more than the
+            // buffer can hold.
+            mSensorEventBuffer[0].type = SENSOR_TYPE_DYNAMIC_SENSOR_META;
+            mSensorEventBuffer[0].sensor = *mDynamicMetaSensorHandle;
+            mSensorEventBuffer[0].dynamic_sensor_meta.connected = false;
+            mSensorEventBuffer[0].dynamic_sensor_meta.handle = handle;
+            mMapFlushEventsToConnections[0] = nullptr;
 
-                disconnectDynamicSensor(handle, activeConnections);
-                sendEventsToAllClients(activeConnections, 1);
-            } else {
-                ALOGE("Failed to find mDynamicMetaSensorHandle during init.");
-                break;
-            }
+            disconnectDynamicSensor(handle, activeConnections);
+            sendEventsToAllClients(activeConnections, 1);
+        } else {
+            ALOGE("Failed to find mDynamicMetaSensorHandle during init.");
+            break;
         }
     }
     device.reconnect();

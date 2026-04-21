@@ -19,7 +19,6 @@
 #include <android-base/logging.h>
 #include <android/util/ProtoOutputStream.h>
 #include <android_hardware_flags.h>
-#include <com_android_frameworks_sensorservice_flags.h>
 #include <cutils/atomic.h>
 #include <frameworks/base/core/proto/android/service/sensor_service.proto.h>
 #include <hardware/sensors-base.h>
@@ -43,7 +42,6 @@
 
 using namespace android::hardware::sensors;
 using android::util::ProtoOutputStream;
-namespace sensorservice_flags = com::android::frameworks::sensorservice::flags;
 
 namespace android {
 // ---------------------------------------------------------------------------
@@ -168,9 +166,7 @@ void SensorDevice::reconnect() {
 
     mActivationCount.clear();
     mSensorList.clear();
-    if (sensorservice_flags::dynamic_sensor_hal_reconnect_handling()) {
-        mConnectedDynamicSensors.clear();
-    }
+    mConnectedDynamicSensors.clear();
 
     if (mHalWrapper->connect(this)) {
         initializeSensorList();
