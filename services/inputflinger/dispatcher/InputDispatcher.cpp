@@ -51,6 +51,7 @@
 #include <optional>
 #include <queue>
 #include <sstream>
+#include <unordered_set>
 #include <variant>
 
 #include "../InputDeviceMetricsSource.h"
@@ -1968,7 +1969,8 @@ void InputDispatcher::dispatchTouchModeChangeLocked(
         return;
     }
     const std::vector<InputTarget> inputTargets =
-            getInputTargetsFromWindowHandlesLocked(windowHandles);
+            getInputTargetsFromWindowHandlesLocked(windowHandles, entry->inTouchMode);
+
     if (inputTargets.empty()) {
         return;
     }
@@ -1976,10 +1978,15 @@ void InputDispatcher::dispatchTouchModeChangeLocked(
     dispatchEventLocked(currentTime, entry, inputTargets);
 }
 
+// TODO: Rename this function to "getVisibleInputTargetsFromWindowHandlesLocked"
 std::vector<InputTarget> InputDispatcher::getInputTargetsFromWindowHandlesLocked(
-        const std::vector<sp<WindowInfoHandle>>& windowHandles) const {
+        const std::vector<sp<WindowInfoHandle>>& windowHandles, bool inTouchMode) const {
     std::vector<InputTarget> inputTargets;
     for (const sp<WindowInfoHandle>& handle : windowHandles) {
+        if (mDispatchTouchModeToVisibleWindowsOnly &&
+            handle->getInfo()->inputConfig.test(WindowInfo::InputConfig::NOT_VISIBLE)) {
+            continue;
+        }
         const sp<IBinder>& token = handle->getToken();
         if (token == nullptr) {
             continue;
@@ -1988,9 +1995,82 @@ std::vector<InputTarget> InputDispatcher::getInputTargetsFromWindowHandlesLocked
         if (connection == nullptr) {
             continue; // Connection has gone away
         }
+
+        if (mDispatchTouchModeToVisibleWindowsOnly) {
+            connection->mLastDispatchedInTouchMode = inTouchMode;
+        }
+
         inputTargets.emplace_back(connection);
     }
     return inputTargets;
+}
+
+void InputDispatcher::dispatchTouchModeToNewlyVisibleWindowsLocked(
+        ui::LogicalDisplayId displayId, const std::vector<sp<WindowInfoHandle>>& oldWindowHandles,
+        const std::vector<sp<WindowInfoHandle>>& newWindowHandles) {
+    if (!mDispatchTouchModeToVisibleWindowsOnly) {
+        return;
+    }
+
+    const std::vector<sp<IBinder>> newlyVisibleWindows =
+            computeNewlyVisibleWindowsLocked(oldWindowHandles, newWindowHandles);
+
+    if (newlyVisibleWindows.empty()) {
+        return;
+    }
+
+    bool inTouchMode = kDefaultInTouchMode;
+    auto touchModeIt = mTouchModePerDisplay.find(displayId);
+    if (touchModeIt != mTouchModePerDisplay.end()) {
+        inTouchMode = touchModeIt->second;
+    }
+
+    std::vector<InputTarget> inputTargets;
+    for (const auto& token : newlyVisibleWindows) {
+        std::shared_ptr<Connection> connection = mConnectionManager.getConnection(token);
+        if (connection != nullptr) {
+            if (connection->mLastDispatchedInTouchMode == inTouchMode) {
+                continue; // Skip redundant touch mode event
+            }
+            connection->mLastDispatchedInTouchMode = inTouchMode;
+            inputTargets.emplace_back(connection);
+        }
+    }
+
+    if (inputTargets.empty()) {
+        return;
+    }
+
+    nsecs_t currentTime = now();
+    auto touchModeEntry = std::make_shared<TouchModeEntry>(mIdGenerator.nextId(), currentTime,
+                                                           inTouchMode, displayId);
+    touchModeEntry->dispatchInProgress = true;
+    dispatchEventLocked(currentTime, touchModeEntry, inputTargets);
+}
+
+std::vector<sp<IBinder>> InputDispatcher::computeNewlyVisibleWindowsLocked(
+        const std::vector<sp<WindowInfoHandle>>& oldWindowHandles,
+        const std::vector<sp<WindowInfoHandle>>& newWindowHandles) const {
+    std::unordered_set<sp<IBinder>, StrongPointerHash<IBinder>> newlyVisibleWindows;
+    for (const auto& handle : newWindowHandles) {
+        if (!handle->getInfo()->inputConfig.test(WindowInfo::InputConfig::NOT_VISIBLE)) {
+            const sp<IBinder>& token = handle->getToken();
+            if (token != nullptr) {
+                newlyVisibleWindows.insert(token);
+            }
+        }
+    }
+
+    for (const auto& handle : oldWindowHandles) {
+        if (!handle->getInfo()->inputConfig.test(WindowInfo::InputConfig::NOT_VISIBLE)) {
+            const sp<IBinder>& token = handle->getToken();
+            if (token != nullptr) {
+                newlyVisibleWindows.erase(token);
+            }
+        }
+    }
+
+    return std::vector<sp<IBinder>>(newlyVisibleWindows.begin(), newlyVisibleWindows.end());
 }
 
 bool InputDispatcher::dispatchKeyLocked(nsecs_t currentTime, std::shared_ptr<const KeyEntry> entry,
@@ -5779,6 +5859,7 @@ void InputDispatcher::setInputWindowsLocked(
                 mWindowInfos.getWindowHandlesForDisplay(displayId);
         oldWindowHandles.insert(oldWindowHandles.end(), oldHandles.begin(), oldHandles.end());
 
+        dispatchTouchModeToNewlyVisibleWindowsLocked(displayId, oldHandles, windowInfoHandles);
         updateWindowHandlesForDisplayLocked(windowInfoHandles, displayId);
         updatedWindowsByDisplay[displayId] = mWindowInfos.getWindowHandlesForDisplay(displayId);
     }

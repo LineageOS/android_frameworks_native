@@ -208,3 +208,13 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 }
+
+flag {
+  name: "dispatch_touch_mode_to_visible_windows_only"
+  namespace: "input"
+  description: "Only dispatch touch mode events to visible windows. This includes dispatching the current touch mode to windows when they become visible."
+  bug: "442652585"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
