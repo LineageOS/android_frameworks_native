@@ -439,6 +439,42 @@ TEST_P(RefreshRateSelectorTest, unchangedPolicy) {
               selector.setDisplayManagerPolicy({kModeId90, {30_Hz, 90_Hz}}));
 }
 
+TEST_P(RefreshRateSelectorTest, workDurationPolicy) {
+    using std::chrono::nanoseconds;
+    auto selector = createSelector(kModes_60_90, kModeId60);
+
+    gui::DisplayModeSpecs::WorkDuration workDuration1;
+    workDuration1.minSfDurationNanos = nanoseconds(10ms).count();
+    workDuration1.maxSfDurationNanos = nanoseconds(20ms).count();
+    workDuration1.appDurationNanos = nanoseconds(30ms).count();
+
+    gui::DisplayModeSpecs::WorkDuration workDuration2;
+    workDuration2.minSfDurationNanos = nanoseconds(15ms).count();
+    workDuration2.maxSfDurationNanos = nanoseconds(25ms).count();
+    workDuration2.appDurationNanos = nanoseconds(35ms).count();
+
+    EXPECT_EQ(SetPolicyResult::Changed,
+              selector.setDisplayManagerPolicy({/*defaultMode=*/kModeId60,
+                                                /*range=*/{60_Hz, 90_Hz},
+                                                /*allowGroupSwitching=*/false,
+                                                /*idleScreenConfigOpt=*/std::nullopt,
+                                                /*workDuration=*/workDuration1}));
+
+    EXPECT_EQ(SetPolicyResult::Unchanged,
+              selector.setDisplayManagerPolicy({/*defaultMode=*/kModeId60,
+                                                /*range=*/{60_Hz, 90_Hz},
+                                                /*allowGroupSwitching=*/false,
+                                                /*idleScreenConfigOpt=*/std::nullopt,
+                                                /*workDuration=*/workDuration1}));
+
+    EXPECT_EQ(SetPolicyResult::Changed,
+              selector.setDisplayManagerPolicy({/*defaultMode=*/kModeId60,
+                                                /*range=*/{60_Hz, 90_Hz},
+                                                /*allowGroupSwitching=*/false,
+                                                /*idleScreenConfigOpt=*/std::nullopt,
+                                                /*workDuration=*/workDuration2}));
+}
+
 TEST_P(RefreshRateSelectorTest, createFrameRateModesWithinPeakFrameRate) {
     const bool enableFrameRateOverride = GetParam().enableFrameRateOverride;
     if (!enableFrameRateOverride) {
