@@ -512,8 +512,12 @@ static std::optional<std::filesystem::path> findWakeupEventCountPath(
     const auto& paths = findSysfsNodes(sysfsRoot, SysfsClass::WAKEUP);
     for (const auto& path : paths) {
         std::filesystem::path eventCountPath = path / "event_count";
-        if (std::filesystem::exists(eventCountPath)) {
+        std::error_code errorCode;
+        if (std::filesystem::exists(eventCountPath, errorCode)) {
             return eventCountPath;
+        } else if (errorCode) {
+            ALOGW("Could not run filesystem::exists() on %s due to error %d : %s.",
+                  eventCountPath.c_str(), errorCode.value(), errorCode.message().c_str());
         }
     }
 
@@ -3162,8 +3166,9 @@ bool EventHub::setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) {
     }
     std::filesystem::path currentPath = device->associatedDevice->sysfsRootPath;
     while (!currentPath.empty() && currentPath != "/") {
+        std::error_code errorCode;
         std::string nodePath = currentPath / "power/wakeup";
-        if (std::filesystem::exists(nodePath)) {
+        if (std::filesystem::exists(nodePath, errorCode)) {
             if (base::WriteStringToFile(enabledStr, nodePath)) {
                 return true;
 
@@ -3172,6 +3177,9 @@ bool EventHub::setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) {
             // higher up may control other subdevices.
             ALOGW("Failed to set power/wakeup node at %s", nodePath.c_str());
             return false;
+        } else if (errorCode) {
+            ALOGW("Could not run filesystem::exists() on %s due to error %d : %s.",
+                  nodePath.c_str(), errorCode.value(), errorCode.message().c_str());
         }
         currentPath = currentPath.parent_path();
     }
