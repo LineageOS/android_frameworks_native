@@ -20,10 +20,10 @@
 
 #include "binderRpcTestCommon.h"
 
-#define EXPECT_OK(status)                        \
-    do {                                         \
-        android::binder::Status stat = (status); \
-        EXPECT_TRUE(stat.isOk()) << stat;        \
+#define EXPECT_OK(status)                                     \
+    do {                                                      \
+        android::binder::Status stat = (status);              \
+        EXPECT_TRUE(stat.isOk()) << stat.toString8().c_str(); \
     } while (false)
 
 namespace android {
@@ -79,7 +79,7 @@ struct BinderRpcTestProcessSession {
     // intelligently wait for sessions to shutdown now that they will do this)
     void forceShutdown() {
         if (auto status = rootIface->scheduleShutdown(); !status.isOk()) {
-            EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status;
+            EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status.toString8().c_str();
         }
         EXPECT_TRUE(proc->sessions.at(0).session->shutdownAndWait(true));
         expectAlreadyShutdown = true;
@@ -103,7 +103,7 @@ struct BinderRpcTestProcessSession {
             // even though it is on another thread, shutdown races with
             // the transaction reply being written
             if (auto status = rootIface->scheduleShutdown(); !status.isOk()) {
-                EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status;
+                EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status.toString8().c_str();
             }
         }
 
