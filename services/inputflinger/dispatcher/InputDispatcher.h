@@ -632,6 +632,8 @@ private:
 
     nsecs_t processAnrsLocked() REQUIRES(mLock);
 
+    nsecs_t processConnectionPreAnrsLocked() REQUIRES(mLock);
+
     void processLatencyStatisticsLocked() REQUIRES(mLock);
     std::chrono::nanoseconds getDispatchingTimeoutLocked(
             const std::shared_ptr<Connection>& connection) REQUIRES(mLock);
@@ -998,6 +1000,7 @@ private:
     void onPreAnrLocked(const std::shared_ptr<InputApplicationHandle>& inputApplicationHandle,
                         int32_t eventId, std::chrono::milliseconds elapsedDuration,
                         std::chrono::milliseconds timeoutDuration) REQUIRES(mLock);
+    void onPreAnrLocked(const std::shared_ptr<Connection>& connection) REQUIRES(mLock);
 
     // Input verifiers for each display.
     // In the case of mouse/touchpad cursor events, the verifier on the primary display

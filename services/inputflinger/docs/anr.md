@@ -83,3 +83,16 @@ When the policy processes the ANR notification and responds with a positive time
 If the policy wants to abort dispatch, it returns a timeout value of 0. In this case, InputDispatcher will synthesize cancel events for the connection.
 
 When an app is unresponsive, new touches do not go to the app. They get dropped with a warning log. This is done to prevent overwhelming the app with events in case it later becomes responsive.
+
+### Per-window pre-ANR ###
+
+Pre-ANR notifications are also emitted for per-window unresponsive ANRs. When an event is
+dispatched to a connection, a pre-ANR time is computed as
+`timeoutTime - dispatchingTimeout / 2`. This is stored in
+a separate multiset inside `AnrTracker` (`mPreAnrTimeouts`), ordered by pre-ANR time. A second
+set is needed because pre-ANR ordering can differ from ANR timeout ordering — a window with a
+shorter timeout will have an earlier pre-ANR even if its absolute timeout is later.
+
+On each dispatch cycle, InputDispatcher checks the earliest pre-ANR time. If it has passed and
+the connection still has pending events, a pre-ANR notification is sent to policy. When an app
+responds to an event, both the ANR and pre-ANR entries are removed together.

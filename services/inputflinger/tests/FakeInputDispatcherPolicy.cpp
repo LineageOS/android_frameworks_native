@@ -93,6 +93,32 @@ void FakeInputDispatcherPolicy::assertOnPointerDownWasNotCalled() {
             << "Expected onPointerDownOutsideFocus to not have been called";
 }
 
+MATCHER_P2(WithPreNoFocusedWindowAnr, applicationHandle, expectedTimeout,
+           "PreNoFocusedWindowAnrResult with specified applicationHandle and timeoutDuration") {
+    bool match = arg.appHandle == applicationHandle && arg.elapsedDuration >= 0ms &&
+            arg.elapsedDuration <= expectedTimeout && arg.timeoutDuration == expectedTimeout;
+    if (!match) {
+        *result_listener << "expected applicationHandle " << applicationHandle.get()
+                         << " and timeoutDuration " << expectedTimeout.count()
+                         << "ms, but got applicationHandle " << arg.appHandle.get()
+                         << ", elapsedDuration " << arg.elapsedDuration.count()
+                         << "ms, and timeoutDuration " << arg.timeoutDuration.count() << "ms";
+    }
+    return match;
+}
+
+MATCHER_P2(WithPreWindowUnresponsive, expectedToken, expectedPid,
+           "PreWindowUnresponsiveResult with specified token and pid") {
+    bool match = arg.token == expectedToken && arg.pid == expectedPid;
+    if (!match) {
+        *result_listener << "expected token " << expectedToken.get() << " and pid "
+                         << (expectedPid ? expectedPid->toString() : "std::nullopt")
+                         << ", but got token " << arg.token.get() << " and pid "
+                         << (arg.pid ? arg.pid->toString() : "std::nullopt");
+    }
+    return match;
+}
+
 /**
  * Asserts that notifyPreNoFocusedWindowAnr() was called within the given timeout
  * and validates the reported application and timing information.
@@ -118,15 +144,9 @@ void FakeInputDispatcherPolicy::assertNotifyPreNoFocusedWindowAnrWasCalled(
     std::optional<PreNoFocusedWindowAnrResult> anrWarningResult =
             getItemFromStorageLockedInterruptible(waitDuration, mPreNoFocusedWindowAnrs, lock,
                                                   mNotifyPreNoFocusedWindowAnr);
-    ASSERT_TRUE(anrWarningResult.has_value()) << "Did not receive ANR warning";
-
-    ASSERT_EQ(expectedApplication, anrWarningResult.value().appHandle);
-    // The elapsed duration should be between 0 and the timeout duration.
-    // Note that it can be 0ms (< 1000us) if the timeout is smaller than
-    // the window's anr timeout.
-    ASSERT_GE(anrWarningResult.value().elapsedDuration, 0ms);
-    ASSERT_LE(anrWarningResult.value().elapsedDuration, expectedTimeout);
-    ASSERT_EQ(expectedTimeout, anrWarningResult.value().timeoutDuration);
+    ASSERT_THAT(anrWarningResult,
+                Optional(WithPreNoFocusedWindowAnr(expectedApplication, expectedTimeout)))
+            << "Did not receive ANR warning";
 }
 
 void FakeInputDispatcherPolicy::assertNotifyPreNoFocusedWindowAnrWasNotCalled(
@@ -149,6 +169,45 @@ void FakeInputDispatcherPolicy::assertNotifyNoFocusedWindowAnrWasCalled(
     ASSERT_NO_FATAL_FAILURE(
             application = getAnrTokenLockedInterruptible(timeout, mAnrApplications, lock));
     ASSERT_EQ(expectedApplication, application);
+}
+
+void FakeInputDispatcherPolicy::notifyPreWindowUnresponsive(
+        const sp<IBinder>& token, std::optional<gui::Pid> pid, int32_t eventId,
+        std::chrono::milliseconds elapsedMs, std::chrono::milliseconds timeoutDuration) {
+    std::scoped_lock lock(mLock);
+    mPreWindowUnresponsives.push({token, pid, eventId, elapsedMs, timeoutDuration});
+    mNotifyPreWindowUnresponsive.notify_all();
+}
+
+void FakeInputDispatcherPolicy::assertNotifyPreWindowUnresponsiveWasCalled(
+        std::chrono::nanoseconds waitDuration, const sp<gui::WindowInfoHandle>& window) {
+    LOG_ALWAYS_FATAL_IF(window == nullptr, "window should not be null");
+    assertNotifyPreWindowUnresponsiveWasCalled(waitDuration, window->getToken(),
+                                               window->getInfo()->ownerPid);
+}
+
+void FakeInputDispatcherPolicy::assertNotifyPreWindowUnresponsiveWasCalled(
+        std::chrono::nanoseconds waitDuration, const sp<IBinder>& expectedToken,
+        std::optional<gui::Pid> expectedPid) {
+    std::unique_lock lock(mLock);
+    android::base::ScopedLockAssertion assumeLocked(mLock);
+
+    std::optional<PreWindowUnresponsiveResult> result =
+            getItemFromStorageLockedInterruptible(waitDuration, mPreWindowUnresponsives, lock,
+                                                  mNotifyPreWindowUnresponsive);
+    ASSERT_THAT(result, Optional(WithPreWindowUnresponsive(expectedToken, expectedPid)))
+            << "Did not receive pre-window-unresponsive notification";
+}
+
+void FakeInputDispatcherPolicy::assertNotifyPreWindowUnresponsiveWasNotCalled(
+        std::chrono::nanoseconds timeout) {
+    std::unique_lock lock(mLock);
+    android::base::ScopedLockAssertion assumeLocked(mLock);
+    const bool gotOne =
+            mNotifyPreWindowUnresponsive.wait_for(lock, timeout, [this]() REQUIRES(mLock) {
+                return !mPreWindowUnresponsives.empty();
+            });
+    ASSERT_FALSE(gotOne) << "Unexpected pre-window-unresponsive notification was received";
 }
 
 void FakeInputDispatcherPolicy::assertNotifyWindowUnresponsiveWasCalled(

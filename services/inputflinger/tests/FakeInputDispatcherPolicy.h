@@ -74,6 +74,14 @@ public:
         std::chrono::milliseconds timeoutDuration;
     };
 
+    struct PreWindowUnresponsiveResult {
+        sp<IBinder> token;
+        std::optional<gui::Pid> pid;
+        int32_t eventId;
+        std::chrono::milliseconds elapsedDuration;
+        std::chrono::milliseconds timeoutDuration;
+    };
+
     struct DropEvent {
         sp<IBinder> token;
         vec2 location;
@@ -103,6 +111,14 @@ public:
             std::chrono::nanoseconds waitDuration, std::chrono::milliseconds expectedTimeout,
             const std::shared_ptr<InputApplicationHandle>& expectedApplication);
     void assertNotifyPreNoFocusedWindowAnrWasNotCalled(std::chrono::nanoseconds timeout);
+
+    void assertNotifyPreWindowUnresponsiveWasCalled(std::chrono::nanoseconds waitDuration,
+                                                    const sp<gui::WindowInfoHandle>& window);
+    void assertNotifyPreWindowUnresponsiveWasCalled(std::chrono::nanoseconds waitDuration,
+                                                    const sp<IBinder>& expectedToken,
+                                                    std::optional<gui::Pid> expectedPid);
+    void assertNotifyPreWindowUnresponsiveWasNotCalled(std::chrono::nanoseconds timeout);
+
     /** Wrap call with ASSERT_NO_FATAL_FAILURE() to ensure the return value is valid. */
     sp<IBinder> getUnresponsiveWindowToken(std::chrono::nanoseconds timeout);
     void assertNotifyWindowResponsiveWasCalled(const sp<IBinder>& expectedToken,
@@ -167,6 +183,9 @@ private:
     std::queue<PreNoFocusedWindowAnrResult> mPreNoFocusedWindowAnrs GUARDED_BY(mLock);
     std::condition_variable mNotifyPreNoFocusedWindowAnr;
 
+    std::queue<PreWindowUnresponsiveResult> mPreWindowUnresponsives GUARDED_BY(mLock);
+    std::condition_variable mNotifyPreWindowUnresponsive;
+
     // Drag and drop
     std::queue<DropEvent> mDropEvents GUARDED_BY(mLock);
     std::condition_variable mNotifyDropWindow;
@@ -214,6 +233,10 @@ private:
             const std::shared_ptr<InputApplicationHandle>& inputApplicationHandle, int32_t eventId,
             std::chrono::milliseconds elapsedDuration,
             std::chrono::milliseconds timeoutDuration) override;
+    void notifyPreWindowUnresponsive(const sp<IBinder>& token, std::optional<gui::Pid> pid,
+                                     int32_t eventId, std::chrono::milliseconds elapsedMs,
+                                     std::chrono::milliseconds timeoutDuration) override;
+
     void notifyInputChannelBroken(const sp<IBinder>& connectionToken) override;
     void notifyFocusChanged(const sp<IBinder>&, const sp<IBinder>&) override;
     void notifySensorEvent(DeviceId deviceId, InputDeviceSensorType sensorType,
