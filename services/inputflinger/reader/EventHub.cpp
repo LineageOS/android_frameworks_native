@@ -2143,12 +2143,11 @@ std::vector<RawEvent> EventHub::getEvents(int timeoutMillis) {
                         }
                         const nsecs_t readDeltaNs = events.back().readTime - events.back().when;
                         if (readDeltaNs >= SLOW_READ_LOG_THRESHOLD_NS) {
-                            ALOGW(
-                                    "Slow read detected for device '%s', eventTime: %" PRId64 "ns, "
-                                    "readDelta: %" PRId64 " ns (over the threshold of %" PRId64
-                                    " ms)",
-                                    device->identifier.name.c_str(), events.back().when,
-                                    readDeltaNs, ns2ms(SLOW_READ_LOG_THRESHOLD_NS));
+                            ALOGW("Slow read detected for device '%s', eventTime: %" PRId64 "ms, "
+                                  "readDelta: %" PRId64 " ms (over the threshold of %" PRId64
+                                  " ms)",
+                                  device->identifier.name.c_str(), ns2ms(events.back().when),
+                                  ns2ms(readDeltaNs), ns2ms(SLOW_READ_LOG_THRESHOLD_NS));
                         }
                     }
                     if (events.size() >= EVENT_BUFFER_SIZE) {
