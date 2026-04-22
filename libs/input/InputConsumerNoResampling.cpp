@@ -646,11 +646,22 @@ bool InputConsumerNoResampling::isBatchableEvent(const InputMessage& message) co
     const DeviceId deviceId = message.body.motion.deviceId;
     const auto& it = mBatches.find(deviceId);
     // If there is no pending event from the device, it's okay to add the event to the batch.
-    if (it == mBatches.end() || it->second.size() == 0) {
+    if (it == mBatches.end() || it->second.empty()) {
         return true;
     }
-    // It's okay to add the event to the existing batch if it's on the same display.
-    return it->second.front().body.motion.displayId == message.body.motion.displayId;
+
+    const InputMessage& head = it->second.front();
+    if (head.body.motion.displayId != message.body.motion.displayId ||
+        head.body.motion.action != action ||
+        head.body.motion.pointerCount != message.body.motion.pointerCount) {
+        return false;
+    }
+    for (uint32_t i = 0; i < head.body.motion.pointerCount; i++) {
+        if (head.body.motion.pointers[i].properties != message.body.motion.pointers[i].properties) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace android
