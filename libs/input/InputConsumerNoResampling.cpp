@@ -592,6 +592,13 @@ bool InputConsumerNoResampling::consumeBatchedInputEvents(
         }
     }
     std::erase_if(mBatches, [](const auto& pair) { return pair.second.empty(); });
+
+    // Force notification for future events left in the batch to ensure the next VSync callback is
+    // scheduled.
+    if (!producedEvents && !mBatches.empty()) {
+        notifyBatchedInputPending();
+    }
+
     return producedEvents;
 }
 

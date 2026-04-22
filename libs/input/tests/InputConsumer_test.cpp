@@ -509,4 +509,27 @@ TEST_F(InputConsumerTest, CancelDropsBatchedEvents) {
     mClientTestChannel->assertFinishMessage(/*seq=*/3, /*handled=*/true);
 }
 
+TEST_F(InputConsumerTest, VSyncSchedulingForFutureEventsInBatch) {
+    Pointer pointer{.id = 0, .x = 20, .y = 30};
+
+    mClientTestChannel->enqueueMessage(
+            nextPointerMessageBuilder(0ms, /*deviceId=*/0, ACTION_DOWN, pointer).build());
+
+    invokeLooperCallback();
+    assertReceivedMotionEvent(WithMotionAction(ACTION_DOWN));
+    mClientTestChannel->assertFinishMessage(/*seq=*/1, /*handled=*/true);
+
+    mClientTestChannel->enqueueMessage(
+            nextPointerMessageBuilder(10ms, /*deviceId=*/0, ACTION_MOVE, pointer).build());
+
+    invokeLooperCallback();
+
+    assertOnBatchedInputEventPendingWasCalled();
+
+    bool produced = mConsumer->consumeBatchedInputEvents(14'000'000 /*ns*/);
+    EXPECT_FALSE(produced);
+
+    assertOnBatchedInputEventPendingWasCalled();
+}
+
 } // namespace android
