@@ -1750,7 +1750,7 @@ status_t IPCThreadState::doTransactBinder(BBinder* binder, uint32_t code, const 
     LOG_ALWAYS_FATAL_IF(binder == nullptr, "Calling transact on null Binder.");
 #ifdef BINDER_WITH_OBSERVERS
     BinderObserver::CallInfo callInfo =
-            mProcess->mBinderObserver->onBeginTransaction(binder, code, getCallingUid());
+            mProcess->mBinderObserver->onBeginTransaction(binder, code, getCallingUid(), data);
 #endif
     status_t error = binder->transact(code, data, reply, flags);
 #if defined(PCC_LOGGING)
