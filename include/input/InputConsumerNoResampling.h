@@ -184,20 +184,16 @@ private:
      */
     nsecs_t popConsumeTime(uint32_t seq);
 
-    // Event reading and processing
     /**
-     * Read all of the available events from the InputChannel
+     * Consume a single message from the channel.
      */
-    std::vector<InputMessage> readAllMessages();
+    void consumeMessage(const InputMessage& msg);
 
     /**
-     * Send InputMessage to the corresponding InputConsumerCallbacks function.
-     * @param msg
-     */
-    void handleMessage(const InputMessage& msg) const;
-
-    // Batching
-    /**
+     * Reads and processes all currently available messages from the input channel.
+     *
+     * This method runs on the Looper thread until the channel would block.
+     *
      * Batch messages that can be batched. When an unbatchable message is encountered, send it
      * to the InputConsumerCallbacks immediately. If there are batches remaining,
      * notify InputConsumerCallbacks. If a resampleable ACTION_DOWN message is received, then a
@@ -205,7 +201,13 @@ private:
      * ACTION_CANCEL message is received then the resampler associated to that deviceId is erased
      * from mResamplers.
      */
-    void handleMessages(std::vector<InputMessage>&& messages);
+    void consumeMessages();
+
+    /**
+     * Send InputMessage to the corresponding InputConsumerCallbacks function.
+     * @param msg
+     */
+    void handleMessage(const InputMessage& msg) const;
     /**
      * Batched InputMessages, per deviceId.
      * For each device, we are storing a queue of batched messages. These will all be collapsed into
