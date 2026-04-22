@@ -1756,6 +1756,7 @@ status_t BnGraphicBufferProducer::onTransact(
     return BBinder::onTransact(code, data, reply, flags);
 }
 
+#ifndef NO_BINDER
 status_t IGraphicBufferProducer::SurfaceConfig::writeToParcel(android::Parcel* parcel) const {
     parcel->writeString8(consumerName);
     parcel->writeUint32(slotCount);
@@ -1769,5 +1770,6 @@ status_t IGraphicBufferProducer::SurfaceConfig::readFromParcel(const android::Pa
     isSlotExpansionAllowed = parcel->readBool();
     return NO_ERROR;
 }
+#endif
 
 }; // namespace android
