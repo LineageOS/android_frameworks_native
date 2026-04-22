@@ -399,8 +399,7 @@ void InputConsumerNoResampling::consumeMessage(const InputMessage& msg) {
                 }
             } else {
                 // consume all pending batches for this device immediately
-                consumeBatchedInputEvents(deviceId, /*requestedFrameTime=*/
-                                          std::numeric_limits<nsecs_t>::max());
+                consumeBatchedInputEvents(deviceId, /*requestedFrameTime=*/std::nullopt);
             }
             if (canResample &&
                 (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL)) {

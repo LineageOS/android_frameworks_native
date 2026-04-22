@@ -384,6 +384,9 @@ TEST_F(InputConsumerTest, BatchedEventsMultiDeviceConsumption) {
  * CONSUME(32ms)
  *
  * MOVE(0, 35ms)
+ *
+ * CONSUME(42.5ms)
+ *
  * UP(1, 40ms)
  * UP(0, 45ms)
  *
@@ -446,6 +449,9 @@ TEST_F(InputConsumerTest, MultiDeviceResampling) {
     mClientTestChannel->enqueueMessage(nextPointerMessageBuilder(35ms, /*deviceId=*/0, ACTION_MOVE,
                                                                  Pointer{.x = 8.0f, .y = 9.0f})
                                                .build());
+
+    invokeLooperCallback();
+    mConsumer->consumeBatchedInputEvents(42'500'000 /*ns*/);
     mClientTestChannel->enqueueMessage(nextPointerMessageBuilder(40ms, /*deviceId=*/1,
                                                                  AMOTION_EVENT_ACTION_UP,
                                                                  Pointer{.x = 12.0f, .y = 14.0f})
@@ -459,13 +465,13 @@ TEST_F(InputConsumerTest, MultiDeviceResampling) {
     mConsumer->consumeBatchedInputEvents(48'000'000 /*ns*/);
 
     assertReceivedMotionEvent(
-            AllOf(WithDeviceId(1), WithMotionAction(AMOTION_EVENT_ACTION_UP), WithSampleCount(1)));
-
-    assertReceivedMotionEvent(
             AllOf(WithDeviceId(0), WithMotionAction(ACTION_MOVE), WithSampleCount(3),
                   WithSample(/*sampleIndex=*/2,
                              Sample{37'500'000ns,
                                     {PointerArgs{.x = 9.5f, .y = 10.5f, .isResampled = true}}})));
+
+    assertReceivedMotionEvent(
+            AllOf(WithDeviceId(1), WithMotionAction(AMOTION_EVENT_ACTION_UP), WithSampleCount(1)));
 
     assertReceivedMotionEvent(
             AllOf(WithDeviceId(0), WithMotionAction(AMOTION_EVENT_ACTION_UP), WithSampleCount(1)));
@@ -478,9 +484,9 @@ TEST_F(InputConsumerTest, MultiDeviceResampling) {
     mClientTestChannel->assertFinishMessage(/*seq=*/3, /*handled=*/true);
     mClientTestChannel->assertFinishMessage(/*seq=*/5, /*handled=*/true);
     mClientTestChannel->assertFinishMessage(/*seq=*/6, /*handled=*/true);
-    mClientTestChannel->assertFinishMessage(/*seq=*/9, /*handled=*/true);
     mClientTestChannel->assertFinishMessage(/*seq=*/7, /*handled=*/true);
     mClientTestChannel->assertFinishMessage(/*seq=*/8, /*handled=*/true);
+    mClientTestChannel->assertFinishMessage(/*seq=*/9, /*handled=*/true);
     mClientTestChannel->assertFinishMessage(/*seq=*/10, /*handled=*/true);
 }
 
