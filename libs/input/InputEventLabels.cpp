@@ -372,7 +372,8 @@ namespace android {
     DEFINE_KEYCODE(F24), \
     DEFINE_KEYCODE(ACCESSIBILITY), \
     DEFINE_KEYCODE(CONTEXTUAL_SEARCH), \
-    DEFINE_KEYCODE(CONTEXTUAL_INSERT)
+    DEFINE_KEYCODE(CONTEXTUAL_INSERT), \
+    DEFINE_KEYCODE(CONTEXTUAL_QUERY)
 
 // NOTE: If you add a new axis here you must also add it to several other files.
 //       Refer to frameworks/base/core/java/android/view/MotionEvent.java for the full list.
