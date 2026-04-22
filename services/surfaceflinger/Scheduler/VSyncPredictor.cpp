@@ -127,6 +127,52 @@ bool VSyncPredictor::validate(nsecs_t timestamp) const {
     return true;
 }
 
+VSyncPredictor::LastVsyncStatus VSyncPredictor::validateLastVsync(nsecs_t timestamp) {
+    SFTRACE_CALL();
+    // After a long idle period, the recent timestamps are no longer relevant.
+    if (mRecentTimestamps.size() != 0 &&
+        timestamp - mRecentTimestamps.back() > kPredictorThreshold.ns()) {
+        mRecentTimestamps.clear();
+    }
+
+    if (mRecentTimestamps.size() == 0) {
+        mRecentTimestamps.next() = timestamp;
+        SFTRACE_INSTANT("timestamp valid (first)");
+        return LastVsyncStatus::Accepted;
+    }
+
+    const auto period = idealPeriod();
+
+    // Duplicated detection: prevent multiple pulses from the same vsync event
+    // being treated as a base.
+    for (size_t i = 0; i < mRecentTimestamps.size(); i++) {
+        const auto diff = std::abs(timestamp - mRecentTimestamps[i]);
+        if (diff * kMaxPercent / period < kOutlierTolerancePercent) {
+            return LastVsyncStatus::Duplicated;
+        }
+    }
+
+    // A new timestamp is accepted as the new base if the difference between it
+    // and either of the last two timestamps is an integer multiple of the
+    // vsync period.
+    bool isAligned = false;
+    for (size_t i = 0; i < mRecentTimestamps.size(); i++) {
+        const auto diff = std::abs(timestamp - mRecentTimestamps[i]);
+        const auto percent = diff % period * kMaxPercent / period;
+        if (percent < kOutlierTolerancePercent ||
+            percent > (kMaxPercent - kOutlierTolerancePercent)) {
+            isAligned = true;
+            break;
+        }
+    }
+
+    // Maintain a window of the two most recent incoming timestamps,
+    // regardless of whether they were accepted as a "Base for prediction".
+    mRecentTimestamps.next() = timestamp;
+
+    return isAligned ? LastVsyncStatus::Accepted : LastVsyncStatus::Unaligned;
+}
+
 nsecs_t VSyncPredictor::currentPeriod() const {
     std::lock_guard lock(mMutex);
     return mRateMap.find(idealPeriod())->second.slope;
@@ -147,6 +193,45 @@ bool VSyncPredictor::addVsyncTimestamp(nsecs_t timestamp) {
 
     std::lock_guard lock(mMutex);
 
+    return (FlagManager::getInstance().use_last_vsync_predict() && kHistorySize == 1)
+            ? updateOneSampleModel(timestamp)
+            : updateRegressionModel(timestamp);
+}
+
+bool VSyncPredictor::updateOneSampleModel(nsecs_t timestamp) {
+    const auto status = validateLastVsync(timestamp);
+    if (status != LastVsyncStatus::Accepted) {
+        if (status == LastVsyncStatus::Duplicated) {
+            SFTRACE_INSTANT("duplicate timestamp");
+        } else {
+            SFTRACE_INSTANT("timestamp rejected");
+        }
+        return false;
+    }
+
+    // TODO(b/362803698): Simplify this once use_last_vsync_predict is fully launched.
+    // In this mode, mTimestamps and mLastTimestampIndex are redundant and can be
+    // replaced with a single nsecs_t timestamp.
+    if (mTimestamps.empty()) {
+        mTimestamps.push_back(timestamp);
+    } else {
+        mTimestamps[0] = timestamp;
+    }
+
+    // Since kHistorySize is 1, the latest timestamp is always at index 0.
+    mLastTimestampIndex = 0;
+
+    traceInt64If("VSP-ts", timestamp);
+    mOldestVsync = timestamp;
+
+    // Anchor the model to the latest pulse and trust that hardware is running at the ideal period.
+    // Setting intercept to 0 ensures that the next prediction is exactly: last_pulse +
+    // ideal_period.
+    mRateMap[idealPeriod()] = {idealPeriod(), 0};
+    return true;
+}
+
+bool VSyncPredictor::updateRegressionModel(nsecs_t timestamp) {
     if (!validate(timestamp)) {
         // VSR could elect to ignore the incongruent timestamp or resetModel(). If ts is ignored,
         // don't insert this ts into mTimestamps ringbuffer. If we are still
@@ -185,11 +270,7 @@ bool VSyncPredictor::addVsyncTimestamp(nsecs_t timestamp) {
     traceInt64("VSP-numSamples", static_cast<int64_t>(numSamples));
     mOldestVsync = oldestTs;
     const auto minNumSamples = getMinSamplesRequiredForPrediction();
-    if (numSamples < minNumSamples || numSamples == 1) {
-        // In one sample prediction mode (minNumSamples == 1), we can't run regression with
-        // only one sample. Instead, we anchor the model to the latest pulse (mOldestVsync)
-        // and trust that the hardware is running at the ideal period. Setting intercept to 0
-        // makes the next prediction exactly: last_pulse + ideal_period.
+    if (numSamples < minNumSamples) {
         mRateMap[idealPeriod()] = {idealPeriod(), 0};
         return true;
     }
