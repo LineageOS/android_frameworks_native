@@ -385,9 +385,23 @@ void InputConsumerNoResampling::consumeMessage(const InputMessage& msg) {
             // add it to batch
             mBatches[deviceId].emplace(msg);
         } else {
-            // consume all pending batches for this device immediately
-            consumeBatchedInputEvents(deviceId, /*requestedFrameTime=*/
-                                      std::numeric_limits<nsecs_t>::max());
+            if (isFromSource(source, AINPUT_SOURCE_CLASS_POINTER) &&
+                action == AMOTION_EVENT_ACTION_CANCEL) {
+                // No need to process events that we are going to cancel anyways
+                auto it = mBatches.find(deviceId);
+                if (it != mBatches.end()) {
+                    while (!it->second.empty()) {
+                        const InputMessage& batchMsg = it->second.front();
+                        finishInputEvent(batchMsg.header.seq, /*handled=*/false);
+                        it->second.pop();
+                    }
+                    mBatches.erase(it);
+                }
+            } else {
+                // consume all pending batches for this device immediately
+                consumeBatchedInputEvents(deviceId, /*requestedFrameTime=*/
+                                          std::numeric_limits<nsecs_t>::max());
+            }
             if (canResample &&
                 (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL)) {
                 LOG_IF(INFO, mResamplers.erase(deviceId) == 0)

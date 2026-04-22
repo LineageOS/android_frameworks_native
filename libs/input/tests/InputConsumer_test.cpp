@@ -484,4 +484,29 @@ TEST_F(InputConsumerTest, MultiDeviceResampling) {
     mClientTestChannel->assertFinishMessage(/*seq=*/10, /*handled=*/true);
 }
 
+TEST_F(InputConsumerTest, CancelDropsBatchedEvents) {
+    Pointer pointer{.id = 0, .x = 20, .y = 30};
+
+    mClientTestChannel->enqueueMessage(
+            nextPointerMessageBuilder(0ms, /*deviceId=*/0, ACTION_DOWN, pointer).build());
+
+    invokeLooperCallback();
+    assertReceivedMotionEvent(WithMotionAction(ACTION_DOWN));
+    mClientTestChannel->assertFinishMessage(/*seq=*/1, /*handled=*/true);
+
+    mClientTestChannel->enqueueMessage(
+            nextPointerMessageBuilder(5ms, /*deviceId=*/0, ACTION_MOVE, pointer).build());
+    mClientTestChannel->enqueueMessage(
+            nextPointerMessageBuilder(10ms, /*deviceId=*/0, AMOTION_EVENT_ACTION_CANCEL, pointer)
+                    .flags(AMOTION_EVENT_FLAG_CANCELED)
+                    .build());
+
+    invokeLooperCallback();
+
+    assertReceivedMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_CANCEL));
+
+    mClientTestChannel->assertFinishMessage(/*seq=*/2, /*handled=*/false);
+    mClientTestChannel->assertFinishMessage(/*seq=*/3, /*handled=*/true);
+}
+
 } // namespace android
