@@ -401,6 +401,13 @@ flag {
 } # readback_screenshot
 
 flag {
+  name: "renderengine_gpu_stats_desktop_rollout"
+  namespace: "core_graphics"
+  description: "R/W flag to enable RenderEngine GPU stats for Desktop devices, IF the debug.sf.renderengine_gpu_stats_desktop_rollout sysprop is set to true."
+  bug: "487935517"
+} # renderengine_gpu_stats_desktop_rollout
+
+flag {
   name: "rounded_corner_opaque_optimization"
   namespace: "window_surfaces"
   description: "Accurately calculate opaque region for rounded corner layers to enable skip-layer optimization."

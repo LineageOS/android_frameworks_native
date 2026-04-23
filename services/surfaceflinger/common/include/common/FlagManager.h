@@ -46,6 +46,7 @@ public:
     bool force_agtm_without_luts() const;
     bool invalid_hdr_type_for_force_sdr_optin() const;
     bool productionize_readback_screenshot() const;
+    bool renderengine_gpu_stats() const;
     bool stable_edid_ids_for_external_displays_optin() const;
 
     /// Legacy server flags ///
@@ -86,6 +87,7 @@ public:
     bool re_powered_off_displays_inform_cache_budgets() const;
     bool readback_screenshot() const;
     bool refresh_rate_overlay_on_external_display() const;
+    bool renderengine_gpu_stats_desktop_rollout() const;
     bool rounded_corner_opaque_optimization() const;
     bool set_power_mode_async() const;
     bool use_content_priority_for_jank_classification() const;
