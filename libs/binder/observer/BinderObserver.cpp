@@ -21,6 +21,8 @@
 #include <binder/IServiceManager.h>
 #include <binder/internal/JavaBBinderBase.h>
 #include <utils/SystemClock.h>
+#include <binder/Trace.h>
+#include <utils/String8.h>
 #include "../BuildFlags.h"
 #include "BinderStatsUtils.h"
 
@@ -35,7 +37,7 @@ BinderObserver::BinderObserver(std::unique_ptr<BinderObserverConfig> config)
       : mConfig(std::move(config)) {}
 
 BinderObserver::CallInfo BinderObserver::onBeginTransaction(BBinder* binder, uint32_t code,
-                                                            uid_t callingUid) {
+                                                            uid_t callingUid, const Parcel& data) {
     LOG_ALWAYS_FATAL_IF(binder == nullptr, "Null binder sent to binder observer.");
     if (!mConfig->isEnabled()) {
         return {};
@@ -64,6 +66,11 @@ BinderObserver::CallInfo BinderObserver::onBeginTransaction(BBinder* binder, uin
         } else {
             aidlMethodName = String16(binder->getFunctionName(code).c_str());
         }
+    }
+
+    if (atrace_is_tag_enabled(ATRACE_TAG_AIDL)) {
+        std::string traceMsg = "Parcel size: " + std::to_string(data.dataSize());
+        atrace_instant(ATRACE_TAG_AIDL, traceMsg.c_str());
     }
 
     return {
