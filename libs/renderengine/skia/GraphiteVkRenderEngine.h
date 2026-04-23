@@ -42,22 +42,14 @@ protected:
     // If DrawingOptions::canDropGpuWork is set, this will only snap a recording. This executes most
     // of the CPU work required for a draw (including preparing resources like pipelines), without
     // actually submitting the GPU work. This optimization should be used during prewarming.
-    base::unique_fd flushAndSubmit(SkiaGpuContext* context,
+    base::unique_fd flushAndSubmit(SkiaGpuContext* context, const std::string& outputName,
                                    const ftl::Flags<DrawingOptions> options) override;
     void appendBackendSpecificInfoToDump(std::string& result) override;
 
 private:
     friend class GraphiteVkRenderEngineTestUtils;
 
-    GraphiteVkRenderEngine(const RenderEngineCreationArgs& args) : SkiaVkRenderEngine(args) {
-        // GraphiteVk is the first RenderEngine implementation to switch from the default cache
-        // management strategy of CacheManagementPolicy::kUponContextSwitch. Eventually, it would be
-        // ideal for all RenderEngine backends to align on the CacheManagementPolicy for protected
-        // contexts (kClearStaleResourcesPostRender) and, independently, the CacheManagementPolicy
-        // for unprotected contexts.
-        mUnprotectedCachePolicy = CacheManagementPolicy::kClearStaleResourcesPostRender;
-        mProtectedCachePolicy = CacheManagementPolicy::kClearStaleResourcesPostRender;
-    }
+    GraphiteVkRenderEngine(const RenderEngineCreationArgs& args);
 
     SkiaBackend backend() const override { return SkiaBackend::Graphite; }
 
@@ -79,6 +71,8 @@ private:
 
     bool mInitializedGraphiteDiskCache = false;
     bool mInitializedGraphiteSerializedPipelineKeyCache = false;
+
+    bool mEnableGpuStats = false;
 
     // This static member can be used to override when the serialized pipeline
     // key cache is enabled - particularly for testing. If changed dynamically

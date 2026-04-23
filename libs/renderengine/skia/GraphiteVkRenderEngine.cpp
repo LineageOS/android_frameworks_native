@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#define ATRACE_TAG ATRACE_TAG_GRAPHICS
+
 #include "GraphiteVkRenderEngine.h"
 
 #include "SerializedPipelineKeyCache.h"
@@ -37,6 +39,8 @@
 #include <common/FlagManager.h>
 #include <common/Panopticon.h>
 #include <common/ThreadStateCrashLogger.h>
+#include <common/trace.h>
+#include <ftl/concat.h>
 #include "compat/GraphitePipelineManager.h"
 
 namespace android::renderengine::skia {
@@ -46,6 +50,20 @@ using uirenderer::skiapipeline::SerializedPipelineKeyCache;
 using uirenderer::skiapipeline::ShaderCache;
 
 bool GraphiteVkRenderEngine::mForceOnStoreSerializedKeys = false;
+
+GraphiteVkRenderEngine::GraphiteVkRenderEngine(const RenderEngineCreationArgs& args)
+      : SkiaVkRenderEngine(args) {
+    // GraphiteVk is the first RenderEngine implementation to switch from the default cache
+    // management strategy of CacheManagementPolicy::kUponContextSwitch. Eventually, it would be
+    // ideal for all RenderEngine backends to align on the CacheManagementPolicy for protected
+    // contexts (kClearStaleResourcesPostRender) and, independently, the CacheManagementPolicy
+    // for unprotected contexts.
+    mUnprotectedCachePolicy = CacheManagementPolicy::kClearStaleResourcesPostRender;
+    mProtectedCachePolicy = CacheManagementPolicy::kClearStaleResourcesPostRender;
+
+    mEnableGpuStats = FlagManager::getInstance().renderengine_gpu_stats() &&
+            FlagManager::getInstance().renderengine_gpu_stats_desktop_rollout();
+}
 
 std::unique_ptr<GraphiteVkRenderEngine> GraphiteVkRenderEngine::create(
         const RenderEngineCreationArgs& args) {
@@ -140,6 +158,22 @@ static void unref_semaphore(void* semaphore, skgpu::CallbackResult result) {
     info->unref();
 }
 
+static void unref_semaphore_with_stats(void* semaphore, skgpu::CallbackResult result,
+                                       const skgpu::GpuStats& stats) {
+    if (result == skgpu::CallbackResult::kSuccess) {
+        SkiaVkRenderEngine::DestroySemaphoreInfo* info =
+                reinterpret_cast<SkiaVkRenderEngine::DestroySemaphoreInfo*>(semaphore);
+        const std::string& outputName = info->getOutputName();
+        const auto elapsedTimeName = ftl::Concat("ElapsedTime_", ftl::truncated<32>(outputName));
+        const auto occlusionPassName =
+                ftl::Concat("OcclusionPass_", ftl::truncated<32>(outputName));
+
+        SFTRACE_INT64(elapsedTimeName.c_str(), stats.elapsedTime);
+        SFTRACE_INT64(occlusionPassName.c_str(), stats.numOcclusionPassSamples);
+    }
+    unref_semaphore(semaphore, result);
+}
+
 std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(
         VulkanInterface& vulkanInterface) {
     auto driverVersion = vulkanInterface.driverVersion();
@@ -197,6 +231,7 @@ void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fe
 }
 
 base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
+                                                       const std::string& outputName,
                                                        const ftl::Flags<DrawingOptions> options) {
     std::unique_ptr<graphite::Recording> recording = context->graphiteRecorder()->snap();
 
@@ -238,13 +273,21 @@ base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
     DestroySemaphoreInfo* destroySemaphoreInfo = nullptr;
     if (vkSemaphoresToCleanUp.size() > 0) {
         destroySemaphoreInfo =
-                new DestroySemaphoreInfo(vulkanInterface, std::move(vkSemaphoresToCleanUp));
+                new DestroySemaphoreInfo(vulkanInterface, std::move(vkSemaphoresToCleanUp),
+                                         outputName);
 
         insertInfo.fNumWaitSemaphores = mStagedWaitSemaphores.size();
         insertInfo.fWaitSemaphores = mStagedWaitSemaphores.data();
         insertInfo.fNumSignalSemaphores = 1;
         insertInfo.fSignalSemaphores = &backendSignalSemaphore;
-        insertInfo.fFinishedProc = unref_semaphore;
+
+        if (SFTRACE_ENABLED() && mEnableGpuStats) {
+            insertInfo.fGpuStatsFlags = skgpu::GpuStatsFlags::kElapsedTime |
+                    skgpu::GpuStatsFlags::kOcclusionPassSamples;
+            insertInfo.fFinishedWithStatsProc = unref_semaphore_with_stats;
+        } else {
+            insertInfo.fFinishedProc = unref_semaphore;
+        }
         insertInfo.fFinishedContext = destroySemaphoreInfo;
     }
 

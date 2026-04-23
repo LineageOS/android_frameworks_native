@@ -114,6 +114,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_SYSPROP_FLAG(force_agtm_without_luts);
     DUMP_SYSPROP_FLAG(invalid_hdr_type_for_force_sdr_optin);
     DUMP_SYSPROP_FLAG(productionize_readback_screenshot);
+    DUMP_SYSPROP_FLAG(renderengine_gpu_stats);
     DUMP_SYSPROP_FLAG(stable_edid_ids_for_external_displays_optin);
 
     /// Legacy server flags ///
@@ -152,6 +153,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(readback_screenshot);
     DUMP_ACONFIG_FLAG(re_powered_off_displays_inform_cache_budgets);
     DUMP_ACONFIG_FLAG(refresh_rate_overlay_on_external_display);
+    DUMP_ACONFIG_FLAG(renderengine_gpu_stats_desktop_rollout);
     DUMP_ACONFIG_FLAG(rounded_corner_opaque_optimization);
     DUMP_ACONFIG_FLAG(set_power_mode_async);
     DUMP_ACONFIG_FLAG(use_content_priority_for_jank_classification);
@@ -259,6 +261,7 @@ FLAG_MANAGER_SYSPROP_FLAG(disable_sched_fifo_composer_callback, /* default */ fa
 FLAG_MANAGER_SYSPROP_FLAG(force_agtm_without_luts, /* default */ false)
 FLAG_MANAGER_SYSPROP_FLAG(invalid_hdr_type_for_force_sdr_optin, /* default */ false);
 FLAG_MANAGER_SYSPROP_FLAG(productionize_readback_screenshot, /* default */ false)
+FLAG_MANAGER_SYSPROP_FLAG(renderengine_gpu_stats, /* default */ false)
 FLAG_MANAGER_SYSPROP_FLAG(stable_edid_ids_for_external_displays_optin, /* default */ false)
 
 /// Legacy server flags ///
@@ -343,6 +346,7 @@ FLAG_MANAGER_ACONFIG_FLAG(offload_gpu_composition, "");
 FLAG_MANAGER_ACONFIG_FLAG(re_powered_off_displays_inform_cache_budgets, "");
 FLAG_MANAGER_ACONFIG_FLAG(readback_screenshot, "")
 FLAG_MANAGER_ACONFIG_FLAG(refresh_rate_overlay_on_external_display, "")
+FLAG_MANAGER_ACONFIG_FLAG(renderengine_gpu_stats_desktop_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(rounded_corner_opaque_optimization,
                           "debug.sf.rounded_corner_opaque_optimization")
 FLAG_MANAGER_ACONFIG_FLAG(set_power_mode_async, "");

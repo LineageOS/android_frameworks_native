@@ -28,7 +28,7 @@ protected:
     std::unique_ptr<SkiaGpuContext> createContext(VulkanInterface& vulkanInterface) override;
     void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
                        const ftl::Flags<DrawingOptions> /*options*/) override;
-    base::unique_fd flushAndSubmit(SkiaGpuContext* context,
+    base::unique_fd flushAndSubmit(SkiaGpuContext* context, const std::string& outputName,
                                    const ftl::Flags<DrawingOptions> /*options*/) override;
     void appendBackendSpecificInfoToDump(std::string& result) override;
 

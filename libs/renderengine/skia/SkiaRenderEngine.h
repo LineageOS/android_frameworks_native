@@ -109,7 +109,7 @@ protected:
     virtual bool useProtectedContextImpl(GrProtected isProtected) = 0;
     virtual void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
                                const ftl::Flags<DrawingOptions> options) = 0;
-    virtual base::unique_fd flushAndSubmit(SkiaGpuContext* context,
+    virtual base::unique_fd flushAndSubmit(SkiaGpuContext* context, const std::string& outputName,
                                            const ftl::Flags<DrawingOptions> options) = 0;
     virtual void appendBackendSpecificInfoToDump(std::string& result) = 0;
 
