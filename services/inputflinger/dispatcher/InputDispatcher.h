@@ -56,6 +56,7 @@
 #include <utils/Timers.h>
 #include <utils/threads.h>
 #include <bitset>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <optional>
@@ -140,7 +141,9 @@ public:
             const std::string& name) override;
     void setFocusedWindow(const android::gui::FocusRequest&) override;
     base::Result<std::unique_ptr<InputChannel>> createFocusInputMonitor(
-            ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid) override;
+            ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid,
+            std::chrono::nanoseconds timeout) override;
+
     status_t removeInputChannel(const sp<IBinder>& connectionToken) override;
     status_t pilferPointers(const sp<IBinder>& token) override;
     void requestPointerCapture(const sp<IBinder>& windowToken, PointerCaptureMode mode) override;
@@ -156,9 +159,6 @@ public:
     void onWindowInfosChanged(const gui::WindowInfosUpdate&);
 
     void cancelCurrentTouch() override;
-
-    // Public to allow tests to verify that a Monitor can get ANR.
-    void setMonitorDispatchingTimeoutForTest(std::chrono::nanoseconds timeout);
 
     void setKeyRepeatConfiguration(std::chrono::nanoseconds timeout, std::chrono::nanoseconds delay,
                                    bool keyRepeatEnabled) override;
@@ -244,6 +244,9 @@ private:
 
         // Find a monitor pid by the provided token.
         std::optional<gui::Pid> findMonitorPidByToken(const sp<IBinder>& token) const;
+        // Find a monitor timeout by the provided token.
+        std::optional<std::chrono::nanoseconds> findMonitorTimeoutByToken(
+                const sp<IBinder>& token) const;
         void forEachMonitorConnection(
                 std::function<void(const std::shared_ptr<Connection>&)> f) const;
         void forEachMonitorConnection(
@@ -253,6 +256,7 @@ private:
         void createFocusInputMonitor(ui::LogicalDisplayId displayId,
                                      std::unique_ptr<InputChannel>&& inputChannel,
                                      const IdGenerator& idGenerator, gui::Pid pid,
+                                     std::chrono::nanoseconds timeout,
                                      std::function<int(int)> callback);
 
         status_t removeConnection(const std::shared_ptr<Connection>& connection);
@@ -624,9 +628,6 @@ private:
     bool haveCommandsLocked() const REQUIRES(mLock);
     bool runCommandsLockedInterruptable() REQUIRES(mLock);
     void postCommandLocked(Command&& command) REQUIRES(mLock);
-
-    // The dispatching timeout to use for Monitors.
-    std::chrono::nanoseconds mMonitorDispatchingTimeout GUARDED_BY(mLock);
 
     nsecs_t processPreAnrsLocked() REQUIRES(mLock);
 

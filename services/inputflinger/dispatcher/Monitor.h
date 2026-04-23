@@ -17,6 +17,7 @@
 #pragma once
 
 #include <gui/PidUid.h>
+#include <chrono>
 #include "Connection.h"
 
 namespace android::inputdispatcher {
@@ -25,8 +26,10 @@ struct Monitor {
     std::shared_ptr<Connection> connection; // never null
 
     gui::Pid pid;
+    std::chrono::nanoseconds timeout;
 
-    explicit Monitor(const std::shared_ptr<Connection>& connection, gui::Pid pid);
+    explicit Monitor(const std::shared_ptr<Connection>& connection, gui::Pid pid,
+                     std::chrono::nanoseconds timeout);
 };
 
 } // namespace android::inputdispatcher

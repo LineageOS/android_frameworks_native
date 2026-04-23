@@ -42,11 +42,13 @@
 #include <utils/Trace.h>
 
 #include <cerrno>
+#include <chrono>
 #include <cinttypes>
 #include <climits>
 #include <cstddef>
 #include <ctime>
 #include <flat_map>
+#include <optional>
 #include <queue>
 #include <sstream>
 #include <variant>
@@ -926,7 +928,6 @@ InputDispatcher::InputDispatcher(
         mConnectionManager(mLooper),
         mTouchStates(mWindowInfos, mConnectionManager),
         mNextUnblockedEvent(nullptr),
-        mMonitorDispatchingTimeout(DEFAULT_INPUT_DISPATCHING_TIMEOUT),
         mDispatchEnabled(false),
         mDispatchFrozen(false),
         mInputFilterEnabled(false),
@@ -1260,7 +1261,8 @@ void InputDispatcher::processLatencyStatisticsLocked() {
 std::chrono::nanoseconds InputDispatcher::getDispatchingTimeoutLocked(
         const std::shared_ptr<Connection>& connection) {
     if (connection->isFocusMonitor) {
-        return mMonitorDispatchingTimeout;
+        return mConnectionManager.findMonitorTimeoutByToken(connection->getToken())
+                .value_or(DEFAULT_INPUT_DISPATCHING_TIMEOUT);
     }
     const sp<WindowInfoHandle> window = mWindowInfos.findWindowHandle(connection->getToken());
     if (window != nullptr) {
@@ -6502,7 +6504,8 @@ Result<std::unique_ptr<InputChannel>> InputDispatcher::createInputChannel(const 
 }
 
 Result<std::unique_ptr<InputChannel>> InputDispatcher::createFocusInputMonitor(
-        ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid) {
+        ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid,
+        std::chrono::nanoseconds timeout) {
     std::unique_ptr<InputChannel> serverChannel;
     std::unique_ptr<InputChannel> clientChannel;
     status_t result = InputChannel::openInputChannelPair(name, serverChannel, clientChannel);
@@ -6523,7 +6526,7 @@ Result<std::unique_ptr<InputChannel>> InputDispatcher::createFocusInputMonitor(
                                                             this, std::placeholders::_1, token);
 
         mConnectionManager.createFocusInputMonitor(displayId, std::move(serverChannel),
-                                                   mIdGenerator, pid, callback);
+                                                   mIdGenerator, pid, timeout, callback);
     }
 
     // Wake the looper because some connections have changed.
@@ -6689,14 +6692,11 @@ void InputDispatcher::requestPointerCapture(const sp<IBinder>& windowToken,
             return;
         }
 
-        if (mode != PointerCaptureMode::UNCAPTURED) {
-            if (std::find(mIneligibleDisplaysForPointerCapture.begin(),
-                          mIneligibleDisplaysForPointerCapture.end(),
-                          mFocusedDisplayId) != mIneligibleDisplaysForPointerCapture.end()) {
-                LOG(WARNING) << "Ignoring request to enable Pointer Capture: display is not "
-                                "eligible";
-                return;
-            }
+        if (mode != PointerCaptureMode::UNCAPTURED &&
+            std::ranges::contains(mIneligibleDisplaysForPointerCapture, mFocusedDisplayId)) {
+            LOG(WARNING) << "Ignoring request to enable Pointer Capture: display is not "
+                            "eligible";
+            return;
         }
 
         setPointerCaptureLocked(mode,
@@ -6724,6 +6724,18 @@ std::optional<gui::Pid> InputDispatcher::ConnectionManager::findMonitorPidByToke
         for (const Monitor& monitor : monitors) {
             if (monitor.connection->getToken() == token) {
                 return monitor.pid;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::chrono::nanoseconds>
+InputDispatcher::ConnectionManager::findMonitorTimeoutByToken(const sp<IBinder>& token) const {
+    for (const auto& [_, monitors] : mFocusInputMonitorsByDisplay) {
+        for (const Monitor& monitor : monitors) {
+            if (monitor.connection->getToken() == token) {
+                return monitor.timeout;
             }
         }
     }
@@ -7482,11 +7494,6 @@ void InputDispatcher::cancelDragOnDisplaysLocked(
     }
 }
 
-void InputDispatcher::setMonitorDispatchingTimeoutForTest(std::chrono::nanoseconds timeout) {
-    std::scoped_lock _l(mLock);
-    mMonitorDispatchingTimeout = timeout;
-}
-
 void InputDispatcher::DispatcherTouchState::slipWallpaperTouch(
         ftl::Flags<InputTarget::Flags> targetFlags, const sp<WindowInfoHandle>& oldWindowHandle,
         const sp<WindowInfoHandle>& newWindowHandle, TouchState& state, const MotionEntry& entry,
@@ -7679,17 +7686,18 @@ void InputDispatcher::ConnectionManager::forEachMonitorConnection(
 
 void InputDispatcher::ConnectionManager::createFocusInputMonitor(
         ui::LogicalDisplayId displayId, std::unique_ptr<InputChannel>&& inputChannel,
-        const android::IdGenerator& idGenerator, gui::Pid pid, std::function<int(int)> callback) {
+        const android::IdGenerator& idGenerator, gui::Pid pid, std::chrono::nanoseconds timeout,
+        std::function<int(int)> callback) {
     const int fd = inputChannel->getFd();
     std::shared_ptr<Connection> connection =
             std::make_shared<Connection>(std::move(inputChannel), /*isFocusMonitor=*/true,
                                          idGenerator);
     sp<IBinder> token = connection->getToken();
-    auto [_, inserted] = mConnectionsByToken.emplace(token, connection);
+    auto [_, inserted] = mConnectionsByToken.try_emplace(token, connection);
     if (!inserted) {
         ALOGE("Created a new connection, but the token %p is already known", token.get());
     }
-    mFocusInputMonitorsByDisplay[displayId].emplace_back(connection, pid);
+    mFocusInputMonitorsByDisplay[displayId].emplace_back(connection, pid, timeout);
 
     mLooper->addFd(fd, 0, ALOOPER_EVENT_INPUT, sp<LooperEventCallback>::make(callback), nullptr);
 }
