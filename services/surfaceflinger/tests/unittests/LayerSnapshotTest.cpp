@@ -2708,4 +2708,35 @@ TEST_F(LayerSnapshotTest, ExclusionMaskFiltersLayers) {
     EXPECT_FALSE(getSnapshot(11)->isHiddenByPolicyFromParent);
 }
 
+TEST_F(LayerSnapshotTest, ExclusionMaskInheritance) {
+    // Set composition filter flag for layer 11
+    ResolvedComposerState state;
+    state.state.what = layer_state_t::eCompositionFilterFlagChanged;
+    state.state.compositionFilterFlag = 1u << 2;
+    state.layerId = 11;
+    state.state.layerId = 11;
+
+    QueuedTransactionState transaction;
+    transaction.states.push_back(std::move(state));
+
+    std::vector<QueuedTransactionState> transactions;
+    transactions.push_back(std::move(transaction));
+    mLifecycleManager.applyTransactions(transactions);
+
+    LayerSnapshotBuilder::Args args{.root = mHierarchyBuilder.getHierarchy(),
+                                    .layerLifecycleManager = mLifecycleManager,
+                                    .includeMetadata = false,
+                                    .displays = mFrontEndDisplayInfos,
+                                    .globalShadowSettings = globalShadowSettings,
+                                    .supportsBlur = true,
+                                    .supportedLayerGenericMetadata = {},
+                                    .genericLayerMetadataKeyMap = {}};
+    update(mSnapshotBuilder, args);
+
+    // parent layer 11 has the compositionFilterFlag set
+    EXPECT_EQ(getSnapshot(11)->outputFilter.filterMask, 1u << 2);
+    // its child should inherit the flag
+    EXPECT_EQ(getSnapshot(111)->outputFilter.filterMask, 1u << 2);
+}
+
 } // namespace android::surfaceflinger::frontend

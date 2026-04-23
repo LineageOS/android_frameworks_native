@@ -723,6 +723,44 @@ TEST_F(OutputTest, layerFilteringWithCompositionState_skipScreenshot) {
     EXPECT_FALSE(mOutput->includesLayer(layerFE));
 }
 
+TEST_F(OutputTest, layerFilteringWithCompositionState_filterMask) {
+    NonInjectedLayer layer;
+    sp<LayerFE> layerFE(layer.layerFE);
+
+    const ui::LayerStack layerStack{123u};
+
+    // Output with no filter mask
+    mOutput->setLayerFilter({.layerStack = layerStack, .filterMask = 0});
+    layer.layerFEState.outputFilter = {.layerStack = layerStack};
+
+    // Layer with compositionFilterFlag 0 is included
+    layer.layerFEState.outputFilter.filterMask = 0;
+    EXPECT_TRUE(mOutput->includesLayer(layerFE));
+
+    // Layer with compositionFilterFlag 1 is included
+    layer.layerFEState.outputFilter.filterMask = 1;
+    EXPECT_TRUE(mOutput->includesLayer(layerFE));
+
+    // Output with filter mask 1
+    mOutput->setLayerFilter({.layerStack = layerStack, .filterMask = 1});
+
+    // Layer with compositionFilterFlag 0 is included
+    layer.layerFEState.outputFilter.filterMask = 0;
+    EXPECT_TRUE(mOutput->includesLayer(layerFE));
+
+    // Layer with compositionFilterFlag 1 is excluded
+    layer.layerFEState.outputFilter.filterMask = 1;
+    EXPECT_FALSE(mOutput->includesLayer(layerFE));
+
+    // Layer with compositionFilterFlag 2 is included
+    layer.layerFEState.outputFilter.filterMask = 2;
+    EXPECT_TRUE(mOutput->includesLayer(layerFE));
+
+    // Layer with compositionFilterFlag 3 is excluded (1 & 3 == 1 != 0)
+    layer.layerFEState.outputFilter.filterMask = 3;
+    EXPECT_FALSE(mOutput->includesLayer(layerFE));
+}
+
 /*
  * Output::getOutputLayerForLayer()
  */

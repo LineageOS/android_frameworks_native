@@ -1094,6 +1094,11 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
         mResortSnapshots = true;
     }
 
+    if (forceUpdate || snapshot.clientChanges & layer_state_t::eCompositionFilterFlagChanged) {
+        snapshot.outputFilter.filterMask =
+                requested.compositionFilterFlag | parentSnapshot.outputFilter.filterMask;
+    }
+
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eStretchChanged) {
         snapshot.stretchEffect = (requested.stretchEffect.hasEffect())
                 ? requested.stretchEffect
