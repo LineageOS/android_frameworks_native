@@ -80,6 +80,7 @@
 #include "Display/PhysicalDisplay.h"
 #include "Display/VirtualDisplaySnapshot.h"
 #include "DisplayDevice.h"
+#include "DisplayEventListenerInvoker.h"
 #include "DisplayHardware/HWC2.h"
 #include "DisplayHardware/HWComposer.h"
 #include "DisplayIdGenerator.h"
@@ -1644,10 +1645,7 @@ private:
     std::unordered_map<DisplayId, sp<HdrLayerInfoReporter>> mHdrLayerInfoListeners
             GUARDED_BY(mStateLock);
 
-    // TODO(b/460127976): remove lock and move to invoker pattern.
-    std::mutex mDisplayEventListenersLock;
-    std::vector<sp<gui::IDisplayEventListener>> mDisplayEventListeners
-            GUARDED_BY(mDisplayEventListenersLock);
+    const sp<DisplayEventListenerInvoker> mDisplayEventListenerInvoker;
 
     ActivePictureTracker mActivePictureTracker GUARDED_BY(kMainThreadContext);
     ActivePictureTracker::Listeners mActivePictureListenersToAdd GUARDED_BY(mStateLock);

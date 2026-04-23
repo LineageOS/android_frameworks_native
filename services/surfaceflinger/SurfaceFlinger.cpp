@@ -485,6 +485,7 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory, SkipInitializationTag)
                                                 std::chrono::milliseconds(
                                                         sysprop::display_update_imminent_timeout_ms(
                                                                 80)))),
+        mDisplayEventListenerInvoker(sp<DisplayEventListenerInvoker>::make()),
         mWindowInfosListenerInvoker(sp<WindowInfosListenerInvoker>::make()),
         mSkipPowerOnForQuiescent(base::GetBoolProperty("ro.boot.quiescent"s, false)) {
     ALOGI("Using HWComposer service: %s", mHwcServiceName.c_str());
@@ -1738,16 +1739,10 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
                 }
             }
             if (displaySynchronizationToken) {
-                // TODO(b/460127976): remove lock and move to invoker pattern.
-                BackgroundExecutor::getInstance().sendCallbacks(
-                        {[displaySynchronizationToken, this]() mutable {
-                            std::lock_guard<std::mutex> lock(mDisplayEventListenersLock);
-                            for (const auto& listener : mDisplayEventListeners) {
-                                listener->onDisplayModeChange(displaySynchronizationToken,
-                                                              gui::IDisplayEventListener::
-                                                                      ModeChangeResult::REJECTED);
-                            }
-                        }});
+                mDisplayEventListenerInvoker
+                        ->onDisplayModeChange(displaySynchronizationToken,
+                                              gui::IDisplayEventListener::ModeChangeResult::
+                                                      REJECTED);
             }
             continue;
         }
@@ -1787,14 +1782,7 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
                 result = gui::IDisplayEventListener::ModeChangeResult::FAILURE;
         }
         if (displaySynchronizationToken) {
-            // TODO(b/460127976): remove lock and move to invoker pattern.
-            BackgroundExecutor::getInstance().sendCallbacks(
-                    {[displaySynchronizationToken, this, result]() mutable {
-                        std::lock_guard<std::mutex> lock(mDisplayEventListenersLock);
-                        for (const auto& listener : mDisplayEventListeners) {
-                            listener->onDisplayModeChange(displaySynchronizationToken, result);
-                        }
-                    }});
+            mDisplayEventListenerInvoker->onDisplayModeChange(displaySynchronizationToken, result);
         }
         for (const auto& [displayId, desiredModeId] : displayIdToModeIdMap) {
             if (error != display::DisplayModeController::ModeChangeResult::Changed) {
@@ -2345,16 +2333,13 @@ status_t SurfaceFlinger::getMultiDisplayModeSetSupport(bool* outSupport) const {
 }
 
 status_t SurfaceFlinger::addDisplayEventListener(const sp<gui::IDisplayEventListener>& listener) {
-    std::lock_guard<std::mutex> lock(mDisplayEventListenersLock);
-    mDisplayEventListeners.push_back(listener);
+    mDisplayEventListenerInvoker->addDisplayEventListener(listener);
     return NO_ERROR;
 }
 
 status_t SurfaceFlinger::removeDisplayEventListener(
         const sp<gui::IDisplayEventListener>& listener) {
-    std::lock_guard<std::mutex> lock(mDisplayEventListenersLock);
-    auto it = std::remove(mDisplayEventListeners.begin(), mDisplayEventListeners.end(), listener);
-    mDisplayEventListeners.erase(it, mDisplayEventListeners.end());
+    mDisplayEventListenerInvoker->removeDisplayEventListener(listener);
     return NO_ERROR;
 }
 

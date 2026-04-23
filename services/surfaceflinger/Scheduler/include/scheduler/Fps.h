@@ -111,7 +111,9 @@ inline bool isStrictlyLess(Fps lhs, Fps rhs) {
 // Does not satisfy equivalence relation.
 inline bool isApproxEqual(Fps lhs, Fps rhs) {
     // TODO(b/185536303): Replace with ULP distance.
-    return std::abs(lhs.getValue() - rhs.getValue()) < 0.001f;
+    // TODO(b/505089848): Consider clamping infinity values.
+    return (std::isinf(lhs.getValue()) && std::isinf(rhs.getValue())) ||
+            std::abs(lhs.getValue() - rhs.getValue()) < 0.001f;
 }
 
 // Does not satisfy strict weak order.
