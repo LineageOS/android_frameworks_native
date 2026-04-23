@@ -197,6 +197,7 @@ void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fe
 }
 
 base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
+                                                       const std::string& outputName,
                                                        const ftl::Flags<DrawingOptions> options) {
     std::unique_ptr<graphite::Recording> recording = context->graphiteRecorder()->snap();
 
@@ -238,7 +239,8 @@ base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
     DestroySemaphoreInfo* destroySemaphoreInfo = nullptr;
     if (vkSemaphoresToCleanUp.size() > 0) {
         destroySemaphoreInfo =
-                new DestroySemaphoreInfo(vulkanInterface, std::move(vkSemaphoresToCleanUp));
+                new DestroySemaphoreInfo(vulkanInterface, std::move(vkSemaphoresToCleanUp),
+                                         outputName);
 
         insertInfo.fNumWaitSemaphores = mStagedWaitSemaphores.size();
         insertInfo.fWaitSemaphores = mStagedWaitSemaphores.data();

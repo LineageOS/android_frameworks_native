@@ -894,8 +894,9 @@ void SkiaRenderEngine::drawLayersInternal(
         const DisplaySettings& display, const std::vector<LayerSettings>& layers,
         const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
         const ftl::Flags<DrawingOptions> options) {
+    std::string displayIdForTrace = display.namePlusId.empty() ? "<unknown>" : display.namePlusId;
     SFTRACE_FORMAT("%s%s for %s", __func__, mInProtectedContext ? " (PROTECTED)" : "",
-                   display.namePlusId.empty() ? "<unknown>" : display.namePlusId.c_str());
+                   displayIdForTrace.c_str());
 
     auto slice = panopticon::slice(panopticon::SliceType::CG_Re_drawLayers);
 
@@ -1629,7 +1630,7 @@ void SkiaRenderEngine::drawLayersInternal(
 
     LOG_THREAD_STATE_AND_CRASH_IF(activeSurface != dstSurface);
 
-    auto drawFence = sp<Fence>::make(flushAndSubmit(context, options));
+    auto drawFence = sp<Fence>::make(flushAndSubmit(context, displayIdForTrace, options));
     trace(drawFence);
     FenceTimePtr fenceTime = FenceTime::makeValid(drawFence);
     for (const auto& layer : layers) {
@@ -1711,7 +1712,7 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
         canvas->drawPaint(paint);
     }
 
-    auto sharedFence = sp<Fence>::make(flushAndSubmit(context, options));
+    auto sharedFence = sp<Fence>::make(flushAndSubmit(context, "<tonemapAndDrawGainmap>", options));
     trace(sharedFence);
     resultPromise->set_value(std::move(sharedFence));
 }
