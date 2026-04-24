@@ -383,26 +383,7 @@ void InputConsumerNoResampling::handleMessages(std::vector<InputMessage>&& messa
         }
     }
     // At the end of this, if we still have pending batches, notify the receiver about it.
-
-    // We need to carefully notify the InputConsumerCallbacks about the pending batch. The receiver
-    // could choose to consume all events when notified about the batch. That means that the
-    // "mBatches" variable could change when 'InputConsumerCallbacks::onBatchedInputEventPending' is
-    // invoked. We also can't notify the InputConsumerCallbacks in a while loop until mBatches is
-    // empty, because the receiver could choose to not consume the batch immediately.
-    std::set<int32_t> pendingBatchSources;
-    for (const auto& [_, pendingMessages] : mBatches) {
-        // Assume that all messages for a given device has the same source.
-        pendingBatchSources.insert(pendingMessages.front().body.motion.source);
-    }
-    for (const int32_t source : pendingBatchSources) {
-        const bool sourceStillRemaining =
-                std::any_of(mBatches.begin(), mBatches.end(), [=](const auto& pair) {
-                    return pair.second.front().body.motion.source == source;
-                });
-        if (sourceStillRemaining) {
-            mCallbacks.onBatchedInputEventPending(source);
-        }
-    }
+    notifyBatchedInputPending();
 }
 
 std::vector<InputMessage> InputConsumerNoResampling::readAllMessages() {
@@ -439,6 +420,28 @@ std::vector<InputMessage> InputConsumerNoResampling::readAllMessages() {
                     break;
                 }
             }
+        }
+    }
+}
+
+void InputConsumerNoResampling::notifyBatchedInputPending() {
+    // We need to carefully notify the InputConsumerCallbacks about the pending batch. The receiver
+    // could choose to consume all events when notified about the batch. That means that the
+    // "mBatches" variable could change when 'InputConsumerCallbacks::onBatchedInputEventPending' is
+    // invoked. We also can't notify the InputConsumerCallbacks in a while loop until mBatches is
+    // empty, because the receiver could choose to not consume the batch immediately.
+    std::set<int32_t> pendingBatchSources;
+    for (const auto& [_, pendingMessages] : mBatches) {
+        // Assume that all messages for a given device has the same source.
+        pendingBatchSources.insert(pendingMessages.front().body.motion.source);
+    }
+    for (const int32_t source : pendingBatchSources) {
+        const bool sourceStillRemaining =
+                std::any_of(mBatches.begin(), mBatches.end(), [=](const auto& pair) {
+                    return pair.second.front().body.motion.source == source;
+                });
+        if (sourceStillRemaining) {
+            mCallbacks.onBatchedInputEventPending(source);
         }
     }
 }
