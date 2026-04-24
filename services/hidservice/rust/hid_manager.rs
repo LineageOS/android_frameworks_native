@@ -19,7 +19,9 @@ use android_hardware_hid::aidl::android::hardware::hid::{
     IHidManager::IHidManagerAsyncServer,
 };
 use async_trait::async_trait;
-use binder::{DeathRecipient, IBinder, Interface, Result as BinderResult, SpIBinder, Strong};
+use binder::{
+    DeathRecipient, IBinder, Interface, Result as BinderResult, SpIBinder, Strong, ThreadState,
+};
 use futures::stream::BoxStream;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -161,14 +163,24 @@ impl IHidManagerAsyncServer for HidManager {
         Ok(())
     }
 
-    async fn open(&self, info: &HidDeviceInfo) -> BinderResult<()> {
+    async fn open(&self, info: &HidDeviceInfo, calling_package: &str) -> BinderResult<()> {
         self.permission_checker.check_permission()?;
-        self.native_manager.open_device(info).map_err(Into::into)
+        if calling_package.is_empty() {
+            return Err(binder::Status::new_exception(
+                binder::ExceptionCode::SECURITY,
+                Some(c"Package name is required"),
+            ));
+        }
+        let calling_uid = ThreadState::get_calling_uid();
+        self.native_manager
+            .open_device(info, calling_uid, calling_package.to_string())
+            .map_err(Into::into)
     }
 
     async fn close(&self, info: &HidDeviceInfo) -> BinderResult<()> {
         self.permission_checker.check_permission()?;
-        self.native_manager.close_device(info).map_err(Into::into)
+        let calling_uid = ThreadState::get_calling_uid();
+        self.native_manager.close_device(info, calling_uid).map_err(Into::into)
     }
 
     async fn sendFeatureReport(
@@ -177,7 +189,8 @@ impl IHidManagerAsyncServer for HidManager {
         report: &HidReport,
     ) -> BinderResult<()> {
         self.permission_checker.check_permission()?;
-        self.native_manager.send_feature_report(info, report).map_err(Into::into)
+        let calling_uid = ThreadState::get_calling_uid();
+        self.native_manager.send_feature_report(info, report, calling_uid).map_err(Into::into)
     }
 
     async fn getFeatureReport(
@@ -186,12 +199,14 @@ impl IHidManagerAsyncServer for HidManager {
         report_id: i32,
     ) -> BinderResult<HidReport> {
         self.permission_checker.check_permission()?;
-        self.native_manager.get_feature_report(info, report_id).map_err(Into::into)
+        let calling_uid = ThreadState::get_calling_uid();
+        self.native_manager.get_feature_report(info, report_id, calling_uid).map_err(Into::into)
     }
 
     async fn sendOutputReport(&self, info: &HidDeviceInfo, report: &HidReport) -> BinderResult<()> {
         self.permission_checker.check_permission()?;
-        self.native_manager.send_output_report(info, report).map_err(Into::into)
+        let calling_uid = ThreadState::get_calling_uid();
+        self.native_manager.send_output_report(info, report, calling_uid).map_err(Into::into)
     }
 }
 
@@ -374,7 +389,7 @@ mod tests {
         let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
 
         let info = HidDeviceInfo::default();
-        let result = manager.open(&info).await;
+        let result = manager.open(&info, "com.example.app").await;
         assert!(result.is_err());
         let status = result.unwrap_err();
         assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
@@ -386,10 +401,22 @@ mod tests {
         let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
 
         let info = HidDeviceInfo::default();
-        let result = manager.open(&info).await;
+        let result = manager.open(&info, "com.example.app").await;
         if let Err(e) = result {
             assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
         }
+    }
+
+    #[tokio::test]
+    async fn test_open_empty_package_name_fails() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+
+        let info = HidDeviceInfo::default();
+        let result = manager.open(&info, "").await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
     }
 
     #[tokio::test]
