@@ -249,6 +249,7 @@ class InputPublisherAndConsumerNoResamplingTest : public testing::Test,
                                                   public InputConsumerCallbacks {
 protected:
     std::unique_ptr<InputChannel> mClientChannel;
+    int mClientFd = -1;
     std::unique_ptr<InputPublisher> mPublisher;
     std::unique_ptr<InputConsumerNoResampling> mConsumer;
 
@@ -284,6 +285,7 @@ protected:
         status_t result =
                 InputChannel::openInputChannelPair("test channel", serverChannel, mClientChannel);
         ASSERT_EQ(OK, result);
+        mClientFd = mClientChannel->getFd();
 
         mPublisher = std::make_unique<InputPublisher>(std::move(serverChannel));
         mMessageHandler = sp<InputConsumerMessageHandler>::make(
@@ -328,6 +330,8 @@ protected:
         DESTROY_CONSUMER,
         CALL_REPORT_TIMELINE,
         BLOCK_LOOPER,
+        CALL_STOP_PROCESSING,
+        CREATE_CONSUMER_WITH_CHANNEL,
     };
     void sendMessage(LooperMessage message);
     struct ReportTimelineArgs {
@@ -341,6 +345,14 @@ protected:
     // The output of calling "InputConsumer::probablyHasInput()". Populated on the looper thread and
     // accessed on the test thread.
     BlockingQueue<bool> mProbablyHasInputResponses;
+    BlockingQueue<std::unique_ptr<InputChannel>> mStopProcessingResponses;
+    BlockingQueue<std::unique_ptr<InputChannel>> mHandoverChannel;
+    BlockingQueue<bool> mBatchedInputPendingNotifications;
+    // Whether to auto-consume batches. If false, batches will accumulate until explicitly consumed.
+    bool mAutoConsumeBatches = true;
+
+    // The sequence number to use when publishing the next event
+    uint32_t mSeq = 1;
 
     std::unique_ptr<MotionEvent> assertReceivedMotionEvent(const Matcher<MotionEvent>& matcher);
 
@@ -349,8 +361,6 @@ private:
     void handleMessage(const Message& message);
 
     static auto constexpr NO_EVENT_TIMEOUT = 10ms;
-    // The sequence number to use when publishing the next event
-    uint32_t mSeq = 1;
 
     BlockingQueue<std::unique_ptr<KeyEvent>> mKeyEvents;
     BlockingQueue<std::unique_ptr<MotionEvent>> mMotionEvents;
@@ -369,6 +379,10 @@ private:
         mConsumer->finishInputEvent(seq, true);
     }
     void onBatchedInputEventPending(int32_t pendingBatchSource) override {
+        mBatchedInputPendingNotifications.push(true);
+        if (!mAutoConsumeBatches) {
+            return;
+        }
         if (!mConsumer->probablyHasInput()) {
             ADD_FAILURE() << "should deterministically have input because there is a batch";
         }
@@ -480,6 +494,17 @@ void InputPublisherAndConsumerNoResamplingTest::handleMessage(const Message& mes
                 mLooperIsBlocked = false;
             }
             mNotifyLooperWaiting.notify_all();
+            break;
+        }
+        case LooperMessage::CALL_STOP_PROCESSING: {
+            mStopProcessingResponses.push(mConsumer->stopProcessing());
+            break;
+        }
+        case LooperMessage::CREATE_CONSUMER_WITH_CHANNEL: {
+            std::optional<std::unique_ptr<InputChannel>> channel = mHandoverChannel.pop();
+            LOG_ALWAYS_FATAL_IF(!channel.has_value(), "No channel for handover!");
+            mConsumer = std::make_unique<InputConsumerNoResampling>(std::move(*channel), mLooper,
+                                                                    *this, nullptr);
             break;
         }
     }
@@ -972,6 +997,89 @@ TEST_F(InputPublisherAndConsumerNoResamplingTest, PublishMultipleEvents_EndToEnd
 
 TEST_F(InputPublisherAndConsumerNoResamplingTest, PublishAndConsumeSinglePointer) {
     publishAndConsumeSinglePointerMultipleSamples(3);
+}
+
+TEST_F(InputPublisherAndConsumerNoResamplingTest, StopProcessingReturnsChannel) {
+    // Request stopProcessing on the looper thread
+    sendMessage(LooperMessage::CALL_STOP_PROCESSING);
+
+    // Wait for the response and get the returned channel
+    std::optional<std::unique_ptr<InputChannel>> channel =
+            mStopProcessingResponses.popWithTimeout(TIMEOUT);
+    ASSERT_TRUE(channel.has_value());
+    ASSERT_NE(nullptr, *channel);
+
+    // Verify it's the same channel by checking the file descriptor
+    EXPECT_EQ(mClientFd, (*channel)->getFd());
+}
+
+TEST_F(InputPublisherAndConsumerNoResamplingTest, HandoverChannelToNewConsumer) {
+    // Publish and consume an event with the initial consumer to ensure it works
+    ASSERT_NO_FATAL_FAILURE(publishAndConsumeKeyEvent());
+
+    // Stop processing and get the channel back
+    sendMessage(LooperMessage::CALL_STOP_PROCESSING);
+    std::optional<std::unique_ptr<InputChannel>> channel =
+            mStopProcessingResponses.popWithTimeout(TIMEOUT);
+    ASSERT_TRUE(channel.has_value());
+    ASSERT_NE(nullptr, *channel);
+
+    // Hand over the channel to the looper thread to create a new consumer
+    mHandoverChannel.push(std::move(*channel));
+    sendMessage(LooperMessage::CREATE_CONSUMER_WITH_CHANNEL);
+
+    // Verify that the new consumer can receive events on the same channel
+    ASSERT_NO_FATAL_FAILURE(publishAndConsumeKeyEvent());
+}
+
+TEST_F(InputPublisherAndConsumerNoResamplingTest, StopProcessingFlushesPendingBatches) {
+    // Enable manual batch consumption
+    mAutoConsumeBatches = false;
+
+    // Publish a DOWN event to start a gesture
+    const nsecs_t downTime = systemTime(SYSTEM_TIME_MONOTONIC);
+    ASSERT_NO_FATAL_FAILURE(publishAndConsumeMotionDown(downTime));
+
+    // Block the looper to accumulate batches without processing them
+    blockLooper();
+
+    // Publish some MOVE events that should be batched
+    const Pointer pointer(0, 20, 30);
+    std::vector<uint32_t> publishedSeqs;
+
+    for (size_t i = 0; i < 3; ++i) {
+        uint32_t seq = ++mSeq;
+        publishedSeqs.push_back(seq);
+        PublishMotionArgs argsMove(AMOTION_EVENT_ACTION_MOVE, downTime, {pointer}, seq);
+        publishMotionEvent(*mPublisher, argsMove);
+    }
+
+    // Unblock looper so it can read events and put them in mBatches
+    unblockLooper();
+
+    // Wait for onBatchedInputEventPending to be called
+    std::optional<bool> notified = mBatchedInputPendingNotifications.popWithTimeout(TIMEOUT);
+    ASSERT_TRUE(notified.has_value()) << "Timed out waiting for onBatchedInputEventPending";
+
+    // Now request stopProcessing
+    sendMessage(LooperMessage::CALL_STOP_PROCESSING);
+
+    // Wait for the response
+    std::optional<std::unique_ptr<InputChannel>> channel =
+            mStopProcessingResponses.popWithTimeout(TIMEOUT);
+    ASSERT_TRUE(channel.has_value());
+    ASSERT_NE(nullptr, *channel);
+
+    // Verify that the publisher receives FINISHED signals for all batched events
+    for (uint32_t seq : publishedSeqs) {
+        Result<InputPublisher::ConsumerResponse> result =
+                receiveConsumerResponse(*mPublisher, TIMEOUT);
+        ASSERT_THAT(result, Ok());
+        ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*result));
+        const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*result);
+        EXPECT_EQ(seq, finish.seq);
+        EXPECT_FALSE(finish.handled);
+    }
 }
 
 } // namespace android

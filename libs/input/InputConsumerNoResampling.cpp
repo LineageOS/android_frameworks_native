@@ -195,32 +195,7 @@ InputConsumerNoResampling::InputConsumerNoResampling(
 
 InputConsumerNoResampling::~InputConsumerNoResampling() {
     ensureCalledOnLooperThread(__func__);
-    // If there are any remaining unread batches, send an ack for them and don't deliver
-    // them to callbacks.
-    for (auto& [_, batches] : mBatches) {
-        while (!batches.empty()) {
-            finishInputEvent(batches.front().header.seq, /*handled=*/false);
-            batches.pop();
-        }
-    }
-
-    while (!mOutboundQueue.empty()) {
-        processOutboundEvents();
-        // This is our last chance to ack the events. If we don't ack them here, we will get an ANR,
-        // so keep trying to send the events as long as they are present in the queue.
-    }
-    // However, it is still up to the app to finish any events that have already been delivered
-    // to the callbacks. If we wanted to change that behaviour and auto-finish all unfinished events
-    // that were already sent to callbacks, we could potentially loop through "mConsumeTimes"
-    // instead. We can't use "mBatchedSequenceNumbers" for this purpose, because it only contains
-    // batchable (i.e., ACTION_MOVE) events that were sent to the callbacks.
-    const size_t unfinishedEvents = mConsumeTimes.size();
-    LOG_IF(INFO, unfinishedEvents != 0)
-            << getName() << " has " << unfinishedEvents << " unfinished event(s)";
-    // Remove the fd from epoll, so that Looper does not call 'handleReceiveCallback' anymore.
-    // This must be done at the end of the destructor; otherwise, some of the other functions may
-    // call 'setFdEvents' as a side-effect, thus adding the fd back to the epoll set of the looper.
-    setFdEvents(0);
+    stopProcessing();
 }
 
 int InputConsumerNoResampling::handleReceiveCallback(int events) {
@@ -310,7 +285,7 @@ bool InputConsumerNoResampling::probablyHasInput() const {
     // Ideally, this would only be allowed to run on the looper thread, and in production, it will.
     // However, for testing, it's convenient to call this while the looper thread is blocked, so
     // we do not call ensureCalledOnLooperThread here.
-    return (!mBatches.empty()) || mChannel->probablyHasInput();
+    return (!mBatches.empty()) || (mChannel != nullptr && mChannel->probablyHasInput());
 }
 
 void InputConsumerNoResampling::reportTimeline(int32_t inputEventId, nsecs_t gpuCompletedTime,
@@ -340,6 +315,43 @@ void InputConsumerNoResampling::setFdEvents(int events) {
             mLooper->removeFd(mChannel->getFd());
         }
     }
+}
+
+std::unique_ptr<InputChannel> InputConsumerNoResampling::stopProcessing() {
+    ensureCalledOnLooperThread(__func__);
+    if (mChannel == nullptr) {
+        return nullptr;
+    }
+    // If there are any remaining unread batches, send an ack for them and don't deliver
+    // them to callbacks.
+    for (auto& [_, batches] : mBatches) {
+        while (!batches.empty()) {
+            finishInputEvent(batches.front().header.seq, /*handled=*/false);
+            batches.pop();
+        }
+    }
+
+    while (!mOutboundQueue.empty()) {
+        processOutboundEvents();
+        // This is our last chance to ack the events. If we don't ack them here, we will get an ANR,
+        // so keep trying to send the events as long as they are present in the queue.
+    }
+
+    // However, it is still up to the app to finish any events that have already been delivered
+    // to the callbacks. If we wanted to change that behaviour and auto-finish all unfinished events
+    // that were already sent to callbacks, we could potentially loop through "mConsumeTimes"
+    // instead. We can't use "mBatchedSequenceNumbers" for this purpose, because it only contains
+    // batchable (i.e., ACTION_MOVE) events that were sent to the callbacks.
+    const size_t unfinishedEvents = mConsumeTimes.size();
+    LOG_IF(INFO, unfinishedEvents != 0)
+            << getName() << " has " << unfinishedEvents << " unfinished event(s)";
+
+    // Remove the fd from epoll, so that Looper does not call 'handleReceiveCallback' anymore.
+    // This must be done at the end of the destructor; otherwise, some of the other functions may
+    // call 'setFdEvents' as a side-effect, thus adding the fd back to the epoll set of the looper.
+    setFdEvents(0);
+
+    return std::move(mChannel);
 }
 
 void InputConsumerNoResampling::consumeMessage(const InputMessage& msg) {
@@ -391,7 +403,7 @@ void InputConsumerNoResampling::consumeMessage(const InputMessage& msg) {
 
 void InputConsumerNoResampling::consumeMessages() {
     ensureCalledOnLooperThread(__func__);
-    while (true) {
+    while (mChannel != nullptr) {
         android::base::Result<InputMessage> result = mChannel->receiveMessage();
         if (!result.ok()) {
             switch (result.error().code()) {
