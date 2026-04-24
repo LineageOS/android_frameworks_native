@@ -47,6 +47,7 @@
 #include <chrono>
 #include <cinttypes>
 #include <compare>
+#include <future>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -16925,5 +16926,52 @@ INSTANTIATE_TEST_SUITE_P(
         [](const testing::TestParamInfo<InputDispatcherCrossDisplayGestureTestFixtureParam>& p) {
             return std::string{std::get<0>(p.param)};
         });
+
+using WaitForWindowTests = InputDispatcherTest;
+
+TEST_F(WaitForWindowTests, WaitForWindow_UnblocksWhenWindowAppears) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Test Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+
+    std::promise<bool> promise;
+    std::future<bool> future = promise.get_future();
+
+    std::thread t([&]() {
+        bool result = mDispatcher->waitForWindow(window->getToken(), 2s);
+        promise.set_value(result);
+    });
+
+    // Window should not be known yet.
+    ASSERT_EQ(std::future_status::timeout, future.wait_for(100ms));
+
+    // Update dispatcher with the window.
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+
+    // Now waitForWindow should return true.
+    ASSERT_EQ(std::future_status::ready, future.wait_for(500ms));
+    ASSERT_TRUE(future.get());
+
+    t.join();
+}
+
+TEST_F(WaitForWindowTests, WaitForWindow_TimesOut) {
+    sp<IBinder> token = sp<BBinder>::make();
+    ASSERT_FALSE(mDispatcher->waitForWindow(token, 10ms));
+}
+
+TEST_F(WaitForWindowTests, WaitForWindow_ReturnsImmediatelyIfWindowExists) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Test Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+
+    // Update dispatcher with the window.
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+
+    // waitForWindow should return true immediately.
+    ASSERT_TRUE(mDispatcher->waitForWindow(window->getToken(), 0ms));
+}
 
 } // namespace android::inputdispatcher

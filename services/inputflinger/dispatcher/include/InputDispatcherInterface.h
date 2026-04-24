@@ -28,6 +28,7 @@
 #include <input/Input.h>
 #include <input/InputDevice.h>
 #include <input/InputTransport.h>
+#include <chrono>
 #include <unordered_map>
 
 namespace android {
@@ -160,6 +161,14 @@ public:
      */
     virtual bool transferTouchOnDisplay(const sp<IBinder>& destChannelToken,
                                         ui::LogicalDisplayId displayId) = 0;
+
+    /**
+     * Block until the InputDispatcher is aware of the provided window, or timeout occurs.
+     *
+     * Returns true if the window is known, false if timed out.
+     */
+    virtual bool waitForWindow(const sp<IBinder>& windowToken,
+                               std::chrono::nanoseconds timeout) const = 0;
 
     /**
      * Sets focus on the specified window.
