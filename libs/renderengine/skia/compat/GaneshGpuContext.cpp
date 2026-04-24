@@ -30,6 +30,7 @@
 #include "../AutoBackendTexture.h"
 #include "GaneshBackendTexture.h"
 #include "skia/compat/SkiaBackendTexture.h"
+#include "tools/SkSharingProc.h"
 
 #include <android-base/macros.h>
 #include <common/trace.h>
@@ -131,6 +132,10 @@ void GaneshGpuContext::reportStatsForEachCache(
     SkiaMemoryReporter contextReporter(resourceMap, true);
     mGrContext->dumpMemoryStatistics(&contextReporter);
     reportStats(contextReporter, "context", mGrContext->getResourceCacheLimit());
+}
+
+void GaneshGpuContext::setupForCapture(SkSharingSerialContext& serialContext) {
+    serialContext.setDirectContext(this->mGrContext.get());
 }
 
 } // namespace android::renderengine::skia

@@ -33,6 +33,8 @@
 
 #include <memory>
 
+struct SkSharingSerialContext;
+
 namespace android::renderengine::skia {
 
 class PipelineCallbackHandler;
@@ -118,6 +120,8 @@ public:
     virtual void setResourceCacheLimit(size_t maxResourceBytes) = 0;
     virtual void purgeUnlockedScratchResources() = 0;
     virtual void resetContextIfApplicable() = 0; // No-op outside of GL (&& Ganesh at this point.)
+
+    virtual void setupForCapture(SkSharingSerialContext&) = 0;
 
     virtual void reportStatsForEachCache(
             const std::vector<ResourcePair>& resourceMap,

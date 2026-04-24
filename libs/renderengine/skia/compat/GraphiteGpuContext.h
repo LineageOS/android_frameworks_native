@@ -57,6 +57,8 @@ public:
                                                     const size_t cacheLimit)>
                                          dumpCache) const override;
 
+    void setupForCapture(SkSharingSerialContext&) override;
+
 private:
     DISALLOW_COPY_AND_ASSIGN(GraphiteGpuContext);
 

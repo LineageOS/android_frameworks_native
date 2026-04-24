@@ -938,7 +938,7 @@ void SkiaRenderEngine::drawLayersInternal(
 
     sk_sp<SkSurface> dstSurface = surfaceTextureRef->getOrCreateSurface(display.outputDataspace);
 
-    SkCanvas* dstCanvas = mCapture->tryCapture(dstSurface.get());
+    SkCanvas* dstCanvas = mCapture->tryCapture(dstSurface.get(), context);
     if (dstCanvas == nullptr) {
         ALOGE("Cannot acquire canvas from Skia.");
         resultPromise->set_value(base::unexpected(BAD_VALUE));
