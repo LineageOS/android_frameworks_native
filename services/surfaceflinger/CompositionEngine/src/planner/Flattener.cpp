@@ -52,6 +52,10 @@ bool isSameStack(const std::vector<const LayerState*>& incomingLayers,
             return false;
         }
 
+        if (incomingLayers[i]->isMoving()) {
+            continue;
+        }
+
         // Do not unflatten if source crop is only moved.
         if (FlagManager::getInstance().cache_when_source_crop_layer_only_moved() &&
             incomingLayers[i]->isSourceCropSizeEqual(*(existingLayers[i])) &&

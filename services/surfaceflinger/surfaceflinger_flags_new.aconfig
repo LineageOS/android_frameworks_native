@@ -303,6 +303,16 @@ flag {
 } # layer_caching_desktop_rollout
 
 flag {
+  name: "layer_caching_geometry_changes"
+  namespace: "core_graphics"
+  description: "Optimize layer caching for geometry changes"
+  bug: "330161045"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # layer_caching_geometry_changes
+
+flag {
   name: "local_tonemap_screenshots"
   namespace: "core_graphics"
   description: "Enables local tonemapping when capturing screenshots"
