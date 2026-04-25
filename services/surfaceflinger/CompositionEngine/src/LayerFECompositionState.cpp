@@ -30,6 +30,10 @@ void dumpVal(std::string& out, const char* name, half4 value) {
                   static_cast<float>(value.g), static_cast<float>(value.b));
 }
 
+void dumpVal(std::string& out, const char* name, const UnboundedSupportFloatRect& rect) {
+    android::base::StringAppendF(&out, "%s=%s ", name, rect.toString().c_str());
+}
+
 } // namespace
 
 std::string GenericLayerMetadataEntry::dumpAsString() const {
@@ -66,6 +70,9 @@ void LayerFECompositionState::dump(std::string& out) const {
 
     out.append("      ");
     dumpVal(out, "geomLayerBounds", geomLayerBounds);
+
+    out.append("      ");
+    dumpVal(out, "geomLayerCrop", geomLayerCrop);
 
     out.append("      ");
     dumpVal(out, "shadowLength", shadowSettings.length);
