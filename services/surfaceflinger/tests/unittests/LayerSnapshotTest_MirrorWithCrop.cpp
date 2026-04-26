@@ -339,6 +339,48 @@ TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropWithRotationOnSourceLayer) {
     EXPECT_EQ(cloneSnapshot->localTransform.ty(), 0.f);
 }
 
+TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropInheritsMaxDisplayBoundsExactly) {
+    // Source layer 11 is at (50, 50)
+    setPosition(11, 50, 50);
+
+    // Crop layer 12 is at origin, with no explicit crop set.
+    // It should inherit the max display bounds exactly.
+    setPosition(12, 0, 0);
+
+    mirrorLayerWithCrop(21, 2, 11, 12);
+
+    update(mSnapshotBuilder);
+
+    auto* snapshot = getSnapshot(21);
+    ASSERT_NE(snapshot, nullptr);
+
+    // Because the crop layer inherited max display bounds exactly, the mirrorCrop
+    // should be reset/empty.
+    EXPECT_FALSE(snapshot->mirrorCrop.has_value());
+}
+
+TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropInheritsMaxDisplayBoundsShifted) {
+    // Source layer 11 is at (50, 50)
+    setPosition(11, 50, 50);
+
+    // Crop layer 12 has a transform but no explicit crop set.
+    // It should inherit the max display bounds but translated/scaled.
+    // The width/height checks will catch it as unbounded.
+    setPosition(12, 100, 150);
+    setMatrix(12, 1.5f, 0, 0, 1.5f);
+
+    mirrorLayerWithCrop(21, 2, 11, 12);
+
+    update(mSnapshotBuilder);
+
+    auto* snapshot = getSnapshot(21);
+    ASSERT_NE(snapshot, nullptr);
+
+    // Because the crop layer inherited max display bounds (even though shifted),
+    // the mirrorCrop should be reset/empty.
+    EXPECT_FALSE(snapshot->mirrorCrop.has_value());
+}
+
 TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropWithRotationOnCropLayer) {
     // Source layer 11 is at (0, 0)
     setPosition(11, 0, 0);

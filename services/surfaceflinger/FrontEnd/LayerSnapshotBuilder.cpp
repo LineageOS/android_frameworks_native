@@ -1413,12 +1413,21 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
     }
     snapshot.geomInverseLayerTransform = snapshot.geomLayerTransform.inverse();
 
-    FloatRect parentBounds = parentSnapshot.geomLayerBounds;
-    parentBounds = snapshot.localTransform.inverse().transform(parentBounds);
-    snapshot.geomLayerBounds = requested.externalTexture || requested.renderCommandBufferFrameId
-            ? snapshot.bufferSize.toFloatRect()
-            : parentBounds;
-    snapshot.geomLayerCrop = parentBounds;
+    if (parentSnapshot.geomLayerBounds.isUnbounded() && !requested.externalTexture &&
+        !requested.renderCommandBufferFrameId) {
+        FloatRect transformedUnbounded = snapshot.localTransform.inverse().transform(
+                parentSnapshot.geomLayerBounds.toFloatRect());
+        snapshot.geomLayerBounds.setUnboundedValue(transformedUnbounded);
+        snapshot.geomLayerCrop.setUnboundedValue(transformedUnbounded);
+    } else {
+        FloatRect parentBounds = parentSnapshot.geomLayerBounds;
+        parentBounds = snapshot.localTransform.inverse().transform(parentBounds);
+        snapshot.geomLayerBounds =
+                requested.externalTexture || requested.renderCommandBufferFrameId
+                ? snapshot.bufferSize.toFloatRect()
+                : parentBounds;
+        snapshot.geomLayerCrop = parentBounds;
+    }
     if (!requested.crop.isEmpty()) {
         snapshot.geomLayerCrop = snapshot.geomLayerCrop.intersect(requested.crop);
     }
@@ -1864,8 +1873,9 @@ bool LayerSnapshotBuilder::updateMirrorLayerCrops(const Args& args) {
                 mirrorFromSnapshot &&
                 mirrorFromSnapshot->reachability != LayerSnapshot::Reachability::Unreachable &&
                 !mirrorFromSnapshot->invalidTransform;
+        const bool isUnbounded = cropBySnapshot && cropBySnapshot->geomLayerBounds.isUnbounded();
 
-        if (isValidMirror) {
+        if (isValidMirror && !isUnbounded) {
             newSnapshotsHaveMirrorCrop = true;
             // To calculate the crop in the mirrored layer's (source) coordinate space, we need to
             // transform the crop layer's bounds. This is done by creating a transform that maps
