@@ -66,6 +66,7 @@ struct StopCallbackInfo {
 std::vector<StartCallbackInfo> g_start_callbacks;
 std::vector<StopCallbackInfo> g_stop_callbacks;
 std::mutex g_callback_mutex;
+std::vector<datasource::InstanceContext> g_active_instances;
 
 typedef int CallbackHandle;
 
@@ -73,15 +74,20 @@ CallbackHandle RegisterOnTracingInstanceStartCallback(OnTracingStartCallback cb)
     std::lock_guard<std::mutex> lock(g_callback_mutex);
     CallbackHandle id = g_next_callback_id++;
     g_start_callbacks.push_back({id, cb});
+
+    // Fire callbacks for already running instances. Held under lock to guarantee
+    // we emit the start event before a concurrent Perfetto thread can emit a stop event.
+    for (const auto& inst : g_active_instances) {
+        cb(inst.inst_id, inst.config_bytes.data(), inst.config_bytes.size());
+    }
+
     return id;
 }
 
 void UnregisterOnTracingInstanceStartCallback(CallbackHandle handle) {
     std::lock_guard<std::mutex> lock(g_callback_mutex);
     auto& vec = g_start_callbacks;
-    vec.erase(std::remove_if(vec.begin(), vec.end(),
-                             [handle](const auto& info) { return info.id == handle; }),
-              vec.end());
+    std::erase_if(vec, [handle](const auto& info) { return info.id == handle; });
 }
 
 CallbackHandle RegisterOnTracingInstanceStopCallback(OnTracingStopCallback cb) {
@@ -94,9 +100,7 @@ CallbackHandle RegisterOnTracingInstanceStopCallback(OnTracingStopCallback cb) {
 void UnregisterOnTracingInstanceStopCallback(CallbackHandle handle) {
     std::lock_guard<std::mutex> lock(g_callback_mutex);
     auto& vec = g_stop_callbacks;
-    vec.erase(std::remove_if(vec.begin(), vec.end(),
-                             [handle](const auto& info) { return info.id == handle; }),
-              vec.end());
+    std::erase_if(vec, [handle](const auto& info) { return info.id == handle; });
 }
 
 namespace datasource {
@@ -126,11 +130,18 @@ static void* OnSetupCb(struct PerfettoDsImpl* ds, PerfettoDsInstanceIndex inst_i
         g_instance_configs[inst_id] = std::move(instance_config);
     }
 
+    // Copy callbacks to run outside the lock. This avoids calling foreign JNI code
+    // while holding a native lock (preventing deadlocks), but means a callback might
+    // fire shortly after being unregistered.
+    std::vector<StartCallbackInfo> callbacks_copy;
     {
         std::lock_guard<std::mutex> lock(g_callback_mutex);
-        for (const auto& info : g_start_callbacks) {
-            info.cb(inst_id, ds_config, ds_config_size);
-        }
+        g_active_instances.push_back({inst_id, context->config_bytes});
+        callbacks_copy = g_start_callbacks;
+    }
+
+    for (const auto& info : callbacks_copy) {
+        info.cb(inst_id, ds_config, ds_config_size);
     }
 
     return context;
@@ -153,11 +164,19 @@ static void OnDestroyCb(struct PerfettoDsImpl*, void* user_arg, void* instance_s
         }
     }
 
+    // Copy callbacks to run outside the lock. This avoids calling foreign JNI code
+    // while holding a native lock (preventing deadlocks), but means a callback might
+    // fire shortly after being unregistered.
+    std::vector<StopCallbackInfo> callbacks_copy;
     {
         std::lock_guard<std::mutex> lock(g_callback_mutex);
-        for (const auto& info : g_stop_callbacks) {
-            info.cb(inst_id, context->config_bytes.data(), context->config_bytes.size());
-        }
+        std::erase_if(g_active_instances,
+                      [inst_id](const auto& inst) { return inst.inst_id == inst_id; });
+        callbacks_copy = g_stop_callbacks;
+    }
+
+    for (const auto& info : callbacks_copy) {
+        info.cb(inst_id, context->config_bytes.data(), context->config_bytes.size());
     }
 
     delete context;
