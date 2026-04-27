@@ -310,9 +310,9 @@ std::string LayerSnapshot::getDebugString() const {
     std::stringstream debug;
     debug << "Snapshot{" << path.toString() << name << " isVisible=" << isVisible << " {"
           << getIsVisibleReason() << "} changes=" << changes.string()
-          << " layerStack=" << outputFilter.layerStack.id << " geomLayerBounds={"
-          << geomLayerBounds.left << "," << geomLayerBounds.top << "," << geomLayerBounds.bottom
-          << "," << geomLayerBounds.right << "}"
+          << " layerStack=" << outputFilter.layerStack.id
+          << " geomLayerBounds=" << geomLayerBounds.toString()
+          << " geomLayerCrop=" << geomLayerCrop.toString()
           << " geomLayerTransform={tx=" << geomLayerTransform.tx()
           << ",ty=" << geomLayerTransform.ty() << "}"
           << "}";
@@ -344,9 +344,9 @@ std::ostream& operator<<(std::ostream& out, const LayerSnapshot& obj) {
     out << obj.name << "\n    " << (obj.isVisible ? "visible" : "invisible")
         << " reason=" << obj.getIsVisibleReason();
 
-    if (!obj.geomLayerBounds.isEmpty()) {
+    if (!obj.geomLayerBounds.toFloatRect().isEmpty()) {
         out << "\n    bounds={" << obj.transformedBounds.left << "," << obj.transformedBounds.top
-            << "," << obj.transformedBounds.bottom << "," << obj.transformedBounds.right << "}";
+                << "," << obj.transformedBounds.bottom << "," << obj.transformedBounds.right << "}";
     }
 
     if (obj.geomLayerTransform.getType() != ui::Transform::IDENTITY) {

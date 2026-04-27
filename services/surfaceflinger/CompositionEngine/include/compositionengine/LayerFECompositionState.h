@@ -90,6 +90,78 @@ inline void PrintTo(const GenericLayerMetadataEntry& v, ::std::ostream* os) {
 
 using GenericLayerMetadataMap = std::unordered_map<std::string, GenericLayerMetadataEntry>;
 
+class UnboundedSupportFloatRect {
+public:
+    UnboundedSupportFloatRect() : mIsUnbounded(true) {}
+    explicit UnboundedSupportFloatRect(const FloatRect& rect) : mValue(rect), mIsUnbounded(false) {}
+
+    bool isUnbounded() const { return mIsUnbounded; }
+
+    FloatRect toFloatRect() const {
+        return mIsUnbounded ? mUnboundedValue : mValue;
+    }
+
+    void setValue(const FloatRect& rect) {
+        mValue = rect;
+        mIsUnbounded = false;
+    }
+
+    void setUnboundedValue(const FloatRect& unboundedValue) {
+        mIsUnbounded = true;
+        mUnboundedValue = unboundedValue;
+    }
+
+    std::string toString() const {
+        if (isUnbounded()) {
+            return "unbounded";
+        }
+        return toFloatRect().toString();
+    }
+
+    // Allow UnboundedSupportFloatRect to be used where FloatRect is expected.
+    //
+    // Example:
+    //
+    //   void floatRectConsumer(const FloatRect& rect);
+    //   UnboundedSupportFloatRect unboundedSupportFloatRect;
+    //   floatRectConsumer(unboundedSupportFloatRect)
+    operator FloatRect() const {
+        return toFloatRect();
+    }
+
+    // Allow UnboundedSupportFloatRect to be assigned from FloatRect.
+    //
+    // Example:
+    //
+    //   UnboundedSupportFloatRect unbounded = floatRect;
+    UnboundedSupportFloatRect& operator=(const FloatRect& rect) {
+        setValue(rect);
+        return *this;
+    }
+
+    UnboundedSupportFloatRect intersect(const UnboundedSupportFloatRect& other) const {
+        FloatRect intersectedRect = toFloatRect().intersect(other.toFloatRect());
+        if (isUnbounded() && other.isUnbounded()) {
+            UnboundedSupportFloatRect result;
+            result.setUnboundedValue(intersectedRect);
+            return result;
+        } else {
+            return UnboundedSupportFloatRect(intersectedRect);
+        }
+    }
+
+    UnboundedSupportFloatRect intersect(const FloatRect& other) const {
+        return UnboundedSupportFloatRect(toFloatRect().intersect(other));
+    }
+
+private:
+    FloatRect mValue;
+    FloatRect mUnboundedValue = kDefaultUnboundedRect;
+    bool mIsUnbounded = true;
+
+    static constexpr FloatRect kDefaultUnboundedRect = {-50000.f, -50000.f, 50000.f, 50000.f};
+};
+
 /*
  * Used by LayerFE::getCompositionState
  * Note that fields that affect HW composer state may need to be mirrored into
@@ -144,10 +216,10 @@ struct LayerFECompositionState {
     hal::BlendMode blendMode{hal::BlendMode::INVALID};
 
     // The bounds of the layer in layer local coordinates
-    FloatRect geomLayerBounds;
+    UnboundedSupportFloatRect geomLayerBounds;
 
     // The crop to apply to the layer in layer local coordinates
-    FloatRect geomLayerCrop;
+    UnboundedSupportFloatRect geomLayerCrop;
 
     ShadowSettings shadowSettings;
 

@@ -184,7 +184,8 @@ Rect getInputBoundsInDisplaySpace(const LayerSnapshot& snapshot, const FloatRect
     //            of the input space.
 
     // Crop the input bounds to ensure it is within the parent's bounds.
-    const FloatRect croppedInsetBoundsInLayer = snapshot.geomLayerBounds.intersect(insetBounds);
+    const FloatRect croppedInsetBoundsInLayer =
+            snapshot.geomLayerBounds.toFloatRect().intersect(insetBounds);
 
     const ui::Transform layerToScreen = getInputTransform(snapshot);
     const ui::Transform layerToDisplay = screenToDisplay * layerToScreen;
@@ -546,19 +547,21 @@ void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& req
  */
 void updateBoundsForEdgeExtension(LayerSnapshot& snapshot) {
     EdgeExtensionEffect& effect = snapshot.edgeExtensionEffect;
-
+    FloatRect bounds = snapshot.geomLayerBounds.toFloatRect();
+    FloatRect crop = snapshot.geomLayerCrop.toFloatRect();
     if (effect.extendsEdge(LEFT)) {
-        snapshot.geomLayerBounds.left = snapshot.geomLayerCrop.left;
+        bounds.left = crop.left;
     }
     if (effect.extendsEdge(RIGHT)) {
-        snapshot.geomLayerBounds.right = snapshot.geomLayerCrop.right;
+        bounds.right = crop.right;
     }
     if (effect.extendsEdge(TOP)) {
-        snapshot.geomLayerBounds.top = snapshot.geomLayerCrop.top;
+        bounds.top = crop.top;
     }
     if (effect.extendsEdge(BOTTOM)) {
-        snapshot.geomLayerBounds.bottom = snapshot.geomLayerCrop.bottom;
+        bounds.bottom = crop.bottom;
     }
+    snapshot.geomLayerBounds = bounds;
 
     snapshot.transformedBounds = snapshot.geomLayerTransform.transform(snapshot.geomLayerBounds);
 }
@@ -597,7 +600,7 @@ LayerSnapshot LayerSnapshotBuilder::getRootSnapshot() {
     snapshot.parentTransform.reset();
     snapshot.geomLayerTransform.reset();
     snapshot.geomInverseLayerTransform.reset();
-    snapshot.geomLayerBounds = getMaxDisplayBounds({});
+    snapshot.geomLayerBounds.setUnboundedValue(getMaxDisplayBounds({}));
     snapshot.roundedCorner = RoundedCornerState();
     snapshot.stretchEffect = {};
     snapshot.edgeExtensionEffect = {};
@@ -679,7 +682,7 @@ void LayerSnapshotBuilder::updateSnapshots(const Args& args) {
     if (args.parentCrop) {
         rootSnapshot.geomLayerBounds = *args.parentCrop;
     } else if (args.forceUpdate == ForceUpdateFlags::ALL || args.displayChanges) {
-        rootSnapshot.geomLayerBounds = getMaxDisplayBounds(args.displays);
+        rootSnapshot.geomLayerBounds.setUnboundedValue(getMaxDisplayBounds(args.displays));
     }
     if (args.displayChanges) {
         rootSnapshot.changes = RequestedLayerState::Changes::AffectsChildren |
