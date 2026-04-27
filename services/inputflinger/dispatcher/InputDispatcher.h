@@ -136,6 +136,8 @@ public:
                               bool isDragDrop, bool transferEntireGesture) override;
     bool transferTouchOnDisplay(const sp<IBinder>& destChannelToken,
                                 ui::LogicalDisplayId displayId) override;
+    bool waitForWindow(const sp<IBinder>& windowToken,
+                       std::chrono::nanoseconds timeout) const override;
 
     base::Result<std::unique_ptr<InputChannel>> createInputChannel(
             const std::string& name) override;
@@ -190,6 +192,7 @@ private:
 
     std::condition_variable mDispatcherIsAlive;
     mutable std::condition_variable mDispatcherEnteredIdle;
+    mutable std::condition_variable mWindowInfosCondition;
 
     // Input event tracer. The tracer will only exist on builds where input tracing is allowed.
     std::unique_ptr<trace::InputTracerInterface> mTracer GUARDED_BY(mLock);

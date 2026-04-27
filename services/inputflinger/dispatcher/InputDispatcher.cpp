@@ -5833,6 +5833,8 @@ void InputDispatcher::setInputWindowsLocked(
             oldWindowHandle->releaseChannel();
         }
     }
+
+    mWindowInfosCondition.notify_all();
 }
 
 std::list<CancellationOptions> InputDispatcher::DispatcherTouchState::updateFromWindowInfo(
@@ -6323,6 +6325,14 @@ bool InputDispatcher::transferTouchOnDisplay(const sp<IBinder>& destChannelToken
 
     return transferTouchGesture(fromToken, destChannelToken, /*isDragDrop=*/false,
                                 /*transferEntireGesture=*/false);
+}
+
+bool InputDispatcher::waitForWindow(const sp<IBinder>& windowToken,
+                                    std::chrono::nanoseconds timeout) const {
+    std::unique_lock _l(mLock);
+    return mWindowInfosCondition.wait_for(_l, timeout, [&]() REQUIRES(mLock) {
+        return mWindowInfos.findWindowHandle(windowToken) != nullptr;
+    });
 }
 
 void InputDispatcher::resetAndDropEverythingLocked(const char* reason) {
