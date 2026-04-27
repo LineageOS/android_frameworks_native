@@ -464,7 +464,7 @@ TEST_F(SchedulerTest, chooseRefreshRateForContentSelectsMaxRefreshRate) {
     const sp<MockLayer> layer = sp<MockLayer>::make(mFlinger.flinger());
     scheduler::LayerProps layerProps = {
             .visible = true,
-            .bounds = {0, 0, 0, 0},
+            .bounds = {0, 0, 1, 1},
             .transform = {},
             .setFrameRateVote = {},
             .frameRateSelectionPriority = Layer::PRIORITY_UNSET,
@@ -487,6 +487,45 @@ TEST_F(SchedulerTest, chooseRefreshRateForContentSelectsMaxRefreshRate) {
 
     // No-op if layer requirements have not changed.
     EXPECT_CALL(mSchedulerCallback, requestDisplayModes(_)).Times(0);
+    mScheduler->chooseRefreshRateForContent(/*LayerHierarchy*/ nullptr,
+                                            /*updateAttachedChoreographer*/ false);
+}
+
+TEST_F(SchedulerTest, chooseRefreshRateForContentFiltersEmptyBoundsLayers) {
+    auto selector = std::make_shared<RefreshRateSelector>(kDisplay1Modes, kDisplay1Mode60->getId());
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal, selector);
+
+    constexpr hal::PowerMode kPowerModeOn = hal::PowerMode::ON;
+    FTL_FAKE_GUARD(kMainThreadContext, mScheduler->setDisplayPowerMode(kDisplayId1, kPowerModeOn));
+
+    const ui::Size kDisplaySize = ui::Size(1000, 1000);
+    mScheduler->onPacesetterDisplaySizeChanged(kDisplaySize);
+
+    // Manually inject a requirement that votes for 60Hz.
+    // This updates the policy state so that the scheduler thinks it is handling a 60Hz layer.
+    auto layer = kLayer;
+    layer.vote = RefreshRateSelector::LayerVoteType::ExplicitExact;
+    layer.desiredRefreshRate = 60_Hz;
+    mScheduler->setContentRequirements({layer});
+
+    // Layer with empty bounds.
+    const sp<MockLayer> emptyBoundsLayer = sp<MockLayer>::make(mFlinger.flinger());
+    scheduler::LayerProps emptyBoundsLayerProps = {
+            .visible = true,
+            .bounds = {0, 0, 0, 0},
+            .transform = {},
+            .setFrameRateVote = {1_Hz, FrameRateCompatibility::Default},
+            .frameRateSelectionPriority = Layer::PRIORITY_UNSET,
+            .isSmallDirty = false,
+            .isFrontBuffered = false,
+            .refreshRateSelector = selector.get(),
+    };
+    mScheduler->recordLayerHistory(emptyBoundsLayer->getSequence(), emptyBoundsLayerProps, 0,
+                                   systemTime(), LayerHistory::LayerUpdateType::Buffer);
+
+    // The empty bounds layer should be filtered out early. Resulting summary should be empty.
+    // Fallback for empty summary is Descending (Max) rate = 120Hz.
+    EXPECT_CALL(mSchedulerCallback, requestDisplayModes(Is120Hz())).Times(1);
     mScheduler->chooseRefreshRateForContent(/*LayerHierarchy*/ nullptr,
                                             /*updateAttachedChoreographer*/ false);
 }
