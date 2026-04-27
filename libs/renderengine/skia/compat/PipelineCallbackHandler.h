@@ -110,8 +110,8 @@ protected:
     static constexpr uint32_t kMaxSerializedKeySizeInBytes = 1024;
     static constexpr uint32_t kMaxBlobSizeInBytes = 32768;
 
-    static sk_sp<SkData> CreateBlob(const std::vector<const PipelineData*>& keys,
-                                    uint32_t epochOfSave, uint32_t rebaseEpoch);
+    static sk_sp<SkData> CreateBlob(const std::vector<SerializedKeyInfo>& keys,
+                                    uint32_t epochOfSave);
     static bool UnpackBlob(SkData* src, std::vector<SerializedKeyInfo>* keysOut,
                            uint32_t* epochOfSave);
 
@@ -134,8 +134,8 @@ protected:
 
     using PipelineMap = std::unordered_map<PipelineKey, std::unique_ptr<PipelineData>, PipelineKey>;
 
-    static std::vector<const PipelineData*> Gather(const PipelineMap&, uint32_t currentEpoch,
-                                                   uint32_t* rebaseEpoch);
+    static std::vector<SerializedKeyInfo> Gather(const PipelineMap&, uint32_t currentEpoch,
+                                                 uint32_t* epochOfSave);
 
     std::chrono::time_point<std::chrono::steady_clock> mStartTime;
     PipelineMap mMap GUARDED_BY(mMutex);

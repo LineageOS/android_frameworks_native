@@ -336,23 +336,16 @@ SkSpan<const uint8_t> read_key_data(SkSpan<const uint8_t> src, SkData* data) {
 //         // key data
 //         the-actual-bytes
 //     }
-sk_sp<SkData> PipelineCallbackHandler::CreateBlob(const std::vector<const PipelineData*>& keys,
-                                                  uint32_t epochOfSave, uint32_t rebaseEpoch) {
+sk_sp<SkData> PipelineCallbackHandler::CreateBlob(const std::vector<SerializedKeyInfo>& keys,
+                                                  uint32_t epochOfSave) {
     if (keys.size() > kMaxNumSerializedPipelineKeys) {
         ALOGW("Failed max number of serialized keys limit");
     }
 
-    if (epochOfSave < rebaseEpoch) {
-        ALOGW("Invalid rebaseEpoch");
-        return nullptr;
-    }
-
-    epochOfSave -= rebaseEpoch;
-
     uint32_t requiredBytes = kHeaderSizeInBytes + keys.size() * kKeyPrefixSizeInBytes;
-    for (const PipelineData* key : keys) {
+    for (const SerializedKeyInfo& key : keys) {
         uint32_t keySizeInBytes =
-                key->mSerializedKey ? static_cast<uint32_t>(key->mSerializedKey->size()) : 0;
+                key.mSerializedKey ? static_cast<uint32_t>(key.mSerializedKey->size()) : 0;
         if (keySizeInBytes > kMaxSerializedKeySizeInBytes) {
             ALOGW("Failed max serialized key size limit");
         }
@@ -369,19 +362,16 @@ sk_sp<SkData> PipelineCallbackHandler::CreateBlob(const std::vector<const Pipeli
         ALOGE("Failed to write serialized key blob header");
         return nullptr;
     }
-    for (const PipelineData* key : keys) {
+    for (const SerializedKeyInfo& key : keys) {
         uint32_t keySizeInBytes =
-                key->mSerializedKey ? static_cast<uint32_t>(key->mSerializedKey->size()) : 0;
-        if (key->mLastUsageEpoch < rebaseEpoch) {
-            ALOGW("Invalid rebaseEpoch");
-            return nullptr;
-        }
-        bytes = write_key_prefix(bytes, {key->mLastUsageEpoch - rebaseEpoch, keySizeInBytes});
+                key.mSerializedKey ? static_cast<uint32_t>(key.mSerializedKey->size()) : 0;
+
+        bytes = write_key_prefix(bytes, {key.mLastUsageEpoch, keySizeInBytes});
         if (!bytes.begin()) {
             ALOGE("Failed to write serialized key blob key prefix");
             return nullptr;
         }
-        bytes = write_key_data(bytes, key->mSerializedKey.get());
+        bytes = write_key_data(bytes, key.mSerializedKey.get());
         if (!bytes.begin()) {
             ALOGE("Failed to write serialized key blob key data");
             return nullptr;
@@ -437,18 +427,20 @@ bool PipelineCallbackHandler::UnpackBlob(SkData* src, std::vector<SerializedKeyI
 // constraints:
 //    Each individual serialized key is <= kMaxSerializedKeySizeInBytes
 //    The total number of keys to be saved is <= kMaxNumSerializedPipelineKeys
-//    The total memory required to store the set of keys is <= kMaxBlobSizeInBytes
+//    The total memory required to store the set of keys is <= kMaxTotalSizeInBytes
 //    All of the keys being serialized were used in the last seven days of uptime.
 //
-// Additionally, Gather returns an epoch that can be used to rebase all the other epochs.
-// This value may be less than the actual minimum 'mLastUsageEpoch' of the returned
-// PipelinesData's.
-std::vector<const PipelineCallbackHandler::PipelineData*> PipelineCallbackHandler::Gather(
-        const PipelineMap& map, uint32_t currentEpoch, uint32_t* rebaseEpoch) {
-    std::vector<const PipelineData*> result;
+// Additionally, Gather rebases all the 'mLastUsageEpoch' values relative to
+// the returned 'epochOfSave' value. This means that, when the Blob is reloaded,
+// all the Pipeline epochs and 'mCurrentEpoch' will be their values from now
+// minus 'rebaseEpoch'. This serves to keep the epoch values (uint32_ts) within
+// range.
+std::vector<PipelineCallbackHandler::SerializedKeyInfo> PipelineCallbackHandler::Gather(
+        const PipelineMap& map, uint32_t currentEpoch, uint32_t* epochOfSave) {
+    std::vector<SerializedKeyInfo> result;
 
     size_t totalMemInBlob = kHeaderSizeInBytes;
-    *rebaseEpoch = currentEpoch;
+    uint32_t rebaseEpoch = currentEpoch;
 
     result.reserve(map.size());
     for (const auto& [_, value] : map) {
@@ -462,19 +454,27 @@ std::vector<const PipelineCallbackHandler::PipelineData*> PipelineCallbackHandle
             }
             totalMemInBlob += kKeyPrefixSizeInBytes;
             totalMemInBlob += value->mSerializedKey->size();
-            *rebaseEpoch = std::min(*rebaseEpoch, value->mLastUsageEpoch);
-            result.push_back(value.get());
+            rebaseEpoch = std::min(rebaseEpoch, value->mLastUsageEpoch);
+            result.push_back({value->mLastUsageEpoch, value->mSerializedKey});
         }
     }
 
-    std::sort(result.begin(), result.end(), [](const PipelineData* a, const PipelineData* b) {
-        // Sort into MRU -> LRU order
-        return a->mLastUsageEpoch > b->mLastUsageEpoch;
-    });
+    if (currentEpoch < rebaseEpoch) {
+        ALOGW("Invalid rebaseEpoch");
+        return {};
+    }
+
+    *epochOfSave = currentEpoch - rebaseEpoch;
+
+    std::sort(result.begin(), result.end(),
+              [](const SerializedKeyInfo& a, const SerializedKeyInfo& b) {
+                  // Sort into MRU -> LRU order
+                  return a.mLastUsageEpoch > b.mLastUsageEpoch;
+              });
 
     while (totalMemInBlob > kMaxBlobSizeInBytes) {
         totalMemInBlob -= kKeyPrefixSizeInBytes;
-        totalMemInBlob -= result.back()->mSerializedKey->size();
+        totalMemInBlob -= result.back().mSerializedKey->size();
         result.pop_back();
     }
 
@@ -482,6 +482,15 @@ std::vector<const PipelineCallbackHandler::PipelineData*> PipelineCallbackHandle
         // If necessary, drop the less recently used Pipelines. This should be very very rare.
         ALOGW("Hit max serialized key limit - dropping less recently used Pipelines");
         result.resize(kMaxNumSerializedPipelineKeys);
+    }
+
+    // Make a final pass to rebase all the 'mLastUsageEpoch' values
+    for (SerializedKeyInfo& keyInfo : result) {
+        if (keyInfo.mLastUsageEpoch < rebaseEpoch) {
+            ALOGW("Invalid rebaseEpoch");
+            return {};
+        }
+        keyInfo.mLastUsageEpoch -= rebaseEpoch;
     }
 
     return result;
@@ -503,13 +512,10 @@ bool PipelineCallbackHandler::maybeSaveCache() {
         return false;
     }
 
-    uint32_t rebaseEpoch = 0;
-    std::vector<const PipelineData*> pipelinesToSave = Gather(mMap, mCurrentEpoch, &rebaseEpoch);
+    uint32_t epochOfSave = 0;
+    std::vector<SerializedKeyInfo> pipelinesToSave = Gather(mMap, mCurrentEpoch, &epochOfSave);
 
-    // All the epochs in the blob will be rebased to 'rebaseEpoch'. This means that,
-    // when the Blob is reloaded, all the Pipeline epochs and 'mCurrentEpoch' will
-    // be their values from now minus 'rebaseEpoch'.
-    sk_sp<SkData> blob = CreateBlob(pipelinesToSave, mCurrentEpoch, rebaseEpoch);
+    sk_sp<SkData> blob = CreateBlob(pipelinesToSave, epochOfSave);
     if (!blob) {
         return false;
     }
