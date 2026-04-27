@@ -21,7 +21,7 @@
 
 /**
  * @file binder_ibinder_jni.h
- * @brief Conversions between AIBinder and android.os.IBinder
+ * @brief Conversions between AIBinder and `android.os.IBinder`
  */
 
 #pragma once
@@ -33,7 +33,7 @@
 __BEGIN_DECLS
 
 /**
- * Converts an android.os.IBinder object into an AIBinder* object.
+ * Converts an `android.os.IBinder` object into an AIBinder* object.
  *
  * If the binder is null, null is returned. If this binder object was originally an
  * AIBinder object, the original object is returned. The returned object has one refcount
@@ -42,7 +42,7 @@ __BEGIN_DECLS
  * Available since API level 29.
  *
  * \param env Java environment. Must not be null.
- * \param binder android.os.IBinder java object.
+ * \param binder `android.os.IBinder` java object.
  *
  * \return an AIBinder object representing the Java binder object. If either parameter is null, or
  * the Java object is of the wrong type, this will return null.
@@ -51,7 +51,7 @@ __attribute__((warn_unused_result)) AIBinder* AIBinder_fromJavaBinder(JNIEnv* en
         __INTRODUCED_IN(29);
 
 /**
- * Converts an AIBinder* object into an android.os.IBinder object.
+ * Converts an AIBinder* object into an `android.os.IBinder` object.
  *
  * If the binder is null, null is returned. If this binder object was originally an IBinder object,
  * the original java object will be returned.
@@ -67,7 +67,7 @@ __attribute__((warn_unused_result)) AIBinder* AIBinder_fromJavaBinder(JNIEnv* en
  * \param env Java environment. Must not be null.
  * \param binder the object to convert.
  *
- * \return an android.os.IBinder object or null if the parameters were null.
+ * \return an `android.os.IBinder` object or null if the parameters were null.
  */
 __attribute__((warn_unused_result)) jobject AIBinder_toJavaBinder(JNIEnv* env, AIBinder* binder)
         __INTRODUCED_IN(29);
