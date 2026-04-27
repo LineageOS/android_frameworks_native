@@ -672,7 +672,7 @@ status_t InputPublisher::publishMotionEvent(
                 mInputVerifier.processMovement(deviceId, eventTime, source, action, actionButton,
                                                pointerCount, pointerProperties, pointerCoords,
                                                flags, buttonState, downTime);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             LOG(ERROR) << "Bad stream: " << result.error();
             return BAD_VALUE;
         }
@@ -755,7 +755,7 @@ status_t InputPublisher::publishTouchModeEvent(uint32_t seq, int32_t eventId, bo
 
 android::base::Result<InputPublisher::ConsumerResponse> InputPublisher::receiveConsumerResponse() {
     android::base::Result<InputMessage> result = mChannel->receiveMessage();
-    if (!result.ok()) {
+    if (!result.has_value()) {
         if (debugTransportPublisher() && result.error().code() != WOULD_BLOCK) {
             LOG(INFO) << "channel '" << mChannel->getName() << "' publisher ~ " << __func__ << ": "
                       << result.error().message();

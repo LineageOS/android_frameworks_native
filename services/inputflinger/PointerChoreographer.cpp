@@ -106,7 +106,8 @@ PointerChoreographer::PointerChoreographer(InputListenerInterface& inputListener
 #if defined(__ANDROID__)
                     android::base::Result<android::gui::WindowInfosUpdate> result =
                             SurfaceComposerClient::getDefault()->addWindowInfosListener(listener);
-                    LOG_IF(FATAL, !result.ok()) << "Can't add window listener, pointers won't work";
+                    LOG_IF(FATAL, !result.has_value())
+                            << "Can't add window listener, pointers won't work";
                     return result->windowInfos;
 #else
                     gui::WindowInfosUpdate emptyUpdate;

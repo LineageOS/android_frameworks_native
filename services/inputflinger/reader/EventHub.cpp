@@ -373,7 +373,7 @@ static base::Result<std::shared_ptr<PropertyMap>> loadConfiguration(
     }
     base::Result<std::shared_ptr<PropertyMap>> propertyMap =
             PropertyMap::load(configurationFile.c_str());
-    if (propertyMap.ok()) {
+    if (propertyMap.has_value()) {
         propertyMap.value()->addProperty("configurationFile", configurationFile);
     }
 
@@ -2178,7 +2178,7 @@ std::vector<RawEvent> EventHub::getEvents(int timeoutMillis) {
         if (mPendingINotify && mPendingEventIndex >= mPendingEventCount) {
             mPendingINotify = false;
             const auto res = readNotifyLocked();
-            if (!res.ok()) {
+            if (!res.has_value()) {
                 ALOGW("Failed to read from inotify: %s", res.error().message().c_str());
             }
             deviceChanged = true;
@@ -2547,7 +2547,7 @@ void EventHub::openDeviceLocked(const std::string& devicePath) {
     std::shared_ptr<PropertyMap> configuration = nullptr;
     std::string configFile;
     auto propertyMapResult = loadConfiguration(identifier);
-    if (!propertyMapResult.ok()) {
+    if (!propertyMapResult.has_value()) {
         // Most devices don't specify an input device configuration file, therefore suppress those
         // prints.
         ALOGE_IF(propertyMapResult.error().code() != ENOENT,

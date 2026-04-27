@@ -243,7 +243,7 @@ int64_t millis(std::chrono::nanoseconds t) {
 Result<void> validateMotionEvent(int32_t action, int32_t actionButton, size_t pointerCount,
                                  const PointerProperties* pointerProperties) {
     Result<void> actionCheck = checkMotionAction(action, actionButton, pointerCount);
-    if (!actionCheck.ok()) {
+    if (!actionCheck.has_value()) {
         return actionCheck;
     }
     if (pointerCount < 1 || pointerCount > MAX_POINTERS) {
@@ -947,7 +947,7 @@ InputDispatcher::InputDispatcher(
 #if defined(__ANDROID__)
     android::base::Result<gui::WindowInfosUpdate> result =
             SurfaceComposerClient::getDefault()->addWindowInfosListener(mWindowInfoListener);
-    LOG_IF(FATAL, !result.ok()) << "Can't listen for window info. Input will not work";
+    LOG_IF(FATAL, !result.has_value()) << "Can't listen for window info. Input will not work";
     onWindowInfosChanged(*result);
 #endif
     mKeyRepeatState.lastKeyEntry = nullptr;
@@ -2733,7 +2733,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
                                                                            entry.eventTime)
                                                                  : std::nullopt,
                                                          /*forwardingWindowToken=*/nullptr);
-                if (!addResult.ok()) {
+                if (!addResult.has_value()) {
                     LOG(ERROR) << "Error while processing " << entry << " for "
                                << windowHandle->getName();
                     dump();
@@ -3238,7 +3238,7 @@ void InputDispatcher::DispatcherTouchState::addPointerWindowTarget(
                                                        /*destinationDisplay=*/windowInfo.displayId));
     }
     Result<void> result = it->addPointers(pointerIds, transform);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         dump();
         LOG(FATAL) << result.error().message();
     }
@@ -4237,7 +4237,7 @@ int InputDispatcher::handleReceiveCallback(int events, sp<IBinder> connectionTok
         for (;;) {
             Result<InputPublisher::ConsumerResponse> result =
                     connection->inputPublisher.receiveConsumerResponse();
-            if (!result.ok()) {
+            if (!result.has_value()) {
                 status = result.error().code();
                 break;
             }
@@ -4585,7 +4585,7 @@ std::unique_ptr<MotionEntry> InputDispatcher::splitMotionEvent(
                                /*historySize=*/0, originalMotionEntry.pointerProperties,
                                originalMotionEntry.pointerCoords, pointerIds,
                                [&]() { return originalMotionEntry.getDescription(); });
-    if (!result.ok()) {
+    if (!result.has_value()) {
         logDispatchStateLocked();
         LOG(FATAL) << "Could not split motion: " << originalMotionEntry
                    << ", pointers: " << pointerIds << " : " << result.error();
@@ -4663,7 +4663,7 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
             << ", scanCode=0x" << args.scanCode << ", metaState=0x" << args.metaState
             << ", downTime=" << std::dec << args.downTime << "ns";
     Result<void> keyCheck = validateKeyEvent(args.action);
-    if (!keyCheck.ok()) {
+    if (!keyCheck.has_value()) {
         LOG(ERROR) << "invalid key event: " << keyCheck.error();
         return;
     }
@@ -4777,7 +4777,7 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
     Result<void> motionCheck =
             validateMotionEvent(args.action, args.actionButton, args.getPointerCount(),
                                 args.pointerProperties.data());
-    if (!motionCheck.ok()) {
+    if (!motionCheck.has_value()) {
         std::scoped_lock _l(mLock);
         logDispatchStateLocked();
         LOG(FATAL) << "Invalid event: " << args.dump() << "; reason: " << motionCheck.error();
@@ -4800,7 +4800,7 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
                                            args.actionButton, args.getPointerCount(),
                                            args.pointerProperties.data(), args.pointerCoords.data(),
                                            args.flags, args.buttonState, args.downTime);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             logDispatchStateLocked();
             LOG(FATAL) << "Bad stream: " << result.error() << " caused by " << args.dump();
         } else if (*result) {
@@ -5005,7 +5005,7 @@ bool InputDispatcher::shouldRejectInjectedMotionLocked(const MotionEvent& motion
                                      motionEvent.getPointerProperties(),
                                      motionEvent.getSamplePointerCoords(), flags.get(),
                                      motionEvent.getButtonState(), motionEvent.getDownTime());
-    if (!result.ok()) {
+    if (!result.has_value()) {
         logDispatchStateLocked(/*delay=*/0ms);
         LOG(ERROR) << "Inconsistent event: " << motionEvent << ", reason: " << result.error();
         return true;
@@ -5019,7 +5019,7 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
                                                             std::chrono::milliseconds timeout,
                                                             uint32_t policyFlags) {
     Result<void> eventValidation = validateInputEvent(*event);
-    if (!eventValidation.ok()) {
+    if (!eventValidation.has_value()) {
         LOG(INFO) << "Injection failed: invalid event: " << eventValidation.error();
         return InputEventInjectionResult::FAILED;
     }
@@ -6600,7 +6600,7 @@ status_t InputDispatcher::pilferPointersLocked(const sp<IBinder>& token) {
     ScopedSyntheticEventTracer traceContext(mTracer);
     const auto result =
             mTouchStates.pilferPointers(token, *requestingConnection, traceContext.getTracker());
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error().code();
     }
 
@@ -7405,7 +7405,7 @@ void InputDispatcher::displayRemoved(ui::LogicalDisplayId displayId) {
 }
 
 void InputDispatcher::onWindowInfosChanged(const gui::WindowInfosUpdate& update) {
-    if (auto result = validateWindowInfosUpdate(update); !result.ok()) {
+    if (auto result = validateWindowInfosUpdate(update); !result.has_value()) {
         {
             // acquire lock
             std::scoped_lock _l(mLock);

@@ -142,7 +142,7 @@ std::list<NotifyArgs> SensorInputMapper::reconfigure(nsecs_t when,
                 axisInfo.axis = -1;
                 // Check key layout map for sensor data mapping to axes
                 auto ret = getDeviceContext().mapSensor(abs);
-                if (ret.ok()) {
+                if (ret.has_value()) {
                     InputDeviceSensorType sensorType = (*ret).first;
                     int32_t sensorDataIndex = (*ret).second;
                     const Axis& axis = createAxis(axisInfo, rawAxisInfo.value());

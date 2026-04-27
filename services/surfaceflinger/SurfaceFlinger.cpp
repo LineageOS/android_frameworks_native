@@ -8437,7 +8437,7 @@ SurfaceFlinger::setScreenshotSnapshotsAndDisplayState(ScreenshotArgs& args,
                 }
 
                 auto layersResult = getLayerSnapshotsForScreenshots(args.snapshotRequest);
-                if (!layersResult.ok()) {
+                if (!layersResult.has_value()) {
                     return base::unexpected<status_t>(layersResult.error());
                 }
                 args.layers = std::move(layersResult.value());
@@ -8536,7 +8536,7 @@ void SurfaceFlinger::captureScreenCommon(ScreenshotArgs& args, ui::PixelFormat r
     args.captureListener = captureListener;
 
     auto result = setScreenshotSnapshotsAndDisplayState(args, reqPixelFormat);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         invokeScreenCaptureError(result.error(), captureListener);
         return;
     }
@@ -8809,7 +8809,7 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::captureScreenshot(
                 ftl::Future(std::move(hdrRenderFuture))
                         .then([&, hdrSdrRatio, dataspace = captureResults.capturedDataspace, buffer,
                                hdrBuffer, gainmapBuffer](FenceResult fenceResult) -> FenceResult {
-                            if (!fenceResult.ok()) {
+                            if (!fenceResult.has_value()) {
                                 return fenceResult;
                             }
 
@@ -9570,7 +9570,7 @@ std::shared_ptr<renderengine::ExternalTexture> SurfaceFlinger::getExternalTextur
             bufferData.flags.test(BufferData::BufferDataChange::cachedBufferChanged);
     if (cachedBufferChanged && bufferData.buffer) {
         auto result = ClientCache::getInstance().add(bufferData.cachedBuffer, bufferData.buffer);
-        if (result.ok()) {
+        if (result.has_value()) {
             return result.value();
         }
 
@@ -9789,7 +9789,7 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
                 std::unordered_set<uint32_t> visited;
                 auto isLayerSecureResult =
                         mLayerLifecycleManager.isLayerSecure(args.rootLayerId.value(), visited);
-                if (!isLayerSecureResult.ok()) {
+                if (!isLayerSecureResult.has_value()) {
                     // Cycle found in parent layers
                     return base::unexpected<status_t>(isLayerSecureResult.error());
                 }

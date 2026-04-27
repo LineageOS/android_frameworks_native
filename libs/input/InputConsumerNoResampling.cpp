@@ -390,7 +390,7 @@ std::vector<InputMessage> InputConsumerNoResampling::readAllMessages() {
     std::vector<InputMessage> messages;
     while (true) {
         android::base::Result<InputMessage> result = mChannel->receiveMessage();
-        if (result.ok()) {
+        if (result.has_value()) {
             const InputMessage& msg = *result;
             const auto [_, inserted] =
                     mConsumeTimes.emplace(msg.header.seq, systemTime(SYSTEM_TIME_MONOTONIC));
@@ -402,7 +402,7 @@ std::vector<InputMessage> InputConsumerNoResampling::readAllMessages() {
             // in the same process.
             ATRACE_ASYNC_BEGIN("InputConsumer processing", /*cookie=*/msg.header.seq);
             messages.push_back(msg);
-        } else { // !result.ok()
+        } else { // !result.has_value()
             switch (result.error().code()) {
                 case WOULD_BLOCK: {
                     return messages;
