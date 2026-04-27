@@ -1047,20 +1047,14 @@ private:
     std::mutex mMutex;
     sp<BLASTBufferQueue> mBbq GUARDED_BY(mMutex);
     bool mDestroyed GUARDED_BY(mMutex) = false;
+    bool mStarted GUARDED_BY(mMutex) = false;
     AsyncWorker mAllocWorker;
     std::atomic<pid_t> mAllocWorkerTid{-1};
 
 public:
     BBQSurface(const sp<IGraphicBufferProducer>& igbp, bool controlledByApp,
                const sp<IBinder>& scHandle, const sp<BLASTBufferQueue>& bbq)
-          : Surface(igbp, controlledByApp, scHandle), mBbq(bbq) {
-        if (com_android_graphics_libgui_flags_allocate_buffer_priority_inheritance()) {
-            mAllocWorker.post([this] {
-                androidSetThreadName("allocateBuffers");
-                mAllocWorkerTid.store(gettid(), std::memory_order_relaxed);
-            });
-        }
-    }
+          : Surface(igbp, controlledByApp, scHandle), mBbq(bbq) {}
 
     void allocateBuffers() override {
         ATRACE_CALL();
@@ -1087,7 +1081,7 @@ public:
 
     void allocateBuffersCallerPriority(uint32_t reqWidth, uint32_t reqHeight) {
         std::optional<int> callerPriority;
-        pid_t workerTid = mAllocWorkerTid.load(std::memory_order_relaxed);
+        std::optional<pid_t> workerTid = ensureWorkerStarted();
         int callerScheduler = sched_getscheduler(0);
         switch (callerScheduler & ~SCHED_RESET_ON_FORK) {
             // For fair policies, we can set worker thread's priority
@@ -1113,22 +1107,37 @@ public:
         }
 
         // If the allocation thread is already running, set its priority here so that the
-        // scheduler has the right priority when we wake it up. On the rare chance we're
-        // here before the allocation thread has started, the best we can do is have the
-        // allocation thread update its own priority.
-        if (callerPriority.has_value() && workerTid != -1) {
-            androidSetThreadPriority(workerTid, *callerPriority);
+        // scheduler has the right priority when we wake it up. If the allocation thread
+        // hasn't finished starting yet, the best we can do is have the allocation thread
+        // update its own priority. Note that in that case, it probably inherited the
+        // correct priority anyway - unless the calling thread had SCHED_RESET_ON_FORK.
+        if (callerPriority.has_value() && workerTid.has_value()) {
+            androidSetThreadPriority(*workerTid, *callerPriority);
         }
 
         auto gbp = getIGraphicBufferProducer();
         mAllocWorker.post([reqWidth, reqHeight, gbp = getIGraphicBufferProducer(),
                            reqFormat = mReqFormat, reqUsage = mReqUsage, workerTid,
                            callerPriority]() {
-            if (callerPriority.has_value() && workerTid == -1) {
+            if (callerPriority.has_value() && !workerTid.has_value()) {
                 androidSetThreadPriority(gettid(), *callerPriority);
             }
             gbp->allocateBuffers(reqWidth, reqHeight, reqFormat, reqUsage);
         });
+    }
+
+    std::optional<pid_t> ensureWorkerStarted() {
+        std::lock_guard _lock{mMutex};
+        if (!mStarted) {
+            mStarted = true;
+            mAllocWorker.post([this] {
+                androidSetThreadName("allocateBuffers");
+                mAllocWorkerTid.store(gettid(), std::memory_order_relaxed);
+            });
+            return std::nullopt;
+        }
+        pid_t workerTid = mAllocWorkerTid.load(std::memory_order_relaxed);
+        return workerTid != -1 ? std::optional(workerTid) : std::nullopt;
     }
 
     status_t setFrameTimelineInfo(uint64_t frameNumber,
