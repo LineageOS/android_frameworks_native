@@ -101,14 +101,6 @@ cc_test {
             "frameworks/native/libs/input",
         ],
     },
-    target: {
-        android: {
-            shared_libs: [
-                "libvintf",
-                "libc++",
-            ],
-        },
-    },
     sanitize: {
         hwaddress: true,
         undefined: true,
@@ -127,6 +119,7 @@ cc_test {
     static_libs: [
         "libflagtest",
         "libgmock",
+        "libkernelconfigs",
     ],
     require_root: true,
     test_options: {
