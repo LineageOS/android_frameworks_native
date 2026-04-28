@@ -240,7 +240,7 @@ int InputConsumerNoResampling::handleReceiveCallback(int events) {
 
     int handledEvents = 0;
     if (events & ALOOPER_EVENT_INPUT) {
-        handleMessages(readAllMessages());
+        consumeMessages();
         handledEvents |= ALOOPER_EVENT_INPUT;
     }
 
@@ -342,70 +342,61 @@ void InputConsumerNoResampling::setFdEvents(int events) {
     }
 }
 
-void InputConsumerNoResampling::handleMessages(std::vector<InputMessage>&& messages) {
-    for (const InputMessage& msg : messages) {
-        if (msg.header.type == InputMessage::Type::MOTION) {
-            const int32_t action = msg.body.motion.action;
-            const DeviceId deviceId = msg.body.motion.deviceId;
-            const int32_t source = msg.body.motion.source;
-            const bool batchableEvent = isBatchableEvent(msg);
+void InputConsumerNoResampling::consumeMessage(const InputMessage& msg) {
+    const auto [_, inserted] =
+            mConsumeTimes.emplace(msg.header.seq, systemTime(SYSTEM_TIME_MONOTONIC));
+    LOG_ALWAYS_FATAL_IF(!inserted, "Already have a consume time for seq=%" PRIu32, msg.header.seq);
 
-            const bool canResample = (mResamplerCreator != nullptr) &&
-                    (isFromSource(source, AINPUT_SOURCE_CLASS_POINTER));
-            if (canResample) {
-                if (action == AMOTION_EVENT_ACTION_DOWN) {
-                    if (std::unique_ptr<Resampler> resampler = mResamplerCreator();
-                        resampler != nullptr) {
-                        const auto [_, inserted] =
-                                mResamplers.insert(std::pair(deviceId, std::move(resampler)));
-                        LOG_IF(WARNING, !inserted) << deviceId << "already exists in mResamplers";
-                    }
+    ATRACE_ASYNC_BEGIN("InputConsumer processing", /*cookie=*/msg.header.seq);
+
+    if (msg.header.type == InputMessage::Type::MOTION) {
+        const int32_t action = msg.body.motion.action;
+        const DeviceId deviceId = msg.body.motion.deviceId;
+        const int32_t source = msg.body.motion.source;
+        const bool batchableEvent = isBatchableEvent(msg);
+
+        const bool canResample = (mResamplerCreator != nullptr) &&
+                (isFromSource(source, AINPUT_SOURCE_CLASS_POINTER));
+        if (canResample) {
+            if (action == AMOTION_EVENT_ACTION_DOWN) {
+                if (std::unique_ptr<Resampler> resampler = mResamplerCreator();
+                    resampler != nullptr) {
+                    const auto [_, resamplerInserted] =
+                            mResamplers.insert(std::pair(deviceId, std::move(resampler)));
+                    LOG_IF(WARNING, !resamplerInserted)
+                            << deviceId << " already exists in mResamplers";
                 }
             }
+        }
 
-            if (batchableEvent) {
-                // add it to batch
-                mBatches[deviceId].emplace(msg);
-            } else {
-                // consume all pending batches for this device immediately
-                consumeBatchedInputEvents(deviceId, /*requestedFrameTime=*/
-                                          std::numeric_limits<nsecs_t>::max());
-                if (canResample &&
-                    (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL)) {
-                    LOG_IF(INFO, mResamplers.erase(deviceId) == 0)
-                            << deviceId << "does not exist in mResamplers";
-                }
-                handleMessage(msg);
-            }
+        if (batchableEvent) {
+            // add it to batch
+            mBatches[deviceId].emplace(msg);
         } else {
-            // Non-motion events shouldn't force the consumption of pending batched events
+            // consume all pending batches for this device immediately
+            consumeBatchedInputEvents(deviceId, /*requestedFrameTime=*/
+                                      std::numeric_limits<nsecs_t>::max());
+            if (canResample &&
+                (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL)) {
+                LOG_IF(INFO, mResamplers.erase(deviceId) == 0)
+                        << deviceId << "does not exist in mResamplers";
+            }
             handleMessage(msg);
         }
+    } else {
+        // Non-motion events shouldn't force the consumption of pending batched events
+        handleMessage(msg);
     }
-    // At the end of this, if we still have pending batches, notify the receiver about it.
-    notifyBatchedInputPending();
 }
 
-std::vector<InputMessage> InputConsumerNoResampling::readAllMessages() {
-    std::vector<InputMessage> messages;
+void InputConsumerNoResampling::consumeMessages() {
+    ensureCalledOnLooperThread(__func__);
     while (true) {
         android::base::Result<InputMessage> result = mChannel->receiveMessage();
-        if (result.has_value()) {
-            const InputMessage& msg = *result;
-            const auto [_, inserted] =
-                    mConsumeTimes.emplace(msg.header.seq, systemTime(SYSTEM_TIME_MONOTONIC));
-            LOG_ALWAYS_FATAL_IF(!inserted, "Already have a consume time for seq=%" PRIu32,
-                                msg.header.seq);
-
-            // Trace the event processing timeline - event was just read from the socket
-            // TODO(b/329777420): distinguish between multiple instances of InputConsumer
-            // in the same process.
-            ATRACE_ASYNC_BEGIN("InputConsumer processing", /*cookie=*/msg.header.seq);
-            messages.push_back(msg);
-        } else { // !result.has_value()
+        if (!result.ok()) {
             switch (result.error().code()) {
                 case WOULD_BLOCK: {
-                    return messages;
+                    break;
                 }
                 case DEAD_OBJECT: {
                     LOG(FATAL) << "Got a dead object for " << mChannel->getName();
@@ -420,8 +411,13 @@ std::vector<InputMessage> InputConsumerNoResampling::readAllMessages() {
                     break;
                 }
             }
+            break;
         }
+
+        consumeMessage(*result);
     }
+    // At the end of this, if we still have pending batches, notify the receiver about it.
+    notifyBatchedInputPending();
 }
 
 void InputConsumerNoResampling::notifyBatchedInputPending() {
