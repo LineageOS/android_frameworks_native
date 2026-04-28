@@ -17,10 +17,11 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wconversion"
 
-#include <com_android_graphics_libgui_flags.h>
+#include <SkColor.h>
 #include <android/ipcrenderbuffer/IPCRecordingCanvas.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
-#include <SkColor.h>
+#include <com_android_graphics_libgui_flags.h>
+#include <flag_macros.h>
 #include "TransactionTestHarnesses.h"
 
 #include <map>
@@ -296,10 +297,6 @@ protected:
     void runComparisonTest(std::function<void(ComparisonHarness&)> testLogic,
                            std::function<bool(Color)> filter = nullptr, bool fuzzyMatch = false,
                            double maxRmse = 5.0) {
-        if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
-            GTEST_SKIP();
-        }
-
         std::unique_ptr<ScreenCapture> scBuffer;
         std::unique_ptr<ScreenCapture> scRender;
 
@@ -332,7 +329,9 @@ protected:
     }
 };
 
-TEST_F(LayerRenderComparisonTest, ChildLayerPositioning) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, ChildLayerPositioning,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     runComparisonTest([](ComparisonHarness& harness) {
         sp<SurfaceControl> parent = harness.createLayer("Parent", 64, 64);
         harness.fillLayerColor(parent, Color::RED, 64, 64);
@@ -348,7 +347,9 @@ TEST_F(LayerRenderComparisonTest, ChildLayerPositioning) {
     });
 }
 
-TEST_F(LayerRenderComparisonTest, ChildLayerCropping) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, ChildLayerCropping,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     runComparisonTest([](ComparisonHarness& harness) {
         sp<SurfaceControl> parent = harness.createLayer("Parent", 64, 64);
         harness.fillLayerColor(parent, Color::RED, 64, 64);
@@ -365,7 +366,9 @@ TEST_F(LayerRenderComparisonTest, ChildLayerCropping) {
     });
 }
 
-TEST_F(LayerRenderComparisonTest, ChildLayerScaling) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, ChildLayerScaling,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     runComparisonTest([](ComparisonHarness& harness) {
         sp<SurfaceControl> parent = harness.createLayer("Parent", 64, 64);
         harness.fillLayerColor(parent, Color::RED, 64, 64);
@@ -382,7 +385,9 @@ TEST_F(LayerRenderComparisonTest, ChildLayerScaling) {
     });
 }
 
-TEST_F(LayerRenderComparisonTest, ChildLayerAlpha) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, ChildLayerAlpha,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     runComparisonTest([](ComparisonHarness& harness) {
         sp<SurfaceControl> parent = harness.createLayer("Parent", 64, 64);
         harness.fillLayerColor(parent, Color::RED, 64, 64);
@@ -399,7 +404,9 @@ TEST_F(LayerRenderComparisonTest, ChildLayerAlpha) {
     });
 }
 
-TEST_F(LayerRenderComparisonTest, ParentScalingChildCrop) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, ParentScalingChildCrop,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     // Scaling the buffer based quadrant produces some blended regions whereas the
     // RenderCommandBuffer based ones remain perfectly sharp. We only expect matching
     // on pixels that are one of the solid colors we constructed the quadrants with.
@@ -425,7 +432,9 @@ TEST_F(LayerRenderComparisonTest, ParentScalingChildCrop) {
     }, quadrantFilter);
 }
 
-TEST_F(LayerRenderComparisonTest, ParentCropChildScaling) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, ParentCropChildScaling,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     auto quadrantFilter = [](Color c) {
         return c == Color::RED || c == Color::GREEN || c == Color::BLUE || c == Color::WHITE ||
                 c == Color::BLACK;
@@ -448,7 +457,9 @@ TEST_F(LayerRenderComparisonTest, ParentCropChildScaling) {
     }, quadrantFilter);
 }
 
-TEST_F(LayerRenderComparisonTest, ParentRotationChildCrop) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, ParentRotationChildCrop,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     auto quadrantFilter = [](Color c) {
         return c == Color::RED || c == Color::GREEN || c == Color::BLUE || c == Color::WHITE ||
                 c == Color::BLACK;
@@ -473,7 +484,9 @@ TEST_F(LayerRenderComparisonTest, ParentRotationChildCrop) {
     }, quadrantFilter);
 }
 
-TEST_F(LayerRenderComparisonTest, ParentCropChildRotation) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, ParentCropChildRotation,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     auto quadrantFilter = [](Color c) {
         return c == Color::RED || c == Color::GREEN || c == Color::BLUE || c == Color::WHITE ||
                 c == Color::BLACK;
@@ -498,7 +511,9 @@ TEST_F(LayerRenderComparisonTest, ParentCropChildRotation) {
     }, quadrantFilter);
 }
 
-TEST_F(LayerRenderComparisonTest, ParentRotationChildScaling) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, ParentRotationChildScaling,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     auto quadrantFilter = [](Color c) {
         return c == Color::RED || c == Color::GREEN || c == Color::BLUE || c == Color::WHITE ||
                 c == Color::BLACK;
@@ -523,7 +538,9 @@ TEST_F(LayerRenderComparisonTest, ParentRotationChildScaling) {
     }, quadrantFilter);
 }
 
-TEST_F(LayerRenderComparisonTest, ParentScalingChildRotation) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, ParentScalingChildRotation,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     auto quadrantFilter = [](Color c) {
         return c == Color::RED || c == Color::GREEN || c == Color::BLUE || c == Color::WHITE ||
                 c == Color::BLACK;
@@ -548,7 +565,9 @@ TEST_F(LayerRenderComparisonTest, ParentScalingChildRotation) {
     }, quadrantFilter);
 }
 
-TEST_F(LayerRenderComparisonTest, DrawBasicShapes) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, DrawBasicShapes,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     runComparisonTest(
             [](ComparisonHarness& harness) {
                 const uint32_t layerSize = 256;
@@ -587,7 +606,9 @@ TEST_F(LayerRenderComparisonTest, DrawBasicShapes) {
             nullptr, true, 5.0);
 }
 
-TEST_F(LayerRenderComparisonTest, SkSLShader) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, SkSLShader,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     runComparisonTest(
             [](ComparisonHarness& harness) {
                 const uint32_t layerSize = 256;
@@ -639,7 +660,9 @@ TEST_F(LayerRenderComparisonTest, SkSLShader) {
             nullptr, true);
 }
 
-TEST_F(LayerRenderComparisonTest, RegisterGraphicBuffer) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, RegisterGraphicBuffer,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     runComparisonTest(
             [](ComparisonHarness& harness) {
                 const uint32_t width = 256;
@@ -691,7 +714,9 @@ TEST_F(LayerRenderComparisonTest, RegisterGraphicBuffer) {
             nullptr, true);
 }
 
-TEST_F(LayerRenderComparisonTest, RegisterGraphicBufferRenderTarget) {
+TEST_F_WITH_FLAGS(LayerRenderComparisonTest, RegisterGraphicBufferRenderTarget,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
     runComparisonTest(
             [](ComparisonHarness& harness) {
                 const uint32_t width = 256;

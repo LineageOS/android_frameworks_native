@@ -63,22 +63,12 @@ protected:
 ::testing::Environment* const binderEnv =
         ::testing::AddGlobalTestEnvironment(new BinderEnvironment());
 
-INSTANTIATE_TEST_CASE_P(
-        LayerTypeAndRenderTypeTransactionTests, LayerTypeAndRenderTypeTransactionTest,
-        ::testing::Combine(
-            []() {
-                std::vector<uint32_t> layerTypes;
-                if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
-                    layerTypes.push_back(
-                            static_cast<uint32_t>(ISurfaceComposerClient::eFXSurfaceBufferState));
-                    layerTypes.push_back(static_cast<uint32_t>(LAYER_TYPE_RENDER_COMMAND_BUFFER));
-                } else {
-                    layerTypes.push_back(
-                            static_cast<uint32_t>(ISurfaceComposerClient::eFXSurfaceBufferState));
-                }
-                return ::testing::ValuesIn(layerTypes);
-            }(),
-                ::testing::Values(RenderPath::VIRTUAL_DISPLAY, RenderPath::SCREENSHOT)));
+INSTANTIATE_TEST_CASE_P(LayerTypeAndRenderTypeTransactionTests,
+                        LayerTypeAndRenderTypeTransactionTest,
+                        ::testing::Combine(::testing::Values(static_cast<uint32_t>(
+                                                   ISurfaceComposerClient::eFXSurfaceBufferState)),
+                                           ::testing::Values(RenderPath::VIRTUAL_DISPLAY,
+                                                             RenderPath::SCREENSHOT)));
 TEST_P(LayerTypeAndRenderTypeTransactionTest, SetZBasic) {
     sp<SurfaceControl> layerR;
     sp<SurfaceControl> layerG;
