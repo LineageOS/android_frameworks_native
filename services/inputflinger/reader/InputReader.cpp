@@ -241,6 +241,10 @@ void InputReader::loopOnce() {
     // listener is actually the input dispatcher, which calls into the window manager,
     // which occasionally calls into the input reader.
     for (const NotifyArgs& args : notifyArgs) {
+        if (input_flags::stop_sending_device_reset() &&
+            std::get_if<NotifyDeviceResetArgs>(&args) != nullptr) {
+            continue;
+        }
         mNextListener.notify(args);
     }
 

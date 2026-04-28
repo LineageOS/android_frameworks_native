@@ -24,11 +24,14 @@
 
 #include <android-base/stringprintf.h>
 #include <android/log.h>
+#include <com_android_input_flags.h>
 #include <input/TraceTools.h>
 
 using android::base::StringPrintf;
 
 namespace android {
+
+namespace input_flags = com::android::input::flags;
 
 std::list<NotifyArgs>& operator+=(std::list<NotifyArgs>& keep, std::list<NotifyArgs>&& consume) {
     keep.splice(keep.end(), consume);
@@ -88,6 +91,9 @@ void QueuedInputListener::notifyVibratorState(const NotifyVibratorStateArgs& arg
 }
 
 void QueuedInputListener::notifyDeviceReset(const NotifyDeviceResetArgs& args) {
+    if (input_flags::stop_sending_device_reset()) {
+        return;
+    }
     mArgsQueue.emplace_back(args);
 }
 
@@ -155,6 +161,9 @@ void TracedInputListener::notifyVibratorState(const NotifyVibratorStateArgs& arg
 }
 
 void TracedInputListener::notifyDeviceReset(const NotifyDeviceResetArgs& args) {
+    if (input_flags::stop_sending_device_reset()) {
+        return;
+    }
     constexpr static auto& fnName = __func__;
     ATRACE_NAME_IF(ATRACE_ENABLED(),
                    StringPrintf("%s::%s(id=0x%" PRIx32 ", eventTime=%" PRId64 ")", mName, fnName,
