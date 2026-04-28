@@ -1699,9 +1699,13 @@ auto Scheduler::applyPolicy(S Policy::* statePtr, T&& newState,
         const auto mode = displayModeRequest.mode;
         const auto modePtr = mode.modePtr;
         bool const emitModeChangedEvent = refreshRateChanged && displayModeRequest.emitEvent;
+        bool clearContentRequirements =
+                FlagManager::getInstance().bugfix_clear_content_requirements()
+                ? emitModeChangedEvent
+                : true;
         if (emitModeChangedEvent || frameRateOverridesChanged) {
             onDisplayModeAndFrameRateOverridesChanged(modePtr->getPhysicalDisplayId(), mode,
-                                                      /*clearContentRequirements*/ true);
+                                                      clearContentRequirements);
         }
     }
 

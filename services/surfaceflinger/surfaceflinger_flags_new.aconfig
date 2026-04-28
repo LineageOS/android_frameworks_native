@@ -39,6 +39,16 @@ flag {
 } # arr_surfacecontrol_setframerate_api
 
 flag {
+  name: "bugfix_clear_content_requirements"
+  namespace: "core_graphics"
+  description: "Fix a bug where clearContentRequirements is set but shouldn't"
+  bug: "502175839"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # bugfix_clear_content_requirements
+
+flag {
   name: "bugfix_layer_caching_color_inversion_flickering"
   namespace: "core_graphics"
   description: "Fixes the flickering when turning on color inversion and the layer caching"
