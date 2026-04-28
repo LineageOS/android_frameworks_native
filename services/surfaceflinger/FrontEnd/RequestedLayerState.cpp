@@ -236,7 +236,7 @@ void RequestedLayerState::merge(const ResolvedComposerState& resolvedComposerSta
 
             if (isFrameBarrierNewer(barrierProducerId, barrierFrameNumber, bufferData->producerId,
                                     bufferData->frameNumber)) {
-                ALOGE("Out-of-order buffers detected for %s producedId=%d frameNumber=%" PRIu64
+                ALOGI("Out-of-order buffers detected for %s producedId=%d frameNumber=%" PRIu64
                       " -> producedId=%d frameNumber=%" PRIu64,
                       getDebugString().c_str(), barrierProducerId, barrierFrameNumber,
                       bufferData->producerId, frameNumber);
