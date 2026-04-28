@@ -558,7 +558,7 @@ status_t Surface::getFrameTimestamps(uint64_t frameNumber,
     }
 
     if (com::android::graphics::libgui::flags::debug_gpu_present_times() && outDisplayPresentTime) {
-        ATRACE_FORMAT_INSTANT("450351988: SkiaIpcPipeline::getFrameTimestamps: frameNumber=%" PRId64
+        ATRACE_FORMAT_INSTANT("450351988: Surface::getFrameTimestamps: frameNumber=%" PRId64
                               " presentTime=%" PRId64 " acquireTime=%" PRId64,
                               frameNumber, *outDisplayPresentTime, acquireTime);
     }
