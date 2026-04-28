@@ -871,6 +871,12 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
         mJankType.experimental() = mJankType.legacy();
         if (displayFrameJankTypeExperimental & JankType::DisplayNotOn) {
             mJankType.experimental() = JankType::DisplayNotOn;
+        } else if (displayFrameJankTypeExperimental & JankType::DisplayPowerModeChangeInProgress) {
+            mJankType.experimental() = JankType::DisplayPowerModeChangeInProgress;
+        } else if (FlagManager::getInstance().use_content_priority_for_jank_classification() &&
+                   mSystemContentPriority < 0) {
+            mJankType.experimental() = JankType::NonAnimating;
+            mJankDebugMetadata = static_cast<float>(mSystemContentPriority);
         }
         mJankSeverityTypeLegacy = JankSeverityType::Unknown;
         if (outDeadlineDelta) {

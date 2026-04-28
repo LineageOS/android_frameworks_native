@@ -1835,6 +1835,104 @@ TEST_F(FrameTimelineTest,
     EXPECT_EQ(jankData[1].presentDelayNs, 30);
 }
 
+TEST_F(FrameTimelineTest,
+       presentFenceSignaled_displayFramePredictionExpiredDisplayPowerModeChange_Experimental) {
+    SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
+    Fps refreshRate = RR_11;
+    addFirstFrame(refreshRate, /*expectedStartTime*/ 10, /*expectedEndTime*/ 20,
+                  /*sfExpectedStartTime*/ 20, /*sfExpectedEndTime*/ 60,
+                  /*sfExpectedPresentTime*/ 60);
+    Fps renderRate = RR_30;
+
+    EXPECT_CALL(*mTimeStats,
+                incrementJankyFrames(
+                        TimeStats::JankyFramesInfo{refreshRate, renderRate, sUidOne, sLayerNameOne,
+                                                   sGameMode,
+                                                   JankType::DisplayPowerModeChangeInProgress, -4,
+                                                   4, -1}));
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceFrameToken1 = mTokenManager->generateTokenForPredictions({10, 20, 60});
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceFrameToken1;
+    ftInfo.inputEventId = sInputEventId;
+
+    // Trigger a prediction expiry BEFORE creating the SurfaceFrame
+    flushTokens();
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
+                                                       sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset);
+    surfaceFrame1->setAcquireFenceTime(45);
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions({82, 90, 90});
+    mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate,
+                                {.powerModeChangeInProgress = true});
+
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    surfaceFrame1->setRenderRate(renderRate);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(105);
+    mFrameTimeline->setSfPresent(86, presentFence1);
+
+    auto displayFrame = getDisplayFrame(1);
+    EXPECT_EQ(displayFrame->getJankType(), JankType::DisplayPowerModeChangeInProgress);
+
+    EXPECT_EQ(surfaceFrame1->getActuals().presentTime, 105);
+    EXPECT_EQ(surfaceFrame1->getJankType(), JankType::DisplayPowerModeChangeInProgress);
+
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 2u);
+    EXPECT_EQ(jankData[1].jankTypeExperimental, JankType::DisplayPowerModeChangeInProgress);
+}
+
+TEST_F(FrameTimelineTest,
+       presentFenceSignaled_displayFramePredictionExpiredNonAnimating_Experimental) {
+    SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
+    SET_FLAG_FOR_TEST(flags::use_content_priority_for_jank_classification, true);
+    Fps refreshRate = RR_11;
+    addFirstFrame(refreshRate, /*expectedStartTime*/ 10, /*expectedEndTime*/ 20,
+                  /*sfExpectedStartTime*/ 20, /*sfExpectedEndTime*/ 60,
+                  /*sfExpectedPresentTime*/ 60);
+    Fps renderRate = RR_30;
+
+    EXPECT_CALL(*mTimeStats,
+                incrementJankyFrames(
+                        TimeStats::JankyFramesInfo{refreshRate, renderRate, sUidOne, sLayerNameOne,
+                                                   sGameMode, JankType::NonAnimating, -4, 0, -1}));
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceFrameToken1 = mTokenManager->generateTokenForPredictions({10, 20, 60});
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceFrameToken1;
+    ftInfo.inputEventId = sInputEventId;
+
+    // Trigger a prediction expiry BEFORE creating the SurfaceFrame
+    flushTokens();
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
+                                                       sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       /*systemContentPriority*/ -5,
+                                                       LatchedFenceState::Unset);
+    surfaceFrame1->setAcquireFenceTime(45);
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions({82, 90, 90});
+    mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
+
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    surfaceFrame1->setRenderRate(renderRate);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(90);
+    mFrameTimeline->setSfPresent(86, presentFence1);
+
+    EXPECT_EQ(surfaceFrame1->getActuals().presentTime, 90);
+    EXPECT_EQ(surfaceFrame1->getJankType(), JankType::NonAnimating);
+
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 2u);
+    EXPECT_EQ(jankData[1].jankTypeExperimental, JankType::NonAnimating);
+}
+
 /*
  * Tracing Tests
  *
