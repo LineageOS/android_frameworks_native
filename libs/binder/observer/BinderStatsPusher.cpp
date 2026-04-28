@@ -35,7 +35,9 @@
 #include "HistogramScale.h"
 
 namespace android {
-[[clang::no_destroy]] static const StaticString16 kBinderStatsServiceName(u"binder_stats_consumer");
+[[clang::no_destroy]] static const String16StaticStorage kBinderStatsServiceName_static(
+        u"binder_stats_consumer");
+[[clang::no_destroy]] static const String16 kBinderStatsServiceName(kBinderStatsServiceName_static);
 
 sp<os::binder::IBinderStatsConsumerService> BinderStatsPusher::getBinderStatsServiceLocked(
         const int64_t nowSec) {

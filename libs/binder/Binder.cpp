@@ -472,7 +472,7 @@ const String16& BBinder::getInterfaceDescriptor() const
         sLastLogTime.store(currentTime, std::memory_order_release);
     }
 
-    [[clang::no_destroy]] static StaticString16 sBBinder(u"BBinder");
+    [[clang::no_destroy]] static const String16 sBBinder(u"BBinder");
     return sBBinder;
 }
 

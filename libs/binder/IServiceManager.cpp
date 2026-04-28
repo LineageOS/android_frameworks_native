@@ -479,7 +479,8 @@ bool checkCallingPermission(const String16& permission)
     return checkCallingPermission(permission, nullptr, nullptr);
 }
 
-[[clang::no_destroy]] static StaticString16 _permission(u"permission");
+[[clang::no_destroy]] static constexpr String16StaticStorage _permission_static(u"permission");
+[[clang::no_destroy]] static const String16 _permission(_permission_static);
 
 bool checkCallingPermission(const String16& permission, int32_t* outPid, int32_t* outUid)
 {
