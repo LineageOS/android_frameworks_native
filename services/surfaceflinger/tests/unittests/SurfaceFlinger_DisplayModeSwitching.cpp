@@ -317,6 +317,13 @@ TEST_F(DisplayModeSwitchingTest, changeRefreshRateOnTwoDisplaysWithoutRefreshReq
     EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 }
 
+TEST_F(DisplayModeSwitchingTest, errorsOnInvalidDisplay) {
+    static const std::string kDisplayName("fakeDisplay");
+    sp<IBinder> displayToken = mFlinger.createVirtualDisplay(kDisplayName, /*isSecure=*/false);
+    gui::DisplayModeSpecs specs = mock::createDisplayModeSpecs(displayToken, kModeId60, 60_Hz);
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs), NAME_NOT_FOUND);
+}
+
 TEST_F(DisplayModeSwitchingTest, twoConsecutiveSetDesiredDisplayModeSpecs) {
     // Test that if we call setDesiredDisplayModeSpecs while a previous mode change
     // is still being processed the later call will be respected.
