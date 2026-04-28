@@ -75,6 +75,9 @@ public:
 
     void testGpuScenario(GpuTestConfig& config, WorkDuration& ret);
 
+    size_t getDisplayTimingDataSize() const;
+    bool displayTimingDataContains(DisplayId displayId) const;
+
 protected:
     std::unique_ptr<PowerAdvisor> mPowerAdvisor;
     MockPowerHalController* mMockPowerHalController;
@@ -324,6 +327,16 @@ ftl::Flags<Workload> PowerAdvisorTest::getCommittedWorkload() const {
 
 ftl::Flags<Workload> PowerAdvisorTest::getQueuedWorkload() const {
     return ftl::Flags<Workload>{mPowerAdvisor->mQueuedWorkload.load()};
+}
+
+size_t PowerAdvisorTest::getDisplayTimingDataSize() const {
+    std::scoped_lock lock{mPowerAdvisor->mDisplayTimingMutex};
+    return mPowerAdvisor->mDisplayTimingData.size();
+}
+
+bool PowerAdvisorTest::displayTimingDataContains(DisplayId displayId) const {
+    std::scoped_lock lock{mPowerAdvisor->mDisplayTimingMutex};
+    return mPowerAdvisor->mDisplayTimingData.contains(displayId);
 }
 
 namespace {
@@ -902,6 +915,27 @@ TEST_F(PowerAdvisorTest, reportActualWorkDuration_SkippedWhenDisabled) {
 
     // Trigger report
     mPowerAdvisor->reportActualWorkDuration();
+}
+
+TEST_F(PowerAdvisorTest, setDisplaysRemovesInactiveDisplays) {
+    DisplayId display1 = PhysicalDisplayId::fromPort(42u);
+    DisplayId display2 = PhysicalDisplayId::fromPort(43u);
+
+    std::vector<DisplayId> displays = {display1, display2};
+    mPowerAdvisor->setDisplays(displays);
+    mPowerAdvisor->setRequiresRenderEngine(display1, true);
+    mPowerAdvisor->setRequiresRenderEngine(display2, true);
+
+    ASSERT_EQ(getDisplayTimingDataSize(), 2uz);
+    ASSERT_TRUE(displayTimingDataContains(display1));
+    ASSERT_TRUE(displayTimingDataContains(display2));
+
+    displays = {display1};
+    mPowerAdvisor->setDisplays(displays);
+
+    EXPECT_EQ(getDisplayTimingDataSize(), 1uz);
+    EXPECT_TRUE(displayTimingDataContains(display1));
+    EXPECT_FALSE(displayTimingDataContains(display2));
 }
 
 } // namespace
