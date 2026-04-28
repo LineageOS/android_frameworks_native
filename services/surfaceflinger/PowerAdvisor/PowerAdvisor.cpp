@@ -29,6 +29,7 @@
 #include <common/WorkloadTracer.h>
 #include <common/trace.h>
 #include <ftl/concat.h>
+#include <ftl/fake_guard.h>
 #include <utils/Log.h>
 #include <utils/Mutex.h>
 
@@ -442,6 +443,7 @@ bool PowerAdvisor::supportsGpuReporting() {
 }
 
 void PowerAdvisor::setGpuStartTime(DisplayId displayId, TimePoint startTime) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     DisplayTimingData& displayData = mDisplayTimingData[displayId];
     if (displayData.gpuEndFenceTime) {
         nsecs_t signalTime = displayData.gpuEndFenceTime->getSignalTime();
@@ -465,6 +467,7 @@ void PowerAdvisor::setGpuStartTime(DisplayId displayId, TimePoint startTime) {
 }
 
 void PowerAdvisor::setGpuFenceTime(DisplayId displayId, std::unique_ptr<FenceTime>&& fenceTime) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     DisplayTimingData& displayData = mDisplayTimingData[displayId];
     if (displayData.gpuEndFenceTime && !supportsGpuReporting()) {
         nsecs_t signalTime = displayData.gpuEndFenceTime->getSignalTime();
@@ -493,6 +496,7 @@ void PowerAdvisor::setGpuFenceTime(DisplayId displayId, std::unique_ptr<FenceTim
 
 void PowerAdvisor::setHwcValidateTiming(DisplayId displayId, TimePoint validateStartTime,
                                         TimePoint validateEndTime) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     DisplayTimingData& displayData = mDisplayTimingData[displayId];
     displayData.hwcValidateStartTime = validateStartTime;
     displayData.hwcValidateEndTime = validateEndTime;
@@ -500,16 +504,19 @@ void PowerAdvisor::setHwcValidateTiming(DisplayId displayId, TimePoint validateS
 
 void PowerAdvisor::setHwcPresentTiming(DisplayId displayId, TimePoint presentStartTime,
                                        TimePoint presentEndTime) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     DisplayTimingData& displayData = mDisplayTimingData[displayId];
     displayData.hwcPresentStartTime = presentStartTime;
     displayData.hwcPresentEndTime = presentEndTime;
 }
 
 void PowerAdvisor::setSkippedValidate(DisplayId displayId, bool skipped) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     mDisplayTimingData[displayId].skippedValidate = skipped;
 }
 
 void PowerAdvisor::setRequiresRenderEngine(DisplayId displayId, bool requiresRenderEngine) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     mDisplayTimingData[displayId].requiresRenderEngine = requiresRenderEngine;
 }
 
@@ -527,6 +534,7 @@ void PowerAdvisor::setFrameDelay(Duration frameDelayDuration) {
 }
 
 void PowerAdvisor::setHwcPresentDelayedTime(DisplayId displayId, TimePoint earliestFrameStartTime) {
+    std::scoped_lock lock{mDisplayTimingMutex};
     mDisplayTimingData[displayId].hwcPresentDelayedTime = earliestFrameStartTime;
 }
 
@@ -562,13 +570,14 @@ std::vector<DisplayId> PowerAdvisor::getOrderedDisplayIds(
         std::optional<TimePoint> DisplayTimingData::*sortBy) {
     std::vector<DisplayId> sortedDisplays;
     std::copy_if(mDisplayIds.begin(), mDisplayIds.end(), std::back_inserter(sortedDisplays),
-                 [&](DisplayId id) {
+                 [&](DisplayId id) FTL_FAKE_GUARD(mDisplayTimingMutex) {
                      return mDisplayTimingData.count(id) &&
                              (mDisplayTimingData[id].*sortBy).has_value();
                  });
-    std::sort(sortedDisplays.begin(), sortedDisplays.end(), [&](DisplayId idA, DisplayId idB) {
-        return *(mDisplayTimingData[idA].*sortBy) < *(mDisplayTimingData[idB].*sortBy);
-    });
+    std::sort(sortedDisplays.begin(), sortedDisplays.end(),
+              [&](DisplayId idA, DisplayId idB) FTL_FAKE_GUARD(mDisplayTimingMutex) {
+                  return *(mDisplayTimingData[idA].*sortBy) < *(mDisplayTimingData[idB].*sortBy);
+              });
     return sortedDisplays;
 }
 
@@ -591,44 +600,49 @@ std::optional<hal::WorkDuration> PowerAdvisor::estimateWorkDuration() {
     // used to accumulate gpu time as we iterate over the active displays
     std::optional<TimePoint> estimatedGpuEndTime;
 
-    std::vector<DisplayId>&& displayIds =
-            getOrderedDisplayIds(&DisplayTimingData::hwcPresentStartTime);
     DisplayTimeline displayTiming;
     std::optional<GpuTimeline> firstGpuTimeline;
 
-    // Iterate over the displays that use hwc in the same order they are presented
-    for (DisplayId displayId : displayIds) {
-        if (mDisplayTimingData.count(displayId) == 0) {
-            continue;
-        }
+    {
+        std::scoped_lock lock{mDisplayTimingMutex};
+        std::vector<DisplayId>&& displayIds =
+                getOrderedDisplayIds(&DisplayTimingData::hwcPresentStartTime);
 
-        auto& displayData = mDisplayTimingData.at(displayId);
-
-        displayTiming = displayData.calculateDisplayTimeline(mLastPresentFenceTime);
-
-        // Update predicted present finish time with this display's present time
-        estimatedHwcEndTime = displayTiming.hwcPresentEndTime;
-
-        // Track how long we spent waiting for the fence, can be excluded from the timing estimate
-        idleDuration += displayTiming.probablyWaitsForPresentFence
-                ? mLastPresentFenceTime - displayTiming.presentFenceWaitStartTime
-                : 0ns;
-
-        // Track how long we spent waiting to present, can be excluded from the timing estimate
-        idleDuration += displayTiming.hwcPresentDelayDuration;
-
-        // Estimate the reference frame's gpu timing
-        auto gpuTiming = displayData.estimateGpuTiming(previousValidGpuEndTime);
-        if (gpuTiming.has_value()) {
-            if (!firstGpuTimeline.has_value()) {
-                firstGpuTimeline = gpuTiming;
+        // Iterate over the displays that use hwc in the same order they are presented
+        for (DisplayId displayId : displayIds) {
+            if (mDisplayTimingData.count(displayId) == 0) {
+                continue;
             }
-            previousValidGpuEndTime = gpuTiming->startTime + gpuTiming->duration;
 
-            // Estimate the prediction frame's gpu end time from the reference frame
-            estimatedGpuEndTime = std::max(displayTiming.hwcPresentStartTime,
-                                           estimatedGpuEndTime.value_or(TimePoint{0ns})) +
-                    gpuTiming->duration;
+            auto& displayData = mDisplayTimingData.at(displayId);
+
+            displayTiming = displayData.calculateDisplayTimeline(mLastPresentFenceTime);
+
+            // Update predicted present finish time with this display's present time
+            estimatedHwcEndTime = displayTiming.hwcPresentEndTime;
+
+            // Track how long we spent waiting for the fence, can be excluded from the timing
+            // estimate
+            idleDuration += displayTiming.probablyWaitsForPresentFence
+                    ? mLastPresentFenceTime - displayTiming.presentFenceWaitStartTime
+                    : 0ns;
+
+            // Track how long we spent waiting to present, can be excluded from the timing estimate
+            idleDuration += displayTiming.hwcPresentDelayDuration;
+
+            // Estimate the reference frame's gpu timing
+            auto gpuTiming = displayData.estimateGpuTiming(previousValidGpuEndTime);
+            if (gpuTiming.has_value()) {
+                if (!firstGpuTimeline.has_value()) {
+                    firstGpuTimeline = gpuTiming;
+                }
+                previousValidGpuEndTime = gpuTiming->startTime + gpuTiming->duration;
+
+                // Estimate the prediction frame's gpu end time from the reference frame
+                estimatedGpuEndTime = std::max(displayTiming.hwcPresentStartTime,
+                                               estimatedGpuEndTime.value_or(TimePoint{0ns})) +
+                        gpuTiming->duration;
+            }
         }
     }
 
