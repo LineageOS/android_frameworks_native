@@ -26,6 +26,7 @@
 
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "Entry.h"
@@ -68,6 +69,9 @@ public:
     // Queue of events that have been published to the connection but that have not
     // yet received a "finished" response from the application.
     std::deque<std::unique_ptr<DispatchEntry>> waitQueue;
+
+    // Tracks the last touch mode state dispatched to this connection.
+    std::optional<bool> mLastDispatchedInTouchMode;
 
     Connection(std::unique_ptr<InputChannel> inputChannel, bool isFocusMonitor,
                const IdGenerator& idGenerator);

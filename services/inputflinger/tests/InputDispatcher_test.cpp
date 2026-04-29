@@ -14239,6 +14239,83 @@ TEST_F(InputDispatcherTouchModeChangedTests, CanChangeTouchModeWhenOwningLastInt
                                             ui::LogicalDisplayId::DEFAULT));
 }
 
+class InputDispatcherTouchModeVisibleWindowsTests : public InputDispatcherTest {
+protected:
+    FIXTURE_FLAG_OVERRIDE(dispatch_touch_mode_to_visible_windows_only, true);
+
+    std::shared_ptr<FakeApplicationHandle> mApp;
+    sp<FakeWindowHandle> mWindow;
+    sp<FakeWindowHandle> mSecondWindow;
+
+    void SetUp() override {
+        InputDispatcherTest::SetUp();
+
+        // Create 2 visible windows and ensure they both receive the initial touch mode event
+        mApp = std::make_shared<FakeApplicationHandle>();
+        mWindow = sp<FakeWindowHandle>::make(mApp, mDispatcher, "TestWindow",
+                                             ui::LogicalDisplayId::DEFAULT);
+        mWindow->setFocusable(true);
+        setFocusedWindow(mWindow);
+        mSecondWindow = sp<FakeWindowHandle>::make(mApp, mDispatcher, "TestWindow2",
+                                                   ui::LogicalDisplayId::DEFAULT);
+        mSecondWindow->setFocusable(true);
+
+        mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, mApp);
+
+        mDispatcher->onWindowInfosChanged(
+                {{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+
+        mWindow->consumeTouchModeEvent(InputDispatcher::kDefaultInTouchMode);
+        mSecondWindow->consumeTouchModeEvent(InputDispatcher::kDefaultInTouchMode);
+
+        mWindow->consumeFocusEvent(true);
+    }
+};
+
+TEST_F(InputDispatcherTouchModeVisibleWindowsTests, WindowReceivesTouchModeWhenBecomingVisible) {
+    mSecondWindow->setVisible(false);
+    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+
+    // Change touch mode
+    ASSERT_TRUE(mDispatcher->setInTouchMode(!InputDispatcher::kDefaultInTouchMode, WINDOW_PID,
+                                            WINDOW_UID, /*hasPermission=*/false,
+                                            ui::LogicalDisplayId::DEFAULT));
+
+    mWindow->consumeTouchModeEvent(!InputDispatcher::kDefaultInTouchMode);
+    mSecondWindow->assertNoEvents();
+
+    // Make second window visible
+    mSecondWindow->setVisible(true);
+    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+
+    // Second window should receive the current touch mode event
+    mSecondWindow->consumeTouchModeEvent(!InputDispatcher::kDefaultInTouchMode);
+}
+
+TEST_F(InputDispatcherTouchModeVisibleWindowsTests, WindowReceivesTouchModeBeforeFocusEvent) {
+    mSecondWindow->setVisible(false);
+    mSecondWindow->setFocusable(true);
+    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+
+    // Change touch mode
+    ASSERT_TRUE(mDispatcher->setInTouchMode(!InputDispatcher::kDefaultInTouchMode, WINDOW_PID,
+                                            WINDOW_UID, /*hasPermission=*/false,
+                                            ui::LogicalDisplayId::DEFAULT));
+
+    mWindow->consumeTouchModeEvent(!InputDispatcher::kDefaultInTouchMode);
+
+    // Request focus for second window
+    setFocusedWindow(mSecondWindow);
+
+    // Make it visible
+    mSecondWindow->setVisible(true);
+    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+
+    // It should receive touch mode event first, then focus event.
+    mSecondWindow->consumeTouchModeEvent(!InputDispatcher::kDefaultInTouchMode);
+    mSecondWindow->consumeFocusEvent(true);
+}
+
 class InputDispatcherSpyWindowTest : public InputDispatcherTest {
 public:
     sp<FakeWindowHandle> createSpy() {

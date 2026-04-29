@@ -670,10 +670,22 @@ private:
     sp<android::gui::WindowInfoHandle> getFocusedWindowHandleLocked(
             ui::LogicalDisplayId displayId) const REQUIRES(mLock);
 
-    // Returns all the input targets (with their respective input channels) from the window handles
-    // passed as argument.
+    // TODO: Rename this function to "getVisibleInputTargetsFromWindowHandlesLocked"
+    // Returns all the input targets (with their respective input channels) from the window
+    // handles passed as argument.
     std::vector<InputTarget> getInputTargetsFromWindowHandlesLocked(
-            const std::vector<sp<android::gui::WindowInfoHandle>>& windowHandles) const
+            const std::vector<sp<android::gui::WindowInfoHandle>>& windowHandles,
+            bool inTouchMode) const REQUIRES(mLock);
+
+    void dispatchTouchModeToNewlyVisibleWindowsLocked(
+            ui::LogicalDisplayId displayId,
+            const std::vector<sp<android::gui::WindowInfoHandle>>& oldWindowHandles,
+            const std::vector<sp<android::gui::WindowInfoHandle>>& newWindowHandles)
+            REQUIRES(mLock);
+
+    std::vector<sp<IBinder>> computeNewlyVisibleWindowsLocked(
+            const std::vector<sp<android::gui::WindowInfoHandle>>& oldWindowHandles,
+            const std::vector<sp<android::gui::WindowInfoHandle>>& newWindowHandles) const
             REQUIRES(mLock);
 
     /*
@@ -1022,6 +1034,10 @@ private:
             REQUIRES(mLock);
 
     sp<InputReporterInterface> mReporter;
+
+    /** Stores the value of the flag for dispatching touch mode to visible windows only. */
+    const bool mDispatchTouchModeToVisibleWindowsOnly =
+            com::android::input::flags::dispatch_touch_mode_to_visible_windows_only();
 
     /** Stores the value of the flag for ANR warning callback from input dispatcher. */
     bool mAnrWarningCallbackInputDispatcherEnabled{
