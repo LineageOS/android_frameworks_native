@@ -3378,7 +3378,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
     refreshArgs.powerCallback = this;
     refreshArgs.outputs.reserve(displays.size());
 
-    std::vector<DisplayId> displayIds;
+    ftl::SmallVector<DisplayId, 8> displayIds;
     for (const auto& [_, display] : displays) {
         displayIds.push_back(display->getId());
         display->tracePowerMode();

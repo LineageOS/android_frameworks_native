@@ -921,7 +921,7 @@ TEST_F(PowerAdvisorTest, setDisplaysRemovesInactiveDisplays) {
     DisplayId display1 = PhysicalDisplayId::fromPort(42u);
     DisplayId display2 = PhysicalDisplayId::fromPort(43u);
 
-    std::vector<DisplayId> displays = {display1, display2};
+    ftl::SmallVector<DisplayId, 2> displays = {display1, display2};
     mPowerAdvisor->setDisplays(displays);
     mPowerAdvisor->setRequiresRenderEngine(display1, true);
     mPowerAdvisor->setRequiresRenderEngine(display2, true);
@@ -930,7 +930,7 @@ TEST_F(PowerAdvisorTest, setDisplaysRemovesInactiveDisplays) {
     ASSERT_TRUE(displayTimingDataContains(display1));
     ASSERT_TRUE(displayTimingDataContains(display2));
 
-    displays = {display1};
+    displays.pop_back();
     mPowerAdvisor->setDisplays(displays);
 
     EXPECT_EQ(getDisplayTimingDataSize(), 1uz);
