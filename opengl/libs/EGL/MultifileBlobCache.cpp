@@ -112,8 +112,16 @@ MultifileBlobCache::MultifileBlobCache(size_t maxKeySize, size_t maxValueSize, s
         mBuildId = debugBuildId;
     }
 
+    // Use the configured dir suffix if set
+    mMultifileDirSuffix = base::GetProperty("ro.egl.blobcache.multifile_dir_suffix", "");
+    std::string debugDirSuffix = base::GetProperty("debug.egl.blobcache.multifile_dir_suffix", "");
+    if (!debugDirSuffix.empty()) {
+        ALOGV("INIT: Using %s as multifile dir suffix", debugDirSuffix.c_str());
+        mMultifileDirSuffix = debugDirSuffix;
+    }
+
     // Establish the name of our multifile directory
-    mMultifileDirName = baseDir + ".multifile";
+    mMultifileDirName = baseDir + ".multifile" + mMultifileDirSuffix;
 
     // Set the hotcache limit to be large enough to contain one max entry
     // This ensure the hot cache is always large enough for single entry
