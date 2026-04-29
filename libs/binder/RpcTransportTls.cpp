@@ -30,8 +30,6 @@
 #include "RpcState.h"
 #include "Utils.h"
 
-#include <sstream>
-
 #define SHOULD_LOG_TLS_DETAIL false
 
 #if SHOULD_LOG_TLS_DETAIL
@@ -125,7 +123,7 @@ public:
     static std::string toString() {
         ErrorQueueString thiz;
         ERR_print_errors_cb(staticCallback, &thiz);
-        return thiz.mSs.str();
+        return thiz.mS;
     }
 
 private:
@@ -137,13 +135,13 @@ private:
         // ERR_print_errors_cb place a new line at the end, but it doesn't say so in the API.
         if (str[len - 1] == '\n') len -= 1;
         if (!mIsFirst) {
-            mSs << '\n';
+            mS += '\n';
         }
-        mSs << std::string_view(str, len);
+        mS.append(str, len);
         mIsFirst = false;
         return 1; // continue
     }
-    std::stringstream mSs;
+    std::string mS;
     bool mIsFirst = true;
 };
 
