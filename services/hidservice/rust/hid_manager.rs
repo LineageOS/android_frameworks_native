@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::hid_manager_native::{HidDeviceNativeListener, HidManagerNative};
+use crate::permission::PermissionChecker;
 use std::any::Any;
 
 struct HidDeviceListenerContainer {
@@ -60,6 +61,7 @@ impl HidDeviceNativeListener for HidDeviceListenerContainer {
 pub struct HidManager {
     native_manager: HidManagerNative,
     listener_map: Arc<Mutex<BTreeMap<SpIBinder, Arc<HidDeviceListenerContainer>>>>,
+    permission_checker: Arc<dyn PermissionChecker>,
 }
 
 #[derive(Clone)]
@@ -82,10 +84,11 @@ impl HidDeathRecipientHandler {
 
 impl HidManager {
     /// Returns an instance of HidManager
-    pub async fn new() -> Self {
+    pub async fn new(permission_checker: Arc<dyn PermissionChecker>) -> Self {
         HidManager {
             native_manager: HidManagerNative::new().await,
             listener_map: Arc::new(Mutex::new(BTreeMap::new())),
+            permission_checker,
         }
     }
 }
@@ -95,6 +98,7 @@ impl Interface for HidManager {}
 #[async_trait]
 impl IHidManagerAsyncServer for HidManager {
     async fn getDevices(&self) -> BinderResult<Vec<HidDeviceInfo>> {
+        self.permission_checker.check_permission()?;
         Ok(self.native_manager.get_devices())
     }
 
@@ -102,6 +106,7 @@ impl IHidManagerAsyncServer for HidManager {
         &self,
         listener: &Strong<dyn IHidDeviceListener>,
     ) -> BinderResult<()> {
+        self.permission_checker.check_permission()?;
         let mut listener_binder = listener.as_binder();
         {
             let listener_map = self.listener_map.lock().unwrap();
@@ -144,6 +149,7 @@ impl IHidManagerAsyncServer for HidManager {
         &self,
         listener: &Strong<dyn IHidDeviceListener>,
     ) -> BinderResult<()> {
+        self.permission_checker.check_permission()?;
         let listener_binder = listener.as_binder();
         if let Some(container) = self.listener_map.lock().unwrap().remove(&listener_binder) {
             self.native_manager
@@ -153,12 +159,14 @@ impl IHidManagerAsyncServer for HidManager {
     }
 
     async fn open(&self, info: &HidDeviceInfo) -> BinderResult<()> {
+        self.permission_checker.check_permission()?;
         self.native_manager.open_device(info).map_err(|e| {
             Status::new_service_specific_error_str(-1, Some(format!("Error opening device: {}", e)))
         })
     }
 
     async fn close(&self, info: &HidDeviceInfo) -> BinderResult<()> {
+        self.permission_checker.check_permission()?;
         self.native_manager.close_device(info).map_err(|e| {
             Status::new_service_specific_error_str(-1, Some(format!("Error closing device: {}", e)))
         })
@@ -169,6 +177,7 @@ impl IHidManagerAsyncServer for HidManager {
         info: &HidDeviceInfo,
         report: &HidReport,
     ) -> BinderResult<()> {
+        self.permission_checker.check_permission()?;
         self.native_manager.send_feature_report(info, report).map_err(|e| {
             Status::new_service_specific_error_str(
                 -1,
@@ -182,6 +191,7 @@ impl IHidManagerAsyncServer for HidManager {
         info: &HidDeviceInfo,
         report_id: i32,
     ) -> BinderResult<HidReport> {
+        self.permission_checker.check_permission()?;
         self.native_manager.get_feature_report(info, report_id).map_err(|e| {
             Status::new_service_specific_error_str(
                 -1,
@@ -191,6 +201,7 @@ impl IHidManagerAsyncServer for HidManager {
     }
 
     async fn sendOutputReport(&self, info: &HidDeviceInfo, report: &HidReport) -> BinderResult<()> {
+        self.permission_checker.check_permission()?;
         self.native_manager.send_output_report(info, report).map_err(|e| {
             Status::new_service_specific_error_str(
                 -1,
@@ -203,10 +214,12 @@ impl IHidManagerAsyncServer for HidManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::permission::MockPermissionChecker;
     use android_hardware_hid::aidl::android::hardware::hid::IHidDeviceListener::{
         BnHidDeviceListener, IHidDeviceListener,
     };
     use binder;
+    use std::sync::Arc;
 
     struct MockListener;
     impl Interface for MockListener {}
@@ -221,7 +234,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_death_recipient_logic() {
-        let manager = HidManager::new().await;
+        let manager = HidManager::new(Arc::new(MockPermissionChecker::new(true))).await;
         let listener: Strong<dyn IHidDeviceListener> =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
         let listener_binder = listener.as_binder();
@@ -296,5 +309,189 @@ mod tests {
 
         // Test inequality with different binder
         assert!(!container1.equals(&container2));
+    }
+
+    #[tokio::test]
+    async fn test_get_devices_permission_denied() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(false));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let result = manager.getDevices().await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+    }
+
+    #[tokio::test]
+    async fn test_get_devices_permission_granted() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let result = manager.getDevices().await;
+        if let Err(e) = result {
+            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_register_listener_permission_denied() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(false));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let listener: Strong<dyn IHidDeviceListener> =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
+        let result = manager.registerListener(&listener).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+    }
+
+    #[tokio::test]
+    async fn test_register_listener_permission_granted() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let listener: Strong<dyn IHidDeviceListener> =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
+        let result = manager.registerListener(&listener).await;
+        if let Err(e) = result {
+            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_unregister_listener_permission_denied() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(false));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let listener: Strong<dyn IHidDeviceListener> =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
+        let result = manager.unregisterListener(&listener).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+    }
+
+    #[tokio::test]
+    async fn test_unregister_listener_permission_granted() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let listener: Strong<dyn IHidDeviceListener> =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
+        let result = manager.unregisterListener(&listener).await;
+        if let Err(e) = result {
+            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_open_permission_denied() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(false));
+        let manager = HidManager::new(mock_checker.clone()).await;
+
+        let info = HidDeviceInfo::default();
+        let result = manager.open(&info).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+    }
+
+    #[tokio::test]
+    async fn test_open_permission_granted() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new(mock_checker.clone()).await;
+
+        let info = HidDeviceInfo::default();
+        let result = manager.open(&info).await;
+        if let Err(e) = result {
+            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_close_permission_denied() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(false));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let info = HidDeviceInfo::default();
+        let result = manager.close(&info).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+    }
+
+    #[tokio::test]
+    async fn test_close_permission_granted() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let info = HidDeviceInfo::default();
+        let result = manager.close(&info).await;
+        if let Err(e) = result {
+            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_send_feature_report_permission_denied() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(false));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let info = HidDeviceInfo::default();
+        let report = HidReport::default();
+        let result = manager.sendFeatureReport(&info, &report).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+    }
+
+    #[tokio::test]
+    async fn test_send_feature_report_permission_granted() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let info = HidDeviceInfo::default();
+        let report = HidReport::default();
+        let result = manager.sendFeatureReport(&info, &report).await;
+        if let Err(e) = result {
+            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_get_feature_report_permission_denied() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(false));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let info = HidDeviceInfo::default();
+        let result = manager.getFeatureReport(&info, 1).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+    }
+
+    #[tokio::test]
+    async fn test_get_feature_report_permission_granted() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let info = HidDeviceInfo::default();
+        let result = manager.getFeatureReport(&info, 1).await;
+        if let Err(e) = result {
+            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_send_output_report_permission_denied() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(false));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let info = HidDeviceInfo::default();
+        let report = HidReport::default();
+        let result = manager.sendOutputReport(&info, &report).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+    }
+
+    #[tokio::test]
+    async fn test_send_output_report_permission_granted() {
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new(mock_checker.clone()).await;
+        let info = HidDeviceInfo::default();
+        let report = HidReport::default();
+        let result = manager.sendOutputReport(&info, &report).await;
+        if let Err(e) = result {
+            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
     }
 }

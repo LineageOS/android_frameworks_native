@@ -28,7 +28,12 @@ use tokio::runtime::Builder;
 fuzz_target!(|data: &[u8]| {
     let runtime = Builder::new_current_thread().enable_all().build().unwrap();
     let service = BnHidManager::new_async_binder(
-        runtime.block_on(async move { HidManager::new().await }),
+        runtime.block_on(async move {
+            HidManager::new(std::sync::Arc::new(
+                hidservice::permission::MockPermissionChecker::new(true),
+            ))
+            .await
+        }),
         TokioRuntime(runtime),
         BinderFeatures::default(),
     );

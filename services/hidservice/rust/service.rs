@@ -25,6 +25,8 @@ use binder_tokio::TokioRuntime;
 use tokio::runtime::Handle;
 
 use hidservice::hid_manager::HidManager;
+use hidservice::permission::RealPermissionChecker;
+use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -44,7 +46,7 @@ async fn main() -> Result<()> {
     binder::register_lazy_service(
         "hid",
         BnHidManager::new_async_binder(
-            HidManager::new().await,
+            HidManager::new(Arc::new(RealPermissionChecker::new()?)).await,
             TokioRuntime(Handle::current()),
             BinderFeatures::default(),
         )
