@@ -897,6 +897,16 @@ def extract_struct_to_type_mapping(struct_elements: List[ET.Element]) -> Dict[st
             if resolved_value:
                 resolved_aliases[alias] = resolved_value
 
+            target = original
+            visited = set()
+            while target in alias_map and target not in visited:
+                visited.add(target)
+                target = alias_map[target]
+
+            if target in structs_with_valid_extends:
+                if alias not in structs_with_valid_extends:
+                    structs_with_valid_extends.append(alias)
+
     struct_to_type_map.update(resolved_aliases)
     return struct_to_type_map
 

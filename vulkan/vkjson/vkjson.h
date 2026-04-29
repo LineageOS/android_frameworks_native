@@ -402,6 +402,17 @@ struct VkJsonExtDepthClampControl {
   VkPhysicalDeviceDepthClampControlFeaturesEXT depth_clamp_control_features_ext;
 };
 
+struct VkJsonExtDepthClampZeroOne {
+  VkJsonExtDepthClampZeroOne() {
+    reported = false;
+    memset(&depth_clamp_zero_one_features_ext, 0,
+           sizeof(VkPhysicalDeviceDepthClampZeroOneFeaturesEXT));
+  }
+  bool reported;
+  VkPhysicalDeviceDepthClampZeroOneFeaturesEXT
+      depth_clamp_zero_one_features_ext;
+};
+
 struct VkJsonExtDepthClipControl {
   VkJsonExtDepthClipControl() {
     reported = false;
@@ -1029,6 +1040,17 @@ struct VkJsonExtPipelineRobustness {
       pipeline_robustness_features_ext;
   VkPhysicalDevicePipelineRobustnessPropertiesEXT
       pipeline_robustness_properties_ext;
+};
+
+struct VkJsonExtPresentModeFifoLatestReady {
+  VkJsonExtPresentModeFifoLatestReady() {
+    reported = false;
+    memset(&present_mode_fifo_latest_ready_features_ext, 0,
+           sizeof(VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT));
+  }
+  bool reported;
+  VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT
+      present_mode_fifo_latest_ready_features_ext;
 };
 
 struct VkJsonExtPresentTiming {
@@ -2673,6 +2695,17 @@ struct VkJsonNVExternalMemoryRdma {
   VkPhysicalDeviceExternalMemoryRDMAFeaturesNV external_memory_rdma_features_nv;
 };
 
+struct VkJsonNVFragmentShaderBarycentric {
+  VkJsonNVFragmentShaderBarycentric() {
+    reported = false;
+    memset(&fragment_shader_barycentric_features_nv, 0,
+           sizeof(VkPhysicalDeviceFragmentShaderBarycentricFeaturesNV));
+  }
+  bool reported;
+  VkPhysicalDeviceFragmentShaderBarycentricFeaturesNV
+      fragment_shader_barycentric_features_nv;
+};
+
 struct VkJsonNVFragmentShadingRateEnums {
   VkJsonNVFragmentShadingRateEnums() {
     reported = false;
@@ -3350,6 +3383,7 @@ struct VkJsonDevice {
   VkJsonExtCustomResolve ext_custom_resolve;
   VkJsonExtDepthBiasControl ext_depth_bias_control;
   VkJsonExtDepthClampControl ext_depth_clamp_control;
+  VkJsonExtDepthClampZeroOne ext_depth_clamp_zero_one;
   VkJsonExtDepthClipControl ext_depth_clip_control;
   VkJsonExtDepthClipEnable ext_depth_clip_enable;
   VkJsonExtDescriptorBuffer ext_descriptor_buffer;
@@ -3405,6 +3439,7 @@ struct VkJsonDevice {
   VkJsonExtPipelineProperties ext_pipeline_properties;
   VkJsonExtPipelineProtectedAccess ext_pipeline_protected_access;
   VkJsonExtPipelineRobustness ext_pipeline_robustness;
+  VkJsonExtPresentModeFifoLatestReady ext_present_mode_fifo_latest_ready;
   VkJsonExtPresentTiming ext_present_timing;
   VkJsonExtPrimitiveTopologyListRestart ext_primitive_topology_list_restart;
   VkJsonExtPrimitivesGeneratedQuery ext_primitives_generated_query;
@@ -3552,6 +3587,7 @@ struct VkJsonDevice {
   VkJsonNVExtendedSparseAddressSpace nv_extended_sparse_address_space;
   VkJsonNVExternalComputeQueue nv_external_compute_queue;
   VkJsonNVExternalMemoryRdma nv_external_memory_rdma;
+  VkJsonNVFragmentShaderBarycentric nv_fragment_shader_barycentric;
   VkJsonNVFragmentShadingRateEnums nv_fragment_shading_rate_enums;
   VkJsonNVInheritedViewportScissor nv_inherited_viewport_scissor;
   VkJsonNVLinearColorAttachment nv_linear_color_attachment;
