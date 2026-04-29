@@ -106,6 +106,16 @@ flag {
 }
 
 flag {
+  name: "stop_sending_device_reset"
+  namespace: "input"
+  description: "Stop sending device reset from InputReader and other InputListener stages"
+  bug: "308677868"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
   name: "show_pointers_for_partial_screenshare"
   namespace: "input"
   description: "Show touch and pointer indicators when mirroring a single task"
