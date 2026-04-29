@@ -163,6 +163,9 @@ private:
     sp<Looper> mLooper;
     InputConsumerCallbacks& mCallbacks;
     const std::function<std::unique_ptr<Resampler>()> mResamplerCreator;
+    std::string mProcessingTraceTag;
+    std::string mLifetimeTraceTag;
+    int32_t mLifetimeTraceCookie;
 
     /**
      * A map to manage multidevice resampling. Each contained resampler is never null. This map is
