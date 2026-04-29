@@ -30,6 +30,11 @@
 #include <ui/PixelFormat.h>
 #include <ui/Size.h>
 
+#include <gtest/gtest.h>
+#include <gui/AidlUtil.h>
+#include <private/gui/ComposerService.h>
+#include <private/gui/ComposerServiceAIDL.h>
+
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -175,6 +180,24 @@ TEST_F(VirtualDisplayTest, VirtualDisplayDestroyedSurfaceReuse) {
     sp<ANativeWindow> window(surface);
 
     ASSERT_EQ(NO_ERROR, native_window_api_connect(window.get(), NATIVE_WINDOW_API_EGL));
+}
+
+TEST_F(VirtualDisplayTest, VirtualDisplayModesetFail) {
+    static const std::string kDisplayName("VirtualDisplay");
+    sp<IBinder> virtualDisplay =
+            SurfaceComposerClient::createVirtualDisplay(kDisplayName, false /*isSecure*/);
+
+    SurfaceComposerClient::Transaction t;
+    t.setDisplaySurface(virtualDisplay, mProducer);
+    t.apply(true);
+
+    gui::DisplayModeSpecs specs;
+    specs.displayToken = std::move(virtualDisplay);
+    gui::ISurfaceComposer::ModeSpecsUpdateResult result;
+    EXPECT_EQ(SurfaceComposerClient::setDesiredDisplayModeSpecs(sp<BBinder>::make(), {specs},
+                                                                &result),
+              INVALID_OPERATION);
+    EXPECT_EQ(result, gui::ISurfaceComposer::ModeSpecsUpdateResult::failure);
 }
 
 } // namespace
