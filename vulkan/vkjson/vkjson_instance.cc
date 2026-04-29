@@ -1469,6 +1469,16 @@ VkJsonDevice VkJsonGetDevice(VkPhysicalDevice physical_device) {
         &device.ext_depth_clamp_control.depth_clamp_control_features_ext;
   }
 
+  if (HasExtension("VK_EXT_depth_clamp_zero_one", device.extensions)) {
+    device.ext_depth_clamp_zero_one.reported = true;
+    device.ext_depth_clamp_zero_one.depth_clamp_zero_one_features_ext.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLAMP_ZERO_ONE_FEATURES_KHR;
+    device.ext_depth_clamp_zero_one.depth_clamp_zero_one_features_ext.pNext =
+        features.pNext;
+    features.pNext =
+        &device.ext_depth_clamp_zero_one.depth_clamp_zero_one_features_ext;
+  }
+
   if (HasExtension("VK_EXT_depth_clip_control", device.extensions)) {
     device.ext_depth_clip_control.reported = true;
     device.ext_depth_clip_control.depth_clip_control_features_ext.sType =
@@ -1960,6 +1970,18 @@ VkJsonDevice VkJsonGetDevice(VkPhysicalDevice physical_device) {
         features.pNext;
     features.pNext =
         &device.ext_pipeline_robustness.pipeline_robustness_features_ext;
+  }
+
+  if (HasExtension("VK_EXT_present_mode_fifo_latest_ready",
+                   device.extensions)) {
+    device.ext_present_mode_fifo_latest_ready.reported = true;
+    device.ext_present_mode_fifo_latest_ready
+        .present_mode_fifo_latest_ready_features_ext.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_KHR;
+    device.ext_present_mode_fifo_latest_ready
+        .present_mode_fifo_latest_ready_features_ext.pNext = features.pNext;
+    features.pNext = &device.ext_present_mode_fifo_latest_ready
+                          .present_mode_fifo_latest_ready_features_ext;
   }
 
   if (HasExtension("VK_EXT_present_timing", device.extensions)) {
@@ -3264,6 +3286,17 @@ VkJsonDevice VkJsonGetDevice(VkPhysicalDevice physical_device) {
         features.pNext;
     features.pNext =
         &device.nv_external_memory_rdma.external_memory_rdma_features_nv;
+  }
+
+  if (HasExtension("VK_NV_fragment_shader_barycentric", device.extensions)) {
+    device.nv_fragment_shader_barycentric.reported = true;
+    device.nv_fragment_shader_barycentric
+        .fragment_shader_barycentric_features_nv.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR;
+    device.nv_fragment_shader_barycentric
+        .fragment_shader_barycentric_features_nv.pNext = features.pNext;
+    features.pNext = &device.nv_fragment_shader_barycentric
+                          .fragment_shader_barycentric_features_nv;
   }
 
   if (HasExtension("VK_NV_fragment_shading_rate_enums", device.extensions)) {
