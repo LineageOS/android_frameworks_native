@@ -3027,6 +3027,9 @@ status_t SurfaceComposerClient::setDesiredDisplayModeSpecs(
     binder::Status status =
             ComposerServiceAIDL::getComposerService()->setDesiredDisplayModeSpecs(applyToken, specs,
                                                                                   result);
+    if (!status.isOk()) {
+        *result = gui::ISurfaceComposerDefault::ModeSpecsUpdateResult::failure;
+    }
     return statusTFromBinderStatus(status);
 }
 
