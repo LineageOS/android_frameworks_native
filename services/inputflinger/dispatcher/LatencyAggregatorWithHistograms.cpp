@@ -15,18 +15,24 @@
  */
 
 #define LOG_TAG "LatencyAggregatorWithHistograms"
-#include "../InputDeviceMetricsSource.h"
-#include "InputDispatcher.h"
+
+#include "LatencyAggregatorWithHistograms.h"
 
 #include <inttypes.h>
 #include <log/log_event_list.h>
 #include <statslog_inputflinger.h>
+#include <utils/Timers.h>
 
 #include <android-base/logging.h>
 #include <android-base/stringprintf.h>
 #include <input/Input.h>
 #include <log/log.h>
 #include <server_configurable_flags/get_flags.h>
+
+#include <array>
+#include <chrono>
+#include <string>
+#include <vector>
 
 using android::base::StringPrintf;
 using std::chrono_literals::operator""ms;
