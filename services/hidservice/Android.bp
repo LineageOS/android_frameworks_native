@@ -32,6 +32,7 @@ rust_defaults {
         "libtokio",
         "libtokio_stream",
         "libanyhow",
+        "libthiserror",
     ],
     shared_libs: [
         "libcutils",

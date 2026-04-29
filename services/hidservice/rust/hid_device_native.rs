@@ -20,6 +20,7 @@ use android_hardware_hid::aidl::android::hardware::hid::{
     HidDeviceInfo::HidDeviceInfo, HidReport::HidReport, HidTransport::HidTransport,
 };
 
+use crate::error::{HidError, HidResult};
 use anyhow::{Error, Result};
 use nix::libc;
 use std::fs::OpenOptions;
@@ -169,10 +170,12 @@ impl HidDeviceNative {
         }
     }
 
-    pub fn open(&mut self) -> Result<()> {
+    pub fn open(&mut self) -> HidResult<()> {
         let mut open_fd = self.open_fd.lock().unwrap();
         if open_fd.is_some() {
-            return Err(Error::msg("Attempted to open a device that was already open."));
+            return Err(HidError::InvalidState(
+                "Attempted to open a device that was already open.".to_string(),
+            ));
         }
         match OpenOptions::new()
             .read(true)
@@ -190,38 +193,39 @@ impl HidDeviceNative {
                     self.device_info.hidrawPath,
                     e
                 );
-                Err(anyhow::anyhow!(
-                    "Couldn't open device {}, found error {}",
-                    self.device_info.hidrawPath,
-                    e
-                ))
+                Err(HidError::IoError(e))
             }
         }
     }
 
-    pub fn close(&mut self) -> Result<()> {
+    pub fn close(&mut self) -> HidResult<()> {
         let mut open_fd = self.open_fd.lock().unwrap();
         if open_fd.is_none() {
-            return Err(Error::msg("Attempted to close a device that was not open."));
+            return Err(HidError::InvalidState(
+                "Attempted to close a device that was not open.".to_string(),
+            ));
         }
         *open_fd = None;
         Ok(())
     }
 
-    fn with_locked_fd<F, R>(&self, f: F) -> Result<R>
+    fn with_locked_fd<F, R>(&self, f: F) -> HidResult<R>
     where
-        F: FnOnce(RawFd) -> Result<R>,
+        F: FnOnce(RawFd) -> HidResult<R>,
     {
         let guard = self.open_fd.lock().unwrap();
         let owned_fd = guard.as_ref().ok_or_else(|| {
-            anyhow::anyhow!("Device is not open: {}", self.device_info.hidrawPath)
+            HidError::InvalidState(format!("Device is not open: {}", self.device_info.hidrawPath))
         })?;
         f(owned_fd.as_raw_fd())
     }
 
-    pub fn send_feature_report(&self, report: &HidReport) -> Result<()> {
+    pub fn send_feature_report(&self, report: &HidReport) -> HidResult<()> {
         let report_id: u8 = report.reportId.try_into().map_err(|_| {
-            anyhow::anyhow!("Report ID {} is out of bounds (0-255)", report.reportId)
+            HidError::InvalidArgument(format!(
+                "Report ID {} is out of bounds (0-255)",
+                report.reportId
+            ))
         })?;
         self.with_locked_fd(|raw_fd| {
             let mut report_buffer = Vec::with_capacity(report.data.len() + 1);
@@ -235,16 +239,16 @@ impl HidDeviceNative {
             // descriptor as long as the device is open and the lock is held.
             unsafe { raw_hid::write_feature_report(raw_fd, &report_buffer) }.map_err(|e| {
                 log::error!("Error writing a feature report, received error: {}", e);
-                anyhow::anyhow!(e)
+                HidError::IoError(e.into())
             })?;
             Ok(())
         })
     }
 
-    pub fn get_feature_report(&self, report_id: i32) -> Result<HidReport> {
-        let report_id: u8 = report_id
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("Report ID {} is out of bounds (0-255)", report_id))?;
+    pub fn get_feature_report(&self, report_id: i32) -> HidResult<HidReport> {
+        let report_id: u8 = report_id.try_into().map_err(|_| {
+            HidError::InvalidArgument(format!("Report ID {} is out of bounds (0-255)", report_id))
+        })?;
         self.with_locked_fd(|raw_fd| {
             // TODO: b/502947755 - allocate buffer size dynamically via report descriptor
             // buffer length is 256 + 1 byte for report id.
@@ -258,15 +262,21 @@ impl HidDeviceNative {
             let bytes_read = unsafe { raw_hid::read_feature_report(raw_fd, &mut report_buffer) }
                 .map_err(|e| {
                     log::error!("Error reading a feature report, received error: {}", e);
-                    anyhow::anyhow!(e)
+                    HidError::IoError(e.into())
                 })?;
 
             let bytes_read: usize = bytes_read.try_into().map_err(|_| {
-                anyhow::anyhow!("Invalid (negative) bytes read from device: {}", bytes_read)
+                HidError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("Invalid (negative) bytes read from device: {}", bytes_read),
+                ))
             })?;
 
             if bytes_read == 0 {
-                return Err(anyhow::anyhow!("Error reading a feature report: 0 bytes read"));
+                return Err(HidError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "Error reading a feature report: 0 bytes read",
+                )));
             }
 
             if report_id != report_buffer[0] {
@@ -288,9 +298,12 @@ impl HidDeviceNative {
         })
     }
 
-    pub fn send_output_report(&self, report: &HidReport) -> Result<()> {
+    pub fn send_output_report(&self, report: &HidReport) -> HidResult<()> {
         let report_id: u8 = report.reportId.try_into().map_err(|_| {
-            anyhow::anyhow!("Report ID {} is out of bounds (0-255)", report.reportId)
+            HidError::InvalidArgument(format!(
+                "Report ID {} is out of bounds (0-255)",
+                report.reportId
+            ))
         })?;
         self.with_locked_fd(|raw_fd| {
             let mut report_buffer = Vec::with_capacity(report.data.len() + 1);
@@ -304,7 +317,7 @@ impl HidDeviceNative {
             // descriptor as long as the device is open and the lock is held.
             unsafe { raw_hid::write_output_report(raw_fd, &report_buffer) }.map_err(|e| {
                 log::error!("Error writing an output report, received error: {}", e);
-                anyhow::anyhow!(e)
+                HidError::IoError(e.into())
             })?;
             Ok(())
         })

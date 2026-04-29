@@ -20,6 +20,8 @@ use framework_permission_aidl::aidl::android::permission::IPermissionChecker::IP
 use framework_permission_aidl::aidl::android::permission::IPermissionChecker::PERMISSION_GRANTED;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::error::HidError;
+
 /// AppOp code for accessing HID devices, as defined at:
 /// frameworks/proto_logging/stats/enums/app_shared/app_op_enums.proto
 const APP_OP_ACCESS_HID: i32 = 178;
@@ -43,12 +45,10 @@ impl RealPermissionChecker {
     pub fn new() -> BinderResult<Self> {
         let permission_checker =
             binder::get_interface::<dyn IPermissionChecker>("permission_checker").map_err(|e| {
-                // TODO(b/506193916): include in the list of possible codes for service specific
-                // errors.
-                Status::new_service_specific_error_str(
-                    -1,
-                    Some(format!("Failed to get permission_checker: {:?}", e)),
-                )
+                Status::from(HidError::InternalError(format!(
+                    "Failed to get permission_checker: {:?}",
+                    e
+                )))
             })?;
         Ok(Self { permission_checker })
     }
