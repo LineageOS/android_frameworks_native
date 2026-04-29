@@ -47,6 +47,8 @@ using android::base::Result;
 const bool DEBUG_TRANSPORT_CONSUMER =
         __android_log_is_loggable(ANDROID_LOG_DEBUG, LOG_TAG "Consumer", ANDROID_LOG_INFO);
 
+constexpr int MSG_HANDLE_TIMELINE = 0;
+
 std::unique_ptr<KeyEvent> createKeyEvent(const InputMessage& msg) {
     std::unique_ptr<KeyEvent> event = std::make_unique<KeyEvent>();
     event->initialize(msg.body.key.eventId, msg.body.key.deviceId, msg.body.key.source,
@@ -183,6 +185,8 @@ InputConsumerNoResampling::InputConsumerNoResampling(
         mLooper{looper},
         mCallbacks{callbacks},
         mResamplerCreator{std::move(resamplerCreator)},
+        mTimelineMessageHandler(sp<TimelineMessageHandler>::make(*this)),
+        mWeakTimelineMessageHandler(sp<WeakMessageHandler>::make(mTimelineMessageHandler)),
         mFdEvents(0) {
     LOG_ALWAYS_FATAL_IF(mLooper == nullptr);
     mCallback = sp<LooperEventCallback>::make(
@@ -288,11 +292,30 @@ bool InputConsumerNoResampling::probablyHasInput() const {
     return (!mBatches.empty()) || (mChannel != nullptr && mChannel->probablyHasInput());
 }
 
-void InputConsumerNoResampling::reportTimeline(int32_t inputEventId, nsecs_t gpuCompletedTime,
-                                               nsecs_t presentTime) {
-    ensureCalledOnLooperThread(__func__);
-    mOutboundQueue.push(createTimelineMessage(inputEventId, gpuCompletedTime, presentTime));
-    processOutboundEvents();
+void InputConsumerNoResampling::enqueueTimeline(int32_t inputEventId, nsecs_t gpuCompletedTime,
+                                                nsecs_t presentTime) {
+    mTimelineQueue.emplace(inputEventId, gpuCompletedTime, presentTime);
+    if (!mTimelineMessagePending.exchange(true)) {
+        mLooper->sendMessage(mWeakTimelineMessageHandler, Message(MSG_HANDLE_TIMELINE));
+    }
+}
+
+void InputConsumerNoResampling::handleTimelineMessage() {
+    mTimelineMessagePending.store(false);
+    if (mChannel == nullptr) return;
+    for (;;) {
+        std::optional<Timeline> timeline =
+                mTimelineQueue.popWithTimeout(std::chrono::milliseconds(0));
+        if (!timeline.has_value()) {
+            break;
+        }
+        mOutboundQueue.push(createTimelineMessage(timeline->inputEventId,
+                                                  timeline->gpuCompletedTime,
+                                                  timeline->presentTime));
+    }
+    if (!mOutboundQueue.empty()) {
+        processOutboundEvents();
+    }
 }
 
 nsecs_t InputConsumerNoResampling::popConsumeTime(uint32_t seq) {
