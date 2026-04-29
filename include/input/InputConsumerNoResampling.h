@@ -117,6 +117,16 @@ public:
 
     std::string dump() const;
 
+    /**
+     * Stops processing of input events, flushes any pending batches (as unhandled),
+     * and processes remaining outbound events. This should be called by the owner
+     * during the destruction of a receiver, for graceful handover of channels.
+     *
+     * @return the {@link InputChannel} which was being consumed. After this method
+     * returns, the InputChannel is no longer valid.
+     */
+    std::unique_ptr<InputChannel> stopProcessing();
+
 private:
     std::unique_ptr<InputChannel> mChannel;
     sp<Looper> mLooper;
