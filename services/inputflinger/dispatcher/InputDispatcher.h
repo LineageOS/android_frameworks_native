@@ -32,8 +32,6 @@
 #include "InputTarget.h"
 #include "InputThread.h"
 #include "InputTracingBackendInterface.h"
-#include "LatencyAggregator.h"
-#include "LatencyAggregatorWithHistograms.h"
 #include "LatencyTracker.h"
 #include "Monitor.h"
 #include "TouchState.h"
@@ -1033,10 +1031,6 @@ private:
             REQUIRES(mLock);
 
     sp<InputReporterInterface> mReporter;
-
-    /** Stores the value of the input flag for per device input latency metrics. */
-    const bool mPerDeviceInputLatencyMetricsFlag =
-            com::android::input::flags::enable_per_device_input_latency_metrics();
 
     /** Stores the value of the flag for ANR warning callback from input dispatcher. */
     bool mAnrWarningCallbackInputDispatcherEnabled{

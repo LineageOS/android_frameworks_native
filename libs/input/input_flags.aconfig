@@ -113,13 +113,6 @@ flag {
 }
 
 flag {
-  name: "enable_per_device_input_latency_metrics"
-  namespace: "input"
-  description: "Capture input latency metrics on a per device granular level using histograms."
-  bug: "270049345"
-}
-
-flag {
   name: "collect_palm_rejection_quality_metrics"
   namespace: "input"
   description: "Collect quality metrics on framework palm rejection."

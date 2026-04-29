@@ -61,6 +61,7 @@
 #include "InputDispatcher.h"
 #include "InputEventTimeline.h"
 #include "InputTracingThreadedBackend.h"
+#include "LatencyAggregatorWithHistograms.h"
 #include "ProtoLog.h"
 #include "trace/InputTracer.h"
 
@@ -934,12 +935,8 @@ InputDispatcher::InputDispatcher(
         mFocusedDisplayId(ui::LogicalDisplayId::DEFAULT),
         mWindowTokenWithPointerCapture(nullptr),
         mAwaitedApplicationDisplayId(ui::LogicalDisplayId::INVALID),
-        mInputEventTimelineProcessor(
-                input_flags::enable_per_device_input_latency_metrics()
-                        ? std::move(std::unique_ptr<InputEventTimelineProcessor>(
-                                  new LatencyAggregatorWithHistograms()))
-                        : std::move(std::unique_ptr<InputEventTimelineProcessor>(
-                                  new LatencyAggregator()))),
+        mInputEventTimelineProcessor(std::unique_ptr<InputEventTimelineProcessor>(
+                new LatencyAggregatorWithHistograms())),
         mLatencyTracker(*mInputEventTimelineProcessor, mInputDevices) {
     mReporter = createInputReporter();
 
@@ -1018,9 +1015,7 @@ void InputDispatcher::dispatchOnce() {
                                    // The ANRs are then processed.
                                    processAnrsLocked()});
 
-        if (mPerDeviceInputLatencyMetricsFlag) {
-            processLatencyStatisticsLocked();
-        }
+        processLatencyStatisticsLocked();
 
         // We are about to enter an infinitely long sleep, because we have no commands or
         // pending or queued events
@@ -4725,12 +4720,10 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
             newEntry->traceTracker = mTracer->traceInboundEvent(*newEntry);
         }
 
-        if (mPerDeviceInputLatencyMetricsFlag) {
-            if (args.id != android::os::IInputConstants::INVALID_INPUT_EVENT_ID &&
-                IdGenerator::getSource(args.id) == IdGenerator::Source::INPUT_READER &&
-                !mInputFilterEnabled) {
-                mLatencyTracker.trackListener(args);
-            }
+        if (args.id != android::os::IInputConstants::INVALID_INPUT_EVENT_ID &&
+            IdGenerator::getSource(args.id) == IdGenerator::Source::INPUT_READER &&
+            !mInputFilterEnabled) {
+            mLatencyTracker.trackListener(args);
         }
 
         needWake = enqueueInboundEventLocked(std::move(newEntry));

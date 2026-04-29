@@ -44,7 +44,6 @@ filegroup {
         "InputEventTimeline.cpp",
         "InputState.cpp",
         "InputTarget.cpp",
-        "LatencyAggregator.cpp",
         "LatencyAggregatorWithHistograms.cpp",
         "LatencyTracker.cpp",
         "Monitor.cpp",
