@@ -335,6 +335,16 @@ flag {
 } # layer_caching_geometry_changes
 
 flag {
+  name: "layer_caching_new_layer_exclusion"
+  namespace: "core_graphics"
+  description: "Optimize layer caching by excluding new layers from planning for a tunable duration"
+  bug: "507891064"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # layer_caching_new_layer_exclusion
+
+flag {
   name: "lower_blur_fps"
   namespace: "core_graphics"
   description: "R/W flag to enable RenderEngine's capability to limit blur generation to the fps requested by the client."

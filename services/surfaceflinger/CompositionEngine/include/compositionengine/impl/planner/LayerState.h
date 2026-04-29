@@ -291,8 +291,17 @@ public:
     void setIsMoving(bool moving) { mIsMoving = moving; }
     bool isMoving() const { return mIsMoving; }
 
+    void setIsNewTopLayer(bool newTopLayer) { mIsNewTopLayer = newTopLayer; }
+    bool isNewTopLayer() const { return mIsNewTopLayer; }
+    void setNewLayerTime(std::chrono::steady_clock::time_point newLayerTime) {
+        mNewLayerTime = newLayerTime;
+    }
+    std::chrono::steady_clock::time_point getNewLayerTime() const { return mNewLayerTime; }
+
 private:
     bool mIsMoving = false;
+    bool mIsNewTopLayer = false;
+    std::chrono::steady_clock::time_point mNewLayerTime = std::chrono::steady_clock::now();
 
     compositionengine::OutputLayer* mOutputLayer = nullptr;
 

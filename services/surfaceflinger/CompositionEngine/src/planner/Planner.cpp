@@ -24,6 +24,8 @@
 #include <compositionengine/LayerFECompositionState.h>
 #include <compositionengine/impl/OutputLayerCompositionState.h>
 #include <compositionengine/impl/planner/Planner.h>
+#include <gui/LayerMetadata.h>
+#include <gui/WindowInfo.h>
 
 #include <chrono>
 
@@ -87,11 +89,27 @@ Flattener::Tunables buildFlattenerTuneables() {
     };
 }
 
+Planner::Tunables buildPlannerTuneables() {
+    const auto newLayerExclusionDuration = std::chrono::milliseconds(
+            base::GetIntProperty<int32_t>(
+                    std::string("debug.sf.layer_caching_new_layer_exclusion_duration_ms"),
+                                Planner::Tunables::kDefaultNewLayerExclusionDuration.count()));
+    const auto newLayerExcludeSystemBars =
+            base::GetBoolProperty(
+                    std::string("debug.sf.layer_caching_new_layer_exclude_system_bars"),
+                                Planner::Tunables::kDefaultNewLayerExcludeSystemBars);
+    return Planner::Tunables{
+        .mNewLayerExclusionDuration = newLayerExclusionDuration,
+        .mNewLayerExcludeSystemBars = newLayerExcludeSystemBars,
+    };
+}
+
 } // namespace
 
 Planner::Planner(renderengine::RenderEngine& renderEngine)
       : mFlattener(renderEngine,
-                   buildFlattenerTuneables()) {
+                   buildFlattenerTuneables()),
+        mTunables(buildPlannerTuneables()) {
     mPredictorEnabled =
             base::GetBoolProperty(std::string("debug.sf.enable_planner_prediction"), false);
     mCursorExempt = FlagManager::getInstance().exempt_cursor_layer_caching();
@@ -112,6 +130,7 @@ void Planner::plan(
                    [](const auto& layer) { return layer.first; });
 
     std::vector<LayerId> currentLayerIds;
+    std::vector<LayerId> newTopLayerIds;
 
     for (auto layer : layers) {
         // Clear overrideInfo for ALL layers. The Flattener will re-apply it only
@@ -155,10 +174,42 @@ void Planner::plan(
                 // it acts as a Z-order barrier, keeping background and foreground separate!
                 state.resetFramesSinceBufferUpdate();
             }
+
+            // New layers drawn on top are excluded from planning until they reach a tunable
+            // duration
+            if (state.isNewTopLayer()) {
+                const auto* metadata = layer->getLayerFE().getMetadata();
+                gui::WindowInfo::Type windowType = static_cast<gui::WindowInfo::Type>(
+                        metadata->getInt32(gui::METADATA_WINDOW_TYPE, 0));
+                // If enabled, always exclude Task/Nav/Status bar from planning
+                if (!mTunables.mNewLayerExcludeSystemBars ||
+                    (windowType != gui::WindowInfo::Type::STATUS_BAR &&
+                     windowType != gui::WindowInfo::Type::NAVIGATION_BAR &&
+                     windowType != gui::WindowInfo::Type::NAVIGATION_BAR_PANEL)) {
+
+                    state.resetFramesSinceBufferUpdate();
+
+                    const auto now = std::chrono::steady_clock::now();
+                    const auto layerAge = now - state.getNewLayerTime();
+                    if (layerAge > mTunables.mNewLayerExclusionDuration) {
+                        state.setIsNewTopLayer(false);
+                    }
+                }
+            } else {
+                // Since this is a previous layer that means any new layers in newTopLayerIds
+                // are not on top so clear it.
+                newTopLayerIds.clear();
+            }
         } else {
             LayerState state(layer);
             ALOGV("Added layer %s", state.getName().c_str());
             mPreviousLayers.emplace(std::make_pair(id, std::move(state)));
+
+            // Track new layers if mNewLayerExclusionDuration is set
+            if (FlagManager::getInstance().layer_caching_new_layer_exclusion() &&
+                mTunables.mNewLayerExclusionDuration > 0ms) {
+                newTopLayerIds.emplace_back(id);
+            }
         }
 
         // ALWAYS include the layer in currentLayerIds to preserve Z-order!
@@ -166,6 +217,20 @@ void Planner::plan(
 
         if (const auto found = removedLayers.find(id); found != removedLayers.end()) {
             removedLayers.erase(found);
+        }
+    }
+
+    // These are new layers that are z-ordered on top and will be excluded from planning
+    // for a tunable duration
+    if (FlagManager::getInstance().layer_caching_new_layer_exclusion()) {
+        for (auto layerId : newTopLayerIds) {
+            if (const auto layerEntry = mPreviousLayers.find(layerId);
+                    layerEntry != mPreviousLayers.end()) {
+                LayerState& state = layerEntry->second;
+
+                state.setIsNewTopLayer(true);
+                state.setNewLayerTime(std::chrono::steady_clock::now());
+            }
         }
     }
 
