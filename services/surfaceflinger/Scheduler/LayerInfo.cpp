@@ -169,7 +169,7 @@ Fps LayerInfo::getFps(nsecs_t now) const {
 }
 
 bool LayerInfo::isLayerActive(nsecs_t threshold) const {
-    if (!isVisible()) {
+    if (!isVisible() || getBounds().isEmpty()) {
         return false;
     }
 
