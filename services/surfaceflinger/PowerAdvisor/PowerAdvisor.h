@@ -252,7 +252,7 @@ private:
 
     // Filter and sort the display ids by a given property
     std::vector<DisplayId> getOrderedDisplayIds(
-            std::optional<TimePoint> DisplayTimingData::*sortBy);
+            std::optional<TimePoint> DisplayTimingData::* sortBy) REQUIRES(mDisplayTimingMutex);
     // Estimates a frame's total work duration including gpu and gpu time.
     std::optional<aidl::android::hardware::power::WorkDuration> estimateWorkDuration();
     // There are two different targets and actual work durations we care about,
@@ -263,7 +263,10 @@ private:
 
     bool ensurePowerHintSessionRunning() REQUIRES(mHintSessionMutex);
     void setUpFmq() REQUIRES(mHintSessionMutex);
-    std::unordered_map<DisplayId, DisplayTimingData> mDisplayTimingData;
+
+    std::mutex mDisplayTimingMutex;
+    std::unordered_map<DisplayId, DisplayTimingData> mDisplayTimingData
+            GUARDED_BY(mDisplayTimingMutex);
     // Current frame's delay
     Duration mFrameDelayDuration{0ns};
     // Last frame's post-composition duration
