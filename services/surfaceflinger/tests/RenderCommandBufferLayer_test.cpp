@@ -24,7 +24,6 @@
 #include "LayerTransactionTest.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
-#include <android/ipcrenderbuffer/IPCRecordingCanvas.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 #pragma clang diagnostic pop
 
@@ -78,7 +77,7 @@ TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, DISABLED_InitialClearIsSkipped,
     fillBufferStateLayerColor(mBufferStateLayer, Color::BLUE, mLayerWidth, mLayerHeight);
 
     // 3. Top Layer: Single drawing op: clear (0,0,0,0)
-    IPCClientResourceCache clientCache;
+    OoprClientCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
     canvas.startRecording(mLayerWidth, mLayerHeight);
 
@@ -133,7 +132,7 @@ TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest,
     // 2. Change BufferStateLayer to red and paint red in RenderCommandBuffer
     fillBufferStateLayerColor(mBufferStateLayer, Color::RED, mLayerWidth, mLayerHeight);
 
-    IPCClientResourceCache clientCache;
+    OoprClientCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
     canvas.startRecording(mLayerWidth, mLayerHeight);
 
@@ -169,7 +168,7 @@ TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, DISABLED_RenderCommandBufferGene
     ASSERT_NO_FATAL_FAILURE(mRenderCommandBufferLayer = createLayer("RenderCommandBufferLayer", 0, 0,
                                                                     ISurfaceComposerClient::eFXSurfaceBufferState));
 
-    IPCClientResourceCache clientCache;
+    OoprClientCache clientCache;
     auto canvas = IPCRecordingCanvas(clientCache);
     canvas.startRecording(mLayerWidth, mLayerHeight);
 

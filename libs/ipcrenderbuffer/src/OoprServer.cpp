@@ -14,20 +14,22 @@
  * limitations under the License.
  */
 
-#include "RenderResourceCache.h"
+#define LOG_TAG "OoprServer OOPR"
+
+#include <android/ipcrenderbuffer/OoprServer.h>
 
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
-#include <common/trace.h>
 #include <gui/GraphicBuffersRegisterInfo.h>
+#include <gui/TraceUtils.h>
 
-namespace android::surfaceflinger {
+namespace android {
 
-RenderResourceCache::RenderResourceCache() = default;
+OoprServer::OoprServer() = default;
 
-RenderResourceCache::~RenderResourceCache() = default;
+OoprServer::~OoprServer() = default;
 
-void RenderResourceCache::queueRegisterGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info) {
-    SFTRACE_CALL();
+void OoprServer::queueRegisterGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info) {
+    ATRACE_CALL();
 
     if (!info.renderResourceToken) {
         ALOGE("%s: Graphic Buffer registration requested without a valid token", __func__);
@@ -44,17 +46,17 @@ void RenderResourceCache::queueRegisterGraphicBuffers(const gui::GraphicBuffersR
     }
 
     mPendingOps.push([this, info]() {
-        std::shared_ptr<IPCServerResourceCache> cache = getCache(info.renderResourceToken);
+        std::shared_ptr<OoprServerCache> cache = getCache(info.renderResourceToken);
 
         for (const auto& buffer : info.buffers) {
-            SFTRACE_FORMAT("Registering buffer %" PRIu64, buffer->getId());
-            cache->bitmaps[buffer->getId()] = IPCServerBitmap{.buffer = buffer};
+            ATRACE_FORMAT("OOPR_register_buffer %" PRIu64, buffer->getId());
+            cache->graphicBuffers[buffer->getId()] = buffer;
         }
     });
 }
 
-void RenderResourceCache::processPendingOperations() {
-    SFTRACE_CALL();
+void OoprServer::processPendingOperations() {
+    ATRACE_CALL();
 
     while (!mPendingOps.isEmpty()) {
         if (auto f = mPendingOps.pop()) {
@@ -63,8 +65,8 @@ void RenderResourceCache::processPendingOperations() {
     }
 }
 
-std::shared_ptr<IPCServerResourceCache> RenderResourceCache::getCache(const sp<IBinder>& token) {
-    SFTRACE_CALL();
+std::shared_ptr<OoprServerCache> OoprServer::getCache(const sp<IBinder>& token) {
+    ATRACE_CALL();
 
     auto it = mCaches.find(token);
     if (it != mCaches.end()) {
@@ -74,8 +76,8 @@ std::shared_ptr<IPCServerResourceCache> RenderResourceCache::getCache(const sp<I
     // LayerSnapshotBuilder might query getCache() before the registration command arrives.
     // By returning a valid shared_ptr, we allow LayerSnapshot to hold a reference that will
     // be populated later, avoiding the need for LayerSnapshotBuilder to re-query getCache().
-    std::shared_ptr<IPCServerResourceCache>& cache = mCaches[token];
-    cache = std::make_shared<IPCServerResourceCache>();
+    std::shared_ptr<OoprServerCache>& cache = mCaches[token];
+    cache = std::make_shared<OoprServerCache>();
 
     sp<DeathRecipient> recipient = sp<DeathRecipient>::fromExisting(this);
     token->linkToDeath(recipient);
@@ -83,8 +85,34 @@ std::shared_ptr<IPCServerResourceCache> RenderResourceCache::getCache(const sp<I
     return cache;
 }
 
-void RenderResourceCache::binderDied(const wp<IBinder>& binder) {
+void OoprServer::binderDied(const wp<IBinder>& binder) {
     mPendingOps.push([this, binder]() { mCaches.erase(binder); });
 }
 
-} // namespace android::surfaceflinger
+void drainOoprLayers(const std::vector<OoprLayer>& layers,
+                     std::function<bool(OoprNode& node)> setNodeBufferTexture) {
+    for (const auto& layer : layers) {
+        if (!layer.cache) {
+            ALOGE("Layer is missing OOPR cache!");
+            continue;
+        }
+
+        // Make sure nodes backed by GraphicBuffer have SkImage
+        for (auto&& [handle, node] : layer.cache->nodes) {
+            if (!node.buffer) {
+                continue;
+            }
+            if (node.textureRef) {
+                continue;
+            }
+
+            if (!setNodeBufferTexture(node)) {
+                ALOGE("setNodeBufferTexture failed");
+            }
+        }
+
+        drainRenderCommandBuffer(layer.cache.get(), layer.consumer.get(), layer.targetFrameId);
+    }
+}
+
+} // namespace android

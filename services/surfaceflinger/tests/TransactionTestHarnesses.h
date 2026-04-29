@@ -20,7 +20,6 @@
 #include <gui/BufferItemConsumer.h>
 #include <ui/DisplayState.h>
 
-#include <android/ipcrenderbuffer/IPCRecordingCanvas.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <SkColor.h>
 #include <SkPaint.h>
@@ -180,12 +179,12 @@ public:
                                                                       eFXSurfaceEffect,
                                                       parent, outTransformHint, format);
             if (layer) {
-                auto cache = std::make_unique<IPCClientResourceCache>();
+                auto cache = std::make_unique<OoprClientCache>();
                 auto canvas = std::make_shared<IPCRecordingCanvas>(*cache);
                 Transaction()
                         .setRenderCommandBuffer(layer, canvas->getRenderCommandBufferProducer())
                         .apply(true);
-                mRenderResourceCaches[layer.get()] = std::move(cache);
+                mOoprClientCaches[layer.get()] = std::move(cache);
                 mRenderCommandCanvases[layer.get()] = canvas;
                 mRenderCommandFrameIds[layer.get()] = 0;
             }
@@ -292,7 +291,7 @@ public:
 
 protected:
     uint32_t mLayerType;
-    std::map<SurfaceControl*, std::unique_ptr<IPCClientResourceCache>> mRenderResourceCaches;
+    std::map<SurfaceControl*, std::unique_ptr<OoprClientCache>> mOoprClientCaches;
     std::map<SurfaceControl*, std::shared_ptr<IPCRecordingCanvas>> mRenderCommandCanvases;
     std::map<SurfaceControl*, uint64_t> mRenderCommandFrameIds;
 };

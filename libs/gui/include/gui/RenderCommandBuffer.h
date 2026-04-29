@@ -81,7 +81,7 @@ struct IPCRenderCommandFrame : public MagicRingBufferEntry {
     int mHeight = 0;
 };
 
-class RenderCommandBuffer : public MagicRingBuffer<16 * 1024 * 1024> {};
+class RenderCommandBuffer : public MagicRingBuffer<64 * 1024 * 1024> {};
 
 struct IpcRenderRegion {
     // The frame numbers below don't need

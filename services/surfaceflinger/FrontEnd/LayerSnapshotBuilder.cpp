@@ -25,6 +25,7 @@
 
 #include <android/gui/ISystemContentPriorityConstants.h>
 #include <android/gui/Vec2.h>
+#include <android/ipcrenderbuffer/OoprServer.h>
 #include <common/FlagManager.h>
 #include <common/trace.h>
 #include <ftl/small_map.h>
@@ -39,7 +40,6 @@
 #include "Layer.h" // eFrameRateSelectionPriority constants
 #include "LayerLog.h"
 #include "LayerSnapshotBuilder.h"
-#include "RenderResourceCache.h"
 #include "ShaderRegistry.h"
 #include "TimeStats/TimeStats.h"
 #include "Tracing/TransactionTracing.h"
@@ -1302,10 +1302,9 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eRenderResourceTokenChanged) {
         snapshot.renderResourceToken = requested.renderResourceToken;
         if (snapshot.renderResourceToken) {
-            snapshot.renderResourceCache =
-                    args.renderResourceCache->getCache(snapshot.renderResourceToken);
+            snapshot.ooprCache = args.ooprServer->getCache(snapshot.renderResourceToken);
         } else {
-            snapshot.renderResourceCache = nullptr;
+            snapshot.ooprCache = nullptr;
         }
     }
 

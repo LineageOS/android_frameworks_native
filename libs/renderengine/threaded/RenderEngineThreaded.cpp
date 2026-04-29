@@ -234,7 +234,7 @@ bool RenderEngineThreaded::supportsProtectedContent() const {
     return mRenderEngine->supportsProtectedContent();
 }
 
-void RenderEngineThreaded::drainOOPRBuffers(const std::vector<OOPRLayer>& layers) {
+void RenderEngineThreaded::drainOOPRBuffers(const std::vector<OoprLayer>& layers) {
     {
         std::lock_guard lock(mThreadMutex);
         mFunctionCalls.push([layers](renderengine::RenderEngine& instance) {

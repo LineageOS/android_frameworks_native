@@ -21,8 +21,7 @@
 #include <gui/RenderCommandBufferConsumer.h>
 #include <gui/RenderCommandBufferProducer.h>
 
-#include <android/ipcrenderbuffer/IPCRecordingCanvas.h>
-#include <android/ipcrenderbuffer/RenderBufferHelpers.h>
+#include <android/ipcrenderbuffer/RenderBufferOps.h>
 
 #include <gtest/gtest.h>
 
@@ -43,6 +42,7 @@
 #include <SkFontScanner.h>
 #include <SkFontScanner_FreeType.h>
 #include <SkImage.h>
+#include <SkImageFilters.h>
 #include <SkPath.h>
 #include <SkPathBuilder.h>
 #include <SkPngEncoder.h>
@@ -186,8 +186,8 @@ public:
     SoftwareSurfaceAndCanvas mIPCCanvasBackend;
     IPCRecordingCanvas mIPCRecordingCanvas;
     RenderCommandBufferConsumer mRenderCommandBufferConsumer;
-    IPCClientResourceCache mClientCache;
-    IPCServerResourceCache mServerCache;
+    OoprClientCache mClientCache;
+    OoprServerCache mServerCache;
 };
 
 TEST_F(IPCRecordingCanvasTest, ClearToRed) {
@@ -447,19 +447,18 @@ TEST_F(IPCRecordingCanvasTest, RenderTarget) {
     const uint32_t width = 100;
     const uint32_t height = 100;
 
-    sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
-
     // Register in Server Cache
-    uint64_t bufferId = 1234;
-    mServerCache.bitmaps[bufferId] = IPCServerBitmap{nullptr, nullptr, surface};
+    OoprNodeHandle nodeHandle{.id = 123, .kind = kOoprNodeKind_RenderNode};
 
     // Register in Client Cache
-    uint32_t imageId = 5678;
-    mClientCache.bitmaps[imageId] = IPCClientBitmap{bufferId};
+    mClientCache.createNode(nodeHandle);
 
     // Record
     mIPCRecordingCanvas.startRecording(0, 0);
-    mIPCRecordingCanvas.beginRenderTarget(bufferId);
+    mIPCRecordingCanvas.createNode(nodeHandle);
+    mIPCRecordingCanvas.setNodeSurface(nodeHandle, width, height);
+
+    mIPCRecordingCanvas.beginRenderTarget(nodeHandle);
     mIPCRecordingCanvas.drawColor(SK_ColorRED);
     mIPCRecordingCanvas.endRenderTarget();
     mIPCRecordingCanvas.endRecording();
@@ -474,7 +473,8 @@ TEST_F(IPCRecordingCanvasTest, RenderTarget) {
             SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
     expectedSurface->getCanvas()->clear(SK_ColorRED);
 
-    ASSERT_TRUE(compareSurfaces(expectedSurface, surface, "RenderTarget"));
+    ASSERT_TRUE(compareSurfaces(expectedSurface, mServerCache.nodes[nodeHandle].surface,
+                                "RenderTarget"));
 }
 
 TEST_F(IPCRecordingCanvasTest, DashedLine) {
@@ -513,12 +513,14 @@ TEST_F(IPCRecordingCanvasTest, ImageShader) {
     sk_sp<SkImage> image = surface->makeImageSnapshot();
 
     // Register in Server Cache
-    uint64_t bufferId = 999;
-    mServerCache.bitmaps[bufferId] = IPCServerBitmap{nullptr, image, nullptr};
+    OoprNodeHandle nodeHandle{999};
+    OoprNode node;
+    node.images[kOoprNodeImageIndex_Raw] = image;
+    mServerCache.nodes[nodeHandle] = node;
 
     // Register in Client Cache
-    uint32_t imageId = image->uniqueID();
-    mClientCache.bitmaps[imageId] = IPCClientBitmap{bufferId};
+    mClientCache.createNode(nodeHandle);
+    mClientCache.bindSkImage(image, {nodeHandle, kOoprNodeImageIndex_Raw});
 
     auto drawImageShader = [&](SkCanvas* c) {
         SkPaint paint;
@@ -559,6 +561,52 @@ TEST_F(IPCRecordingCanvasTest, SaveLayer) {
     ASSERT_TRUE(compareRendering(drawSaveLayer, "SaveLayer"));
 }
 
+TEST_F(IPCRecordingCanvasTest, ImageFilter) {
+    auto drawImageFilter = [&](SkCanvas* c) {
+        SkPaint paint;
+        sk_sp<SkImageFilter> filter = SkImageFilters::Blur(5.0f, 5.0f, nullptr);
+        paint.setImageFilter(filter);
+        c->drawRect(SkRect::MakeXYWH(50, 50, 100, 100), paint);
+    };
+    ASSERT_TRUE(compareRendering(drawImageFilter, "ImageFilter"));
+}
+
+TEST_F(IPCRecordingCanvasTest, CreateAndRenderToSurface) {
+    const uint32_t width = 100;
+    const uint32_t height = 100;
+
+    // On client, we create a surface of the same size to satisfy
+    // IPCRecordingCanvas::beginRenderTarget
+    sk_sp<SkSurface> clientSurface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
+    OoprNodeHandle nodeHandle{.id = 123, .kind = kOoprNodeKind_RenderNode};
+
+    // Record
+    mIPCRecordingCanvas.startRecording(0, 0);
+    mIPCRecordingCanvas.createNode(nodeHandle);
+    mIPCRecordingCanvas.setNodeSurface(nodeHandle, width, height);
+    mIPCRecordingCanvas.beginRenderTarget(nodeHandle);
+    mIPCRecordingCanvas.drawColor(SK_ColorBLUE);
+    mIPCRecordingCanvas.endRenderTarget();
+    mIPCRecordingCanvas.endRecording();
+
+    // Replay
+    renderCommandBufferToCanvas(
+            &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {},
+            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId());
+
+    // Verify
+    auto it = mServerCache.nodes.find(nodeHandle);
+    ASSERT_NE(it, mServerCache.nodes.end());
+    sk_sp<SkSurface> serverSurface = it->second.surface;
+    ASSERT_TRUE(serverSurface != nullptr);
+
+    SoftwareSurfaceAndCanvas expectedSurface(width, height);
+    expectedSurface.canvas->clear(SK_ColorBLUE);
+
+    ASSERT_TRUE(
+            compareSurfaces(expectedSurface.surface, serverSurface, "CreateAndRenderToSurface"));
+}
+
 TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
     auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
     auto region = producer->getRenderRegion();
@@ -566,23 +614,20 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
     mIPCRecordingCanvas.startRecording(512, 512);
 
     // 2. Create an offscreen buffer and surface
-    uint64_t offscreenBufferId = 2002;
     SkImageInfo offscreenInfo = SkImageInfo::MakeN32Premul(100, 100);
     sk_sp<SkSurface> offscreenSurface = SkSurfaces::Raster(offscreenInfo);
-    sk_sp<SkImage> offscreenImage = offscreenSurface->makeImageSnapshot();
-    uint32_t offscreenImageId = offscreenImage->uniqueID();
+    OoprNodeHandle nodeHandle{.id = 456, .kind = kOoprNodeKind_RenderNode};
 
-    // Register in Client Cache (so canvas can serialize it)
-    mClientCache.bitmaps[offscreenImageId] = IPCClientBitmap{offscreenBufferId};
-    // Register in Server Cache (so renderer can find the surface)
-    mServerCache.bitmaps[offscreenBufferId] =
-            IPCServerBitmap{nullptr, offscreenImage, offscreenSurface};
+    // Register in Client Cache (so canvas can serialize it later if needed)
+    mClientCache.createNode(nodeHandle);
+    mClientCache.bindSkImage(offscreenSurface->makeImageSnapshot(),
+                             {nodeHandle, kOoprNodeImageIndex_Raw});
 
     // Frame 1 offscreen
     {
-        mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_OFFSCREEN);
-
-        mIPCRecordingCanvas.beginRenderTarget(offscreenBufferId);
+        mIPCRecordingCanvas.createNode(nodeHandle);
+        mIPCRecordingCanvas.setNodeSurface(nodeHandle, 100, 100);
+        mIPCRecordingCanvas.beginRenderTarget(nodeHandle);
         SkPaint pOffscreen;
         pOffscreen.setColor(SK_ColorGREEN);
         mIPCRecordingCanvas.drawRect(SkRect::MakeWH(10, 10), pOffscreen);
@@ -591,7 +636,6 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
 
     // Frame 1 main render target drawing (skipped)
     {
-        mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_MAIN);
         SkPaint p1;
         p1.setColor(SK_ColorRED);
         mIPCRecordingCanvas.drawRect(SkRect::MakeWH(512, 512), p1);
@@ -622,12 +666,17 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
     EXPECT_TRUE(compareSurfaces(expectedCanvas.surface, mIPCCanvasBackend.surface, "FrameSkipping"))
             << "Canvas did not contain Frame 2's blue color. Frame skipping may have failed.";
 
+    auto it = mServerCache.nodes.find(nodeHandle);
+    ASSERT_NE(it, mServerCache.nodes.end());
+    sk_sp<SkSurface> serverOffscreenSurface = it->second.surface;
+    ASSERT_TRUE(serverOffscreenSurface != nullptr);
+
     SoftwareSurfaceAndCanvas expectedOffscreenCanvas(100, 100);
     SkPaint pOffscreenExpected;
     pOffscreenExpected.setColor(SK_ColorGREEN);
     expectedOffscreenCanvas.canvas->drawRect(SkRect::MakeWH(10, 10), pOffscreenExpected);
 
-    EXPECT_TRUE(compareSurfaces(expectedOffscreenCanvas.surface, offscreenSurface,
+    EXPECT_TRUE(compareSurfaces(expectedOffscreenCanvas.surface, serverOffscreenSurface,
                                 "FrameSkippingOffscreen"))
             << "Offscreen surface did not contain green rect. Offscreen drawing may have been "
                "skipped.";
@@ -642,37 +691,40 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) {
     uploadedBitmap.eraseColor(SK_ColorRED);
     sk_sp<SkImage> uploadedImage = uploadedBitmap.asImage();
     uint32_t uploadImageId = uploadedImage->uniqueID();
-    mClientCache.bitmaps[uploadImageId] = IPCClientBitmap{uploadImageId};
+    OoprNodeHandle uploadHandle{.id = 789, .kind = kOoprNodeKind_RenderNode};
+    mClientCache.createNode(uploadHandle);
+    mClientCache.bindSkImage(uploadedImage, {uploadHandle, kOoprNodeImageIndex_Raw});
 
     // 2. Create an offscreen buffer and surface
-    uint64_t offscreenBufferId = 2002;
     SkImageInfo offscreenInfo = SkImageInfo::MakeN32Premul(100, 100);
     sk_sp<SkSurface> offscreenSurface = SkSurfaces::Raster(offscreenInfo);
-    sk_sp<SkImage> offscreenImage = offscreenSurface->makeImageSnapshot();
-    uint32_t offscreenImageId = offscreenImage->uniqueID();
+    OoprNodeHandle offscreenHandle{.id = 101, .kind = kOoprNodeKind_RenderNode};
 
     // Register in Client Cache (so canvas can serialize it)
-    mClientCache.bitmaps[offscreenImageId] = IPCClientBitmap{offscreenBufferId};
-    // Register in Server Cache (so renderer can find the surface)
-    mServerCache.bitmaps[offscreenBufferId] =
-            IPCServerBitmap{nullptr, offscreenImage, offscreenSurface};
+    mClientCache.createNode(offscreenHandle);
+    mClientCache.bindSkImage(offscreenSurface->makeImageSnapshot(),
+                             {offscreenHandle, kOoprNodeImageIndex_Raw});
 
     // Record frame
     mIPCRecordingCanvas.startRecording(512, 512);
-    mIPCRecordingCanvas.uploadBitmap(uploadImageId, uploadedBitmap);
+    mIPCRecordingCanvas.createNode(uploadHandle);
+    mIPCRecordingCanvas.setNodeHeapBitmap(uploadHandle, uploadedBitmap);
+
     // Record to offscreen buffer
-    mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_OFFSCREEN);
-    mIPCRecordingCanvas.beginRenderTarget(offscreenBufferId);
+    mIPCRecordingCanvas.createNode(offscreenHandle);
+    mIPCRecordingCanvas.setNodeSurface(offscreenHandle, 100, 100);
+    mIPCRecordingCanvas.beginRenderTarget(offscreenHandle);
     mIPCRecordingCanvas.drawColor(SK_ColorGREEN);
     mIPCRecordingCanvas.endRenderTarget();
 
     // Draw both to main frame
-    mIPCRecordingCanvas.setRecordingMode(IPCRecordingCanvas::MODE_MAIN);
     mIPCRecordingCanvas.drawColor(SK_ColorWHITE);
     mIPCRecordingCanvas.drawImageRect(uploadedImage.get(), SkRect::MakeXYWH(0, 0, 100, 100),
                                       SkRect::MakeXYWH(50, 50, 100, 100), SkSamplingOptions(),
                                       nullptr, SkCanvas::kStrict_SrcRectConstraint);
-    mIPCRecordingCanvas.drawImageRect(offscreenImage.get(), SkRect::MakeXYWH(0, 0, 100, 100),
+
+    sk_sp<SkImage> offscreenSnapshot = offscreenSurface->makeImageSnapshot();
+    mIPCRecordingCanvas.drawImageRect(offscreenSnapshot.get(), SkRect::MakeXYWH(0, 0, 100, 100),
                                       SkRect::MakeXYWH(250, 50, 100, 100), SkSamplingOptions(),
                                       nullptr, SkCanvas::kStrict_SrcRectConstraint);
     mIPCRecordingCanvas.endRecording();
@@ -717,4 +769,39 @@ TEST_F(IPCRecordingCanvasTest, SaveBehind) {
     ASSERT_TRUE(compareRendering(saveBehind, "SaveBehind"));
 }
 
+TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) {
+    const uint32_t width = 100;
+    const uint32_t height = 100;
+
+    OoprNodeHandle nodeHandle{.id = 456, .kind = kOoprNodeKind_RenderNode};
+
+    mClientCache.createNode(nodeHandle);
+
+    mIPCRecordingCanvas.startRecording(width, height);
+
+    // Register and populate surface via recording
+    mIPCRecordingCanvas.createNode(nodeHandle);
+    mIPCRecordingCanvas.setNodeSurface(nodeHandle, width, height);
+    mIPCRecordingCanvas.beginRenderTarget(nodeHandle);
+    mIPCRecordingCanvas.drawColor(SK_ColorGREEN);
+    mIPCRecordingCanvas.endRenderTarget();
+
+    SkPaint paint;
+    sk_sp<SkImageFilter> filter = SkImageFilters::Blur(5.0f, 5.0f, nullptr);
+    paint.setImageFilter(filter);
+
+    SkIRect subset = SkIRect::MakeWH(50, 50);
+    SkIRect clipBounds = SkIRect::MakeWH(100, 100);
+
+    mIPCRecordingCanvas.setNodeSurfaceFilter(nodeHandle, subset, clipBounds, paint);
+
+    mIPCRecordingCanvas.endRecording();
+
+    renderCommandBufferToCanvas(
+            &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {},
+            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId());
+
+    // The surface should now have an image updated with the filtered snapshot
+    ASSERT_NE(mServerCache.nodes[nodeHandle].images[kOoprNodeImageIndex_Filter].get(), nullptr);
+}
 } // namespace android

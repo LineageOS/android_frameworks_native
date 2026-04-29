@@ -18,6 +18,7 @@
 #define SF_RENDERENGINE_H_
 
 #include <android-base/unique_fd.h>
+#include <android/ipcrenderbuffer/OoprServer.h>
 #include <ftl/enum.h>
 #include <ftl/flags.h>
 #include <ftl/future.h>
@@ -88,9 +89,6 @@
 struct ANativeWindowBuffer;
 
 namespace android {
-struct IPCServerResourceCache;
-class RenderCommandBufferConsumer;
-
 class Rect;
 class Region;
 
@@ -262,13 +260,7 @@ public:
             const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
             const ftl::Flags<DrawingOptions> options = DrawingOptions::None);
 
-    struct OOPRLayer {
-        std::shared_ptr<IPCServerResourceCache> cache;
-        std::shared_ptr<RenderCommandBufferConsumer> consumer;
-        uint64_t targetFrameId;
-    };
-
-    virtual void drainOOPRBuffers(const std::vector<OOPRLayer>&) {}
+    virtual void drainOOPRBuffers(const std::vector<OoprLayer>&) {}
 
     // Tonemaps an HDR input image and draws an SDR rendition, plus a gainmap
     // describing how to recover the HDR image.

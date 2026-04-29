@@ -24,8 +24,11 @@
 #include "LayerSnapshot.h"
 #include "RequestedLayerState.h"
 
+namespace android {
+class OoprServer;
+}
+
 namespace android::surfaceflinger {
-class RenderResourceCache;
 class ShaderRegistry;
 }
 
@@ -74,7 +77,7 @@ public:
         bool skipRoundCornersWhenProtected = false;
         LayerSnapshot rootSnapshot = getRootSnapshot();
         caching::MergeableHierarchyManager* mergeableHierarchyManager = nullptr;
-        RenderResourceCache* renderResourceCache = nullptr;
+        OoprServer* ooprServer = nullptr;
         uint32_t exclusionMask = 0;
         ShaderRegistry* shaderRegistry = nullptr;
     };

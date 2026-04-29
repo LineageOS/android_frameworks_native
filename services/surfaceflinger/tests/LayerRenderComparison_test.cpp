@@ -18,7 +18,6 @@
 #pragma clang diagnostic ignored "-Wconversion"
 
 #include <SkColor.h>
-#include <android/ipcrenderbuffer/IPCRecordingCanvas.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <com_android_graphics_libgui_flags.h>
 #include <flag_macros.h>
@@ -85,7 +84,7 @@ public:
                 .setLayer(layer, std::numeric_limits<int32_t>::max() - 256);
 
         if (mLayerType == LAYER_TYPE_RENDER_COMMAND_BUFFER) {
-            auto cache = std::make_unique<IPCClientResourceCache>();
+            auto cache = std::make_unique<OoprClientCache>();
             auto canvas = std::make_shared<IPCRecordingCanvas>(*cache);
             t.setRenderCommandBuffer(layer, canvas->getRenderCommandBufferProducer());
 
@@ -198,6 +197,8 @@ public:
         }
     }
 
+    uint32_t mNextNodeId = 1;
+
     sk_sp<SkImage> registerIpcBuffer(const sp<SurfaceControl>& layer,
                                      const sp<GraphicBuffer>& buffer) {
         sk_sp<SkImage> image = SkImages::DeferredFromAHardwareBuffer(buffer->toAHardwareBuffer(),
@@ -212,10 +213,29 @@ public:
             registerInfo.buffers.push_back(buffer);
             ComposerService::getComposerService()->registerGraphicBuffers(registerInfo);
 
-            clientCache->bitmaps[image->uniqueID()] = IPCClientBitmap{buffer->getId()};
+            OoprNodeHandle handle{mNextNodeId++, kOoprNodeKind_HwuiBitmap};
+            clientCache->createNode(handle);
+            clientCache->setNodeGraphicBuffer(handle, buffer);
+            clientCache->bindSkImage(image, {handle, kOoprNodeImageIndex_Raw});
         }
 
         return image;
+    }
+
+    OoprNodeHandle registerIpcSurface(const sp<SurfaceControl>& layer, int32_t width,
+                                      int32_t height, sk_sp<SkImage>& outImage) {
+        OoprNodeHandle handle{mNextNodeId++, kOoprNodeKind_RenderNode};
+
+        auto cacheIt = mRenderLayers.find(layer.get());
+        if (cacheIt != mRenderLayers.end()) {
+            auto& clientCache = cacheIt->second.cache;
+            clientCache->createNode(handle);
+            sk_sp<SkSurface> surface = clientCache->setNodeSurface(handle, width, height);
+            outImage = surface->makeImageSnapshot();
+            clientCache->bindSkImage(outImage, {handle, kOoprNodeImageIndex_Raw});
+        }
+
+        return handle;
     }
 
     bool isIpc() const { return mLayerType == LAYER_TYPE_RENDER_COMMAND_BUFFER; }
@@ -225,6 +245,7 @@ public:
         auto it = mRenderLayers.find(layer.get());
         if (it == mRenderLayers.end()) return nullptr;
         it->second.canvas->startRecording(bufferWidth, bufferHeight);
+        it->second.cache->flushToCanvas(it->second.canvas.get());
         return it->second.canvas.get();
     }
 
@@ -233,6 +254,7 @@ public:
         auto it = mRenderLayers.find(layer.get());
         if (it == mRenderLayers.end()) return;
         auto canvas = it->second.canvas;
+
         canvas->endRecording();
 
         auto t = SurfaceComposerClient::Transaction()
@@ -279,7 +301,7 @@ public:
 
 private:
     struct RenderLayerState {
-        std::unique_ptr<IPCClientResourceCache> cache;
+        std::unique_ptr<OoprClientCache> cache;
         std::shared_ptr<IPCRecordingCanvas> canvas;
         sp<IBinder> resourceToken;
     };
@@ -724,12 +746,6 @@ TEST_F_WITH_FLAGS(LayerRenderComparisonTest, RegisterGraphicBufferRenderTarget,
 
                 sp<SurfaceControl> layer = harness.createLayer("renderTargetLayer", width, height);
 
-                sp<GraphicBuffer> buffer =
-                        sp<GraphicBuffer>::make(width, height, PIXEL_FORMAT_RGBA_8888, 1,
-                                                GraphicBuffer::USAGE_HW_TEXTURE |
-                                                        GraphicBuffer::USAGE_HW_RENDER,
-                                                "renderTargetBuffer");
-
                 auto drawContent = [&](SkCanvas* canvas) {
                     canvas->drawColor(0xFFFDF5E6);
                     SkPaint paint;
@@ -743,9 +759,10 @@ TEST_F_WITH_FLAGS(LayerRenderComparisonTest, RegisterGraphicBufferRenderTarget,
                 };
 
                 if (harness.isIpc()) {
-                    sk_sp<SkImage> image = harness.registerIpcBuffer(layer, buffer);
+                    sk_sp<SkImage> image;
+                    OoprNodeHandle handle = harness.registerIpcSurface(layer, width, height, image);
                     auto* ipcCanvas = harness.beginIpcRecording(layer, width, height);
-                    ipcCanvas->beginRenderTarget(buffer->getId());
+                    ipcCanvas->beginRenderTarget(handle);
                     drawContent(ipcCanvas);
                     ipcCanvas->endRenderTarget();
                     ipcCanvas->drawImage(image, 0, 0, SkSamplingOptions());
@@ -757,6 +774,7 @@ TEST_F_WITH_FLAGS(LayerRenderComparisonTest, RegisterGraphicBufferRenderTarget,
                             harness.beginBufferDrawing(destBuffer, width, height, &destPixels);
                     drawContent(surface->getCanvas());
                     harness.endBufferDrawing(layer, destBuffer);
+                    SurfaceComposerClient::Transaction().setBuffer(layer, destBuffer).apply(true);
                 }
 
                 SurfaceComposerClient::Transaction().show(layer).apply(true);

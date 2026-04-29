@@ -13,18 +13,24 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 #pragma once
 
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
-#include <gui/RenderCommandBuffer.h>
 
 namespace android {
-void renderOpToCanvas(IPCServerResourceCache* cache, IPCRenderBufferOp* op, SkCanvas* canvas,
-                      const std::function<void(int)>& renderProxyCallback, uint64_t targetFrameId);
-void drainRenderCommandBuffer(IPCServerResourceCache* cache, RenderCommandBufferConsumer* consumer,
-                              uint64_t targetFrameId);
-bool renderCommandBufferToCanvas(IPCServerResourceCache* cache,
-                                 RenderCommandBufferConsumer* consumer, SkCanvas* canvas,
-                                 const std::function<void(int)>& renderProxyCallback,
-                                 uint64_t targetFrameId);
+class OoprClient : public OoprClientCache {
+public:
+    static OoprClient* getInstance();
+    bool isEnabled();
+    sp<BBinder> getDefaultRenderResourceToken();
+    void enableOutOfProcessRendering();
+    void updateNodes(IPCRecordingCanvas* canvas);
+
+private:
+    bool mEnableOOPR = false;
+    sp<BBinder> mToken;
+    OoprClient();
+    virtual ~OoprClient();
+};
 } // namespace android

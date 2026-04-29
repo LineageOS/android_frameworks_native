@@ -24,14 +24,13 @@
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
-#include <android/ipcrenderbuffer/IPCRecordingCanvas.h>
+#include <android/ipcrenderbuffer/RenderBufferOps.h>
 #pragma clang diagnostic pop
 #include <SkColorSpace.h>
 #include <SkImage.h>
 #include <SkRuntimeEffect.h>
 #include <SkString.h>
 #include <android/hardware_buffer.h>
-#include <android/ipcrenderbuffer/RenderBufferHelpers.h>
 #include <gui/GraphicBuffersRegisterInfo.h>
 #include <gui/ISurfaceComposer.h>
 #include <gui/SurfaceComposerClient.h>

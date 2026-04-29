@@ -53,8 +53,7 @@
  */
 
 namespace android {
-
-struct IPCServerResourceCache;
+struct OoprServerCache;
 class RenderCommandBuffer;
 
 namespace renderengine {
@@ -184,7 +183,7 @@ struct LayerSettings {
 
     std::shared_ptr<gui::DisplayLuts> luts;
 
-    std::shared_ptr<IPCServerResourceCache> renderResourceCache;
+    std::shared_ptr<OoprServerCache> ooprCache;
 
     // Currently latched RenderCommandBuffer frameId. Likely possible to
     // merge this with frameNumber but perhaps easier to keep it separate.

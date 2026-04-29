@@ -32,6 +32,7 @@
 #include <android/gui/IActivePictureListener.h>
 #include <android/gui/IJankListener.h>
 #include <android/gui/ISurfaceComposerClient.h>
+#include <android/ipcrenderbuffer/OoprServer.h>
 #include <common/FlagManager.h>
 #include <common/LayerFilter.h>
 #include <common/trace.h>
@@ -95,7 +96,6 @@
 #include "MutexUtils.h"
 #include "PowerAdvisor/PowerAdvisor.h"
 #include "QueuedTransactionState.h"
-#include "RenderResourceCache.h"
 #include "Scheduler/ISchedulerCallback.h"
 #include "Scheduler/RefreshRateSelector.h"
 #include "Scheduler/Scheduler.h"
@@ -1717,11 +1717,11 @@ private:
     // Map of displayid to mirrorRoot
     ftl::SmallMap<int64_t, sp<SurfaceControl>, 3> mMirrorMapForDebug;
 
-    // The IPC cache is used to manage render resources that are transferred from
-    // client processes to SurfaceFlinger. It is populated via the
+    // The OOPR server is used to manage OOPR resources that are transferred from
+    // OOPR client processes to SurfaceFlinger. It is populated via the
     // registerGraphicBuffers AIDL calls, and is
     // used to resolve resources during layer snapshotting.
-    sp<RenderResourceCache> mIpcCache = sp<RenderResourceCache>::make();
+    sp<OoprServer> mOoprServer = sp<OoprServer>::make();
 
     sp<ShaderRegistry> mShaderRegistry = sp<ShaderRegistry>::make();
 
