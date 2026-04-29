@@ -23,6 +23,7 @@ rust_defaults {
     ],
     rustlibs: [
         "android.hardware.hid-rust",
+        "framework-permission-aidl-rust",
         "libfutures",
         "liblog_rust",
         "liblogger",
