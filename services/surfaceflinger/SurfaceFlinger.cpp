@@ -3295,13 +3295,9 @@ std::optional<compositionengine::CompositionRefreshArgs> SurfaceFlinger::addOutp
         }
 
         const Fps refreshRate = display->getAdjustedRefreshRate();
-        const auto vsyncTime = FlagManager::getInstance().bugfix_virtual_display_refresh_rate()
-                ? pacesetterTarget.expectedPresentTime()
-                : pacesetterTarget.frameBeginTime();
+        const auto vsyncTime = pacesetterTarget.expectedPresentTime();
         if (refreshRate.isValid() && !mScheduler->isVsyncInPhase(vsyncTime, refreshRate)) {
-            if (FlagManager::getInstance().bugfix_virtual_display_refresh_rate()) {
-                mScheduler->scheduleFrame();
-            }
+            mScheduler->scheduleFrame();
             continue;
         }
 

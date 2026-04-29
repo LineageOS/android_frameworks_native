@@ -128,7 +128,6 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(align_adpf_with_sf_opt_policy);
     DUMP_ACONFIG_FLAG(bugfix_clear_content_requirements);
     DUMP_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id);
-    DUMP_ACONFIG_FLAG(bugfix_virtual_display_refresh_rate);
     DUMP_ACONFIG_FLAG(color_transform_translation);
     DUMP_ACONFIG_FLAG(color_transform_box_shadows_and_border);
     DUMP_ACONFIG_FLAG(configure_work_duration);
@@ -324,7 +323,6 @@ FLAG_MANAGER_ACONFIG_FLAG(bugfix_layer_caching_color_inversion_flickering,
                           "debug.sf.layer_caching_color_inversion_flickering_fix");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_resize_virtual_display_surfaces, "");
-FLAG_MANAGER_ACONFIG_FLAG(bugfix_virtual_display_refresh_rate, "");
 FLAG_MANAGER_ACONFIG_FLAG(color_transform_box_shadows_and_border, "");
 FLAG_MANAGER_ACONFIG_FLAG(color_transform_translation, "");
 FLAG_MANAGER_ACONFIG_FLAG(configure_work_duration, "");
