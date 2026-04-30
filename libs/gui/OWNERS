@@ -18,7 +18,7 @@ per-file include/gui/IGraphicBuffer* = jreck@google.com, alecmouri@google.com, j
 
 # SF front end related
 per-file **BLASTBufferQueue* = file:/services/surfaceflinger/OWNERS
-per-file **BufferReleaseChannel.* = file:/services/surfaceflinger/OWNERS
+per-file **BufferReleaseChannel* = file:/services/surfaceflinger/OWNERS
 per-file **ITransactionCompletedListener.* = file:/services/surfaceflinger/OWNERS
 per-file **Layer* = file:/services/surfaceflinger/OWNERS
 per-file **SurfaceControl.* = file:/services/surfaceflinger/OWNERS

@@ -162,8 +162,8 @@ void TransactionCallbackInvoker::sendCallbacks(bool onCommitOnly) {
                 bufferRelease.callbackId, bufferRelease.fence,
                 bufferRelease.currentMaxAcquiredBufferCount);
             if (status != OK) {
-                ALOGE("[%s] writeReleaseFence failed. error %d (%s)",
-                      bufferRelease.layerName.c_str(), -status, strerror(-status));
+                ALOGE_AND_TRACE("[%s] writeReleaseFence failed. error %d (%s)",
+                                bufferRelease.layerName.c_str(), -status, strerror(-status));
             }
         }
         mBufferReleases.clear();
@@ -266,8 +266,9 @@ void TransactionCallbackInvoker::sendCallbacks(bool onCommitOnly) {
                                     bufferRelease.callbackId, fence,
                                     bufferRelease.currentMaxAcquiredBufferCount);
                         if (status != OK) {
-                            ALOGE("[%s] writeReleaseFence failed. error %d (%s)",
-                                    bufferRelease.layerName.c_str(), -status, strerror(-status));
+                            ALOGE_AND_TRACE("[%s] writeReleaseFence failed. error %d (%s)",
+                                            bufferRelease.layerName.c_str(), -status,
+                                            strerror(-status));
                         }
                     }
 
