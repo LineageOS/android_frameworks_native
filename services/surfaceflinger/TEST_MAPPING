@@ -64,6 +64,9 @@
   "presubmit": [
     {
       "name": "SurfaceFlingerOOPR_test"
+    },
+    {
+      "name": "libipcrenderbuffer_test"
     }
   ],
   "hwasan-postsubmit": [
@@ -75,6 +78,9 @@
     {
       "name": "SurfaceFlingerOOPR_test",
       "keywords": [ "primary-device" ]
+    },
+    {
+      "name": "libipcrenderbuffer_test"
     }
   ]
 }
