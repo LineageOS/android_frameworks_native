@@ -189,7 +189,7 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoMotionEvent) {
     event.displayId = ui::LogicalDisplayId(5);
     event.classification = MotionClassification::PINCH;
     event.flags = MotionFlag::CANCELED;
-    event.policyFlags = 7;
+    event.policyFlags = ftl::Flags<PolicyFlag>(7);
     event.buttonState = 8;
     event.actionButton = 9;
     event.xCursorPosition = 10.0f;
@@ -284,7 +284,7 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoMotionEvent_Redacted) {
     event.displayId = ui::LogicalDisplayId(5);
     event.classification = MotionClassification::PINCH;
     event.flags = MotionFlag::CANCELED;
-    event.policyFlags = 7;
+    event.policyFlags = ftl::Flags<PolicyFlag>(7);
     event.buttonState = 8;
     event.actionButton = 9;
     event.xCursorPosition = 10.0f;
@@ -382,7 +382,7 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoMotionEvent_ZeroValues) {
     event.displayId = ui::LogicalDisplayId(0);
     event.classification = {};
     event.flags = {};
-    event.policyFlags = 0;
+    event.policyFlags = {};
     event.buttonState = 0;
     event.actionButton = 0;
     event.xCursorPosition = 0.0f;
@@ -471,7 +471,7 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoKeyEvent) {
     event.displayId = ui::LogicalDisplayId(5);
     event.repeatCount = 6;
     event.flags = 7;
-    event.policyFlags = 8;
+    event.policyFlags = ftl::Flags<PolicyFlag>(8);
     event.keyCode = 9;
     event.scanCode = 10;
     event.metaState = 11;
@@ -506,7 +506,7 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoKeyEvent_Redacted) {
     event.displayId = ui::LogicalDisplayId(5);
     event.repeatCount = 6;
     event.flags = 7;
-    event.policyFlags = 8;
+    event.policyFlags = ftl::Flags<PolicyFlag>(8);
     event.keyCode = 9;
     event.scanCode = 10;
     event.metaState = 11;

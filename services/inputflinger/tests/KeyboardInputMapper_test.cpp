@@ -134,26 +134,26 @@ protected:
 
     void resetMapper(nsecs_t when) { processArgs(mMapper->reset(when)); }
 
-    void addKeyByEvdevCode(int32_t evdevCode, int32_t keyCode, int32_t flags = 0) {
+    void addKeyByEvdevCode(int32_t evdevCode, int32_t keyCode, ftl::Flags<PolicyFlag> flags = {}) {
         EXPECT_CALL(mMockEventHub, mapKey(EVENTHUB_ID, evdevCode, _, _))
                 .WillRepeatedly([=](int32_t, int32_t, int32_t, int32_t metaState) {
                     return MappedKey{
                             .keyCode = keyCode,
                             .originalKeyCode = static_cast<KeyCode>(keyCode),
                             .metaState = metaState,
-                            .flags = static_cast<uint32_t>(flags),
+                            .flags = flags,
                     };
                 });
     }
 
-    void addKeyByUsageCode(int32_t usageCode, int32_t keyCode, int32_t flags = 0) {
+    void addKeyByUsageCode(int32_t usageCode, int32_t keyCode, ftl::Flags<PolicyFlag> flags = {}) {
         EXPECT_CALL(mMockEventHub, mapKey(EVENTHUB_ID, _, usageCode, _))
                 .WillRepeatedly([=](int32_t, int32_t, int32_t, int32_t metaState) {
                     return MappedKey{
                             .keyCode = keyCode,
                             .originalKeyCode = static_cast<KeyCode>(keyCode),
                             .metaState = metaState,
-                            .flags = static_cast<uint32_t>(flags),
+                            .flags = flags,
                     };
                 });
     }
@@ -180,7 +180,7 @@ protected:
 
     void processKeyAndSync(nsecs_t when, int32_t code, int32_t value) {
         process(when, EV_KEY, code, value);
-        process(when, EV_SYN, SYN_REPORT, 0);
+        process(when, EV_SYN, SYN_REPORT, {});
     }
 
     void testDPadKeyRotation(int32_t originalEvdevCode, int32_t rotatedKeyCode,
@@ -189,7 +189,7 @@ protected:
         expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithScanCode(originalEvdevCode),
                         WithKeyCode(rotatedKeyCode), WithDisplayId(displayId)));
 
-        processKeyAndSync(ARBITRARY_TIME, originalEvdevCode, 0);
+        processKeyAndSync(ARBITRARY_TIME, originalEvdevCode, {});
         expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithScanCode(originalEvdevCode),
                         WithKeyCode(rotatedKeyCode), WithDisplayId(displayId)));
     }
@@ -207,23 +207,23 @@ TEST_F(KeyboardInputMapperUnitTest, KeyPressTimestampRecorded) {
             .Times(keyCodes.size());
     for (int32_t keyCode : keyCodes) {
         process(when, EV_KEY, keyCode, 1);
-        process(when, EV_SYN, SYN_REPORT, 0);
+        process(when, EV_SYN, SYN_REPORT, {});
         expectKey(
                 AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(mKeyCodeMap.at(keyCode))));
 
-        process(when, EV_KEY, keyCode, 0);
-        process(when, EV_SYN, SYN_REPORT, 0);
+        process(when, EV_KEY, keyCode, {});
+        process(when, EV_SYN, SYN_REPORT, {});
         expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(mKeyCodeMap.at(keyCode))));
     }
 }
 
 TEST_F(KeyboardInputMapperUnitTest, RepeatEventsDiscarded) {
     process(ARBITRARY_TIME, EV_KEY, KEY_0, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     process(ARBITRARY_TIME, EV_KEY, KEY_0, 2);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    process(ARBITRARY_TIME, EV_KEY, KEY_0, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    process(ARBITRARY_TIME, EV_KEY, KEY_0, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
 
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_0),
                     WithScanCode(KEY_0)));
@@ -233,48 +233,48 @@ TEST_F(KeyboardInputMapperUnitTest, RepeatEventsDiscarded) {
 
 TEST_F(KeyboardInputMapperUnitTest, Process_SimpleKeyPress) {
     const int32_t USAGE_A = 0x070004;
-    addKeyByEvdevCode(KEY_HOME, AKEYCODE_HOME, POLICY_FLAG_WAKE);
-    addKeyByUsageCode(USAGE_A, AKEYCODE_A, POLICY_FLAG_WAKE);
+    addKeyByEvdevCode(KEY_HOME, AKEYCODE_HOME, PolicyFlag::WAKE);
+    addKeyByUsageCode(USAGE_A, AKEYCODE_A, PolicyFlag::WAKE);
 
     // Initial metastate is AMETA_NONE.
     ASSERT_EQ(AMETA_NONE, mMapper->getMetaState());
 
     // Key down by evdev code.
     process(ARBITRARY_TIME, EV_KEY, KEY_HOME, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithDeviceId(DEVICE_ID), WithSource(AINPUT_SOURCE_KEYBOARD),
                     WithEventTime(ARBITRARY_TIME), WithKeyAction(AKEY_EVENT_ACTION_DOWN),
                     WithKeyCode(AKEYCODE_HOME), WithScanCode(KEY_HOME), WithMetaState(AMETA_NONE),
-                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM), WithPolicyFlags(POLICY_FLAG_WAKE),
+                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM), WithPolicyFlags(PolicyFlag::WAKE),
                     WithDownTime(ARBITRARY_TIME)));
 
     // Key up by evdev code.
-    process(ARBITRARY_TIME + 1, EV_KEY, KEY_HOME, 0);
-    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME + 1, EV_KEY, KEY_HOME, {});
+    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithDeviceId(DEVICE_ID), WithSource(AINPUT_SOURCE_KEYBOARD),
                     WithEventTime(ARBITRARY_TIME + 1), WithKeyAction(AKEY_EVENT_ACTION_UP),
                     WithKeyCode(AKEYCODE_HOME), WithScanCode(KEY_HOME), WithMetaState(AMETA_NONE),
-                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM), WithPolicyFlags(POLICY_FLAG_WAKE),
+                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM), WithPolicyFlags(PolicyFlag::WAKE),
                     WithDownTime(ARBITRARY_TIME)));
 
     // Key down by usage code.
     process(ARBITRARY_TIME, EV_MSC, MSC_SCAN, USAGE_A);
     process(ARBITRARY_TIME, EV_KEY, 0, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithDeviceId(DEVICE_ID), WithSource(AINPUT_SOURCE_KEYBOARD),
                     WithEventTime(ARBITRARY_TIME), WithKeyAction(AKEY_EVENT_ACTION_DOWN),
                     WithKeyCode(AKEYCODE_A), WithScanCode(0), WithMetaState(AMETA_NONE),
-                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM), WithPolicyFlags(POLICY_FLAG_WAKE),
+                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM), WithPolicyFlags(PolicyFlag::WAKE),
                     WithDownTime(ARBITRARY_TIME)));
 
     // Key up by usage code.
     process(ARBITRARY_TIME + 1, EV_MSC, MSC_SCAN, USAGE_A);
-    process(ARBITRARY_TIME + 1, EV_KEY, 0, 0);
-    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME + 1, EV_KEY, 0, {});
+    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithDeviceId(DEVICE_ID), WithSource(AINPUT_SOURCE_KEYBOARD),
                     WithEventTime(ARBITRARY_TIME + 1), WithKeyAction(AKEY_EVENT_ACTION_UP),
                     WithKeyCode(AKEYCODE_A), WithScanCode(0), WithMetaState(AMETA_NONE),
-                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM), WithPolicyFlags(POLICY_FLAG_WAKE),
+                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM), WithPolicyFlags(PolicyFlag::WAKE),
                     WithDownTime(ARBITRARY_TIME)));
 }
 
@@ -287,22 +287,22 @@ TEST_F(KeyboardInputMapperUnitTest, Process_UnknownKey) {
     // Key down with unknown scan code or usage code.
     process(ARBITRARY_TIME, EV_MSC, MSC_SCAN, USAGE_UNKNOWN);
     process(ARBITRARY_TIME, EV_KEY, KEY_UNKNOWN, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithDeviceId(DEVICE_ID), WithSource(AINPUT_SOURCE_KEYBOARD),
                     WithEventTime(ARBITRARY_TIME), WithKeyAction(AKEY_EVENT_ACTION_DOWN),
                     WithKeyCode(0), WithScanCode(KEY_UNKNOWN), WithMetaState(AMETA_NONE),
-                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM), WithPolicyFlags(0U),
-                    WithDownTime(ARBITRARY_TIME)));
+                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM),
+                    WithPolicyFlags(ftl::Flags<PolicyFlag>{}), WithDownTime(ARBITRARY_TIME)));
 
     // Key up with unknown scan code or usage code
     process(ARBITRARY_TIME + 1, EV_MSC, MSC_SCAN, USAGE_UNKNOWN);
-    process(ARBITRARY_TIME + 1, EV_KEY, KEY_UNKNOWN, 0);
-    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME + 1, EV_KEY, KEY_UNKNOWN, {});
+    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithDeviceId(DEVICE_ID), WithSource(AINPUT_SOURCE_KEYBOARD),
                     WithEventTime(ARBITRARY_TIME + 1), WithKeyAction(AKEY_EVENT_ACTION_UP),
                     WithKeyCode(0), WithScanCode(KEY_UNKNOWN), WithMetaState(AMETA_NONE),
-                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM), WithPolicyFlags(0U),
-                    WithDownTime(ARBITRARY_TIME)));
+                    WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM),
+                    WithPolicyFlags(ftl::Flags<PolicyFlag>{}), WithDownTime(ARBITRARY_TIME)));
 }
 
 /**
@@ -314,12 +314,12 @@ TEST_F(KeyboardInputMapperUnitTest, Process_SendsReadTime) {
 
     // Key down
     process(ARBITRARY_TIME, /*readTime=*/12, EV_KEY, KEY_HOME, 1);
-    process(ARBITRARY_TIME, /*readTime=*/12, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, /*readTime=*/12, EV_SYN, SYN_REPORT, {});
     expectKey(WithReadTime(12));
 
     // Key up
-    process(ARBITRARY_TIME, /*readTime=*/15, EV_KEY, KEY_HOME, 0);
-    process(ARBITRARY_TIME, /*readTime=*/15, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, /*readTime=*/15, EV_KEY, KEY_HOME, {});
+    process(ARBITRARY_TIME, /*readTime=*/15, EV_SYN, SYN_REPORT, {});
     expectKey(WithReadTime(15));
 }
 
@@ -335,25 +335,25 @@ TEST_F(KeyboardInputMapperUnitTest, Process_ShouldUpdateMetaState) {
 
     // Metakey down.
     process(ARBITRARY_TIME, EV_KEY, KEY_LEFTSHIFT, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(WithMetaState(AMETA_SHIFT_LEFT_ON | AMETA_SHIFT_ON));
     ASSERT_EQ(AMETA_SHIFT_LEFT_ON | AMETA_SHIFT_ON, mMapper->getMetaState());
 
     // Key down.
     process(ARBITRARY_TIME + 1, EV_KEY, KEY_A, 1);
-    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, {});
     expectKey(WithMetaState(AMETA_SHIFT_LEFT_ON | AMETA_SHIFT_ON));
     ASSERT_EQ(AMETA_SHIFT_LEFT_ON | AMETA_SHIFT_ON, mMapper->getMetaState());
 
     // Key up.
-    process(ARBITRARY_TIME + 2, EV_KEY, KEY_A, 0);
-    process(ARBITRARY_TIME + 2, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME + 2, EV_KEY, KEY_A, {});
+    process(ARBITRARY_TIME + 2, EV_SYN, SYN_REPORT, {});
     expectKey(WithMetaState(AMETA_SHIFT_LEFT_ON | AMETA_SHIFT_ON));
     ASSERT_EQ(AMETA_SHIFT_LEFT_ON | AMETA_SHIFT_ON, mMapper->getMetaState());
 
     // Metakey up.
-    process(ARBITRARY_TIME + 3, EV_KEY, KEY_LEFTSHIFT, 0);
-    process(ARBITRARY_TIME + 3, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME + 3, EV_KEY, KEY_LEFTSHIFT, {});
+    process(ARBITRARY_TIME + 3, EV_SYN, SYN_REPORT, {});
     expectKey(WithMetaState(AMETA_NONE));
     ASSERT_EQ(AMETA_NONE, mMapper->getMetaState());
 }
@@ -409,13 +409,13 @@ TEST_F(KeyboardInputMapperUnitTest, Process_WhenOrientationAware_ShouldRotateDPa
     // in the key up as we did in the key down.
     setDisplayOrientation(ui::ROTATION_270);
     process(ARBITRARY_TIME, EV_KEY, KEY_UP, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithScanCode(KEY_UP),
                     WithKeyCode(AKEYCODE_DPAD_RIGHT)));
 
     setDisplayOrientation(ui::ROTATION_180);
-    process(ARBITRARY_TIME, EV_KEY, KEY_UP, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_KEY, KEY_UP, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithScanCode(KEY_UP),
                     WithKeyCode(AKEYCODE_DPAD_RIGHT)));
 }
@@ -427,12 +427,12 @@ TEST_F(KeyboardInputMapperUnitTest, DisplayIdConfigurationChange_NotOrientationA
 
     // Display id should be LogicalDisplayId::INVALID without any display configuration.
     process(ARBITRARY_TIME, EV_KEY, KEY_UP, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_DPAD_UP),
                     WithDisplayId(ui::LogicalDisplayId::INVALID)));
 
-    process(ARBITRARY_TIME, EV_KEY, KEY_UP, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_KEY, KEY_UP, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_DPAD_UP),
                     WithDisplayId(ui::LogicalDisplayId::INVALID)));
 }
@@ -456,12 +456,12 @@ TEST_F(KeyboardInputMapperUnitTest, DisplayIdConfigurationChange_OrientationAwar
 
     setDisplayOrientation(ui::ROTATION_0);
     process(ARBITRARY_TIME, EV_KEY, KEY_UP, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_DPAD_UP),
                     WithDisplayId(DISPLAY_ID)));
 
-    process(ARBITRARY_TIME, EV_KEY, KEY_UP, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_KEY, KEY_UP, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_DPAD_UP),
                     WithDisplayId(DISPLAY_ID)));
 
@@ -474,12 +474,12 @@ TEST_F(KeyboardInputMapperUnitTest, DisplayIdConfigurationChange_OrientationAwar
     mFakeListener.assertNoEvents();
 
     process(ARBITRARY_TIME, EV_KEY, KEY_UP, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_DPAD_UP),
                     WithDisplayId(newDisplayId)));
 
-    process(ARBITRARY_TIME, EV_KEY, KEY_UP, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_KEY, KEY_UP, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_DPAD_UP),
                     WithDisplayId(newDisplayId)));
 }
@@ -556,9 +556,9 @@ TEST_F(KeyboardInputMapperUnitTest, Process_LockedKeysShouldToggleMetaStateAndLe
 
     // Toggle caps lock on.
     process(ARBITRARY_TIME, EV_KEY, KEY_CAPSLOCK, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    process(ARBITRARY_TIME, EV_KEY, KEY_CAPSLOCK, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    process(ARBITRARY_TIME, EV_KEY, KEY_CAPSLOCK, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_CAPS_LOCK)));
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_CAPS_LOCK)));
     ASSERT_TRUE(capsLockLed);
@@ -568,9 +568,9 @@ TEST_F(KeyboardInputMapperUnitTest, Process_LockedKeysShouldToggleMetaStateAndLe
 
     // Toggle num lock on.
     process(ARBITRARY_TIME, EV_KEY, KEY_NUMLOCK, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    process(ARBITRARY_TIME, EV_KEY, KEY_NUMLOCK, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    process(ARBITRARY_TIME, EV_KEY, KEY_NUMLOCK, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_NUM_LOCK)));
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_NUM_LOCK)));
     ASSERT_TRUE(capsLockLed);
@@ -580,9 +580,9 @@ TEST_F(KeyboardInputMapperUnitTest, Process_LockedKeysShouldToggleMetaStateAndLe
 
     // Toggle caps lock off.
     process(ARBITRARY_TIME, EV_KEY, KEY_CAPSLOCK, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    process(ARBITRARY_TIME, EV_KEY, KEY_CAPSLOCK, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    process(ARBITRARY_TIME, EV_KEY, KEY_CAPSLOCK, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_CAPS_LOCK)));
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_CAPS_LOCK)));
     ASSERT_FALSE(capsLockLed);
@@ -592,9 +592,9 @@ TEST_F(KeyboardInputMapperUnitTest, Process_LockedKeysShouldToggleMetaStateAndLe
 
     // Toggle scroll lock on.
     process(ARBITRARY_TIME, EV_KEY, KEY_SCROLLLOCK, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    process(ARBITRARY_TIME, EV_KEY, KEY_SCROLLLOCK, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    process(ARBITRARY_TIME, EV_KEY, KEY_SCROLLLOCK, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_SCROLL_LOCK)));
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_SCROLL_LOCK)));
     ASSERT_FALSE(capsLockLed);
@@ -604,9 +604,9 @@ TEST_F(KeyboardInputMapperUnitTest, Process_LockedKeysShouldToggleMetaStateAndLe
 
     // Toggle num lock off.
     process(ARBITRARY_TIME, EV_KEY, KEY_NUMLOCK, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    process(ARBITRARY_TIME, EV_KEY, KEY_NUMLOCK, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    process(ARBITRARY_TIME, EV_KEY, KEY_NUMLOCK, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_NUM_LOCK)));
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_NUM_LOCK)));
     ASSERT_FALSE(capsLockLed);
@@ -616,9 +616,9 @@ TEST_F(KeyboardInputMapperUnitTest, Process_LockedKeysShouldToggleMetaStateAndLe
 
     // Toggle scroll lock off.
     process(ARBITRARY_TIME, EV_KEY, KEY_SCROLLLOCK, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    process(ARBITRARY_TIME, EV_KEY, KEY_SCROLLLOCK, 0);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    process(ARBITRARY_TIME, EV_KEY, KEY_SCROLLLOCK, {});
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_SCROLL_LOCK)));
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_SCROLL_LOCK)));
     ASSERT_FALSE(capsLockLed);
@@ -629,12 +629,12 @@ TEST_F(KeyboardInputMapperUnitTest, Process_LockedKeysShouldToggleMetaStateAndLe
 
 TEST_F(KeyboardInputMapperUnitTest, DisablingDeviceResetsPressedKeys) {
     const int32_t USAGE_A = 0x070004;
-    addKeyByEvdevCode(KEY_HOME, AKEYCODE_HOME, POLICY_FLAG_WAKE);
-    addKeyByUsageCode(USAGE_A, AKEYCODE_A, POLICY_FLAG_WAKE);
+    addKeyByEvdevCode(KEY_HOME, AKEYCODE_HOME, PolicyFlag::WAKE);
+    addKeyByUsageCode(USAGE_A, AKEYCODE_A, PolicyFlag::WAKE);
 
     // Key down by evdev code.
     process(ARBITRARY_TIME, EV_KEY, KEY_HOME, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
 
     expectKey(AllOf(WithDeviceId(DEVICE_ID), WithSource(AINPUT_SOURCE_KEYBOARD),
                     WithEventTime(ARBITRARY_TIME), WithKeyAction(AKEY_EVENT_ACTION_DOWN),
@@ -690,11 +690,11 @@ TEST_F(KeyboardInputMapperUnitTest, LayoutInfoCorrectlyMapped) {
 }
 
 TEST_F(KeyboardInputMapperUnitTest, Process_GestureEventToSetFlagKeepTouchMode) {
-    addKeyByEvdevCode(KEY_LEFT, AKEYCODE_DPAD_LEFT, POLICY_FLAG_GESTURE);
+    addKeyByEvdevCode(KEY_LEFT, AKEYCODE_DPAD_LEFT, PolicyFlag::GESTURE);
 
     // Key down
     process(ARBITRARY_TIME, EV_KEY, KEY_LEFT, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_DPAD_LEFT),
                     WithScanCode(KEY_LEFT),
                     WithFlags(AKEY_EVENT_FLAG_FROM_SYSTEM | AKEY_EVENT_FLAG_KEEP_TOUCH_MODE)));
@@ -714,28 +714,28 @@ TEST_F(KeyboardInputMapperUnitTest_NonAlphabeticKeyboard, NonAlphabeticDevice_Wa
     addKeyByEvdevCode(KEY_PLAYPAUSE, AKEYCODE_MEDIA_PLAY_PAUSE);
 
     process(ARBITRARY_TIME, EV_KEY, KEY_A, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(0U));
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
-    process(ARBITRARY_TIME + 1, EV_KEY, KEY_A, 0);
-    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(0U));
+    process(ARBITRARY_TIME + 1, EV_KEY, KEY_A, {});
+    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
     process(ARBITRARY_TIME, EV_KEY, KEY_HOME, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(0U));
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
-    process(ARBITRARY_TIME + 1, EV_KEY, KEY_HOME, 0);
-    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(0U));
+    process(ARBITRARY_TIME + 1, EV_KEY, KEY_HOME, {});
+    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
     process(ARBITRARY_TIME, EV_KEY, KEY_PLAYPAUSE, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(0U));
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
-    process(ARBITRARY_TIME + 1, EV_KEY, KEY_PLAYPAUSE, 0);
-    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(0U));
+    process(ARBITRARY_TIME + 1, EV_KEY, KEY_PLAYPAUSE, {});
+    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 }
 
 // --- KeyboardInputMapperUnitTest_AlphabeticKeyboard ---
@@ -755,28 +755,28 @@ TEST_F(KeyboardInputMapperUnitTest_AlphabeticKeyboard, WakeBehavior) {
     addKeyByEvdevCode(KEY_PLAYPAUSE, AKEYCODE_MEDIA_PLAY_PAUSE);
 
     process(ARBITRARY_TIME, EV_KEY, KEY_A, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 
-    process(ARBITRARY_TIME + 1, EV_KEY, KEY_A, 0);
-    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(0U));
+    process(ARBITRARY_TIME + 1, EV_KEY, KEY_A, {});
+    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
     process(ARBITRARY_TIME, EV_KEY, KEY_HOME, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 
-    process(ARBITRARY_TIME + 1, EV_KEY, KEY_HOME, 0);
-    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(0U));
+    process(ARBITRARY_TIME + 1, EV_KEY, KEY_HOME, {});
+    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
     process(ARBITRARY_TIME, EV_KEY, KEY_PLAYPAUSE, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 
-    process(ARBITRARY_TIME + 1, EV_KEY, KEY_PLAYPAUSE, 0);
-    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(0U));
+    process(ARBITRARY_TIME + 1, EV_KEY, KEY_PLAYPAUSE, {});
+    process(ARBITRARY_TIME + 1, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 }
 
 TEST_F(KeyboardInputMapperUnitTest_AlphabeticKeyboard, WakeBehavior_UnknownKey) {
@@ -789,13 +789,13 @@ TEST_F(KeyboardInputMapperUnitTest_AlphabeticKeyboard, WakeBehavior_UnknownKey) 
     // Key down with unknown scan code or usage code.
     process(ARBITRARY_TIME, EV_MSC, MSC_SCAN, USAGE_UNKNOWN);
     process(ARBITRARY_TIME, EV_KEY, KEY_UNKNOWN, 1);
-    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, {});
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 
     // Key up with unknown scan code or usage code.
     process(ARBITRARY_TIME, EV_MSC, MSC_SCAN, USAGE_UNKNOWN);
-    process(ARBITRARY_TIME + 1, EV_KEY, KEY_UNKNOWN, 0);
-    expectKey(WithPolicyFlags(0U));
+    process(ARBITRARY_TIME + 1, EV_KEY, KEY_UNKNOWN, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 }
 
 // --- KeyboardInputMapperTest ---
@@ -816,7 +816,7 @@ protected:
     void processKeyAndSync(InputMapper& mapper, nsecs_t when, nsecs_t readTime, int32_t code,
                            int32_t value) {
         process(mapper, when, readTime, EV_KEY, code, value);
-        process(mapper, when, readTime, EV_SYN, SYN_REPORT, 0);
+        process(mapper, when, readTime, EV_SYN, SYN_REPORT, {});
     }
 };
 
@@ -828,17 +828,17 @@ void KeyboardInputMapperTest::testDPadKeyRotation(KeyboardInputMapper& mapper,
             AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithScanCode(originalEvdevCode),
                   WithKeyCode(rotatedKeyCode), WithDisplayId(displayId))));
 
-    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, originalEvdevCode, 0);
+    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, originalEvdevCode, {});
     ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyKeyWasCalled(
             AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithScanCode(originalEvdevCode),
                   WithKeyCode(rotatedKeyCode), WithDisplayId(displayId))));
 }
 
 TEST_F(KeyboardInputMapperTest, Configure_AssignsDisplayPort) { // keyboard 1.
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_UP, 0, AKEYCODE_DPAD_UP, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_RIGHT, 0, AKEYCODE_DPAD_RIGHT, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_DOWN, 0, AKEYCODE_DPAD_DOWN, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_LEFT, 0, AKEYCODE_DPAD_LEFT, 0);
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_UP, 0, AKEYCODE_DPAD_UP, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_RIGHT, 0, AKEYCODE_DPAD_RIGHT, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_DOWN, 0, AKEYCODE_DPAD_DOWN, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_LEFT, 0, AKEYCODE_DPAD_LEFT, {});
 
     // keyboard 2.
     const std::string USB2 = "USB2";
@@ -853,10 +853,10 @@ TEST_F(KeyboardInputMapperTest, Configure_AssignsDisplayPort) { // keyboard 1.
             mFakeListener->assertNotifyDeviceResetWasCalled(WithDeviceId(device2->getId())));
     ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());
 
-    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_UP, 0, AKEYCODE_DPAD_UP, 0);
-    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_RIGHT, 0, AKEYCODE_DPAD_RIGHT, 0);
-    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_DOWN, 0, AKEYCODE_DPAD_DOWN, 0);
-    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_LEFT, 0, AKEYCODE_DPAD_LEFT, 0);
+    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_UP, 0, AKEYCODE_DPAD_UP, {});
+    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_RIGHT, 0, AKEYCODE_DPAD_RIGHT, {});
+    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_DOWN, 0, AKEYCODE_DPAD_DOWN, {});
+    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_LEFT, 0, AKEYCODE_DPAD_LEFT, {});
 
     KeyboardInputMapper& mapper =
             constructAndAddMapper<KeyboardInputMapper>(AINPUT_SOURCE_KEYBOARD);
@@ -923,9 +923,9 @@ TEST_F(KeyboardInputMapperTest, Process_LockedKeysShouldToggleAfterReattach) {
     mFakeEventHub->addLed(EVENTHUB_ID, LED_CAPSL, true /*initially on*/);
     mFakeEventHub->addLed(EVENTHUB_ID, LED_NUML, false /*initially off*/);
     mFakeEventHub->addLed(EVENTHUB_ID, LED_SCROLLL, false /*initially off*/);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, 0);
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, {});
 
     KeyboardInputMapper& mapper =
             constructAndAddMapper<KeyboardInputMapper>(AINPUT_SOURCE_KEYBOARD);
@@ -939,19 +939,19 @@ TEST_F(KeyboardInputMapperTest, Process_LockedKeysShouldToggleAfterReattach) {
 
     // Toggle caps lock on.
     processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, 1);
-    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, 0);
+    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, {});
     ASSERT_TRUE(mFakeEventHub->getLedState(EVENTHUB_ID, LED_CAPSL));
     ASSERT_EQ(AMETA_CAPS_LOCK_ON, mapper.getMetaState());
 
     // Toggle num lock on.
     processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, 1);
-    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, 0);
+    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, {});
     ASSERT_TRUE(mFakeEventHub->getLedState(EVENTHUB_ID, LED_NUML));
     ASSERT_EQ(AMETA_CAPS_LOCK_ON | AMETA_NUM_LOCK_ON, mapper.getMetaState());
 
     // Toggle scroll lock on.
     processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, 1);
-    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, 0);
+    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, {});
     ASSERT_TRUE(mFakeEventHub->getLedState(EVENTHUB_ID, LED_SCROLLL));
     ASSERT_EQ(AMETA_CAPS_LOCK_ON | AMETA_NUM_LOCK_ON | AMETA_SCROLL_LOCK_ON, mapper.getMetaState());
 
@@ -969,9 +969,9 @@ TEST_F(KeyboardInputMapperTest, Process_LockedKeysShouldToggleAfterReattach) {
     mFakeEventHub->addLed(SECOND_EVENTHUB_ID, LED_CAPSL, true /*initially on*/);
     mFakeEventHub->addLed(SECOND_EVENTHUB_ID, LED_NUML, false /*initially off*/);
     mFakeEventHub->addLed(SECOND_EVENTHUB_ID, LED_SCROLLL, false /*initially off*/);
-    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, 0);
-    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, 0);
-    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, 0);
+    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, {});
+    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, {});
+    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, {});
 
     device2->addEmptyEventHubDevice(SECOND_EVENTHUB_ID);
     KeyboardInputMapper& mapper2 =
@@ -992,9 +992,9 @@ TEST_F(KeyboardInputMapperTest, Process_LockedKeysShouldToggleAfterReattach) {
 }
 
 TEST_F(KeyboardInputMapperTest, Process_toggleCapsLockState) {
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, 0);
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, {});
 
     // Suppose we have two mappers. (DPAD + KEYBOARD)
     constructAndAddMapper<KeyboardInputMapper>(AINPUT_SOURCE_DPAD);
@@ -1008,9 +1008,9 @@ TEST_F(KeyboardInputMapperTest, Process_toggleCapsLockState) {
 }
 
 TEST_F(KeyboardInputMapperTest, Process_ResetLockedModifierState) {
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, 0);
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, {});
 
     KeyboardInputMapper& mapper =
             constructAndAddMapper<KeyboardInputMapper>(AINPUT_SOURCE_KEYBOARD);
@@ -1019,15 +1019,15 @@ TEST_F(KeyboardInputMapperTest, Process_ResetLockedModifierState) {
 
     // Toggle caps lock on.
     processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, 1);
-    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, 0);
+    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, {});
 
     // Toggle num lock on.
     processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, 1);
-    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, 0);
+    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, {});
 
     // Toggle scroll lock on.
     processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, 1);
-    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, 0);
+    processKeyAndSync(mapper, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, {});
     ASSERT_EQ(AMETA_CAPS_LOCK_ON | AMETA_NUM_LOCK_ON | AMETA_SCROLL_LOCK_ON, mapper.getMetaState());
 
     mReader->resetLockedModifierState();
@@ -1039,9 +1039,9 @@ TEST_F(KeyboardInputMapperTest, Process_LockedKeysShouldToggleInMultiDevices) {
     mFakeEventHub->addLed(EVENTHUB_ID, LED_CAPSL, true /*initially on*/);
     mFakeEventHub->addLed(EVENTHUB_ID, LED_NUML, false /*initially off*/);
     mFakeEventHub->addLed(EVENTHUB_ID, LED_SCROLLL, false /*initially off*/);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, 0);
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, 0);
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, {});
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, {});
 
     KeyboardInputMapper& mapper1 =
             constructAndAddMapper<KeyboardInputMapper>(AINPUT_SOURCE_KEYBOARD);
@@ -1057,9 +1057,9 @@ TEST_F(KeyboardInputMapperTest, Process_LockedKeysShouldToggleInMultiDevices) {
     mFakeEventHub->addLed(SECOND_EVENTHUB_ID, LED_CAPSL, true /*initially on*/);
     mFakeEventHub->addLed(SECOND_EVENTHUB_ID, LED_NUML, false /*initially off*/);
     mFakeEventHub->addLed(SECOND_EVENTHUB_ID, LED_SCROLLL, false /*initially off*/);
-    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, 0);
-    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, 0);
-    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, 0);
+    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_CAPSLOCK, 0, AKEYCODE_CAPS_LOCK, {});
+    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_NUMLOCK, 0, AKEYCODE_NUM_LOCK, {});
+    mFakeEventHub->addKey(SECOND_EVENTHUB_ID, KEY_SCROLLLOCK, 0, AKEYCODE_SCROLL_LOCK, {});
 
     device2->addEmptyEventHubDevice(SECOND_EVENTHUB_ID);
     KeyboardInputMapper& mapper2 =
@@ -1078,39 +1078,39 @@ TEST_F(KeyboardInputMapperTest, Process_LockedKeysShouldToggleInMultiDevices) {
 
     // Toggle num lock on and off.
     processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, 1);
-    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, 0);
+    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, {});
     ASSERT_TRUE(mFakeEventHub->getLedState(EVENTHUB_ID, LED_NUML));
     ASSERT_EQ(AMETA_NUM_LOCK_ON, mapper1.getMetaState());
     ASSERT_EQ(AMETA_NUM_LOCK_ON, mapper2.getMetaState());
 
     processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, 1);
-    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, 0);
+    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_NUMLOCK, {});
     ASSERT_FALSE(mFakeEventHub->getLedState(EVENTHUB_ID, LED_NUML));
     ASSERT_EQ(AMETA_NONE, mapper1.getMetaState());
     ASSERT_EQ(AMETA_NONE, mapper2.getMetaState());
 
     // Toggle caps lock on and off.
     processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, 1);
-    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, 0);
+    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, {});
     ASSERT_TRUE(mFakeEventHub->getLedState(EVENTHUB_ID, LED_CAPSL));
     ASSERT_EQ(AMETA_CAPS_LOCK_ON, mapper1.getMetaState());
     ASSERT_EQ(AMETA_CAPS_LOCK_ON, mapper2.getMetaState());
 
     processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, 1);
-    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, 0);
+    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_CAPSLOCK, {});
     ASSERT_FALSE(mFakeEventHub->getLedState(EVENTHUB_ID, LED_CAPSL));
     ASSERT_EQ(AMETA_NONE, mapper1.getMetaState());
     ASSERT_EQ(AMETA_NONE, mapper2.getMetaState());
 
     // Toggle scroll lock on and off.
     processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, 1);
-    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, 0);
+    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, {});
     ASSERT_TRUE(mFakeEventHub->getLedState(EVENTHUB_ID, LED_SCROLLL));
     ASSERT_EQ(AMETA_SCROLL_LOCK_ON, mapper1.getMetaState());
     ASSERT_EQ(AMETA_SCROLL_LOCK_ON, mapper2.getMetaState());
 
     processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, 1);
-    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, 0);
+    processKeyAndSync(mapper1, ARBITRARY_TIME, READ_TIME, KEY_SCROLLLOCK, {});
     ASSERT_FALSE(mFakeEventHub->getLedState(EVENTHUB_ID, LED_SCROLLL));
     ASSERT_EQ(AMETA_NONE, mapper1.getMetaState());
     ASSERT_EQ(AMETA_NONE, mapper2.getMetaState());
@@ -1123,7 +1123,7 @@ TEST_F(KeyboardInputMapperTest, Process_LockedKeysShouldToggleInMultiDevices) {
  * the event.
  */
 TEST_F(KeyboardInputMapperTest, UsesSharedKeyboardSource) {
-    mFakeEventHub->addKey(EVENTHUB_ID, KEY_HOME, 0, AKEYCODE_HOME, POLICY_FLAG_WAKE);
+    mFakeEventHub->addKey(EVENTHUB_ID, KEY_HOME, 0, AKEYCODE_HOME, PolicyFlag::WAKE);
 
     // Add a mapper with SOURCE_KEYBOARD
     KeyboardInputMapper& keyboardMapper =
@@ -1132,7 +1132,7 @@ TEST_F(KeyboardInputMapperTest, UsesSharedKeyboardSource) {
     processKeyAndSync(keyboardMapper, ARBITRARY_TIME, 0, KEY_HOME, 1);
     ASSERT_NO_FATAL_FAILURE(
             mFakeListener->assertNotifyKeyWasCalled(WithSource(AINPUT_SOURCE_KEYBOARD)));
-    processKeyAndSync(keyboardMapper, ARBITRARY_TIME, 0, KEY_HOME, 0);
+    processKeyAndSync(keyboardMapper, ARBITRARY_TIME, 0, KEY_HOME, {});
     ASSERT_NO_FATAL_FAILURE(
             mFakeListener->assertNotifyKeyWasCalled(WithSource(AINPUT_SOURCE_KEYBOARD)));
 
@@ -1143,7 +1143,7 @@ TEST_F(KeyboardInputMapperTest, UsesSharedKeyboardSource) {
         processKeyAndSync(*mapper, ARBITRARY_TIME, 0, KEY_HOME, 1);
         ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyKeyWasCalled(
                 WithSource(AINPUT_SOURCE_KEYBOARD | AINPUT_SOURCE_DPAD)));
-        processKeyAndSync(*mapper, ARBITRARY_TIME, 0, KEY_HOME, 0);
+        processKeyAndSync(*mapper, ARBITRARY_TIME, 0, KEY_HOME, {});
         ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyKeyWasCalled(
                 WithSource(AINPUT_SOURCE_KEYBOARD | AINPUT_SOURCE_DPAD)));
     }
@@ -1155,7 +1155,7 @@ TEST_F(KeyboardInputMapperTest, UsesSharedKeyboardSource) {
         processKeyAndSync(*mapper, ARBITRARY_TIME, 0, KEY_HOME, 1);
         ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyKeyWasCalled(
                 WithSource(AINPUT_SOURCE_KEYBOARD | AINPUT_SOURCE_DPAD | AINPUT_SOURCE_GAMEPAD)));
-        processKeyAndSync(*mapper, ARBITRARY_TIME, 0, KEY_HOME, 0);
+        processKeyAndSync(*mapper, ARBITRARY_TIME, 0, KEY_HOME, {});
         ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyKeyWasCalled(
                 WithSource(AINPUT_SOURCE_KEYBOARD | AINPUT_SOURCE_DPAD | AINPUT_SOURCE_GAMEPAD)));
     }
@@ -1198,25 +1198,25 @@ TEST_F(KeyboardInputMapperTest_ExternalAlphabeticDevice, WakeBehavior_Alphabetic
 
     addKeyByEvdevCode(KEY_HOME, AKEYCODE_HOME);
     addKeyByEvdevCode(KEY_PLAY, AKEYCODE_MEDIA_PLAY);
-    addKeyByEvdevCode(KEY_PLAYPAUSE, AKEYCODE_MEDIA_PLAY_PAUSE, POLICY_FLAG_WAKE);
+    addKeyByEvdevCode(KEY_PLAYPAUSE, AKEYCODE_MEDIA_PLAY_PAUSE, PolicyFlag::WAKE);
 
     processKeyAndSync(ARBITRARY_TIME, KEY_HOME, 1);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 
-    processKeyAndSync(ARBITRARY_TIME + 1, KEY_HOME, 0);
-    expectKey(WithPolicyFlags(0U));
+    processKeyAndSync(ARBITRARY_TIME + 1, KEY_HOME, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
     processKeyAndSync(ARBITRARY_TIME, KEY_PLAY, 1);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 
-    processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAY, 0);
-    expectKey(WithPolicyFlags(0U));
+    processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAY, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
     processKeyAndSync(ARBITRARY_TIME, KEY_PLAYPAUSE, 1);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 
-    processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAYPAUSE, 0);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAYPAUSE, {});
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 }
 
 TEST_F(KeyboardInputMapperTest_ExternalNonAlphabeticDevice, WakeBehavior_NonAlphabeticKeyboard) {
@@ -1224,44 +1224,44 @@ TEST_F(KeyboardInputMapperTest_ExternalNonAlphabeticDevice, WakeBehavior_NonAlph
     // wake if triggered from external non-alphaebtic keyboard (e.g. headsets).
 
     addKeyByEvdevCode(KEY_PLAY, AKEYCODE_MEDIA_PLAY);
-    addKeyByEvdevCode(KEY_PLAYPAUSE, AKEYCODE_MEDIA_PLAY_PAUSE, POLICY_FLAG_WAKE);
+    addKeyByEvdevCode(KEY_PLAYPAUSE, AKEYCODE_MEDIA_PLAY_PAUSE, PolicyFlag::WAKE);
 
     processKeyAndSync(ARBITRARY_TIME, KEY_PLAY, 1);
-    expectKey(WithPolicyFlags(0U));
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
-    processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAY, 0);
-    expectKey(WithPolicyFlags(0U));
+    processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAY, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
 
     processKeyAndSync(ARBITRARY_TIME, KEY_PLAYPAUSE, 1);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 
-    processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAYPAUSE, 0);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAYPAUSE, {});
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 }
 
 TEST_F(KeyboardInputMapperTest_ExternalAlphabeticDevice, DoNotWakeByDefaultBehavior) {
     // Tv Remote key's wake behavior is prescribed by the keylayout file.
 
-    addKeyByEvdevCode(KEY_HOME, AKEYCODE_HOME, POLICY_FLAG_WAKE);
+    addKeyByEvdevCode(KEY_HOME, AKEYCODE_HOME, PolicyFlag::WAKE);
     addKeyByEvdevCode(KEY_DOWN, AKEYCODE_DPAD_DOWN);
-    addKeyByEvdevCode(KEY_PLAY, AKEYCODE_MEDIA_PLAY, POLICY_FLAG_WAKE);
+    addKeyByEvdevCode(KEY_PLAY, AKEYCODE_MEDIA_PLAY, PolicyFlag::WAKE);
 
     mPropertyMap.addProperty("keyboard.doNotWakeByDefault", "1");
     mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
                                                      AINPUT_SOURCE_KEYBOARD);
 
     processKeyAndSync(ARBITRARY_TIME, KEY_HOME, 1);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
-    processKeyAndSync(ARBITRARY_TIME + 1, KEY_HOME, 0);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
+    processKeyAndSync(ARBITRARY_TIME + 1, KEY_HOME, {});
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
     processKeyAndSync(ARBITRARY_TIME, KEY_DOWN, 1);
-    expectKey(WithPolicyFlags(0U));
-    processKeyAndSync(ARBITRARY_TIME + 1, KEY_DOWN, 0);
-    expectKey(WithPolicyFlags(0U));
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
+    processKeyAndSync(ARBITRARY_TIME + 1, KEY_DOWN, {});
+    expectKey(WithPolicyFlags(ftl::Flags<PolicyFlag>{}));
     processKeyAndSync(ARBITRARY_TIME, KEY_PLAY, 1);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
-    processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAY, 0);
-    expectKey(WithPolicyFlags(POLICY_FLAG_WAKE));
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
+    processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAY, {});
+    expectKey(WithPolicyFlags(PolicyFlag::WAKE));
 }
 
 } // namespace android

@@ -37,7 +37,7 @@ TEST(NotifyMotionArgsTest, TestCopyAssignmentOperator) {
     int32_t deviceId = 7;
     uint32_t source = AINPUT_SOURCE_TOUCHSCREEN;
     ui::LogicalDisplayId displayId = ui::LogicalDisplayId{42};
-    uint32_t policyFlags = POLICY_FLAG_GESTURE;
+    ftl::Flags<PolicyFlag> policyFlags = PolicyFlag::GESTURE;
     int32_t action = AMOTION_EVENT_ACTION_HOVER_MOVE;
     int32_t actionButton = AMOTION_EVENT_BUTTON_PRIMARY;
     ftl::Flags<MotionFlag> flags = MotionFlag::WINDOW_IS_OBSCURED;

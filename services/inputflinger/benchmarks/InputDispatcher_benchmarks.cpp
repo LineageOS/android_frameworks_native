@@ -88,11 +88,11 @@ static NotifyMotionArgs generateMotionArgs() {
     // Define a valid motion event.
     NotifyMotionArgs args(IInputConstants::INVALID_INPUT_EVENT_ID, currentTime, currentTime,
                           DEVICE_ID, AINPUT_SOURCE_TOUCHSCREEN, ui::LogicalDisplayId::DEFAULT,
-                          POLICY_FLAG_PASS_TO_USER, AMOTION_EVENT_ACTION_DOWN,
+                          PolicyFlag::PASS_TO_USER, AMOTION_EVENT_ACTION_DOWN,
                           /*actionButton=*/0, /*flags=*/{}, AMETA_NONE,
                           /*buttonState=*/0, MotionClassification::NONE, /*pointerCount=*/1,
-                          pointerProperties, pointerCoords, /*xPrecision=*/0, /*yPrecision=*/0,
-                          AMOTION_EVENT_INVALID_CURSOR_POSITION,
+                          pointerProperties, pointerCoords,
+                          /*xPrecision=*/0, /*yPrecision=*/0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
                           AMOTION_EVENT_INVALID_CURSOR_POSITION, currentTime, /*videoFrames=*/{});
 
     return args;

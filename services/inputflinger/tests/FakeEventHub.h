@@ -39,7 +39,7 @@ namespace android {
 class FakeEventHub : public EventHubInterface {
     struct KeyInfo {
         int32_t keyCode;
-        uint32_t flags;
+        ftl::Flags<PolicyFlag> flags;
     };
 
     struct SensorInfo {
@@ -135,7 +135,7 @@ public:
     void setSwitchState(RawDeviceId deviceId, int32_t switchCode, int32_t state);
 
     void addKey(RawDeviceId deviceId, int32_t scanCode, int32_t usageCode, int32_t keyCode,
-                uint32_t flags);
+                ftl::Flags<PolicyFlag> flags);
     void addKeyCodeMapping(RawDeviceId deviceId, int32_t fromKeyCode, int32_t toKeyCode);
     void setKeyRemapping(RawDeviceId deviceId,
                          const std::unordered_map<int32_t, int32_t>& keyRemapping);

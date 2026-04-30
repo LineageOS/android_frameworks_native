@@ -34,7 +34,7 @@ AidlKeyEvent notifyKeyArgsToKeyEvent(const NotifyKeyArgs& args) {
     event.deviceId = args.deviceId;
     event.source = static_cast<Source>(args.source);
     event.displayId = args.displayId.val();
-    event.policyFlags = args.policyFlags;
+    event.policyFlags = static_cast<int32_t>(args.policyFlags.get());
     event.action = static_cast<KeyEventAction>(args.action);
     event.flags = args.flags;
     event.keyCode = args.keyCode;

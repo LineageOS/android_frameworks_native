@@ -66,7 +66,7 @@ TEST_F(SwitchInputMapperTest, Process) {
                   WithSwitchValues((1U << SW_LID) | (1U << SW_JACK_PHYSICAL_INSERT)),
                   WithSwitchMask((1U << SW_LID) | (1U << SW_JACK_PHYSICAL_INSERT) |
                                  (1 << SW_HEADPHONE_INSERT)),
-                  WithPolicyFlags(0U)));
+                  WithPolicyFlags(ftl::Flags<PolicyFlag>{})));
 }
 
 } // namespace android

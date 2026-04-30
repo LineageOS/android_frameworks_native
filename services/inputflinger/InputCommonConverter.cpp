@@ -138,7 +138,7 @@ static common::Flag getFlags(ftl::Flags<MotionFlag> flags) {
     return static_cast<common::Flag>(flags.get());
 }
 
-static common::PolicyFlag getPolicyFlags(int32_t flags) {
+static common::PolicyFlag getPolicyFlags(ftl::Flags<PolicyFlag> flags) {
     static_assert(static_cast<common::PolicyFlag>(POLICY_FLAG_WAKE) == common::PolicyFlag::WAKE);
     static_assert(static_cast<common::PolicyFlag>(POLICY_FLAG_VIRTUAL) ==
                   common::PolicyFlag::VIRTUAL);
@@ -158,7 +158,7 @@ static common::PolicyFlag getPolicyFlags(int32_t flags) {
                   common::PolicyFlag::INTERACTIVE);
     static_assert(static_cast<common::PolicyFlag>(POLICY_FLAG_PASS_TO_USER) ==
                   common::PolicyFlag::PASS_TO_USER);
-    return static_cast<common::PolicyFlag>(flags);
+    return static_cast<common::PolicyFlag>(flags.get());
 }
 
 static common::Meta getMetastate(int32_t state) {

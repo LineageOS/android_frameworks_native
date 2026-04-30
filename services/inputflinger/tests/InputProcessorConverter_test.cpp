@@ -39,7 +39,8 @@ static NotifyMotionArgs generateBasicMotionArgs() {
     static constexpr nsecs_t downTime = 2;
     NotifyMotionArgs motionArgs(/*sequenceNum=*/1, /*eventTime=*/downTime, /*readTime=*/2,
                                 /*deviceId=*/3, AINPUT_SOURCE_ANY, ui::LogicalDisplayId::DEFAULT,
-                                /*policyFlags=*/4, AMOTION_EVENT_ACTION_DOWN, /*actionButton=*/0,
+                                /*policyFlags=*/ftl::Flags<PolicyFlag>(4),
+                                AMOTION_EVENT_ACTION_DOWN, /*actionButton=*/0,
                                 /*flags=*/{}, AMETA_NONE, /*buttonState=*/0,
                                 MotionClassification::NONE, /*pointerCount=*/1, &properties,
                                 &coords, /*xPrecision=*/0, /*yPrecision=*/0,

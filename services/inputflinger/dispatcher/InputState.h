@@ -97,7 +97,7 @@ private:
         int32_t metaState;
         int32_t flags;
         nsecs_t downTime;
-        uint32_t policyFlags;
+        ftl::Flags<PolicyFlag> policyFlags;
     };
 
     struct MotionMemento {
@@ -115,7 +115,7 @@ private:
         // Track for which pointers the target doesn't know about.
         int32_t firstNewPointerIdx = INVALID_POINTER_INDEX;
         bool hovering;
-        uint32_t policyFlags;
+        ftl::Flags<PolicyFlag> policyFlags;
 
         void setPointers(const MotionEntry& entry);
         void mergePointerStateTo(MotionMemento& other) const;

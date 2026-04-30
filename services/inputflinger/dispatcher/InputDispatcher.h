@@ -116,7 +116,7 @@ public:
     android::os::InputEventInjectionResult injectInputEvent(
             const InputEvent* event, std::optional<gui::Uid> targetUid,
             android::os::InputEventInjectionSync syncMode, std::chrono::milliseconds timeout,
-            uint32_t policyFlags) override;
+            uint32_t rawPolicyFlags) override;
 
     std::unique_ptr<VerifiedInputEvent> verifyInputEvent(const InputEvent& event) override;
 

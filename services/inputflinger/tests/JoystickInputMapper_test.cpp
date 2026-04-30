@@ -109,7 +109,7 @@ protected:
                         .keyCode = ftl::to_underlying(keyCode),
                         .originalKeyCode = originalKeyCode,
                         .metaState = 0,
-                        .flags = 0u,
+                        .flags = {},
                 }));
     }
 };

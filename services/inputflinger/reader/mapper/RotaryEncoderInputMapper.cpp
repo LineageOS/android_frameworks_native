@@ -194,9 +194,9 @@ std::list<NotifyArgs> RotaryEncoderInputMapper::sync(nsecs_t when, nsecs_t readT
         pointerProperties.id = 0;
         pointerProperties.toolType = ToolType::UNKNOWN;
 
-        uint32_t policyFlags = 0;
+        ftl::Flags<PolicyFlag> policyFlags = {};
         if (getDeviceContext().isExternal()) {
-            policyFlags |= POLICY_FLAG_WAKE;
+            policyFlags |= PolicyFlag::WAKE;
         }
 
         out.push_back(

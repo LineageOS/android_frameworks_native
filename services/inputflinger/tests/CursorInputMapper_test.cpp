@@ -547,7 +547,7 @@ TEST_F(CursorInputMapperUnitTest, ProcessShouldSetAllFieldsAndIncludeGlobalMetaS
     process(ARBITRARY_TIME, EV_SYN, SYN_REPORT, 0);
     auto commonMatcher =
             AllOf(WithDeviceId(DEVICE_ID), WithSource(AINPUT_SOURCE_TRACKBALL),
-                  WithFlags(ftl::Flags<MotionFlag>()), WithPolicyFlags(0),
+                  WithFlags(ftl::Flags<MotionFlag>()), WithPolicyFlags(ftl::Flags<PolicyFlag>{}),
                   WithMetaState(AMETA_SHIFT_LEFT_ON | AMETA_SHIFT_ON), WithPointerCount(1),
                   WithPointerId(0, 0), WithToolType(ToolType::MOUSE), WithCoords(0.0f, 0.0f),
                   WithPrecision(TRACKBALL_MOVEMENT_THRESHOLD, TRACKBALL_MOVEMENT_THRESHOLD),

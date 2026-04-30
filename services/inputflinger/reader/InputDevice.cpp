@@ -538,11 +538,11 @@ void InputDevice::postProcess(std::list<NotifyArgs>& args) const {
         // Update policy flags to request wake for the `NotifyArgs` that come from waking devices.
         for (auto& arg : args) {
             if (const auto notifyMotionArgs = std::get_if<NotifyMotionArgs>(&arg)) {
-                notifyMotionArgs->policyFlags |= POLICY_FLAG_WAKE;
+                notifyMotionArgs->policyFlags |= PolicyFlag::WAKE;
             } else if (const auto notifySwitchArgs = std::get_if<NotifySwitchArgs>(&arg)) {
-                notifySwitchArgs->policyFlags |= POLICY_FLAG_WAKE;
+                notifySwitchArgs->policyFlags |= PolicyFlag::WAKE;
             } else if (const auto notifyKeyArgs = std::get_if<NotifyKeyArgs>(&arg)) {
-                notifyKeyArgs->policyFlags |= POLICY_FLAG_WAKE;
+                notifyKeyArgs->policyFlags |= PolicyFlag::WAKE;
             }
         }
     }

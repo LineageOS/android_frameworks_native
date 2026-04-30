@@ -607,7 +607,8 @@ void FakeInputDispatcherPolicy::notifySwitch(nsecs_t when, uint32_t switchValues
     // We simply reconstruct NotifySwitchArgs in policy because InputDispatcher is
     // essentially a passthrough for notifySwitch.
     mLastNotifySwitch =
-            NotifySwitchArgs(InputEvent::nextId(), when, policyFlags, switchValues, switchMask);
+            NotifySwitchArgs(InputEvent::nextId(), when, ftl::Flags<PolicyFlag>(policyFlags),
+                             switchValues, switchMask);
 }
 
 void FakeInputDispatcherPolicy::pokeUserActivity(nsecs_t eventTime, int32_t eventType,

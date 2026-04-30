@@ -319,7 +319,7 @@ std::list<NotifyArgs> TouchInputMapper::reconfigure(nsecs_t when,
 
     if (changes.any() && resetNeeded) {
         // Touches should be aborted using the previous display id, so that the stream is consistent
-        out += abortTouches(when, when, /*policyFlags=*/0, previousDisplayId);
+        out += abortTouches(when, when, /*policyFlags=*/{}, previousDisplayId);
         out += reset(when);
 
         // Send reset, unless this is the first time the device has been configured,
@@ -1442,11 +1442,11 @@ std::list<NotifyArgs> TouchInputMapper::cookAndDispatch(nsecs_t when, nsecs_t re
     bool initialDown = mLastRawState.rawPointerData.pointerCount == 0 &&
             mCurrentRawState.rawPointerData.pointerCount != 0;
 
-    uint32_t policyFlags = 0;
+    ftl::Flags<PolicyFlag> policyFlags = {};
     bool buttonsPressed = mCurrentRawState.buttonState & ~mLastRawState.buttonState;
     if (initialDown || buttonsPressed) {
         if (mParameters.wake) {
-            policyFlags |= POLICY_FLAG_WAKE;
+            policyFlags |= PolicyFlag::WAKE;
         }
     }
 
@@ -1635,7 +1635,8 @@ std::list<NotifyArgs> TouchInputMapper::updateExternalStylusState(const StylusSt
 }
 
 std::list<NotifyArgs> TouchInputMapper::consumeRawTouches(nsecs_t when, nsecs_t readTime,
-                                                          uint32_t policyFlags, bool& outConsumed) {
+                                                          ftl::Flags<PolicyFlag> policyFlags,
+                                                          bool& outConsumed) {
     outConsumed = false;
     std::list<NotifyArgs> out;
     // Check for release of a virtual key.
@@ -1765,13 +1766,13 @@ std::list<NotifyArgs> TouchInputMapper::consumeRawTouches(nsecs_t when, nsecs_t 
 }
 
 NotifyKeyArgs TouchInputMapper::dispatchVirtualKey(nsecs_t when, nsecs_t readTime,
-                                                   uint32_t policyFlags, int32_t keyEventAction,
-                                                   int32_t keyEventFlags) {
+                                                   ftl::Flags<PolicyFlag> policyFlags,
+                                                   int32_t keyEventAction, int32_t keyEventFlags) {
     int32_t keyCode = mCurrentVirtualKey.keyCode;
     int32_t scanCode = mCurrentVirtualKey.scanCode;
     nsecs_t downTime = mCurrentVirtualKey.downTime;
     int32_t metaState = getContext()->getGlobalMetaState();
-    policyFlags |= POLICY_FLAG_VIRTUAL;
+    policyFlags |= PolicyFlag::VIRTUAL;
 
     return NotifyKeyArgs(getContext()->getNextId(), when, readTime, getDeviceId(),
                          AINPUT_SOURCE_KEYBOARD, mViewport.displayId, policyFlags, keyEventAction,
@@ -1779,7 +1780,7 @@ NotifyKeyArgs TouchInputMapper::dispatchVirtualKey(nsecs_t when, nsecs_t readTim
 }
 
 std::list<NotifyArgs> TouchInputMapper::abortTouches(
-        nsecs_t when, nsecs_t readTime, uint32_t policyFlags,
+        nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
         std::optional<ui::LogicalDisplayId> currentGestureDisplayId) {
     std::list<NotifyArgs> out;
     if (mCurrentMotionAborted) {
@@ -1833,7 +1834,7 @@ static bool updateMovedPointers(const PropertiesArray& inProperties, CoordsArray
 }
 
 std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t readTime,
-                                                        uint32_t policyFlags) {
+                                                        ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     BitSet32 currentIdBits = mCurrentCookedState.cookedPointerData.touchingIdBits;
     BitSet32 lastIdBits = mLastCookedState.cookedPointerData.touchingIdBits;
@@ -1928,7 +1929,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t re
 }
 
 std::list<NotifyArgs> TouchInputMapper::dispatchHoverExit(nsecs_t when, nsecs_t readTime,
-                                                          uint32_t policyFlags) {
+                                                          ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     if (mSentHoverEnter &&
         (mCurrentCookedState.cookedPointerData.hoveringIdBits.isEmpty() ||
@@ -1946,8 +1947,8 @@ std::list<NotifyArgs> TouchInputMapper::dispatchHoverExit(nsecs_t when, nsecs_t 
     return out;
 }
 
-std::list<NotifyArgs> TouchInputMapper::dispatchHoverEnterAndMove(nsecs_t when, nsecs_t readTime,
-                                                                  uint32_t policyFlags) {
+std::list<NotifyArgs> TouchInputMapper::dispatchHoverEnterAndMove(
+        nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     if (mCurrentCookedState.cookedPointerData.touchingIdBits.isEmpty() &&
         !mCurrentCookedState.cookedPointerData.hoveringIdBits.isEmpty()) {
@@ -1975,7 +1976,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchHoverEnterAndMove(nsecs_t when, 
 }
 
 std::list<NotifyArgs> TouchInputMapper::dispatchButtonRelease(nsecs_t when, nsecs_t readTime,
-                                                              uint32_t policyFlags) {
+                                                              ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     BitSet32 releasedButtons(mLastCookedState.buttonState & ~mCurrentCookedState.buttonState);
     const BitSet32& idBits = findActiveIdBits(mLastCookedState.cookedPointerData);
@@ -1995,7 +1996,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchButtonRelease(nsecs_t when, nsec
 }
 
 std::list<NotifyArgs> TouchInputMapper::dispatchButtonPress(nsecs_t when, nsecs_t readTime,
-                                                            uint32_t policyFlags) {
+                                                            ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     BitSet32 pressedButtons(mCurrentCookedState.buttonState & ~mLastCookedState.buttonState);
     const BitSet32& idBits = findActiveIdBits(mCurrentCookedState.cookedPointerData);
@@ -2251,9 +2252,10 @@ void TouchInputMapper::cookPointerData() {
 }
 
 NotifyMotionArgs TouchInputMapper::dispatchMotion(
-        nsecs_t when, nsecs_t readTime, uint32_t policyFlags, ui::LogicalDisplayId displayId,
-        int32_t action, int32_t actionButton, ftl::Flags<MotionFlag> flags, int32_t metaState,
-        int32_t buttonState, const PropertiesArray& properties, const CoordsArray& coords,
+        nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
+        ui::LogicalDisplayId displayId, int32_t action, int32_t actionButton,
+        ftl::Flags<MotionFlag> flags, int32_t metaState, int32_t buttonState,
+        const PropertiesArray& properties, const CoordsArray& coords,
         const IdToIndexArray& idToIndex, BitSet32 idBits, int32_t changedId) const {
     std::vector<PointerCoords> pointerCoords;
     std::vector<PointerProperties> pointerProperties;
@@ -2323,7 +2325,7 @@ NotifyMotionArgs TouchInputMapper::dispatchMotion(
 }
 
 std::list<NotifyArgs> TouchInputMapper::cancelTouch(nsecs_t when, nsecs_t readTime) {
-    return abortTouches(when, readTime, /* policyFlags=*/0, std::nullopt);
+    return abortTouches(when, readTime, /*policyFlags=*/{}, std::nullopt);
 }
 
 bool TouchInputMapper::isPointInsidePhysicalFrame(int32_t x, int32_t y) const {

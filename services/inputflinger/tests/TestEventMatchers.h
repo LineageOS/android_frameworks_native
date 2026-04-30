@@ -1108,9 +1108,9 @@ MATCHER_P2(WithPrecision, xPrecision, yPrecision, "MotionEvent with specified pr
 }
 
 MATCHER_P(WithPolicyFlags, policyFlags, "InputEvent with specified policy flags") {
-    *result_listener << "expected policy flags 0x" << std::hex << policyFlags << ", but got 0x"
-                     << arg.policyFlags;
-    return arg.policyFlags == static_cast<uint32_t>(policyFlags);
+    *result_listener << "expected policy flags " << ftl::Flags<PolicyFlag>(policyFlags).string()
+                     << ", but got " << arg.policyFlags.string();
+    return arg.policyFlags == ftl::Flags<PolicyFlag>(policyFlags);
 }
 
 MATCHER_P(WithSwitchValues, switchValues, "NotifySwitchArgs with specified switchValues") {

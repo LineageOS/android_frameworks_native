@@ -427,13 +427,13 @@ TEST_F(InputDispatcherTest, InjectInputEvent_ValidatesMotionEvents) {
 }
 
 TEST_F(InputDispatcherTest, NotifySwitch_CallsPolicy) {
-    NotifySwitchArgs args(InputEvent::nextId(), /*eventTime=*/20, /*policyFlags=*/0,
+    NotifySwitchArgs args(InputEvent::nextId(), /*eventTime=*/20, /*policyFlags=*/{},
                           /*switchValues=*/1,
                           /*switchMask=*/2);
     mDispatcher->notifySwitch(args);
 
-    // InputDispatcher adds POLICY_FLAG_TRUSTED because the event went through InputListener
-    args.policyFlags |= POLICY_FLAG_TRUSTED;
+    // InputDispatcher adds PolicyFlag::TRUSTED because the event went through InputListener
+    args.policyFlags |= PolicyFlag::TRUSTED;
     mFakePolicy->assertNotifySwitchWasCalled(args);
 }
 
@@ -517,7 +517,7 @@ static InputEventInjectionResult injectKey(
         InputEventInjectionSync syncMode = InputEventInjectionSync::WAIT_FOR_RESULT,
         std::chrono::milliseconds injectionTimeout = INJECT_EVENT_TIMEOUT,
         bool allowKeyRepeat = true, std::optional<gui::Uid> targetUid = {},
-        uint32_t policyFlags = DEFAULT_POLICY_FLAGS) {
+        ftl::Flags<PolicyFlag> policyFlags = DEFAULT_POLICY_FLAGS) {
     KeyEvent event;
     nsecs_t currentTime = systemTime(SYSTEM_TIME_MONOTONIC);
 
@@ -527,10 +527,11 @@ static InputEventInjectionResult injectKey(
                      currentTime, currentTime);
 
     if (!allowKeyRepeat) {
-        policyFlags |= POLICY_FLAG_DISABLE_KEY_REPEAT;
+        policyFlags |= PolicyFlag::DISABLE_KEY_REPEAT;
     }
     // Inject event until dispatch out.
-    return dispatcher.injectInputEvent(&event, targetUid, syncMode, injectionTimeout, policyFlags);
+    return dispatcher.injectInputEvent(&event, targetUid, syncMode, injectionTimeout,
+                                       policyFlags.get());
 }
 
 static void assertInjectedKeyTimesOut(InputDispatcher& dispatcher) {
@@ -570,9 +571,10 @@ static InputEventInjectionResult injectMotionEvent(
         InputDispatcher& dispatcher, const MotionEvent& event,
         std::chrono::milliseconds injectionTimeout = INJECT_EVENT_TIMEOUT,
         InputEventInjectionSync injectionMode = InputEventInjectionSync::WAIT_FOR_RESULT,
-        std::optional<gui::Uid> targetUid = {}, uint32_t policyFlags = DEFAULT_POLICY_FLAGS) {
+        std::optional<gui::Uid> targetUid = {},
+        ftl::Flags<PolicyFlag> policyFlags = DEFAULT_POLICY_FLAGS) {
     return dispatcher.injectInputEvent(&event, targetUid, injectionMode, injectionTimeout,
-                                       policyFlags);
+                                       policyFlags.get());
 }
 
 static InputEventInjectionResult injectMotionEvent(
@@ -583,7 +585,8 @@ static InputEventInjectionResult injectMotionEvent(
         std::chrono::milliseconds injectionTimeout = INJECT_EVENT_TIMEOUT,
         InputEventInjectionSync injectionMode = InputEventInjectionSync::WAIT_FOR_RESULT,
         nsecs_t eventTime = systemTime(SYSTEM_TIME_MONOTONIC),
-        std::optional<gui::Uid> targetUid = {}, uint32_t policyFlags = DEFAULT_POLICY_FLAGS,
+        std::optional<gui::Uid> targetUid = {},
+        ftl::Flags<PolicyFlag> policyFlags = DEFAULT_POLICY_FLAGS,
         const int32_t metaState = AMETA_NONE) {
     MotionEventBuilder motionBuilder =
             MotionEventBuilder(action, source)
@@ -619,7 +622,7 @@ static NotifyKeyArgs generateKeyArgs(
     nsecs_t currentTime = systemTime(SYSTEM_TIME_MONOTONIC);
     // Define a valid key event.
     NotifyKeyArgs args(InputEvent::nextId(), currentTime, /*readTime=*/0, DEVICE_ID,
-                       AINPUT_SOURCE_KEYBOARD, displayId, POLICY_FLAG_PASS_TO_USER, action,
+                       AINPUT_SOURCE_KEYBOARD, displayId, PolicyFlag::PASS_TO_USER, action,
                        /*flags=*/0, AKEYCODE_A, KEY_A, AMETA_NONE, currentTime);
 
     return args;
@@ -649,7 +652,7 @@ static NotifyKeyArgs generateKeyArgs(
     nsecs_t currentTime = systemTime(SYSTEM_TIME_MONOTONIC);
     // Define a valid motion event.
     NotifyMotionArgs args(InputEvent::nextId(), currentTime, /*readTime=*/0, DEVICE_ID, source,
-                          displayId, POLICY_FLAG_PASS_TO_USER, action, /*actionButton=*/0,
+                          displayId, PolicyFlag::PASS_TO_USER, action, /*actionButton=*/0,
                           /*flags=*/{}, AMETA_NONE, /*buttonState=*/0, MotionClassification::NONE,
                           pointerCount, pointerProperties, pointerCoords, /*xPrecision=*/0,
                           /*yPrecision=*/0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
@@ -1937,13 +1940,13 @@ TEST_F(InputDispatcherTest, WallpaperWindowWhenSlippery) {
 }
 
 /**
- * The policy typically sets POLICY_FLAG_PASS_TO_USER to the events. But when the display is not
+ * The policy typically sets PolicyFlag::PASS_TO_USER to the events. But when the display is not
  * interactive, it might stop sending this flag.
  * In this test, we check that if the policy stops sending this flag mid-gesture, we still ensure
  * to have a consistent input stream.
  *
  * Test procedure:
- * DOWN -> POINTER_DOWN -> (stop sending POLICY_FLAG_PASS_TO_USER) -> CANCEL.
+ * DOWN -> POINTER_DOWN -> (stop sending PolicyFlag::PASS_TO_USER) -> CANCEL.
  * DOWN (new gesture).
  *
  * In the bad implementation, we could potentially drop the CANCEL event, and get an inconsistent
@@ -1990,7 +1993,7 @@ TEST_F(InputDispatcherTest, TwoPointerCancelInconsistentPolicy) {
     mDispatcher->notifyMotion(
             MotionArgsBuilder(AMOTION_EVENT_ACTION_CANCEL, AINPUT_SOURCE_TOUCHSCREEN)
                     .deviceId(touchDeviceId)
-                    .policyFlags(0)
+                    .policyFlags({})
                     .pointer(PointerBuilder(0, ToolType::FINGER).x(100).y(100))
                     .pointer(PointerBuilder(1, ToolType::FINGER).x(120).y(120))
                     .build());
@@ -2018,13 +2021,13 @@ TEST_F(InputDispatcherTest, TwoPointerCancelInconsistentPolicy) {
 
 /**
  * Same as the above 'TwoPointerCancelInconsistentPolicy' test, but for hovers.
- * The policy typically sets POLICY_FLAG_PASS_TO_USER to the events. But when the display is not
+ * The policy typically sets PolicyFlag::PASS_TO_USER to the events. But when the display is not
  * interactive, it might stop sending this flag.
  * We've already ensured the consistency of the touch event in this case, and we should also ensure
  * the consistency of the hover event in this case.
  *
  * Test procedure:
- * HOVER_ENTER -> HOVER_MOVE -> (stop sending POLICY_FLAG_PASS_TO_USER) -> HOVER_EXIT
+ * HOVER_ENTER -> HOVER_MOVE -> (stop sending PolicyFlag::PASS_TO_USER) -> HOVER_EXIT
  * HOVER_ENTER -> HOVER_MOVE -> HOVER_EXIT
  *
  * We expect to receive two full streams of hover events.
@@ -2052,7 +2055,7 @@ TEST_F(InputDispatcherTest, HoverEventInconsistentPolicy) {
 
     // Send hover exit without the default policy flags.
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_EXIT, AINPUT_SOURCE_STYLUS)
-                                      .policyFlags(0)
+                                      .policyFlags({})
                                       .pointer(PointerBuilder(0, ToolType::STYLUS).x(101).y(102))
                                       .build());
 
@@ -2099,28 +2102,28 @@ TEST_F(InputDispatcherTest, AlwaysDispatchInjectMotionEventWhenAlreadyDownForWin
     std::chrono::milliseconds injectionTimeout = INJECT_EVENT_TIMEOUT;
     InputEventInjectionSync injectionMode = InputEventInjectionSync::WAIT_FOR_RESULT;
     std::optional<gui::Uid> targetUid = {};
-    uint32_t policyFlags = DEFAULT_POLICY_FLAGS;
+    ftl::Flags<PolicyFlag> policyFlags = DEFAULT_POLICY_FLAGS;
 
     const MotionEvent eventDown1 = MotionEventBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
         .pointer(PointerBuilder(0, ToolType::FINGER).x(60).y(60)).deviceId(-1)
         .build();
     injectMotionEvent(*mDispatcher, eventDown1, injectionTimeout, injectionMode, targetUid,
-        policyFlags);
+                      policyFlags);
     window2->consumeMotionEvent(WithMotionAction(ACTION_DOWN));
 
     const MotionEvent eventUp1 = MotionEventBuilder(ACTION_UP, AINPUT_SOURCE_TOUCHSCREEN)
         .pointer(PointerBuilder(0, ToolType::FINGER).x(60).y(60)).deviceId(-1)
         .downTime(eventDown1.getDownTime()).build();
-    // Inject UP event, without the POLICY_FLAG_PASS_TO_USER (to simulate policy behaviour
+    // Inject UP event, without the PolicyFlag::PASS_TO_USER (to simulate policy behaviour
     // when screen is off).
     injectMotionEvent(*mDispatcher, eventUp1, injectionTimeout, injectionMode, targetUid,
-        /*policyFlags=*/0);
+                      /*policyFlags=*/{});
     window2->consumeMotionEvent(WithMotionAction(ACTION_UP));
     const MotionEvent eventDown2 = MotionEventBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
         .pointer(PointerBuilder(0, ToolType::FINGER).x(40).y(40)).deviceId(-1)
         .build();
     injectMotionEvent(*mDispatcher, eventDown2, injectionTimeout, injectionMode, targetUid,
-        policyFlags);
+                      policyFlags);
     window1->consumeMotionEvent(WithMotionAction(ACTION_DOWN));
     window2->consumeMotionEvent(WithMotionAction(ACTION_OUTSIDE));
 
@@ -2128,7 +2131,7 @@ TEST_F(InputDispatcherTest, AlwaysDispatchInjectMotionEventWhenAlreadyDownForWin
         .pointer(PointerBuilder(0, ToolType::FINGER).x(60).y(60)).deviceId(-1)
         .downTime(eventDown2.getDownTime()).build();
     injectMotionEvent(*mDispatcher, eventUp2, injectionTimeout, injectionMode, targetUid,
-        /*policyFlags=*/0);
+                      /*policyFlags=*/{});
     window1->consumeMotionEvent(WithMotionAction(ACTION_UP));
     window2->assertNoEvents();
 }
@@ -5695,7 +5698,7 @@ TEST_F(InputDispatcherTest, InvalidA11yEventsGetRejected) {
 
     mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
 
-    // a11y sets 'POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY' policy flag during injection, so define
+    // a11y sets 'PolicyFlag::INJECTED_FROM_ACCESSIBILITY' policy flag during injection, so define
     // a custom injection function here for convenience.
     auto injectFromAccessibility = [&](int32_t action, float x, float y) {
         MotionEvent event = MotionEventBuilder(action, AINPUT_SOURCE_TOUCHSCREEN)
@@ -5704,8 +5707,8 @@ TEST_F(InputDispatcherTest, InvalidA11yEventsGetRejected) {
                                     .build();
         return injectMotionEvent(*mDispatcher, event, 100ms,
                                  InputEventInjectionSync::WAIT_FOR_RESULT, /*targetUid=*/{},
-                                 POLICY_FLAG_PASS_TO_USER | POLICY_FLAG_FILTERED |
-                                         POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY);
+                                 PolicyFlag::PASS_TO_USER | PolicyFlag::FILTERED |
+                                         PolicyFlag::INJECTED_FROM_ACCESSIBILITY);
     };
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -8250,7 +8253,7 @@ TEST_P(DisableUserActivityInputDispatcherTest, NotPassedToUserUserActivity) {
 
     mDispatcher->notifyKey(KeyArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_KEYBOARD)
                                    .keyCode(AKEYCODE_A)
-                                   .policyFlags(0)
+                                   .policyFlags({})
                                    .build());
     mDispatcher->waitForIdle();
 
@@ -9728,7 +9731,7 @@ protected:
         NotifyKeyArgs keyArgs =
                 generateKeyArgs(AKEY_EVENT_ACTION_DOWN, ui::LogicalDisplayId::DEFAULT);
         keyArgs.deviceId = deviceId;
-        keyArgs.policyFlags |= POLICY_FLAG_TRUSTED; // Otherwise it won't generate repeat event
+        keyArgs.policyFlags |= PolicyFlag::TRUSTED; // Otherwise it won't generate repeat event
         mDispatcher->notifyKey(keyArgs);
 
         // Window should receive key down event.
@@ -9745,7 +9748,7 @@ protected:
         NotifyKeyArgs keyArgs =
                 generateKeyArgs(AKEY_EVENT_ACTION_UP, ui::LogicalDisplayId::DEFAULT);
         keyArgs.deviceId = deviceId;
-        keyArgs.policyFlags |= POLICY_FLAG_TRUSTED; // Unless it won't generate repeat event
+        keyArgs.policyFlags |= PolicyFlag::TRUSTED; // Unless it won't generate repeat event
         mDispatcher->notifyKey(keyArgs);
 
         // Window should receive key down event.
@@ -10047,7 +10050,7 @@ TEST_F(InputDispatcherFocusOnTwoDisplaysTest, WhenDropKeyEvent_OnlyCancelCorresp
     mDispatcher->notifyKey(
             KeyArgsBuilder(AKEY_EVENT_ACTION_DOWN, AINPUT_SOURCE_KEYBOARD)
                     .displayId(ui::LogicalDisplayId::DEFAULT)
-                    .policyFlags(DEFAULT_POLICY_FLAGS | POLICY_FLAG_DISABLE_KEY_REPEAT)
+                    .policyFlags(DEFAULT_POLICY_FLAGS | PolicyFlag::DISABLE_KEY_REPEAT)
                     .build());
     windowInPrimary->consumeKeyEvent(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN),
                                            WithDisplayId(ui::LogicalDisplayId::DEFAULT)));
@@ -10057,7 +10060,7 @@ TEST_F(InputDispatcherFocusOnTwoDisplaysTest, WhenDropKeyEvent_OnlyCancelCorresp
     mDispatcher->notifyKey(
             KeyArgsBuilder(AKEY_EVENT_ACTION_DOWN, AINPUT_SOURCE_KEYBOARD)
                     .displayId(SECOND_DISPLAY_ID)
-                    .policyFlags(DEFAULT_POLICY_FLAGS | POLICY_FLAG_DISABLE_KEY_REPEAT)
+                    .policyFlags(DEFAULT_POLICY_FLAGS | PolicyFlag::DISABLE_KEY_REPEAT)
                     .build());
     windowInSecondary->consumeKeyEvent(
             AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithDisplayId(SECOND_DISPLAY_ID)));
@@ -10067,7 +10070,7 @@ TEST_F(InputDispatcherFocusOnTwoDisplaysTest, WhenDropKeyEvent_OnlyCancelCorresp
     NotifyKeyArgs staleKeyUp =
             KeyArgsBuilder(AKEY_EVENT_ACTION_UP, AINPUT_SOURCE_KEYBOARD)
                     .displayId(ui::LogicalDisplayId::DEFAULT)
-                    .policyFlags(DEFAULT_POLICY_FLAGS | POLICY_FLAG_DISABLE_KEY_REPEAT)
+                    .policyFlags(DEFAULT_POLICY_FLAGS | PolicyFlag::DISABLE_KEY_REPEAT)
                     .build();
     static constexpr std::chrono::duration STALE_EVENT_TIMEOUT = 10ms;
     mFakePolicy->setStaleEventTimeout(STALE_EVENT_TIMEOUT);
@@ -10246,26 +10249,26 @@ protected:
         mWindow->consumeFocusEvent(true);
     }
 
-    void testInjectedKey(int32_t policyFlags, int32_t injectedDeviceId, int32_t resolvedDeviceId,
-                         int32_t flags) {
+    void testInjectedKey(ftl::Flags<PolicyFlag> policyFlags, int32_t injectedDeviceId,
+                         int32_t resolvedDeviceId, int32_t flags) {
         KeyEvent event;
 
         const nsecs_t eventTime = systemTime(SYSTEM_TIME_MONOTONIC);
         event.initialize(InputEvent::nextId(), injectedDeviceId, AINPUT_SOURCE_KEYBOARD,
                          ui::LogicalDisplayId::INVALID, INVALID_HMAC, AKEY_EVENT_ACTION_DOWN, 0,
                          AKEYCODE_A, KEY_A, AMETA_NONE, /*repeatCount=*/0, eventTime, eventTime);
-        const int32_t additionalPolicyFlags =
-                POLICY_FLAG_PASS_TO_USER | POLICY_FLAG_DISABLE_KEY_REPEAT;
+        const ftl::Flags<PolicyFlag> additionalPolicyFlags =
+                PolicyFlag::PASS_TO_USER | PolicyFlag::DISABLE_KEY_REPEAT;
         ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
                   mDispatcher->injectInputEvent(&event, /*targetUid=*/{},
                                                 InputEventInjectionSync::WAIT_FOR_RESULT, 100ms,
-                                                policyFlags | additionalPolicyFlags));
+                                                (policyFlags | additionalPolicyFlags).get()));
 
         mWindow->consumeKeyEvent(AllOf(WithDeviceId(resolvedDeviceId), WithFlags(flags)));
     }
 
-    void testInjectedMotion(int32_t policyFlags, int32_t injectedDeviceId, int32_t resolvedDeviceId,
-                            ftl::Flags<MotionFlag> flags) {
+    void testInjectedMotion(ftl::Flags<PolicyFlag> policyFlags, int32_t injectedDeviceId,
+                            int32_t resolvedDeviceId, ftl::Flags<MotionFlag> flags) {
         MotionEvent event;
         PointerProperties pointerProperties[1];
         PointerCoords pointerCoords[1];
@@ -10285,11 +10288,11 @@ protected:
                          eventTime,
                          /*pointerCount=*/1, pointerProperties, pointerCoords);
 
-        const int32_t additionalPolicyFlags = POLICY_FLAG_PASS_TO_USER;
+        const ftl::Flags<PolicyFlag> additionalPolicyFlags = PolicyFlag::PASS_TO_USER;
         ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
                   mDispatcher->injectInputEvent(&event, /*targetUid=*/{},
                                                 InputEventInjectionSync::WAIT_FOR_RESULT, 100ms,
-                                                policyFlags | additionalPolicyFlags));
+                                                (policyFlags | additionalPolicyFlags).get()));
 
         mWindow->consumeMotionEvent(AllOf(WithFlags(flags), WithDeviceId(resolvedDeviceId)));
     }
@@ -10299,37 +10302,37 @@ private:
 };
 
 TEST_F(InputFilterInjectionPolicyTest, TrustedFilteredEvents_KeepOriginalDeviceId) {
-    // Must have POLICY_FLAG_FILTERED here to indicate that the event has gone through the input
+    // Must have PolicyFlag::FILTERED here to indicate that the event has gone through the input
     // filter. Without it, the event will no different from a regularly injected event, and the
     // injected device id will be overwritten.
-    testInjectedKey(POLICY_FLAG_FILTERED, /*injectedDeviceId=*/3, /*resolvedDeviceId=*/3,
+    testInjectedKey(PolicyFlag::FILTERED, /*injectedDeviceId=*/3, /*resolvedDeviceId=*/3,
                     /*flags=*/0);
 }
 
 TEST_F(InputFilterInjectionPolicyTest, KeyEventsInjectedFromAccessibility_HaveAccessibilityFlag) {
-    testInjectedKey(POLICY_FLAG_FILTERED | POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY,
+    testInjectedKey(PolicyFlag::FILTERED | PolicyFlag::INJECTED_FROM_ACCESSIBILITY,
                     /*injectedDeviceId=*/3, /*resolvedDeviceId=*/3,
                     AKEY_EVENT_FLAG_IS_ACCESSIBILITY_EVENT);
 }
 
 TEST_F(InputFilterInjectionPolicyTest,
        MotionEventsInjectedFromAccessibility_HaveAccessibilityFlag) {
-    testInjectedMotion(POLICY_FLAG_FILTERED | POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY,
+    testInjectedMotion(PolicyFlag::FILTERED | PolicyFlag::INJECTED_FROM_ACCESSIBILITY,
                        /*injectedDeviceId=*/3, /*resolvedDeviceId=*/3,
                        MotionFlag::IS_ACCESSIBILITY_EVENT);
 }
 
 TEST_F(InputFilterInjectionPolicyTest,
        MotionEventsInjectedFromAccessibilityTool_HaveAccessibilityFlags) {
-    testInjectedMotion(POLICY_FLAG_FILTERED | POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY |
-                               POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL,
+    testInjectedMotion(PolicyFlag::FILTERED | PolicyFlag::INJECTED_FROM_ACCESSIBILITY |
+                               PolicyFlag::INJECTED_FROM_ACCESSIBILITY_TOOL,
                        /*injectedDeviceId=*/3, /*resolvedDeviceId=*/3,
                        {MotionFlag::IS_ACCESSIBILITY_EVENT,
                         MotionFlag::INJECTED_FROM_ACCESSIBILITY_TOOL});
 }
 
 TEST_F(InputFilterInjectionPolicyTest, RegularInjectedEvents_ReceiveVirtualDeviceId) {
-    testInjectedKey(/*policyFlags=*/0, /*injectedDeviceId=*/3,
+    testInjectedKey(/*policyFlags=*/{}, /*injectedDeviceId=*/3,
                     /*resolvedDeviceId=*/VIRTUAL_KEYBOARD_ID, /*flags=*/0);
 }
 
@@ -11236,13 +11239,13 @@ TEST_F(InputDispatcherSingleWindowAnr, StaleKeyEventDoesNotAnr) {
                      /*flags=*/0, AKEYCODE_A, KEY_A, AMETA_NONE, /*repeatCount=*/0, eventTime,
                      eventTime);
 
-    const int32_t policyFlags =
-            POLICY_FLAG_FILTERED | POLICY_FLAG_PASS_TO_USER | POLICY_FLAG_DISABLE_KEY_REPEAT;
+    const ftl::Flags<PolicyFlag> policyFlags =
+            PolicyFlag::FILTERED | PolicyFlag::PASS_TO_USER | PolicyFlag::DISABLE_KEY_REPEAT;
 
     InputEventInjectionResult result =
             mDispatcher->injectInputEvent(&event, /*targetUid=*/{},
                                           InputEventInjectionSync::WAIT_FOR_RESULT,
-                                          INJECT_EVENT_TIMEOUT, policyFlags);
+                                          INJECT_EVENT_TIMEOUT, policyFlags.get());
     ASSERT_EQ(InputEventInjectionResult::FAILED, result)
             << "Injection should fail because the event is stale";
 
@@ -11501,7 +11504,7 @@ TEST_F(InputDispatcherSingleWindowAnr, Key_StaysPendingWhileMotionIsProcessed) {
     // Don't finish the events yet, and send a key
     mDispatcher->notifyKey(
             KeyArgsBuilder(AKEY_EVENT_ACTION_DOWN, AINPUT_SOURCE_KEYBOARD)
-                    .policyFlags(DEFAULT_POLICY_FLAGS | POLICY_FLAG_DISABLE_KEY_REPEAT)
+                    .policyFlags(DEFAULT_POLICY_FLAGS | PolicyFlag::DISABLE_KEY_REPEAT)
                     .build());
     // Key will not be sent to the window, yet, because the window is still processing events
     // and the key remains pending, waiting for the touch events to be processed
@@ -11538,7 +11541,7 @@ TEST_F(InputDispatcherSingleWindowAnr,
     // Don't finish the events yet, and send a key
     mDispatcher->notifyKey(
             KeyArgsBuilder(AKEY_EVENT_ACTION_DOWN, AINPUT_SOURCE_KEYBOARD)
-                    .policyFlags(DEFAULT_POLICY_FLAGS | POLICY_FLAG_DISABLE_KEY_REPEAT)
+                    .policyFlags(DEFAULT_POLICY_FLAGS | PolicyFlag::DISABLE_KEY_REPEAT)
                     .build());
     // At this point, key is still pending, and should not be sent to the application yet.
     mWindow->assertNoEvents(100ms);
@@ -15318,7 +15321,7 @@ TEST_F(InputDispatcherStylusInterceptorTest, StylusHandwritingScenario) {
 struct User {
     gui::Pid mPid;
     gui::Uid mUid;
-    uint32_t mPolicyFlags{DEFAULT_POLICY_FLAGS};
+    ftl::Flags<PolicyFlag> mPolicyFlags{DEFAULT_POLICY_FLAGS};
     std::unique_ptr<InputDispatcher>& mDispatcher;
 
     User(std::unique_ptr<InputDispatcher>& dispatcher, gui::Pid pid, gui::Uid uid)

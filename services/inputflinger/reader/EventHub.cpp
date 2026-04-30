@@ -1420,7 +1420,7 @@ std::optional<MappedKey> EventHub::mapKey(RawDeviceId deviceId, int32_t scanCode
             .keyCode = outKeycode,
             .originalKeyCode = outOriginalKeyCode,
             .metaState = outMetaState,
-            .flags = outFlags,
+            .flags = ftl::Flags<PolicyFlag>(outFlags),
     };
 }
 

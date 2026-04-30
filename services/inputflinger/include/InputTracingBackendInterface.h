@@ -52,7 +52,7 @@ enum class EventType {
 struct TracedKeyEvent {
     int32_t id;
     nsecs_t eventTime;
-    uint32_t policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags;
     DeviceId deviceId;
     uint32_t source;
     ui::LogicalDisplayId displayId = ui::LogicalDisplayId::INVALID;
@@ -72,7 +72,7 @@ struct TracedKeyEvent {
 struct TracedMotionEvent {
     int32_t id;
     nsecs_t eventTime;
-    uint32_t policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags;
     DeviceId deviceId;
     uint32_t source;
     ui::LogicalDisplayId displayId = ui::LogicalDisplayId::INVALID;

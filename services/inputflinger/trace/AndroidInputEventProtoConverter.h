@@ -77,7 +77,7 @@ public:
         outProto.set_display_id(event.displayId.val());
         outProto.set_classification(static_cast<int32_t>(event.classification));
         outProto.set_flags(event.flags.get());
-        outProto.set_policy_flags(event.policyFlags);
+        outProto.set_policy_flags(event.policyFlags.get());
         outProto.set_button_state(event.buttonState);
         outProto.set_action_button(event.actionButton);
 
@@ -126,7 +126,7 @@ public:
         outProto.set_display_id(event.displayId.val());
         outProto.set_repeat_count(event.repeatCount);
         outProto.set_flags(event.flags);
-        outProto.set_policy_flags(event.policyFlags);
+        outProto.set_policy_flags(event.policyFlags.get());
 
         if (!isRedacted) {
             outProto.set_key_code(event.keyCode);

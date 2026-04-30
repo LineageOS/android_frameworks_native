@@ -33,7 +33,8 @@ namespace android {
 static constexpr uint32_t DEFAULT_DEVICE_ID = 1;
 
 // The default policy flags to use for event injection by tests.
-static constexpr uint32_t DEFAULT_POLICY_FLAGS = POLICY_FLAG_FILTERED | POLICY_FLAG_PASS_TO_USER;
+static constexpr ftl::Flags<PolicyFlag> DEFAULT_POLICY_FLAGS = {PolicyFlag::FILTERED,
+                                                                PolicyFlag::PASS_TO_USER};
 
 class PointerBuilder {
 public:
@@ -619,7 +620,7 @@ public:
         return *this;
     }
 
-    KeyEventBuilder& policyFlags(int32_t policyFlags) {
+    KeyEventBuilder& policyFlags(ftl::Flags<PolicyFlag> policyFlags) {
         mPolicyFlags = policyFlags;
         return *this;
     }
@@ -654,7 +655,7 @@ private:
     nsecs_t mDownTime;
     nsecs_t mEventTime;
     ui::LogicalDisplayId mDisplayId{ui::LogicalDisplayId::DEFAULT};
-    uint32_t mPolicyFlags = DEFAULT_POLICY_FLAGS;
+    ftl::Flags<PolicyFlag> mPolicyFlags = DEFAULT_POLICY_FLAGS;
     int32_t mFlags{0};
     int32_t mKeyCode{AKEYCODE_UNKNOWN};
     int32_t mScanCode{0};

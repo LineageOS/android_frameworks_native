@@ -65,7 +65,7 @@ static NotifyMotionArgs generateMotionArgs(nsecs_t downTime, nsecs_t eventTime, 
 
     // Define a valid motion event.
     NotifyMotionArgs args(/*id=*/0, eventTime, /*readTime=*/0, deviceId, source,
-                          ui::LogicalDisplayId::DEFAULT, POLICY_FLAG_PASS_TO_USER, action,
+                          ui::LogicalDisplayId::DEFAULT, PolicyFlag::PASS_TO_USER, action,
                           /* actionButton */ 0,
                           /*flags=*/{}, AMETA_NONE, /*buttonState=*/0, MotionClassification::NONE,
                           pointerCount, pointerProperties, pointerCoords, /*xPrecision=*/0,

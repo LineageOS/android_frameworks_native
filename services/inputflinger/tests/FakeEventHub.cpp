@@ -133,7 +133,7 @@ void FakeEventHub::setAbsoluteAxisValue(RawDeviceId deviceId, int32_t axis, int3
 }
 
 void FakeEventHub::addKey(RawDeviceId deviceId, int32_t scanCode, int32_t usageCode,
-                          int32_t keyCode, uint32_t flags) {
+                          int32_t keyCode, ftl::Flags<PolicyFlag> flags) {
     Device* device = getDevice(deviceId);
     KeyInfo info;
     info.keyCode = keyCode;

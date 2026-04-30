@@ -48,7 +48,7 @@ struct EventEntry {
     int32_t id;
     Type type;
     nsecs_t eventTime;
-    uint32_t policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags;
     std::shared_ptr<InjectionState> injectionState;
 
     mutable bool dispatchInProgress; // initially false, set to true while dispatching
@@ -72,7 +72,7 @@ struct EventEntry {
 
     virtual std::string getDescription() const = 0;
 
-    EventEntry(int32_t id, Type type, nsecs_t eventTime, uint32_t policyFlags);
+    EventEntry(int32_t id, Type type, nsecs_t eventTime, ftl::Flags<PolicyFlag> policyFlags);
     EventEntry(const EventEntry&) = delete;
     EventEntry& operator=(const EventEntry&) = delete;
     virtual ~EventEntry() = default;
@@ -149,8 +149,8 @@ struct KeyEntry : EventEntry {
 
     KeyEntry(int32_t id, std::shared_ptr<InjectionState> injectionState, nsecs_t eventTime,
              DeviceId deviceId, uint32_t source, ui::LogicalDisplayId displayId,
-             uint32_t policyFlags, int32_t action, int32_t flags, int32_t keyCode, int32_t scanCode,
-             int32_t metaState, int32_t repeatCount, nsecs_t downTime);
+             ftl::Flags<PolicyFlag> policyFlags, int32_t action, int32_t flags, int32_t keyCode,
+             int32_t scanCode, int32_t metaState, int32_t repeatCount, nsecs_t downTime);
     std::string getDescription() const override;
 };
 
@@ -179,7 +179,7 @@ struct MotionEntry : EventEntry {
 
     MotionEntry(int32_t id, std::shared_ptr<InjectionState> injectionState, nsecs_t eventTime,
                 DeviceId deviceId, uint32_t source, ui::LogicalDisplayId displayId,
-                uint32_t policyFlags, int32_t action, int32_t actionButton,
+                ftl::Flags<PolicyFlag> policyFlags, int32_t action, int32_t actionButton,
                 ftl::Flags<MotionFlag> flags, int32_t metaState, int32_t buttonState,
                 MotionClassification classification, float xPrecision, float yPrecision,
                 float xCursorPosition, float yCursorPosition, nsecs_t downTime,
@@ -201,9 +201,9 @@ struct SensorEntry : EventEntry {
     std::vector<float> values;
 
     SensorEntry(int32_t id, nsecs_t eventTime, DeviceId deviceId, uint32_t source,
-                uint32_t policyFlags, nsecs_t hwTimestamp, InputDeviceSensorType sensorType,
-                InputDeviceSensorAccuracy accuracy, bool accuracyChanged,
-                std::vector<float> values);
+                ftl::Flags<PolicyFlag> policyFlags, nsecs_t hwTimestamp,
+                InputDeviceSensorType sensorType, InputDeviceSensorAccuracy accuracy,
+                bool accuracyChanged, std::vector<float> values);
     std::string getDescription() const override;
 };
 

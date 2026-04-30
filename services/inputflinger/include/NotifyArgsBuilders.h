@@ -72,7 +72,7 @@ public:
         return *this;
     }
 
-    MotionArgsBuilder& policyFlags(int32_t policyFlags) {
+    MotionArgsBuilder& policyFlags(ftl::Flags<PolicyFlag> policyFlags) {
         mPolicyFlags = policyFlags;
         return *this;
     }
@@ -164,7 +164,7 @@ private:
     nsecs_t mEventTime;
     std::optional<nsecs_t> mReadTime;
     ui::LogicalDisplayId mDisplayId{ui::LogicalDisplayId::DEFAULT};
-    uint32_t mPolicyFlags = DEFAULT_POLICY_FLAGS;
+    ftl::Flags<PolicyFlag> mPolicyFlags = DEFAULT_POLICY_FLAGS;
     int32_t mActionButton{0};
     int32_t mButtonState{0};
     ftl::Flags<MotionFlag> mFlags{};
@@ -211,7 +211,7 @@ public:
         return *this;
     }
 
-    KeyArgsBuilder& policyFlags(int32_t policyFlags) {
+    KeyArgsBuilder& policyFlags(ftl::Flags<PolicyFlag> policyFlags) {
         mPolicyFlags = policyFlags;
         return *this;
     }
@@ -249,7 +249,7 @@ private:
     nsecs_t mEventTime;
     std::optional<nsecs_t> mReadTime;
     ui::LogicalDisplayId mDisplayId{ui::LogicalDisplayId::DEFAULT};
-    uint32_t mPolicyFlags = DEFAULT_POLICY_FLAGS;
+    ftl::Flags<PolicyFlag> mPolicyFlags = DEFAULT_POLICY_FLAGS;
     int32_t mFlags{0};
     int32_t mKeyCode{AKEYCODE_UNKNOWN};
     int32_t mScanCode{0};

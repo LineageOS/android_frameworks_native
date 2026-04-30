@@ -1303,13 +1303,13 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
     // Poke user activity for this event, but only once.
     if (!pendingEvent->dispatchInProgress &&
-        (pendingEvent->policyFlags & POLICY_FLAG_PASS_TO_USER)) {
+        (pendingEvent->policyFlags.test(PolicyFlag::PASS_TO_USER))) {
         pokeUserActivityLocked(*pendingEvent);
     }
 
     bool done = false;
     DropReason dropReason = DropReason::NOT_DROPPED;
-    if (!(pendingEvent->policyFlags & POLICY_FLAG_PASS_TO_USER)) {
+    if (!(pendingEvent->policyFlags.test(PolicyFlag::PASS_TO_USER))) {
         dropReason = DropReason::POLICY;
     } else if (!mDispatchEnabled) {
         dropReason = DropReason::DISABLED;
@@ -1492,7 +1492,7 @@ bool InputDispatcher::enqueueInboundEventLocked(std::unique_ptr<EventEntry> newE
 
     switch (entry.type) {
         case EventEntry::Type::KEY: {
-            LOG_ALWAYS_FATAL_IF((entry.policyFlags & POLICY_FLAG_TRUSTED) == 0,
+            LOG_ALWAYS_FATAL_IF(!entry.policyFlags.test(PolicyFlag::TRUSTED),
                                 "Unexpected untrusted event.");
 
             const KeyEntry& keyEntry = static_cast<const KeyEntry&>(entry);
@@ -1518,7 +1518,7 @@ bool InputDispatcher::enqueueInboundEventLocked(std::unique_ptr<EventEntry> newE
         }
 
         case EventEntry::Type::MOTION: {
-            LOG_ALWAYS_FATAL_IF((entry.policyFlags & POLICY_FLAG_TRUSTED) == 0,
+            LOG_ALWAYS_FATAL_IF(!entry.policyFlags.test(PolicyFlag::TRUSTED),
                                 "Unexpected untrusted event.");
             const auto& motionEntry = static_cast<const MotionEntry&>(entry);
             if (mTracer) {
@@ -1797,8 +1797,9 @@ nsecs_t InputDispatcher::processKeyRepeatLocked(nsecs_t currentTime) {
 std::shared_ptr<KeyEntry> InputDispatcher::synthesizeKeyRepeatLocked(nsecs_t currentTime) {
     std::shared_ptr<const KeyEntry> entry = mKeyRepeatState.lastKeyEntry;
 
-    uint32_t policyFlags = entry->policyFlags &
-            (POLICY_FLAG_RAW_MASK | POLICY_FLAG_PASS_TO_USER | POLICY_FLAG_TRUSTED);
+    ftl::Flags<PolicyFlag> policyFlags = entry->policyFlags &
+            (ftl::Flags<PolicyFlag>(POLICY_FLAG_RAW_MASK) | PolicyFlag::PASS_TO_USER |
+             PolicyFlag::TRUSTED);
 
     int32_t resolvedFlags = entry->flags & ~AKEY_EVENT_FLAG_LONG_PRESS;
     const int32_t newRepeatCount = entry->repeatCount + 1;
@@ -2065,8 +2066,8 @@ bool InputDispatcher::dispatchKeyLocked(nsecs_t currentTime, std::shared_ptr<con
     // Preprocessing.
     if (!entry->dispatchInProgress) {
         if (!entry->syntheticRepeat && entry->action == AKEY_EVENT_ACTION_DOWN &&
-            (entry->policyFlags & POLICY_FLAG_TRUSTED) &&
-            (!(entry->policyFlags & POLICY_FLAG_DISABLE_KEY_REPEAT))) {
+            entry->policyFlags.test(PolicyFlag::TRUSTED) &&
+            !entry->policyFlags.test(PolicyFlag::DISABLE_KEY_REPEAT)) {
             if (mKeyRepeatState.lastKeyEntry &&
                 mKeyRepeatState.lastKeyEntry->keyCode == entry->keyCode &&
                 // We have seen two identical key downs in a row which indicates that the device
@@ -2121,7 +2122,7 @@ bool InputDispatcher::dispatchKeyLocked(nsecs_t currentTime, std::shared_ptr<con
     const ui::LogicalDisplayId displayId = getTargetDisplayId(*entry);
     // Give the policy a chance to intercept the key.
     if (entry->interceptKeyResult == KeyEntry::InterceptKeyResult::UNKNOWN) {
-        if (entry->policyFlags & POLICY_FLAG_PASS_TO_USER) {
+        if (entry->policyFlags.test(PolicyFlag::PASS_TO_USER)) {
             sp<IBinder> focusedWindowToken = mFocusResolver.getFocusedWindowToken(displayId);
 
             auto command = [this, focusedWindowToken, displayId, entry]() REQUIRES(mLock) {
@@ -2146,7 +2147,8 @@ bool InputDispatcher::dispatchKeyLocked(nsecs_t currentTime, std::shared_ptr<con
         mReporter->reportDroppedKey(entry->id);
         // Poke user activity for consumed keys, as it may have not been reported due to
         // the focused window requesting user activity to be disabled
-        if (*dropReason == DropReason::POLICY && (entry->policyFlags & POLICY_FLAG_PASS_TO_USER)) {
+        if (*dropReason == DropReason::POLICY &&
+            (entry->policyFlags.test(PolicyFlag::PASS_TO_USER))) {
             pokeUserActivityLocked(*entry);
         }
         return true;
@@ -2254,10 +2256,10 @@ void InputDispatcher::logOutboundKeyDetails(const char* prefix, const KeyEntry& 
     LOG_IF(INFO, DEBUG_OUTBOUND_EVENT_DETAILS)
             << prefix << "eventTime=" << entry.eventTime << "ns, deviceId=" << entry.deviceId
             << ", source=0x" << std::hex << entry.source
-            << ", displayId=" << entry.displayId.toString() << ", policyFlags=0x"
-            << entry.policyFlags << ", action=0x" << entry.action << ", flags=0x" << entry.flags
-            << ", keyCode=0x" << entry.keyCode << ", scanCode=0x" << entry.scanCode
-            << ", metaState=0x" << entry.metaState << ", repeatCount=" << std::dec
+            << ", displayId=" << entry.displayId.toString()
+            << ", policyFlags=" << entry.policyFlags.string() << ", action=0x" << entry.action
+            << ", flags=0x" << entry.flags << ", keyCode=0x" << entry.keyCode << ", scanCode=0x"
+            << entry.scanCode << ", metaState=0x" << entry.metaState << ", repeatCount=" << std::dec
             << entry.repeatCount << ", downTime=" << entry.downTime << "ns";
 }
 
@@ -2424,12 +2426,12 @@ void InputDispatcher::dispatchDragLocked(nsecs_t currentTime,
 
 void InputDispatcher::logOutboundMotionDetails(const char* prefix, const MotionEntry& entry) {
     if (DEBUG_OUTBOUND_EVENT_DETAILS) {
-        ALOGD("%seventTime=%" PRId64 "ns, deviceId=%d, source=%s, displayId=%s, policyFlags=0x%x, "
+        ALOGD("%seventTime=%" PRId64 "ns, deviceId=%d, source=%s, displayId=%s, policyFlags=%s, "
               "action=%s, actionButton=0x%x, flags=%s, "
               "metaState=0x%x, buttonState=0x%x, downTime=%" PRId64 "ns",
               prefix, entry.eventTime, entry.deviceId,
               inputEventSourceToString(entry.source).c_str(), entry.displayId.toString().c_str(),
-              entry.policyFlags, MotionEvent::actionToString(entry.action).c_str(),
+              entry.policyFlags.string().c_str(), MotionEvent::actionToString(entry.action).c_str(),
               entry.actionButton, entry.flags.string().c_str(), entry.metaState, entry.buttonState,
               entry.downTime);
 
@@ -3842,7 +3844,7 @@ void InputDispatcher::enqueueDispatchEntryLocked(const std::shared_ptr<Connectio
                 return; // skip the inconsistent event
             }
             if (dispatchEntry->resolvedMotionFlags.test(MotionFlag::NO_FOCUS_CHANGE) &&
-                (resolvedMotion->policyFlags & POLICY_FLAG_TRUSTED)) {
+                (resolvedMotion->policyFlags.test(PolicyFlag::TRUSTED))) {
                 // Skip reporting pointer down outside focus to the policy.
                 break;
             }
@@ -4723,9 +4725,10 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
             << "notifyKey - id=" << args.id << ", eventTime=" << args.eventTime
             << "ns, deviceId=" << args.deviceId
             << ", source=" << inputEventSourceToString(args.source)
-            << ", displayId=" << args.displayId.toString() << ", policyFlags=0x" << std::hex
-            << args.policyFlags << ", action=" << KeyEvent::actionToString(args.action)
-            << ", flags=0x" << args.flags << ", keyCode=" << KeyEvent::getLabelOrCode(args.keyCode)
+            << ", displayId=" << args.displayId.toString()
+            << ", policyFlags=" << args.policyFlags.string()
+            << ", action=" << KeyEvent::actionToString(args.action) << ", flags=0x" << std::hex
+            << args.flags << ", keyCode=" << KeyEvent::getLabelOrCode(args.keyCode)
             << ", scanCode=0x" << args.scanCode << ", metaState=0x" << args.metaState
             << ", downTime=" << std::dec << args.downTime << "ns";
     Result<void> keyCheck = validateKeyEvent(args.action);
@@ -4734,21 +4737,21 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
         return;
     }
 
-    uint32_t policyFlags = args.policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags = args.policyFlags;
     int32_t flags = args.flags;
     int32_t metaState = args.metaState;
     // InputDispatcher tracks and generates key repeats on behalf of
     // whatever notifies it, so repeatCount should always be set to 0
     constexpr int32_t repeatCount = 0;
-    if ((policyFlags & POLICY_FLAG_VIRTUAL) || (flags & AKEY_EVENT_FLAG_VIRTUAL_HARD_KEY)) {
-        policyFlags |= POLICY_FLAG_VIRTUAL;
+    if (policyFlags.test(PolicyFlag::VIRTUAL) || (flags & AKEY_EVENT_FLAG_VIRTUAL_HARD_KEY)) {
+        policyFlags |= PolicyFlag::VIRTUAL;
         flags |= AKEY_EVENT_FLAG_VIRTUAL_HARD_KEY;
     }
-    if (policyFlags & POLICY_FLAG_FUNCTION) {
+    if (policyFlags.test(PolicyFlag::FUNCTION)) {
         metaState |= AMETA_FUNCTION_ON;
     }
 
-    policyFlags |= POLICY_FLAG_TRUSTED;
+    policyFlags |= PolicyFlag::TRUSTED;
 
     int32_t keyCode = args.keyCode;
     KeyEvent event;
@@ -4757,7 +4760,9 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
                      args.eventTime);
 
     android::base::Timer t;
-    mPolicy.interceptKeyBeforeQueueing(event, /*byref*/ policyFlags);
+    uint32_t rawPolicyFlags = policyFlags.get();
+    mPolicy.interceptKeyBeforeQueueing(event, /*byref*/ rawPolicyFlags);
+    policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlags);
     if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
         ALOGW("Excessive delay in interceptKeyBeforeQueueing; took %s ms",
               std::to_string(t.duration().count()).c_str());
@@ -4768,14 +4773,14 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
         mLock.lock();
 
         if (!mConfig.keyRepeatEnabled) {
-            policyFlags |= POLICY_FLAG_DISABLE_KEY_REPEAT;
+            policyFlags |= PolicyFlag::DISABLE_KEY_REPEAT;
         }
 
         if (shouldSendKeyToInputFilterLocked(args)) {
             mLock.unlock();
 
-            policyFlags |= POLICY_FLAG_FILTERED;
-            if (!mPolicy.filterInputEvent(event, policyFlags)) {
+            policyFlags |= PolicyFlag::FILTERED;
+            if (!mPolicy.filterInputEvent(event, policyFlags.get())) {
                 return; // event was consumed by the filter
             }
 
@@ -4813,11 +4818,11 @@ bool InputDispatcher::shouldSendKeyToInputFilterLocked(const NotifyKeyArgs& args
 void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
     if (debugInboundEventDetails()) {
         ALOGD("notifyMotion - id=%" PRIx32 " eventTime=%" PRId64 "ns, deviceId=%d, source=%s, "
-              "displayId=%s, policyFlags=0x%x, "
+              "displayId=%s, policyFlags=%s, "
               "action=%s, actionButton=0x%x, flags=%s, metaState=0x%x, buttonState=0x%x, "
               "xCursorPosition=%f, yCursorPosition=%f, downTime=%" PRId64 "ns",
               args.id, args.eventTime, args.deviceId, inputEventSourceToString(args.source).c_str(),
-              args.displayId.toString().c_str(), args.policyFlags,
+              args.displayId.toString().c_str(), args.policyFlags.string().c_str(),
               MotionEvent::actionToString(args.action).c_str(), args.actionButton,
               args.flags.string().c_str(), args.metaState, args.buttonState, args.xCursorPosition,
               args.yCursorPosition, args.downTime);
@@ -4878,12 +4883,14 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
         }
     }
 
-    uint32_t policyFlags = args.policyFlags;
-    policyFlags |= POLICY_FLAG_TRUSTED;
+    ftl::Flags<PolicyFlag> policyFlags = args.policyFlags;
+    policyFlags |= PolicyFlag::TRUSTED;
 
     android::base::Timer t;
+    uint32_t rawPolicyFlags = policyFlags.get();
     mPolicy.interceptMotionBeforeQueueing(args.displayId, args.source, args.action, args.eventTime,
-                                          policyFlags);
+                                          /*byref*/ rawPolicyFlags);
+    policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlags);
     if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
         ALOGW("Excessive delay in interceptMotionBeforeQueueing; took %s ms",
               std::to_string(t.duration().count()).c_str());
@@ -4892,11 +4899,11 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
     bool needWake = false;
     { // acquire lock
         mLock.lock();
-        if (!(policyFlags & POLICY_FLAG_PASS_TO_USER)) {
+        if (!policyFlags.test(PolicyFlag::PASS_TO_USER)) {
             // Set the flag anyway if we already have an ongoing gesture. That would allow us to
             // complete the processing of the current stroke.
             if (mTouchStates.hasTouchingOrHoveringPointers(args.displayId, args.deviceId)) {
-                policyFlags |= POLICY_FLAG_PASS_TO_USER;
+                policyFlags |= PolicyFlag::PASS_TO_USER;
             }
         }
 
@@ -4915,8 +4922,8 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
                              args.getPointerCount(), args.pointerProperties.data(),
                              args.pointerCoords.data());
 
-            policyFlags |= POLICY_FLAG_FILTERED;
-            if (!mPolicy.filterInputEvent(event, policyFlags)) {
+            policyFlags |= PolicyFlag::FILTERED;
+            if (!mPolicy.filterInputEvent(event, policyFlags.get())) {
                 return; // event was consumed by the filter
             }
 
@@ -4966,8 +4973,9 @@ void InputDispatcher::notifySensor(const NotifySensorArgs& args) {
         // Just enqueue a new sensor event.
         std::unique_ptr<SensorEntry> newEntry =
                 std::make_unique<SensorEntry>(args.id, args.eventTime, args.deviceId, args.source,
-                                              /* policyFlags=*/0, args.hwTimestamp, args.sensorType,
-                                              args.accuracy, args.accuracyChanged, args.values);
+                                              ftl::Flags<PolicyFlag>{}, args.hwTimestamp,
+                                              args.sensorType, args.accuracy, args.accuracyChanged,
+                                              args.values);
 
         needWake = enqueueInboundEventLocked(std::move(newEntry));
         mLock.unlock();
@@ -4991,13 +4999,14 @@ bool InputDispatcher::shouldSendMotionToInputFilterLocked(const NotifyMotionArgs
 
 void InputDispatcher::notifySwitch(const NotifySwitchArgs& args) {
     LOG_IF(INFO, debugInboundEventDetails())
-            << "notifySwitch - eventTime=" << args.eventTime << "ns, policyFlags=0x" << std::hex
-            << args.policyFlags << ", switchValues=0x" << std::setfill('0') << std::setw(8)
-            << args.switchValues << ", switchMask=0x" << std::setw(8) << args.switchMask;
+            << "notifySwitch - eventTime=" << args.eventTime
+            << "ns, policyFlags=" << args.policyFlags.string() << ", switchValues=0x" << std::hex
+            << std::setfill('0') << std::setw(8) << args.switchValues << ", switchMask=0x"
+            << std::setw(8) << args.switchMask;
 
-    uint32_t policyFlags = args.policyFlags;
-    policyFlags |= POLICY_FLAG_TRUSTED;
-    mPolicy.notifySwitch(args.eventTime, args.switchValues, args.switchMask, policyFlags);
+    ftl::Flags<PolicyFlag> policyFlags = args.policyFlags;
+    policyFlags |= PolicyFlag::TRUSTED;
+    mPolicy.notifySwitch(args.eventTime, args.switchValues, args.switchMask, policyFlags.get());
 }
 
 void InputDispatcher::notifyDeviceReset(const NotifyDeviceResetArgs& args) {
@@ -5081,20 +5090,22 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
                                                             std::optional<gui::Uid> targetUid,
                                                             InputEventInjectionSync syncMode,
                                                             std::chrono::milliseconds timeout,
-                                                            uint32_t policyFlags) {
+                                                            uint32_t rawPolicyFlags) {
     Result<void> eventValidation = validateInputEvent(*event);
     if (!eventValidation.has_value()) {
         LOG(INFO) << "Injection failed: invalid event: " << eventValidation.error();
         return InputEventInjectionResult::FAILED;
     }
 
+    ftl::Flags<PolicyFlag> policyFlags{rawPolicyFlags};
+
     LOG_IF(INFO, debugInboundEventDetails())
             << __func__ << ": targetUid=" << toString(targetUid, &uidString)
             << ", syncMode=" << ftl::enum_string(syncMode) << ", timeout=" << timeout.count()
-            << "ms, policyFlags=0x" << std::hex << policyFlags << std::dec << ", event=" << *event;
+            << "ms, policyFlags=" << policyFlags.string() << ", event=" << *event;
     nsecs_t endTime = now() + std::chrono::duration_cast<std::chrono::nanoseconds>(timeout).count();
 
-    policyFlags |= POLICY_FLAG_INJECTED | POLICY_FLAG_TRUSTED;
+    policyFlags |= PolicyFlag::INJECTED | PolicyFlag::TRUSTED;
 
     // For all injected events, set device id = VIRTUAL_KEYBOARD_ID. The only exception is events
     // that have gone through the InputFilter. If the event passed through the InputFilter, assign
@@ -5103,7 +5114,7 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
     // For those events, we will set FLAG_IS_ACCESSIBILITY_EVENT to allow apps to distinguish them
     // from events that originate from actual hardware.
     DeviceId resolvedDeviceId = VIRTUAL_KEYBOARD_ID;
-    if (policyFlags & POLICY_FLAG_FILTERED) {
+    if (policyFlags.test(PolicyFlag::FILTERED)) {
         resolvedDeviceId = event->getDeviceId();
     }
 
@@ -5116,7 +5127,7 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
             const KeyEvent& incomingKey = static_cast<const KeyEvent&>(*event);
             const int32_t action = incomingKey.getAction();
             int32_t flags = incomingKey.getFlags();
-            if (policyFlags & POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY) {
+            if (policyFlags.test(PolicyFlag::INJECTED_FROM_ACCESSIBILITY)) {
                 flags |= AKEY_EVENT_FLAG_IS_ACCESSIBILITY_EVENT;
             }
             int32_t keyCode = incomingKey.getKeyCode();
@@ -5128,12 +5139,14 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
                                 incomingKey.getDownTime(), incomingKey.getEventTime());
 
             if (flags & AKEY_EVENT_FLAG_VIRTUAL_HARD_KEY) {
-                policyFlags |= POLICY_FLAG_VIRTUAL;
+                policyFlags |= PolicyFlag::VIRTUAL;
             }
 
-            if (!(policyFlags & POLICY_FLAG_FILTERED)) {
+            if (!policyFlags.test(PolicyFlag::FILTERED)) {
                 android::base::Timer t;
-                mPolicy.interceptKeyBeforeQueueing(keyEvent, /*byref*/ policyFlags);
+                uint32_t rawPolicyFlagsToIntercept = policyFlags.get();
+                mPolicy.interceptKeyBeforeQueueing(keyEvent, /*byref*/ rawPolicyFlagsToIntercept);
+                policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlagsToIntercept);
                 if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
                     ALOGW("Excessive delay in interceptKeyBeforeQueueing; took %s ms",
                           std::to_string(t.duration().count()).c_str());
@@ -5167,23 +5180,25 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
                     : event->getDisplayId();
             ftl::Flags<MotionFlag> flags = motionEvent.getFlags();
 
-            if (!(policyFlags & POLICY_FLAG_FILTERED)) {
+            if (!policyFlags.test(PolicyFlag::FILTERED)) {
                 nsecs_t eventTime = motionEvent.getEventTime();
                 android::base::Timer t;
+                uint32_t rawPolicyFlagsToIntercept = policyFlags.get();
                 mPolicy.interceptMotionBeforeQueueing(displayId, motionEvent.getSource(),
                                                       motionEvent.getAction(), eventTime,
-                                                      /*byref*/ policyFlags);
+                                                      /*byref*/ rawPolicyFlagsToIntercept);
+                policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlagsToIntercept);
                 if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
                     ALOGW("Excessive delay in interceptMotionBeforeQueueing; took %s ms",
                           std::to_string(t.duration().count()).c_str());
                 }
             }
 
-            if (policyFlags & POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY) {
+            if (policyFlags.test(PolicyFlag::INJECTED_FROM_ACCESSIBILITY)) {
                 flags |= MotionFlag::IS_ACCESSIBILITY_EVENT;
             }
 
-            if (policyFlags & POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL) {
+            if (policyFlags.test(PolicyFlag::INJECTED_FROM_ACCESSIBILITY_TOOL)) {
                 flags |= MotionFlag::INJECTED_FROM_ACCESSIBILITY_TOOL;
             }
 
@@ -5195,11 +5210,11 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
                 return InputEventInjectionResult::FAILED;
             }
 
-            if (!(policyFlags & POLICY_FLAG_PASS_TO_USER)) {
+            if (!policyFlags.test(PolicyFlag::PASS_TO_USER)) {
                 // Set the flag anyway if we already have an ongoing motion gesture. That
                 // would allow us to complete the processing of the current stroke.
                 if (mTouchStates.hasTouchingOrHoveringPointers(displayId, resolvedDeviceId)) {
-                    policyFlags |= POLICY_FLAG_PASS_TO_USER;
+                    policyFlags |= PolicyFlag::PASS_TO_USER;
                 }
             }
 
@@ -5373,7 +5388,7 @@ void InputDispatcher::setInjectionResult(const EventEntry& entry,
     LOG_IF(INFO, DEBUG_INJECTION) << "Setting input event injection result to "
                                   << ftl::enum_string(injectionResult);
 
-    if (injectionState.injectionIsAsync && !(entry.policyFlags & POLICY_FLAG_FILTERED)) {
+    if (injectionState.injectionIsAsync && !(entry.policyFlags.test(PolicyFlag::FILTERED))) {
         // Log the outcome since the injector did not wait for the injection result.
         switch (injectionResult) {
             case InputEventInjectionResult::SUCCEEDED:
@@ -7018,8 +7033,8 @@ void InputDispatcher::doInterceptKeyBeforeDispatchingCommand(const sp<IBinder>& 
     { // release lock
         scoped_unlock unlock(mLock);
         android::base::Timer t;
-        interceptResult =
-                mPolicy.interceptKeyBeforeDispatching(focusedWindowToken, event, entry.policyFlags);
+        interceptResult = mPolicy.interceptKeyBeforeDispatching(focusedWindowToken, event,
+                                                                entry.policyFlags.get());
         if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
             ALOGW("Excessive delay in interceptKeyBeforeDispatching; took %s ms",
                   std::to_string(t.duration().count()).c_str());
@@ -7120,8 +7135,8 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
             LOG_IF(INFO, DEBUG_OUTBOUND_EVENT_DETAILS)
                     << "Unhandled key event: Asking policy to cancel fallback action.  keyCode="
                     << keyEntry.keyCode << ", action=" << keyEntry.action
-                    << ", repeatCount=" << keyEntry.repeatCount << ", policyFlags=0x" << std::hex
-                    << keyEntry.policyFlags;
+                    << ", repeatCount=" << keyEntry.repeatCount
+                    << ", policyFlags=" << keyEntry.policyFlags.string();
             KeyEvent event = createKeyEvent(keyEntry);
             event.setFlags(event.getFlags() | AKEY_EVENT_FLAG_CANCELED);
 
@@ -7129,7 +7144,7 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
 
             if (const auto unhandledKeyFallback =
                         mPolicy.dispatchUnhandledKey(connection->getToken(), event,
-                                                     keyEntry.policyFlags);
+                                                     keyEntry.policyFlags.get());
                 unhandledKeyFallback) {
                 event = *unhandledKeyFallback;
             }
@@ -7162,8 +7177,8 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
                     << "Unhandled key event: Skipping unhandled key event processing since this is "
                        "not an initial down.  keyCode="
                     << originalKeyCode << ", action=" << keyEntry.action
-                    << ", repeatCount=" << keyEntry.repeatCount << ", policyFlags=0x" << std::hex
-                    << keyEntry.policyFlags;
+                    << ", repeatCount=" << keyEntry.repeatCount
+                    << ", policyFlags=" << keyEntry.policyFlags.string();
             return {};
         }
 
@@ -7171,8 +7186,8 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
         LOG_IF(INFO, DEBUG_OUTBOUND_EVENT_DETAILS)
                 << "Unhandled key event: Asking policy to perform fallback action.  keyCode="
                 << keyEntry.keyCode << ", action=" << keyEntry.action
-                << ", repeatCount=" << keyEntry.repeatCount << ", policyFlags=0x" << std::hex
-                << keyEntry.policyFlags;
+                << ", repeatCount=" << keyEntry.repeatCount
+                << ", policyFlags=" << keyEntry.policyFlags.string();
         ;
         KeyEvent event = createKeyEvent(keyEntry);
 
@@ -7180,7 +7195,7 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
 
         bool fallback = false;
         if (auto fb = mPolicy.dispatchUnhandledKey(connection->getToken(), event,
-                                                   keyEntry.policyFlags);
+                                                   keyEntry.policyFlags.get());
             fb) {
             fallback = true;
             event = *fb;

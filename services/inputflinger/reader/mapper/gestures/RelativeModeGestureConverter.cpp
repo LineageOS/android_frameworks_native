@@ -209,7 +209,7 @@ NotifyMotionArgs RelativeModeGestureConverter::makeMotionArgs(nsecs_t when, nsec
     pointerProperties.toolType = ToolType::MOUSE;
 
     return NotifyMotionArgs(mReaderContext.getNextId(), when, readTime, mDeviceId, SOURCE,
-                            ui::LogicalDisplayId::INVALID, POLICY_FLAG_WAKE, action, actionButton,
+                            ui::LogicalDisplayId::INVALID, PolicyFlag::WAKE, action, actionButton,
                             flags, mReaderContext.getGlobalMetaState(), buttonState,
                             MotionClassification::NONE, /*pointerCount=*/1, &pointerProperties,
                             pointerCoords, /*xPrecision=*/1.0f, /*yPrecision=*/1.0f,

@@ -230,7 +230,7 @@ void CursorInputMapper::dumpParameters(std::string& dump) {
 std::list<NotifyArgs> CursorInputMapper::reset(nsecs_t when) {
     std::list<NotifyArgs> out;
     if (input_flags::fix_mouse_pointer_capture_consistency() && mDisplayId.has_value()) {
-        out += produceButtonEvents(when, when, /*policyFlags=*/0, mButtonState,
+        out += produceButtonEvents(when, when, /*policyFlags=*/{}, mButtonState,
                                    /*currentButtonState=*/0, mDownTime, /*isCancellation=*/true,
                                    /*synthesizeKeyUps=*/true);
     }
@@ -319,10 +319,10 @@ std::list<NotifyArgs> CursorInputMapper::sync(nsecs_t when, nsecs_t readTime) {
     // We don't do this for internal cursor devices to prevent them from waking up
     // the device in your pocket.
     // TODO: Use the input device configuration to control this behavior more finely.
-    uint32_t policyFlags = 0;
+    ftl::Flags<PolicyFlag> policyFlags = {};
     int32_t buttonsPressed = currentButtonState & ~lastButtonState;
     if ((buttonsPressed || moved || scrolled) && getDeviceContext().isExternal()) {
-        policyFlags |= POLICY_FLAG_WAKE;
+        policyFlags |= PolicyFlag::WAKE;
     }
 
     const int32_t metaState = getContext()->getGlobalMetaState();
@@ -393,7 +393,7 @@ std::list<NotifyArgs> CursorInputMapper::sync(nsecs_t when, nsecs_t readTime) {
 }
 
 std::list<NotifyArgs> CursorInputMapper::produceButtonEvents(
-        nsecs_t when, nsecs_t readTime, uint32_t policyFlags, int32_t lastButtonState,
+        nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags, int32_t lastButtonState,
         int32_t currentButtonState, nsecs_t downTime, bool isCancellation, bool synthesizeKeyUps) {
     std::list<NotifyArgs> out;
     if (lastButtonState == currentButtonState) {
@@ -467,9 +467,9 @@ std::list<NotifyArgs> CursorInputMapper::produceButtonEvents(
 }
 
 NotifyMotionArgs CursorInputMapper::makeMotionArgs(nsecs_t when, nsecs_t readTime,
-                                                   uint32_t policyFlags, int32_t action,
-                                                   int32_t actionButton, int32_t metaState,
-                                                   int32_t buttonState,
+                                                   ftl::Flags<PolicyFlag> policyFlags,
+                                                   int32_t action, int32_t actionButton,
+                                                   int32_t metaState, int32_t buttonState,
                                                    const PointerCoords& pointerCoords,
                                                    nsecs_t downTime, ftl::Flags<MotionFlag> flags) {
     if (action == AMOTION_EVENT_ACTION_CANCEL) {

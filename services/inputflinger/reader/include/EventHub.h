@@ -223,7 +223,7 @@ struct MappedKey {
     int32_t keyCode;
     KeyCode originalKeyCode;
     int32_t metaState;
-    uint32_t flags;
+    ftl::Flags<PolicyFlag> flags;
 };
 
 /*

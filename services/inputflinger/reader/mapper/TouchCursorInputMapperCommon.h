@@ -37,8 +37,9 @@ bool isPointerDown(int32_t buttonState);
 
 [[nodiscard]] std::list<NotifyArgs> synthesizeButtonKeyEvents(
         InputReaderContext* context, int32_t action, nsecs_t when, nsecs_t readTime,
-        DeviceId deviceId, uint32_t source, ui::LogicalDisplayId displayId, uint32_t policyFlags,
-        int32_t flags, int32_t lastButtonState, int32_t currentButtonState);
+        DeviceId deviceId, uint32_t source, ui::LogicalDisplayId displayId,
+        ftl::Flags<PolicyFlag> policyFlags, int32_t flags, int32_t lastButtonState,
+        int32_t currentButtonState);
 
 // For devices connected over Bluetooth, although they may produce events at a consistent rate,
 // the events might end up reaching Android in a "batched" manner through the Bluetooth

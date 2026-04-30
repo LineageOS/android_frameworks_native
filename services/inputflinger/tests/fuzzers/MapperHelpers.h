@@ -185,7 +185,7 @@ public:
                     .originalKeyCode = static_cast<KeyCode>(
                             mFdp->ConsumeIntegral<std::underlying_type_t<KeyCode>>()),
                     .metaState = mFdp->ConsumeIntegral<int32_t>(),
-                    .flags = mFdp->ConsumeIntegral<uint32_t>(),
+                    .flags = ftl::Flags<PolicyFlag>(mFdp->ConsumeIntegral<uint32_t>()),
             };
         }
         return std::nullopt;

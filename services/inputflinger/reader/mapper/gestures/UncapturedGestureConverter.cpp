@@ -661,7 +661,7 @@ NotifyMotionArgs UncapturedGestureConverter::makeMotionArgs(nsecs_t when, nsecs_
             mDeviceId,
             SOURCE,
             *mDisplayId,
-            /* policyFlags= */ POLICY_FLAG_WAKE,
+            /* policyFlags= */ PolicyFlag::WAKE,
             action,
             /* actionButton= */ actionButton,
             flags,
