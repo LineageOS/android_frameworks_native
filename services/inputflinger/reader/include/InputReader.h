@@ -142,6 +142,8 @@ public:
 
     void notifyMouseCursorFadedOnTyping() override;
 
+    void setInputMethodConnectionIsActive(bool isActive) override;
+
     bool setKernelWakeEnabled(DeviceId deviceId, bool enabled) override;
 
     std::optional<int64_t> getKernelWakeupEventCount(DeviceId deviceId) const override;

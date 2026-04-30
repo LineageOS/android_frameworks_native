@@ -109,4 +109,41 @@ TEST_F(InputReaderTracerTest, IgnoresInvisibleOrNoInputChannelSecureWindows) {
     mTrace->verifyExpectedEventsTraced();
 }
 
+TEST_F(InputReaderTracerTest, InitialImeConnectionActive) {
+    mTracer->setImeConnectionActive(true);
+    mTracer->traceRawEvent({.when = 123});
+
+    mTrace->expectAllRawEventsAtTimestampToMatchMetadata(123,
+                                                         Field(&input_trace::TracedEventMetadata::
+                                                                       isImeConnectionActive,
+                                                               true));
+    mTrace->verifyExpectedEventsTraced();
+}
+
+TEST_F(InputReaderTracerTest, ImeConnectionActiveChangesAfterInitialization) {
+    mTracer->traceRawEvent({.when = 123});
+
+    mTrace->expectAllRawEventsAtTimestampToMatchMetadata(123,
+                                                         Field(&input_trace::TracedEventMetadata::
+                                                                       isImeConnectionActive,
+                                                               false));
+
+    mTracer->setImeConnectionActive(true);
+    mTracer->traceRawEvent({.when = 456});
+
+    mTrace->expectAllRawEventsAtTimestampToMatchMetadata(456,
+                                                         Field(&input_trace::TracedEventMetadata::
+                                                                       isImeConnectionActive,
+                                                               true));
+
+    mTracer->setImeConnectionActive(false);
+    mTracer->traceRawEvent({.when = 789});
+
+    mTrace->expectAllRawEventsAtTimestampToMatchMetadata(789,
+                                                         Field(&input_trace::TracedEventMetadata::
+                                                                       isImeConnectionActive,
+                                                               false));
+    mTrace->verifyExpectedEventsTraced();
+}
+
 } // namespace android

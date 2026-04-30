@@ -39,6 +39,7 @@ void InputReaderTracer::traceRawEvent(const RawEvent& event) {
     {
         std::scoped_lock lock(mLock);
         metadata.isSecure = mSecureWindowVisible;
+        metadata.isImeConnectionActive = mImeConnectionActive;
     }
     metadata.processingTimestamp = event.readTime;
     mBackend->traceRawEvent(event, metadata);
@@ -50,6 +51,7 @@ void InputReaderTracer::traceDeviceAddition(nsecs_t timestamp,
     {
         std::scoped_lock lock(mLock);
         metadata.isSecure = mSecureWindowVisible;
+        metadata.isImeConnectionActive = mImeConnectionActive;
     }
     metadata.processingTimestamp = timestamp;
     mBackend->traceEvdevDeviceAddition(device, metadata);
@@ -60,6 +62,7 @@ void InputReaderTracer::traceDeviceRemoval(nsecs_t timestamp, RawDeviceId device
     {
         std::scoped_lock lock(mLock);
         metadata.isSecure = mSecureWindowVisible;
+        metadata.isImeConnectionActive = mImeConnectionActive;
     }
     metadata.processingTimestamp = timestamp;
     mBackend->traceEvdevDeviceRemoval(deviceId, metadata);
@@ -82,6 +85,11 @@ void InputReaderTracer::onWindowInfosChanged(const gui::WindowInfosUpdate& updat
                         info.inputConfig.test(gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY);
             });
     setSecureWindowVisible(secureWindowVisible);
+}
+
+void InputReaderTracer::setImeConnectionActive(bool active) {
+    std::scoped_lock lock(mLock);
+    mImeConnectionActive = active;
 }
 
 } // namespace android

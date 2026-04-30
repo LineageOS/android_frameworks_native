@@ -411,6 +411,9 @@ public:
     /* Notifies that mouse cursor faded due to typing. */
     virtual void notifyMouseCursorFadedOnTyping() = 0;
 
+    /* Notifies the reader that the input method editor connection state has changed. */
+    virtual void setInputMethodConnectionIsActive(bool isActive) = 0;
+
     /* Set whether the given input device can wake up the kernel from sleep
      * when it generates input events. By default, usually only internal (built-in)
      * input devices can wake the kernel from sleep. For an external input device

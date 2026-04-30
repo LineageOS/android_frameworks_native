@@ -45,11 +45,15 @@ public:
 
     void onWindowInfosChanged(const gui::WindowInfosUpdate& update);
 
+    /** Informs the tracer of a change in IME connection state, to be recorded in trace metadata. */
+    void setImeConnectionActive(bool active);
+
 private:
     std::shared_ptr<input_trace::InputTracingBackendInterface> mBackend;
 
     std::mutex mLock;
     bool mSecureWindowVisible GUARDED_BY(mLock) = false;
+    bool mImeConnectionActive GUARDED_BY(mLock) = false;
 
     void setSecureWindowVisible(bool visible);
 };
