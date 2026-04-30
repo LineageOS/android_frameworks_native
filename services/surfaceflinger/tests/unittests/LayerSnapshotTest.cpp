@@ -575,6 +575,17 @@ TEST_F(LayerSnapshotTest, blurUpdatesWhenAlphaChanges) {
               static_cast<int>(static_cast<float>(blurRadius) * alpha));
 }
 
+TEST_F(LayerSnapshotTest, blurThrottlingTargetFpsUpdatesToSnapshot) {
+    setBlurThrottlingTargetFps(1221, 30);
+
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+    EXPECT_EQ(getSnapshot({.id = 1221})->blurThrottlingTargetFps, 30);
+
+    setBlurThrottlingTargetFps(1221, 0);
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+    EXPECT_EQ(getSnapshot({.id = 1221})->blurThrottlingTargetFps, 0);
+}
+
 // Display Mirroring Tests
 // tree with 3 levels of children
 // ROOT (DISPLAY 0)

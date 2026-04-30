@@ -127,7 +127,7 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     SFTRACE_CALL();
     compositionengine::LayerFE::LayerSettings layerSettings;
     layerSettings.geometry.originalBounds = mSnapshot->geomLayerBounds;
-
+    layerSettings.uniqueLayerId = mSnapshot->uniqueSequence;
     if (mSnapshot->parentRoundedCorner.hasRequestedRadius()) {
         layerSettings.geometry.otherRoundedCornersRadii =
                 mSnapshot->parentRoundedCorner.sfDrawnRadii;
@@ -170,6 +170,7 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     }
 
     layerSettings.whitePointNits = targetSettings.whitePointNits;
+    layerSettings.blurThrottlingTargetFps = mSnapshot->blurThrottlingTargetFps;
     switch (targetSettings.blurSetting) {
         case LayerFE::ClientCompositionTargetSettings::BlurSetting::Enabled:
             layerSettings.backgroundBlurRadius = mSnapshot->backgroundBlurRadius;

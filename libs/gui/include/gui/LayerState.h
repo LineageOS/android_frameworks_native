@@ -172,7 +172,7 @@ public:
  * Used to communicate layer information between SurfaceFlinger and its clients.
  */
 struct layer_state_t {
-    using LayerChangedSet = BitSet<65>;
+    using LayerChangedSet = BitSet<66>;
 
     enum Permission {
         ACCESS_SURFACE_FLINGER = 0x1,
@@ -274,6 +274,7 @@ struct layer_state_t {
     static constexpr auto eDesiredMaxHdrHeadroomChanged = LayerChangedSet{62};
     static constexpr auto eCompositionFilterFlagChanged = LayerChangedSet{63};
     static constexpr auto ePostProcessChanged = LayerChangedSet{64};
+    static constexpr auto eBlurThrottlingTargetFpsChanged = LayerChangedSet{65};
     // When adding a change flag, update LayerChangedSet to reflect new size requirement
 
     layer_state_t();
@@ -315,6 +316,7 @@ struct layer_state_t {
     static constexpr auto CONTENT_CHANGES = layer_state_t::BUFFER_CHANGES |
             layer_state_t::eAlphaChanged | layer_state_t::eAutoRefreshChanged |
             layer_state_t::eBackgroundBlurRadiusChanged |
+            layer_state_t::eBlurThrottlingTargetFpsChanged |
             layer_state_t::eBackgroundBlurScaleChanged | layer_state_t::eBackgroundColorChanged |
             layer_state_t::eBlurRegionsChanged | layer_state_t::eColorChanged |
             layer_state_t::eColorSpaceAgnosticChanged | layer_state_t::eColorTransformChanged |
@@ -421,6 +423,7 @@ struct layer_state_t {
     gui::CornerRadii clientDrawnCornerRadii;
     FloatRect clientDrawnCornerRadiusCrop;
     uint32_t backgroundBlurRadius;
+    int32_t blurThrottlingTargetFps = 0;
     float backgroundBlurScale;
 
     half4 color;

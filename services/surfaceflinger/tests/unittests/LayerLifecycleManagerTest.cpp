@@ -626,8 +626,10 @@ TEST_F(LayerLifecycleManagerTest, updateLayerStates) {
     transactions.back().states.push_back({});
     transactions.back().states.front().state.backgroundBlurRadius = 22;
     transactions.back().states.front().state.backgroundBlurScale = 0.5f;
+    transactions.back().states.front().state.blurThrottlingTargetFps = 30;
     transactions.back().states.front().state.what |= layer_state_t::eBackgroundBlurRadiusChanged;
     transactions.back().states.front().state.what |= layer_state_t::eBackgroundBlurScaleChanged;
+    transactions.back().states.front().state.what |= layer_state_t::eBlurThrottlingTargetFpsChanged;
     transactions.back().states.front().layerId = 1;
     lifecycleManager.applyTransactions(transactions);
     EXPECT_FALSE(lifecycleManager.getGlobalChanges().test(RequestedLayerState::Changes::Hierarchy));
@@ -635,6 +637,7 @@ TEST_F(LayerLifecycleManagerTest, updateLayerStates) {
     EXPECT_FALSE(lifecycleManager.getGlobalChanges().test(RequestedLayerState::Changes::Hierarchy));
     EXPECT_EQ(managedLayers.front()->backgroundBlurRadius, 22u);
     EXPECT_EQ(managedLayers.front()->backgroundBlurScale, 0.5f);
+    EXPECT_EQ(managedLayers.front()->blurThrottlingTargetFps, 30);
 }
 
 TEST_F(LayerLifecycleManagerTest, layerWithoutHandleIsDestroyed) {

@@ -73,6 +73,7 @@
 #include <ui/GraphicBuffer.h>
 #include <ui/HdrRenderTypeUtils.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -113,6 +114,10 @@ namespace renderengine {
 namespace skia {
 
 namespace {
+
+using namespace std::chrono_literals;
+static constexpr std::chrono::nanoseconds kBlurCacheTimeout = 100ms;
+static constexpr std::size_t kMaxBlurCacheSize = 50;
 
 static inline SkRect getSkRect(const android::FloatRect& rect) {
     return SkRect::MakeLTRB(rect.left, rect.top, rect.right, rect.bottom);
@@ -415,6 +420,22 @@ SkiaRenderEngine::CacheManagementPolicy SkiaRenderEngine::activeContextCachePoli
     return mInProtectedContext ? mProtectedCachePolicy : mUnprotectedCachePolicy;
 }
 
+bool SkiaRenderEngine::isBlurCacheValid(const BlurCacheKey& key, const SkRect& blurRect,
+                                        const nsecs_t currentTime,
+                                        const nsecs_t targetIntervalNs) const {
+    auto itPersistentCache = mPersistentBlurCache.find(key);
+    if (itPersistentCache == mPersistentBlurCache.end()) {
+        return false;
+    }
+    if (itPersistentCache->second.blurRect != blurRect) {
+        return false;
+    }
+    if ((currentTime - itPersistentCache->second.lastUpdateTimestamp) >= targetIntervalNs) {
+        return false;
+    }
+    return true;
+}
+
 static float toDegrees(uint32_t transform) {
     switch (transform) {
         case ui::Transform::ROT_90:
@@ -599,6 +620,14 @@ void SkiaRenderEngine::cleanupPostRender() {
     SFTRACE_CALL();
     std::lock_guard<std::mutex> lock(mRenderingMutex);
     mTextureCleanupMgr.cleanup();
+
+    if (FlagManager::getInstance().lower_blur_fps()) {
+        nsecs_t currentTime = systemTime(CLOCK_MONOTONIC);
+        // Remove stale entries that have exceeded the timeout threshold.
+        std::erase_if(mPersistentBlurCache, [&](const auto& entry) {
+            return currentTime - entry.second.lastUpdateTimestamp > kBlurCacheTimeout.count();
+        });
+    }
 
     // Check each context's cache management policy, cleaning up any cached resources that have not
     // been used after a certain amount of time. The duration is chosen based upon how long we
@@ -1036,6 +1065,9 @@ void SkiaRenderEngine::drawLayersInternal(
     if (kPrintLayerSettings) {
         logSettings(display);
     }
+
+    nsecs_t currentTime = systemTime(CLOCK_MONOTONIC);
+
     for (const auto& layer : layers) {
         SFTRACE_FORMAT("DrawLayer: %s", layer.name.c_str());
 
@@ -1147,15 +1179,46 @@ void SkiaRenderEngine::drawLayersInternal(
                 }
 
                 sk_sp<SkImage> temporaryBlurredImage = nullptr; // Might be reused by blur regions.
-                if (layer.backgroundBlurRadius > 0) {
-                    SFTRACE_NAME("BackgroundBlur");
+                nsecs_t targetIntervalNs = (layer.blurThrottlingTargetFps > 0)
+                        ? static_cast<nsecs_t>(1e9f / layer.blurThrottlingTargetFps)
+                        : 0;
+
+                const auto generateBlurredImage = [&](uint32_t radius) -> sk_sp<SkImage> {
+                    BlurCacheKey key(display.namePlusId, layer.uniqueLayerId, radius);
+                    // Reuse the cached blur result if the layer has blur throttling enabled and the
+                    // cache is still valid.
+                    if (layer.blurThrottlingTargetFps > 0 &&
+                        isBlurCacheValid(key, blurRect, currentTime, targetIntervalNs) &&
+                        FlagManager::getInstance().lower_blur_fps()) {
+                        return mPersistentBlurCache[key].image;
+                    }
+
                     // Result is only valid until the next call to generateTemporaryImage (for a
                     // given BlurFilter). Safe to invalidate after all desired drawBlurRegion
                     // invocations have been made for a particular blurred SkImage.
-                    temporaryBlurredImage =
-                            mBlurFilter->generateTemporaryImage(context, display,
-                                                                layer.backgroundBlurRadius,
-                                                                blurInput, blurRect);
+                    sk_sp<SkImage> blurredImage =
+                            mBlurFilter->generateTemporaryImage(context, display, radius, blurInput,
+                                                                blurRect);
+
+                    if (layer.blurThrottlingTargetFps > 0 &&
+                        FlagManager::getInstance().lower_blur_fps() &&
+                        (mPersistentBlurCache.find(key) != mPersistentBlurCache.end() ||
+                         mPersistentBlurCache.size() < kMaxBlurCacheSize)) {
+                        // Must create a new render target and copy the blurred image into it
+                        // before caching.
+                        if (sk_sp<SkSurface> cacheSurface =
+                                    context->createRenderTarget(blurredImage->imageInfo())) {
+                            cacheSurface->getCanvas()->drawImage(blurredImage, 0, 0);
+                            sk_sp<SkImage> cachedImage = cacheSurface->makeImageSnapshot();
+                            mPersistentBlurCache[key] = {currentTime, cachedImage, blurRect};
+                        }
+                    }
+                    return blurredImage;
+                };
+
+                if (layer.backgroundBlurRadius > 0) {
+                    SFTRACE_NAME("BackgroundBlur");
+                    temporaryBlurredImage = generateBlurredImage(layer.backgroundBlurRadius);
 
                     mBlurFilter->drawBlurRegion(canvas, bounds, layer.backgroundBlurRadius,
                                                 layer.backgroundBlurScale, 1.0f, blurRect,
@@ -1205,9 +1268,7 @@ void SkiaRenderEngine::drawLayersInternal(
                     for (const auto& [radius, regions] : regionsPerRadius) {
                         {
                             SFTRACE_NAME("BlurRegion");
-                            temporaryBlurredImage =
-                                    mBlurFilter->generateTemporaryImage(context, display, radius,
-                                                                        blurInput, blurRect);
+                            temporaryBlurredImage = generateBlurredImage(radius);
                         }
                         for (const BlurRegion& region : regions) {
                             drawRegion(temporaryBlurredImage, region);

@@ -427,6 +427,9 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
     if (forceUpdate || requested.what & layer_state_t::eTransparentRegionChanged) {
         transparentRegionHint = requested.getTransparentRegion();
     }
+    if (forceUpdate || requested.what & layer_state_t::eBlurThrottlingTargetFpsChanged) {
+        blurThrottlingTargetFps = requested.blurThrottlingTargetFps;
+    }
     if (forceUpdate || requested.what & layer_state_t::eFlagsChanged) {
         layerOpaqueFlagSet =
                 (requested.flags & layer_state_t::eLayerOpaque) == layer_state_t::eLayerOpaque;
