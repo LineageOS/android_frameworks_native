@@ -4645,7 +4645,16 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
         if (const auto virtualDisplayIdVariant = display->getVirtualDisplayIdVariant()) {
             releaseVirtualDisplay(*virtualDisplayIdVariant);
         } else {
+            const bool wasPacesetter =
+                    mScheduler->getPacesetterDisplayId() == display->getPhysicalId();
             mScheduler->unregisterDisplay(display->getPhysicalId());
+
+            // Pacesetter display designation migrates automatically if the current pacesetter is
+            // removed from the scheduler.
+            if (wasPacesetter) {
+                onNewPacesetterDisplay();
+            }
+            // Front-internal displays cannot be removed and thus can't change here.
         }
 
         if (display->isRefreshable()) {
@@ -4718,11 +4727,12 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
                             setPhysicalDisplayPowerMode(display, hal::PowerMode::ON);
                         }
 
+                        if (mScheduler->designatePacesetterDisplay()) {
+                            MODE_TRANSITION_LOCK();
+                            onNewPacesetterDisplay();
+                        }
+
                         if (display->getPhysicalId() == mFrontInternalDisplayId) {
-                            if (mScheduler->designatePacesetterDisplay()) {
-                                MODE_TRANSITION_LOCK();
-                                onNewPacesetterDisplay();
-                            }
                             onNewFrontInternalDisplay(nullptr, *display);
                         }
                     }));
