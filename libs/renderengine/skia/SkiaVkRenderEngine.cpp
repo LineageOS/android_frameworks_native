@@ -174,6 +174,11 @@ void SkiaVkRenderEngine::appendBackendSpecificInfoToDump(std::string& result) {
 
     if (sVulkanInterface.isInitialized()) {
         sVulkanInterface.appendVulkanInfoToDump(result);
+        sVulkanInterface.appendMemoryReportToDump(result);
+    }
+    if (sProtectedContentVulkanInterface.isInitialized()) {
+        // appendVulkanInfoToDump on the protected VulkanInterface would currently be redundant.
+        sProtectedContentVulkanInterface.appendMemoryReportToDump(result);
     }
 }
 

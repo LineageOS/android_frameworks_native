@@ -23,6 +23,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include "VulkanMemoryTracker.h"
+
 using namespace skgpu;
 
 namespace android {
@@ -58,6 +60,7 @@ public:
     uint32_t driverVersion() const { return mPhysicalDeviceProperties.driverVersion; }
 
     void appendVulkanInfoToDump(std::string& result) const;
+    void appendMemoryReportToDump(std::string& result) const;
 
 private:
     struct VulkanFuncs {
@@ -89,8 +92,11 @@ private:
     skgpu::VulkanPreferredFeatures mVulkanFeatures;
     VkPhysicalDeviceFeatures2 mPhysicalDeviceFeatures2 = {};
     VkPhysicalDeviceProperties mPhysicalDeviceProperties = {};
+    VkPhysicalDeviceMemoryProperties mPhysicalDeviceMemoryProperties = {};
     VkPhysicalDeviceProtectedMemoryFeatures mProtectedMemoryFeatures = {};
     VkPhysicalDeviceFaultFeaturesEXT mDeviceFaultFeatures = {};
+    VkPhysicalDeviceDeviceMemoryReportFeaturesEXT mMemoryReportFeatures = {};
+    VkDeviceDeviceMemoryReportCreateInfoEXT mMemoryCallbackInfo = {};
     skgpu::VulkanGetProc mGrGetProc = nullptr;
     bool mIsProtected = false;
     bool mIsRealtimePriority = false;
@@ -99,6 +105,9 @@ private:
 
     std::vector<std::string> mEnabledInstanceExtNames;
     std::vector<std::string> mEnabledDeviceExtNames;
+
+    sk_sp<skgpu::VulkanMemoryAllocator> mSkiaVma;
+    std::unique_ptr<VulkanMemoryTracker> mMemoryTracker;
 };
 
 } // namespace skia
