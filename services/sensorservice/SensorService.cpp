@@ -1983,35 +1983,38 @@ status_t SensorService::registerClientListener(
     pid_t pid = IPCThreadState::self()->getCallingPid();
     uid_t uid = IPCThreadState::self()->getCallingUid();
 
-    Mutex::Autolock _l(mBinderStateRecipientsLock);
-
-    if (mBinderStateRecipients.count(listener)) {
-        ALOGW("Listener already registered (pid=%d, uid=%d). Ignoring duplicate registration.", pid,
-              uid);
-        return ALREADY_EXISTS;
+    sp<ClientStateRecipient> recipient;
+    {
+        Mutex::Autolock _l(mBinderStateRecipientsLock);
+        if (mBinderStateRecipients.contains(listener)) {
+            ALOGW("Listener already registered (pid=%d, uid=%d). Ignoring duplicate "
+                  "registration.", pid, uid);
+            return ALREADY_EXISTS;
+        }
+        recipient = new ClientStateRecipient(this, listener, pid, uid);
+        mBinderStateRecipients[listener] = recipient;
     }
 
-    sp<ClientStateRecipient> recipient = new ClientStateRecipient(this, listener, pid, uid);
     sp<IBinder> binder = IInterface::asBinder(listener);
 
-    status_t err = binder->linkToDeath(recipient);
-    if (err != OK) {
-        ALOGW("Failed to linkToDeath for listener (pid=%d, uid=%d), error=%d. "
-              "Aborting registration.",
-              pid, uid, err);
-        return err;
-    }
-
+    // Set the frozen state change callback first, because after linkToDeath is setup, removing it
+    // can happen at any time from the death notification, which could lead to a race between
+    // add/removeFrozenStateChangeCallback()
     status_t frozenErr = binder->addFrozenStateChangeCallback(recipient);
     if (frozenErr != OK) {
-        ALOGE("Failed to addFrozenStateChangeCallback (pid=%d, uid=%d), error=%d. "
-              "Cleaning up linkToDeath and aborting registration.",
-              pid, uid, frozenErr);
-        binder->unlinkToDeath(recipient); // Rollback linkToDeath
+        ALOGE("Failed to addFrozenStateChangeCallback (pid=%d, uid=%d), error=%d. Aborting "
+              "registration.", pid, uid, frozenErr);
+        unregisterClientListener(listener);
         return frozenErr;
     }
 
-    mBinderStateRecipients[listener] = recipient;
+    status_t err = binder->linkToDeath(recipient);
+    if (err != OK) {
+        ALOGW("Failed to linkToDeath for listener (pid=%d, uid=%d), error=%d. Aborting "
+              "registration.", pid, uid, err);
+        unregisterClientListener(listener);
+        return err;
+    }
 
     return OK;
 }
