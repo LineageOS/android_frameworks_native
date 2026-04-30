@@ -98,9 +98,10 @@ int dpToPx(float dp, int dpi) {
 
 PointerChoreographer::PointerChoreographer(InputListenerInterface& inputListener,
                                            PointerChoreographerPolicyInterface& policy)
-      : mTouchControllerConstructor([this]() {
-            return mPolicy.createPointerController(
-                    PointerControllerInterface::ControllerType::TOUCH);
+      : mTouchControllerConstructor([this]() REQUIRES(mLock) {
+            return mPolicy
+                    .createPointerController(PointerControllerInterface::ControllerType::TOUCH,
+                                             mDisplayInfos);
         }),
         mNextListener(inputListener),
         mPolicy(policy),
@@ -535,6 +536,20 @@ void PointerChoreographer::onPrivacySensitiveDisplaysChangedLocked(
 
 void PointerChoreographer::onWindowInfosChanged(const gui::WindowInfosUpdate& update) {
     std::scoped_lock lock(mLock);
+    mDisplayInfos = update.displayInfos;
+    for (auto& [_, pc] : mMousePointersByDisplay) {
+        pc->onDisplayInfosChanged(mDisplayInfos);
+    }
+    for (auto& [_, pc] : mTouchPointersByDevice) {
+        pc->onDisplayInfosChanged(mDisplayInfos);
+    }
+    for (auto& [_, pc] : mStylusPointersByDevice) {
+        pc->onDisplayInfosChanged(mDisplayInfos);
+    }
+    for (auto& [_, pc] : mDrawingTabletPointersByDevice) {
+        pc->onDisplayInfosChanged(mDisplayInfos);
+    }
+
     std::unordered_set<ui::LogicalDisplayId> privacySensitiveDisplays =
             getPrivacySensitiveDisplaysFromWindowInfos(update.windowInfos);
 
@@ -967,8 +982,9 @@ PointerChoreographer::ControllerConstructor PointerChoreographer::getMouseContro
         ui::LogicalDisplayId displayId) {
     std::function<std::shared_ptr<PointerControllerInterface>()> ctor =
             [this, displayId]() REQUIRES(mLock) {
-                auto pc = mPolicy.createPointerController(
-                        PointerControllerInterface::ControllerType::MOUSE);
+                auto pc = mPolicy.createPointerController(PointerControllerInterface::
+                                                                  ControllerType::MOUSE,
+                                                          mDisplayInfos);
                 if (const auto viewport = findViewportByIdLocked(displayId); viewport) {
                     pc->setDisplayViewport(*viewport);
                 }
@@ -981,8 +997,9 @@ PointerChoreographer::ControllerConstructor PointerChoreographer::getStylusContr
         ui::LogicalDisplayId displayId) {
     std::function<std::shared_ptr<PointerControllerInterface>()> ctor =
             [this, displayId]() REQUIRES(mLock) {
-                auto pc = mPolicy.createPointerController(
-                        PointerControllerInterface::ControllerType::STYLUS);
+                auto pc = mPolicy.createPointerController(PointerControllerInterface::
+                                                                  ControllerType::STYLUS,
+                                                          mDisplayInfos);
                 if (const auto viewport = findViewportByIdLocked(displayId); viewport) {
                     pc->setDisplayViewport(*viewport);
                 }

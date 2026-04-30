@@ -15,8 +15,11 @@
  */
 
 #include "../PointerChoreographer.h"
+
 #include <flag_macros.h>
 #include <gtest/gtest.h>
+#include <gui/DisplayInfo.h>
+
 #include <deque>
 #include <vector>
 
@@ -106,12 +109,15 @@ protected:
     PointerChoreographer mChoreographer{mTestListener, mMockPolicy};
 
     void SetUp() override {
-        ON_CALL(mMockPolicy, createPointerController).WillByDefault([this](ControllerType type) {
-            std::shared_ptr<FakePointerController> pc = std::make_shared<FakePointerController>();
-            EXPECT_FALSE(pc->isPointerShown());
-            mCreatedControllers.emplace_back(type, pc);
-            return pc;
-        });
+        ON_CALL(mMockPolicy, createPointerController)
+                .WillByDefault([this](ControllerType type,
+                                      const std::vector<gui::DisplayInfo>& /*displayInfos*/) {
+                    std::shared_ptr<FakePointerController> pc =
+                            std::make_shared<FakePointerController>();
+                    EXPECT_FALSE(pc->isPointerShown());
+                    mCreatedControllers.emplace_back(type, pc);
+                    return pc;
+                });
 
         ON_CALL(mMockPolicy, notifyPointerDisplayIdChanged)
                 .WillByDefault([this](ui::LogicalDisplayId displayId, const vec2& position) {

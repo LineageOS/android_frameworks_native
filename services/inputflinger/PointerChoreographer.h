@@ -21,10 +21,13 @@
 #include "PointerChoreographerPolicyInterface.h"
 
 #include <android-base/thread_annotations.h>
-#include <gui/WindowInfosListener.h>
+#include <gui/DisplayInfo.h>
+#include <gui/WindowInfosUpdate.h>
 #include <input/DisplayTopologyGraph.h>
+
 #include <type_traits>
 #include <unordered_set>
+#include <vector>
 
 namespace android {
 
@@ -207,6 +210,7 @@ private:
     mutable std::mutex mLock;
     std::unordered_set<ui::LogicalDisplayId /*displayId*/> mPrivacySensitiveDisplays
             GUARDED_BY(mLock);
+    std::vector<gui::DisplayInfo> mDisplayInfos GUARDED_BY(mLock);
 
     using ControllerConstructor =
             ConstructorDelegate<std::function<std::shared_ptr<PointerControllerInterface>()>>;

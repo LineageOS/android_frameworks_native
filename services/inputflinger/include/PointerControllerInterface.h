@@ -16,9 +16,12 @@
 
 #pragma once
 
+#include <gui/DisplayInfo.h>
 #include <input/DisplayViewport.h>
 #include <input/Input.h>
 #include <utils/BitSet.h>
+
+#include <vector>
 
 namespace android {
 
@@ -141,6 +144,8 @@ public:
     virtual void clearSkipScreenshotFlags() = 0;
 
     virtual ui::Transform getDisplayTransform() const = 0;
+
+    virtual void onDisplayInfosChanged(const std::vector<gui::DisplayInfo>& displayInfos) = 0;
 };
 
 } // namespace android

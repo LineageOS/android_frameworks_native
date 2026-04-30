@@ -17,10 +17,13 @@
 #pragma once
 
 #include <PointerControllerInterface.h>
+#include <gui/DisplayInfo.h>
 #include <input/DisplayViewport.h>
 #include <input/Input.h>
 #include <utils/BitSet.h>
+
 #include <unordered_set>
+#include <vector>
 
 namespace android {
 
@@ -74,6 +77,7 @@ private:
     void setSpots(const PointerCoords*, const uint32_t*, BitSet32 spotIdBits,
                   ui::LogicalDisplayId displayId) override;
     void clearSpots() override;
+    void onDisplayInfosChanged(const std::vector<gui::DisplayInfo>&) override {}
 
     const bool mEnabled;
     bool mHaveBounds{false};
