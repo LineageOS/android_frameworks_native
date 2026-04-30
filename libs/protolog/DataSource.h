@@ -92,6 +92,7 @@ private:
 struct InstanceContext {
     PerfettoDsInstanceIndex inst_id;
     std::vector<uint8_t> config_bytes;
+    std::shared_ptr<const ProtoLogConfig> config;
 };
 
 struct ProtoLogTlsState {

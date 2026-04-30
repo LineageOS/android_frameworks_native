@@ -107,9 +107,6 @@ namespace datasource {
 
 struct PerfettoDs gDataSource = PERFETTO_DS_INIT();
 std::once_flag gInitializeFlag;
-std::shared_mutex g_config_mutex;
-std::unordered_map<PerfettoDsInstanceIndex, std::shared_ptr<const ProtoLogConfig>>
-        g_instance_configs;
 
 static void* OnSetupCb(struct PerfettoDsImpl* ds, PerfettoDsInstanceIndex inst_id, void* ds_config,
                        size_t ds_config_size, void* user_arg, struct PerfettoDsOnSetupArgs* args) {
@@ -125,10 +122,7 @@ static void* OnSetupCb(struct PerfettoDsImpl* ds, PerfettoDsInstanceIndex inst_i
                                      static_cast<const uint8_t*>(ds_config) + ds_config_size);
     }
 
-    {
-        std::lock_guard<std::shared_mutex> lock(g_config_mutex);
-        g_instance_configs[inst_id] = std::move(instance_config);
-    }
+    context->config = std::move(instance_config);
 
     // Copy callbacks to run outside the lock. This avoids calling foreign JNI code
     // while holding a native lock (preventing deadlocks), but means a callback might
@@ -152,18 +146,6 @@ static void OnDestroyCb(struct PerfettoDsImpl*, void* user_arg, void* instance_s
     InstanceContext* context = static_cast<InstanceContext*>(instance_state);
     PerfettoDsInstanceIndex inst_id = context->inst_id;
 
-    std::shared_ptr<const ProtoLogConfig> config_ptr = nullptr;
-    {
-        std::lock_guard<std::shared_mutex> lock(g_config_mutex);
-        auto it = g_instance_configs.find(inst_id);
-        if (it != g_instance_configs.end()) {
-            config_ptr = it->second;
-            g_instance_configs.erase(it);
-        } else {
-            ALOGE("Config not found for instance %u in on_destroy_cb!", inst_id);
-        }
-    }
-
     // Copy callbacks to run outside the lock. This avoids calling foreign JNI code
     // while holding a native lock (preventing deadlocks), but means a callback might
     // fire shortly after being unregistered.
@@ -185,19 +167,16 @@ static void OnDestroyCb(struct PerfettoDsImpl*, void* user_arg, void* instance_s
 static void* OnCreateTlsCb(struct PerfettoDsImpl* ds_impl, PerfettoDsInstanceIndex inst_id,
                            struct PerfettoDsTracerImpl* tracer, void* user_arg) {
     ProtoLogTlsState* tls_state = new ProtoLogTlsState();
-    std::shared_ptr<const ProtoLogConfig> config_ptr = nullptr;
-    {
-        std::shared_lock lock(g_config_mutex);
-        auto it = g_instance_configs.find(inst_id);
-        if (it != g_instance_configs.end()) {
-            config_ptr = it->second;
-        }
-    }
-    if (config_ptr != nullptr) {
-        tls_state->config = config_ptr;
+
+    void* inst_ctx = PerfettoDsImplGetInstanceLocked(ds_impl, inst_id);
+    if (inst_ctx) {
+        InstanceContext* context = static_cast<InstanceContext*>(inst_ctx);
+        tls_state->config = context->config;
+        PerfettoDsImplReleaseInstanceLocked(ds_impl, inst_id);
     } else {
         ALOGE("Config not found for instance %u during on_create_tls_cb!", inst_id);
     }
+
     return tls_state;
 }
 
