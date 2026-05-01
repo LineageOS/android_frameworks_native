@@ -19,6 +19,7 @@
 
 #include <optional>
 #include <queue>
+#include <semaphore>
 
 #include <ftl/small_map.h>
 #include <gui/BufferItem.h>
@@ -177,6 +178,26 @@ public:
     // ensuring that the state handoff is performed correctly.
     status_t setAsRemoteFor(const sp<gui::IBLASTBufferQueue>& host);
 
+    // Performs the given function on the JVM-attached thread (if one exists). Once the function is
+    // complete, the function must release the semaphore.
+    typedef std::function<void(std::function<void()>, std::binary_semaphore&)>
+            PerformOnJVMAttachedThread;
+
+    void setPerformOnJVMAttachedThread(PerformOnJVMAttachedThread performOnJVMAttachedThread) {
+        mPerformOnJVMAttachedThread = std::move(performOnJVMAttachedThread);
+    }
+
+    void performOnJVMAttachedThread(std::function<void()> func) {
+        if (mPerformOnJVMAttachedThread) {
+            std::binary_semaphore semaphore(0);
+            mPerformOnJVMAttachedThread(std::move(func), semaphore);
+            semaphore.acquire();
+        } else {
+            ALOGE("performOnJVMAttachedThread is not set");
+            func();
+        }
+    }
+
     virtual ~BLASTBufferQueue();
 
     void onFirstRef() override final;
@@ -221,6 +242,12 @@ private:
     void mergeWithNextTransactionLocked(SurfaceComposerClient::Transaction* t, uint64_t frameNumber)
             REQUIRES(mMutex);
     uint64_t getLastAcquiredFrameNumLocked() REQUIRES(mMutex);
+
+    // Helpers to safely call AIDL callbacks from a JVM-attached thread (if relevant)
+    void callTransactionHangCallback(gui::ITransactionHangCallback& callback,
+                                     const std::string& reason);
+    void callTransactionReadyCallback(gui::ITransactionReadyCallback& callback,
+                                      const SurfaceComposerClient::Transaction& t);
 
     gui::BLASTBufferQueueState mState GUARDED_BY(mMutex);
 
@@ -365,6 +392,12 @@ private:
 
     sp<gui::IBLASTBufferQueue> mRemoteBBQ GUARDED_BY(mMutex);
     sp<gui::IBLASTBufferQueue> mHostBBQ GUARDED_BY(mMutex);
+
+    PerformOnJVMAttachedThread mPerformOnJVMAttachedThread = [](std::function<void()> func,
+                                                                std::binary_semaphore& semaphore) {
+        func();
+        semaphore.release();
+    };
 };
 
 } // namespace android

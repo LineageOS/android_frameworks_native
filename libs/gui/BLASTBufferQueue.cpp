@@ -221,7 +221,9 @@ void BLASTBufferQueue::initialize() {
                     std::lock_guard _lock{mMutex};
                     callbackCopy = mState.transactionHangCallback;
                 }
-                if (callbackCopy) callbackCopy->onTransactionHang(String16(reason.c_str()));
+                if (callbackCopy) {
+                    callTransactionHangCallback(*callbackCopy, reason);
+                }
             },
             this);
 
@@ -359,27 +361,52 @@ status_t BLASTBufferQueue::setAsRemoteFor(const sp<gui::IBLASTBufferQueue>& host
 BLASTBufferQueue::~BLASTBufferQueue() {
     TransactionCompletedListener::getInstance()->removeQueueStallListener(this);
 
-    sp<gui::ITransactionReadyCallback> callback;
-    std::optional<SurfaceComposerClient::Transaction> transaction;
-    {
-        std::lock_guard<std::mutex> lock(mMutex);
-        callback = std::move(mState.transactionReadyCallback);
-        transaction = std::move(mState.syncTransaction);
-    }
+    // Clear all IBinder references on a thread with a valid JNIEnv (assuming this BBQ was created
+    // on a thread with a valid JNIEnv). This includes not only the explicit member variables
+    // cleared at the end of this block, but also the local temporary variables.
+    performOnJVMAttachedThread([this]() {
+        sp<gui::ITransactionReadyCallback> callback;
+        std::optional<SurfaceComposerClient::Transaction> transaction;
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            callback = std::move(mState.transactionReadyCallback);
+            transaction = std::move(mState.syncTransaction);
+        }
 
-    if (callback) {
-        callback->onTransactionReady(*transaction);
-    }
+        if (callback) {
+            callTransactionReadyCallback(*callback, *transaction);
+        }
 
-    if (mPendingTransactions.empty()) {
-        return;
-    }
-    BQA_LOGE("Applying pending transactions on dtor %d",
-             static_cast<uint32_t>(mPendingTransactions.size()));
-    SurfaceComposerClient::Transaction t;
-    mergePendingTransactions(&t, std::numeric_limits<uint64_t>::max() /* frameNumber */);
-    // All transactions on our apply token are one-way. See comment on mLastAppliedFrameNumber
-    t.setApplyToken(mState.applyToken).apply(false, true);
+        bool hasPendingTransactions = false;
+        {
+            std::lock_guard _lock{mMutex};
+            hasPendingTransactions = !mPendingTransactions.empty();
+        }
+
+        if (hasPendingTransactions) {
+            SurfaceComposerClient::Transaction t;
+            sp<IBinder> applyToken;
+            {
+                std::lock_guard _lock{mMutex};
+                BQA_LOGE("Applying pending transactions on dtor %d",
+                         static_cast<uint32_t>(mPendingTransactions.size()));
+                mergePendingTransactions(&t,
+                                         std::numeric_limits<uint64_t>::max() /* frameNumber */);
+                applyToken = mState.applyToken;
+            }
+
+            // All transactions on our apply token are one-way. See comment on
+            // mLastAppliedFrameNumber
+            t.setApplyToken(applyToken).apply(false, true);
+        }
+
+        // Explicitly clear all IBinder-related members while this thread is still attached
+        // to the JVM
+        std::lock_guard _lock{mMutex};
+        mState.applyToken.clear();
+        mState.transactionHangCallback.clear();
+        mState.transactionReadyCallback.clear();
+    });
 }
 
 void BLASTBufferQueue::onFirstRef() {
@@ -996,7 +1023,7 @@ void BLASTBufferQueue::onFrameAvailable(const BufferItem& item) {
         }
     }
     if (prevCallback) {
-        prevCallback->onTransactionReady(*prevTransaction);
+        callTransactionReadyCallback(*prevCallback, *prevTransaction);
     }
 }
 
@@ -1093,7 +1120,7 @@ binder::Status BLASTBufferQueue::stopContinuousSyncTransaction() {
     }
 
     if (prevCallback) {
-        prevCallback->onTransactionReady(*prevTransaction);
+        callTransactionReadyCallback(*prevCallback, *prevTransaction);
     }
 
     return binder::Status::ok();
@@ -1656,6 +1683,16 @@ void BLASTBufferQueue::drainBufferReleaseConsumer() {
         }
         releaseBufferCallback(id, fence, maxAcquiredBufferCount);
     }
+}
+
+void BLASTBufferQueue::callTransactionHangCallback(gui::ITransactionHangCallback& callback,
+                                                   const std::string& reason) {
+    performOnJVMAttachedThread([&]() { callback.onTransactionHang(String16(reason.c_str())); });
+}
+
+void BLASTBufferQueue::callTransactionReadyCallback(gui::ITransactionReadyCallback& callback,
+        const SurfaceComposerClient::Transaction& t) {
+    performOnJVMAttachedThread([&]() { callback.onTransactionReady(t); });
 }
 
 BufferReleaseReader::BufferReleaseReader(
