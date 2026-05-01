@@ -102,6 +102,16 @@ flag {
 }
 
 flag {
+  name: "remove_controlled_by_app_imagereader_only"
+  namespace: "core_graphics"
+  description: "Limited version of remove_controlled_by_app, only for ImageReader"
+  bug: "508615128"
+  metadata {
+      purpose: PURPOSE_BUGFIX
+  }
+}
+
+flag {
   name: "bq_producer_backpressure_control"
   namespace: "core_graphics"
   description: "BufferQueueProducer API to control CPU throttling."
