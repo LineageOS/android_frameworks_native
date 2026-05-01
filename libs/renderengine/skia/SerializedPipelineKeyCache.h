@@ -51,7 +51,7 @@ public:
     // Most keys are <100B and, usually, there are < 200 keys. Each key has
     // 8B overhead and the blob header adds 16B of overhead so, usually, this
     // should be plenty of space.
-    static const size_t kMaxValueSize = 20000;
+    static const size_t kMaxValueSize = 32768;
 
     static const uint32_t kDeferredSaveDelaySeconds = 4;
 
