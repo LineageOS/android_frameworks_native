@@ -1,5 +1,6 @@
-hbarnor@google.com
-jdenose@google.com
-joelbecker@google.com
+# Bug component: 1612658
+# Send CLs to lt-platform-inputs+review@ or
+# android-framework-input+reviews@.
 
+include /services/hidservice/LT_INPUT_OWNERS
 include platform/frameworks/base:/INPUT_OWNERS

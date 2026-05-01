@@ -1,0 +1,16 @@
+# Reusable list of LT Platform Input Members
+
+# go/keep-sorted start
+akshaim@google.com
+hbarnor@google.com
+jingyliang@google.com
+joelbecker@google.com
+kenalba@google.com
+prajnavohra@google.com
+seobrien@google.com
+# go/keep-sorted end
+
+# Ordered by escalation priority
+celenat@google.com #{LAST_RESORT_SUGGESTION}
+torsha@google.com #{LAST_RESORT_SUGGESTION}
+
