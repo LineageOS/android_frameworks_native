@@ -546,8 +546,9 @@ void PowerAdvisor::setCompositeEnd(TimePoint compositeEndTime) {
     mLastPostcompDuration = compositeEndTime - mLastSfPresentEndTime;
 }
 
-void PowerAdvisor::setDisplays(std::vector<DisplayId>& displayIds) {
-    mDisplayIds = displayIds;
+void PowerAdvisor::setDisplays(std::span<const DisplayId> displayIds) {
+    mDisplayIds.clear();
+    std::copy(displayIds.begin(), displayIds.end(), std::back_inserter(mDisplayIds));
 
     // Remove entries for displays that are no longer active to ensure resource cleanup.
     std::scoped_lock lock{mDisplayTimingMutex};
@@ -572,9 +573,9 @@ sp<IBinder> PowerAdvisor::getOrCreateSessionManagerForBinder(uid_t uid) {
     return AIBinder_toPlatformBinder(mSessionManager->asBinder().get());
 }
 
-std::vector<DisplayId> PowerAdvisor::getOrderedDisplayIds(
-        std::optional<TimePoint> DisplayTimingData::*sortBy) {
-    std::vector<DisplayId> sortedDisplays;
+ftl::SmallVector<DisplayId, 8> PowerAdvisor::getOrderedDisplayIds(
+        std::optional<TimePoint> DisplayTimingData::* sortBy) {
+    ftl::SmallVector<DisplayId, 8> sortedDisplays;
     std::copy_if(mDisplayIds.begin(), mDisplayIds.end(), std::back_inserter(sortedDisplays),
                  [&](DisplayId id) FTL_FAKE_GUARD(mDisplayTimingMutex) {
                      return mDisplayTimingData.count(id) &&
@@ -611,7 +612,7 @@ std::optional<hal::WorkDuration> PowerAdvisor::estimateWorkDuration() {
 
     {
         std::scoped_lock lock{mDisplayTimingMutex};
-        std::vector<DisplayId>&& displayIds =
+        ftl::SmallVector<DisplayId, 8> displayIds =
                 getOrderedDisplayIds(&DisplayTimingData::hwcPresentStartTime);
 
         // Iterate over the displays that use hwc in the same order they are presented
