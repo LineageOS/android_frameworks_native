@@ -185,6 +185,18 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
     mSnapshot->buffer = texture->getBuffer();
     mSnapshot->name.append(" (flattened)");
     mSnapshot->debugName.append(" (flattened)");
+
+    const Rect bufferBounds(width, height);
+    mSnapshot->bufferSize = bufferBounds;
+    mSnapshot->geomBufferSize = bufferBounds;
+    mSnapshot->croppedBufferSize = bufferBounds.toFloatRect();
+    mSnapshot->geomContentCrop = bufferBounds;
+    mSnapshot->geomCrop = bufferBounds.toFloatRect();
+    mSnapshot->transparentRegionHint = Region();
+    // Reset buffer transform flags inherited from the original layer,
+    // which would otherwise cause the compositor to rotate twice
+    mSnapshot->geomBufferTransform = 0;
+    mSnapshot->geomBufferUsesDisplayInverseTransform = false;
 }
 
 void MergeableHierarchy::dump(std::ostream& out) const {
