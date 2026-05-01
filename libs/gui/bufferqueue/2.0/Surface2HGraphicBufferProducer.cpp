@@ -115,9 +115,12 @@ status_t Surface2HGraphicBufferProducer::attachGraphicBuffer(int* outSlot,
 
     std::scoped_lock _l(mMutex);
 
-    int slot = getFreeOrEvictableSlotLocked();
+    int slot = getSlotForBufferLocked(buffer);
     if (slot == BufferQueue::INVALID_BUFFER_SLOT) {
-        return NO_MEMORY;
+        slot = getFreeOrEvictableSlotLocked();
+        if (slot == BufferQueue::INVALID_BUFFER_SLOT) {
+            return NO_MEMORY;
+        }
     }
 
     status_t ret = mBase->attachBuffer(buffer);

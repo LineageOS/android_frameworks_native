@@ -1002,4 +1002,26 @@ TEST_F(Surface2HGraphicBufferProducerTest, NativeAttach_HidlCancel_Succeeds) {
     EXPECT_EQ(HStatus::OK, status);
 }
 
+TEST_F(Surface2HGraphicBufferProducerTest, Attach_ReattachExistingPointer) {
+    sp<TestHProducerListener> listener = sp<TestHProducerListener>::make();
+    auto [connectStatus, connectOutput] = connect(listener, HConnectionType::CPU, false);
+    ASSERT_EQ(HStatus::OK, connectStatus);
+
+    // 1. Create a buffer and attach it to get a slot
+    sp<GraphicBuffer> buffer =
+            new GraphicBuffer(1, 1, HAL_PIXEL_FORMAT_RGBA_8888, 1, kDefaultUsage);
+    int slot1 = -1;
+    ASSERT_EQ(NO_ERROR, mHGBP->attachGraphicBuffer(&slot1, buffer));
+    EXPECT_GE(slot1, 0);
+
+    // 2. Attach the EXACT same pointer again
+    // FIXED: attachGraphicBuffer performs lookup, returns slot1.
+    // BUGGY: attachGraphicBuffer blindly allocates, returns a different slot.
+    int slot2 = -1;
+    ASSERT_EQ(NO_ERROR, mHGBP->attachGraphicBuffer(&slot2, buffer));
+
+    EXPECT_EQ(slot1, slot2)
+            << "FAILED: attachGraphicBuffer allocated new slot for already known pointer!";
+}
+
 } // namespace android
