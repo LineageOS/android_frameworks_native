@@ -16,9 +16,12 @@
 
 #include "TestInputListener.h"
 
+#include <com_android_input_flags.h>
 #include <gtest/gtest.h>
 
 namespace android {
+
+namespace input_flags = com::android::input::flags;
 
 // --- TestInputListener ---
 
@@ -44,6 +47,9 @@ void TestInputListener::assertNotifyWindowInfosWasCalled() {
 }
 
 void TestInputListener::assertNotifyDeviceResetWasCalled(NotifyDeviceResetArgs* outEventArgs) {
+    if (input_flags::stop_sending_device_reset()) {
+        return;
+    }
     ASSERT_NO_FATAL_FAILURE(
             assertCalled<
                     NotifyDeviceResetArgs>(outEventArgs,
@@ -57,6 +63,9 @@ void TestInputListener::clearNotifyDeviceResetCalls() {
 
 void TestInputListener::assertNotifyDeviceResetWasCalled(
         const ::testing::Matcher<NotifyDeviceResetArgs>& matcher) {
+    if (input_flags::stop_sending_device_reset()) {
+        return;
+    }
     NotifyDeviceResetArgs outEventArgs;
     ASSERT_NO_FATAL_FAILURE(assertNotifyDeviceResetWasCalled(&outEventArgs));
     ASSERT_THAT(outEventArgs, matcher);
