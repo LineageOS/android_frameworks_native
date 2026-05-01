@@ -163,6 +163,35 @@ TEST_F(HWComposerTest, getActiveMode) {
     }
 }
 
+TEST_F(HWComposerTest, setPowerModeClearsLastPresentFence) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              bugfix_clear_present_fence_when_display_off,
+                      true);
+
+    constexpr hal::HWDisplayId kHwcDisplayId = 1;
+    expectHotplugConnect(kHwcDisplayId);
+
+    const auto info = mHwc.onHotplug(kHwcDisplayId, HWComposer::HotplugEvent::Connected);
+    ASSERT_TRUE(info);
+
+    // Mock presentDisplay to populate lastPresentFence with a valid FD (we use dup(0) as a dummy)
+    EXPECT_CALL(*mHal, presentDisplay(kHwcDisplayId, _))
+            .WillOnce(DoAll(SetArgPointee<1>(dup(0)), Return(hal::Error::NONE)));
+    EXPECT_CALL(*mHal, getReleaseFences(kHwcDisplayId, _, _)).WillOnce(Return(hal::Error::NONE));
+
+    mHwc.presentAndGetReleaseFences(info->id, std::nullopt);
+
+    // Verify it is not NO_FENCE
+    EXPECT_NE(mHwc.getPresentFence(info->id), Fence::NO_FENCE);
+
+    EXPECT_CALL(*mHal, setPowerMode(kHwcDisplayId, hal::PowerMode::OFF))
+            .WillOnce(Return(hal::Error::NONE));
+
+    mHwc.setPowerMode(info->id, hal::PowerMode::OFF).get();
+
+    EXPECT_EQ(mHwc.getPresentFence(info->id), Fence::NO_FENCE);
+}
+
 TEST_F(HWComposerTest, getModesWithLegacyDisplayConfigs) {
     constexpr hal::HWDisplayId kHwcDisplayId = 2;
     constexpr hal::HWConfigId kConfigId = 42;

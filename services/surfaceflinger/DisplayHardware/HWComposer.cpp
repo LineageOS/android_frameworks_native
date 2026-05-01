@@ -700,6 +700,9 @@ ftl::Future<status_t> HWComposer::setPowerMode(PhysicalDisplayId displayId, hal:
 
     if (mode == hal::PowerMode::OFF) {
         setVsyncEnabled(displayId, hal::Vsync::DISABLE);
+        if (FlagManager::getInstance().bugfix_clear_present_fence_when_display_off()) {
+            mDisplayData[displayId].lastPresentFence = Fence::NO_FENCE;
+        }
     }
 
     const auto& displayData = mDisplayData[displayId];
