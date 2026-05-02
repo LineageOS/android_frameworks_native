@@ -33,10 +33,13 @@
 #include <gui/DisplayLuts.h>
 #include <gui/IGraphicBufferProducer.h>
 #include <gui/ITransactionCompletedListener.h>
-#include <gui/RenderCommandBufferConsumer.h>
-#include <gui/RenderCommandBufferProducer.h>
 #include <gui/view/Surface.h>
 #include <math/mat4.h>
+
+namespace android {
+class RenderCommandBufferProducer;
+class RenderCommandBufferConsumer;
+} // namespace android
 
 #include <android/gui/DropInputMode.h>
 #include <android/gui/EdgeExtensionParameters.h>

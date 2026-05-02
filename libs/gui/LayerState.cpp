@@ -26,6 +26,7 @@
 #include <gui/FrameRateUtils.h>
 #include <gui/IGraphicBufferProducer.h>
 #include <gui/LayerState.h>
+#include <gui/OoprQueue.h>
 #include <gui/SurfaceControl.h>
 #include <gui/view/Surface.h>
 #include <private/gui/ParcelUtils.h>
@@ -678,7 +679,7 @@ void layer_state_t::sanitize(int32_t permissions) {
             if (!(permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER)) {
                 what &= ~eRenderCommandBufferChanged;
                 what &= ~eRenderCommandBufferFrameIdChanged;
-                ALOGE("Stripped attempt to set eRenderCommandBufferChanged in sanitize");
+                ALOGE("OOPR: Stripped attempt to set eRenderCommandBufferChanged in sanitize");
             }
         }
     }

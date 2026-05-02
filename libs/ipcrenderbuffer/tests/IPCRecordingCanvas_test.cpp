@@ -17,9 +17,7 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
 
-#include <gui/RenderCommandBuffer.h>
-#include <gui/RenderCommandBufferConsumer.h>
-#include <gui/RenderCommandBufferProducer.h>
+#include <gui/OoprQueue.h>
 
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 

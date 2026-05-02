@@ -24,7 +24,7 @@
 
 #include <scheduler/Fps.h>
 
-#include <gui/RenderCommandBuffer.h>
+#include <gui/OoprQueue.h>
 #include "Layer.h"
 #include "LayerCreationArgs.h"
 #include "LayerLog.h"
@@ -412,7 +412,7 @@ void RequestedLayerState::getBufferDimensions(uint32_t& outWidth, uint32_t& outH
     if (renderCommandBufferConsumer) {
         int width = 0;
         int height = 0;
-        renderCommandBufferConsumer->getFrameSize(renderCommandBufferFrameId, width, height);
+        renderCommandBufferConsumer->getFrameSize(width, height);
         outWidth = static_cast<uint32_t>(width);
         outHeight = static_cast<uint32_t>(height);
         return;

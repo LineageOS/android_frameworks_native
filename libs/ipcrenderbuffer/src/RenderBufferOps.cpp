@@ -86,6 +86,10 @@ void OoprClientCache::setNodeHeapBitmap(OoprNodeHandle handle, const SkBitmap& b
     OoprNodeProxy* proxy = findProxy(this, handle);
     if (!proxy) return;
 
+    if (proxy->mHeapBitmap.getGenerationID() == bitmap.getGenerationID()) {
+        return;
+    }
+
     proxy->mHeapBitmap = bitmap;
     proxy->flags |= OoprNodeProxy::eHeapBitmapDirty;
 }
@@ -208,6 +212,8 @@ std::vector<sp<GraphicBuffer>> OoprClientCache::flushToCanvas(IPCRecordingCanvas
         proxy.flags &= OoprNodeProxy::eShouldErase;
     }
 
+    ATRACE_INT64("oopr_proxies", (int64_t)proxies.size());
+
     std::erase_if(proxies, [this](const auto& pair) {
         if (pair.second.flags & OoprNodeProxy::eShouldErase) {
             this->eraseNodeMappings(pair.second);
@@ -305,6 +311,11 @@ bool toShmemPaint(RenderCommandBuffer& region, const SkPaint& paint, ShmemPaint&
     SkPaintPriv::Flatten(paint, writer);
     sk_sp<SkData> data = writer.snapshotAsData();
 
+    if (!data) {
+        ALOGE("Failed to snapshot SkData from SkPaint");
+        return false;
+    }
+
     if (!SetRSpan(outPaint.data, region, (const uint8_t*)nullptr, data->size())) {
         return false;
     }
@@ -324,18 +335,13 @@ OOPR_OP_TYPES
 
 template <typename T>
 T* allocOp(RenderCommandBuffer& region) {
-    T* op = region.append<T>();
+    T* op = region.alloc<T>();
     if (!op) {
-        double freeKiB = static_cast<double>(region.getFreeSpace()) / 1024.0;
-        double capKiB = static_cast<double>(region.getCapacity()) / 1024.0;
-        ALOGE("command buffer full: failed to allocate %zu bytes. "
-              "Free space: %.2f / %.2f KiB.",
-              sizeof(T), freeKiB, capKiB);
+        ALOGE("command buffer full: failed to allocate %zu bytes. ", sizeof(T));
         return nullptr;
     }
-
     setOpType(op);
-    region.getCurrent<IPCRenderCommandFrame>()->mRecordingList->pushBack(op);
+    region.getWritePtr()->mRecordingList->pushBack(op);
     return op;
 }
 
@@ -974,9 +980,9 @@ struct UploadTypefaceOp : IPCRenderBufferOp {
 };
 UploadTypefaceOp* createUploadTypefaceOp(RenderCommandBuffer& region, uint32_t fontId,
                                          const SkData* data) {
-    UploadTypefaceOp* op = region.append<UploadTypefaceOp>();
+    UploadTypefaceOp* op = region.alloc<UploadTypefaceOp>();
     OP_REQUIRE(op);
-    region.getCurrent<IPCRenderCommandFrame>()->mPreDrawOps.pushFront(op);
+    region.getWritePtr()->mPreDrawOps.pushFront(op);
     setOpType(op);
     op->fontId = fontId;
     OP_REQUIRE(SetRSpan(op->data, region, (const uint8_t*)data->data(), data->size()));
@@ -1203,7 +1209,7 @@ struct DrawProxySurfaceControlOp : IPCRenderBufferOp {
     int proxyId;
 
     void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        LOG_ALWAYS_FATAL_IF("DrawProxySurfaceControlOp::execute unexpected");
+        IPCRENDERBUFFER_UNIMPLEMENTED;
     }
 
     std::string toString() const { return "DrawProxySurfaceControlOp"; }
@@ -1250,9 +1256,9 @@ struct CreateNodeOp : IPCRenderBufferOp {
     std::string toString() const { return std::string("CreateNodeOp handle=") + to_string(handle); }
 };
 CreateNodeOp* createCreateNodeOp(RenderCommandBuffer& region, OoprNodeHandle handle) {
-    CreateNodeOp* op = region.append<CreateNodeOp>();
+    CreateNodeOp* op = region.alloc<CreateNodeOp>();
     OP_REQUIRE(op);
-    region.getCurrent<IPCRenderCommandFrame>()->mPreDrawOps.pushFront(op);
+    region.getWritePtr()->mPreDrawOps.pushFront(op);
     setOpType(op);
     op->handle = handle;
     return op;
@@ -1268,6 +1274,7 @@ struct SetNodeHeapBitmapOp : IPCRenderBufferOp {
     RSpan<uint8_t> pixels;
 
     void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+        ATRACE_NAME("OOPR_execute_SetNodeHeapBitmap");
         SkImageInfo info =
                 SkImageInfo::Make(width, height, (SkColorType)colorType, (SkAlphaType)alphaType);
         if (!pixels.data.get()) {
@@ -1292,9 +1299,10 @@ struct SetNodeHeapBitmapOp : IPCRenderBufferOp {
 };
 SetNodeHeapBitmapOp* createSetNodeHeapBitmapOp(RenderCommandBuffer& region, OoprNodeHandle handle,
                                                const SkBitmap& bitmap) {
-    SetNodeHeapBitmapOp* op = region.append<SetNodeHeapBitmapOp>();
+    ATRACE_NAME("OOPR_createSetNodeHeapBitmap");
+    SetNodeHeapBitmapOp* op = region.alloc<SetNodeHeapBitmapOp>();
     OP_REQUIRE(op);
-    region.getCurrent<IPCRenderCommandFrame>()->mPreDrawOps.pushBack(op);
+    region.getWritePtr()->mPreDrawOps.pushBack(op);
     setOpType(op);
     op->handle = handle;
     op->width = bitmap.width();
@@ -1327,16 +1335,16 @@ struct SetNodeGraphicBufferOp : IPCRenderBufferOp {
     }
 
     std::string toString() const {
-        return std::string("SetGraphicBuffer handle=") + to_string(handle) +
+        return std::string("SetNodeGraphicBufferOp handle=") + to_string(handle) +
                 " graphicBufferId=" + std::to_string(graphicBufferId);
     }
 };
 SetNodeGraphicBufferOp* createSetNodeGraphicBufferOp(RenderCommandBuffer& region,
                                                      OoprNodeHandle handle,
                                                      uint64_t graphicBufferId) {
-    SetNodeGraphicBufferOp* op = region.append<SetNodeGraphicBufferOp>();
+    SetNodeGraphicBufferOp* op = region.alloc<SetNodeGraphicBufferOp>();
     OP_REQUIRE(op);
-    region.getCurrent<IPCRenderCommandFrame>()->mPreDrawOps.pushBack(op);
+    region.getWritePtr()->mPreDrawOps.pushBack(op);
     setOpType(op);
     op->handle = handle;
     op->graphicBufferId = graphicBufferId;
@@ -1376,9 +1384,9 @@ struct SetNodeSurfaceOp : IPCRenderBufferOp {
 };
 SetNodeSurfaceOp* createSetNodeSurfaceOp(RenderCommandBuffer& region, OoprNodeHandle handle,
                                          int32_t width, int32_t height) {
-    SetNodeSurfaceOp* op = region.append<SetNodeSurfaceOp>();
+    SetNodeSurfaceOp* op = region.alloc<SetNodeSurfaceOp>();
     OP_REQUIRE(op);
-    region.getCurrent<IPCRenderCommandFrame>()->mPreDrawOps.pushBack(op);
+    region.getWritePtr()->mPreDrawOps.pushBack(op);
     setOpType(op);
     op->handle = handle;
     op->width = width;
@@ -1436,9 +1444,9 @@ SetNodeSurfaceFilterOp* createSetNodeSurfaceFilterOp(RenderCommandBuffer& region
                                                      const SkIRect& clipBounds,
                                                      const SkPaint& paint,
                                                      OoprClientCache* clientCache) {
-    SetNodeSurfaceFilterOp* op = region.append<SetNodeSurfaceFilterOp>();
+    SetNodeSurfaceFilterOp* op = region.alloc<SetNodeSurfaceFilterOp>();
     OP_REQUIRE(op);
-    region.getCurrent<IPCRenderCommandFrame>()->mPreDrawOps.pushBack(op);
+    region.getWritePtr()->mPreDrawOps.pushBack(op);
     setOpType(op);
     op->handle = handle;
     op->subset = subset;
@@ -1459,9 +1467,9 @@ struct DestroyNodeOp : IPCRenderBufferOp {
     }
 };
 DestroyNodeOp* createDestroyNodeOp(RenderCommandBuffer& region, OoprNodeHandle handle) {
-    DestroyNodeOp* op = region.append<DestroyNodeOp>();
+    DestroyNodeOp* op = region.alloc<DestroyNodeOp>();
     OP_REQUIRE(op);
-    region.getCurrent<IPCRenderCommandFrame>()->mPostDrawOps.pushBack(op);
+    region.getWritePtr()->mPostDrawOps.pushBack(op);
     setOpType(op);
     op->handle = handle;
     return op;
@@ -1542,31 +1550,30 @@ bool renderCommandBufferToCanvas(OoprServerCache* cache, RenderCommandBufferCons
                                  const std::function<void(int)>& renderProxyCallback,
                                  uint64_t targetFrameId) {
     IpcRenderRegion* ipcRegion = consumer->getRenderRegion();
-
-    ATRACE_FORMAT("OOPR_renderCommandBufferToCanvas %" PRIu64, targetFrameId);
-
-    SkMatrix rootMatrix = canvas->getTotalMatrix();
-    SkRect rootClip = SkRect::Make(canvas->getDeviceClipBounds());
-
-    // Skip all maincmds frames except for the latest (up to targetFrameId)
-    auto* entry = ipcRegion->mCmds.peek();
-    if (!entry) {
+    if (ipcRegion->mCmds.isEmpty()) {
         return false;
     }
-    IPCRenderCommandFrame* frame = static_cast<IPCRenderCommandFrame*>(entry);
-    if (targetFrameId != frame->frameId) {
-        ALOGE("Expected frameId=%" PRIu64 ", actual frameId=%" PRIu64, targetFrameId,
-              frame->frameId);
-    }
-    ipcRegion->mConsumerFrameId = frame->frameId;
+    uint64_t currentFrameId = ipcRegion->mCmds.getLo() + 1;
 
-    if constexpr (DUMP_OPS) {
-        ALOGI("---------------------------------");
-        ALOGI("Beginning Frame %" PRIu64, frame->frameId);
+    ATRACE_FORMAT("OOPR_renderCommandBufferToCanvas target=%" PRIu64 " actual=%" PRIu64,
+                  targetFrameId, currentFrameId);
+
+    if (targetFrameId != currentFrameId) {
+        ALOGE("Expected frameId=%" PRIu64 ", actual frameId=%" PRIu64, targetFrameId,
+              currentFrameId);
     }
 
     {
-        ATRACE_FORMAT("OOPR_RenderCommandBufferFrame %" PRIu64, frame->frameId);
+        ATRACE_FORMAT("OOPR_RenderCommandBufferFrame %" PRIu64, currentFrameId);
+        if constexpr (DUMP_OPS) {
+            ALOGI("---------------------------------");
+            ALOGI("Beginning Frame %" PRIu64, currentFrameId);
+        }
+
+        OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
+
+        SkMatrix rootMatrix = canvas->getTotalMatrix();
+        SkRect rootClip = SkRect::Make(canvas->getDeviceClipBounds());
 
         if constexpr (DUMP_OPS) {
             ALOGI("PreDrawOps:");
@@ -1580,16 +1587,11 @@ bool renderCommandBufferToCanvas(OoprServerCache* cache, RenderCommandBufferCons
         renderOps(&frame->mDrawingOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
 
         if constexpr (DUMP_OPS) {
-            ALOGI("PostDrawOps:");
+            ALOGI("Ending Frame %" PRIu64, currentFrameId);
+            ALOGI("-------");
         }
-        renderOps(&frame->mPostDrawOps, cache, canvas, renderProxyCallback, rootMatrix, rootClip);
-        frame->mPostDrawOps.clear();
     }
 
-    if constexpr (DUMP_OPS) {
-        ALOGI("Ending Frame %" PRIu64, frame->frameId);
-        ALOGI("-------");
-    }
     return true;
 }
 
@@ -1603,17 +1605,20 @@ void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsume
     SkRect rootClip = SkRect::MakeEmpty();
     auto dummyProxyCallback = [](int) {};
 
-    while (auto* entry = ipcRegion->mCmds.peek()) {
-        IPCRenderCommandFrame* cur = static_cast<IPCRenderCommandFrame*>(entry);
-        if (cur->frameId >= targetFrameId) {
+    while (!ipcRegion->mCmds.isEmpty()) {
+        uint64_t currentFrameId = ipcRegion->mCmds.getLo() + 1;
+        if (currentFrameId >= targetFrameId) {
             break;
         }
+        ATRACE_FORMAT("OOPR_skipFrame %" PRIu64, currentFrameId);
+        OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
 
-        ipcRegion->mConsumerFrameId = cur->frameId;
-        renderOps(&cur->mPreDrawOps, cache, nullptr, dummyProxyCallback, rootMatrix, rootClip);
-        renderOps(&cur->mPostDrawOps, cache, nullptr, dummyProxyCallback, rootMatrix, rootClip);
+        renderOps(&frame->mPreDrawOps, cache, nullptr, dummyProxyCallback, rootMatrix, rootClip);
+        renderOps(&frame->mPostDrawOps, cache, nullptr, dummyProxyCallback, rootMatrix, rootClip);
         ipcRegion->mCmds.pop();
     }
+
+    ATRACE_INT64("oopr_nodes", (int64_t)cache->nodes.size());
 }
 
 std::string shmemPaintToString(const ShmemPaint& paint) {
@@ -1706,7 +1711,7 @@ IPCRecordingCanvas::IPCRecordingCanvas(OoprClientCache& resourceCache)
 
 bool IPCRecordingCanvas::startRecording(int width, int height) {
     IPC_CANVAS_TRACE_CALL;
-    LOG_ALWAYS_FATAL_IF(mIsRecording, "Already recording");
+    assert(!mIsRecording);
     if (!mRenderCommandBufferProducer->startRecording(width, height)) return false;
     this->resetCanvas(width, height);
     mIsRecording = true;
@@ -1715,7 +1720,7 @@ bool IPCRecordingCanvas::startRecording(int width, int height) {
 
 void IPCRecordingCanvas::endRecording() {
     IPC_CANVAS_TRACE_CALL;
-    LOG_ALWAYS_FATAL_IF(!mIsRecording, "Not recording");
+    assert(mIsRecording);
     mRenderCommandBufferProducer->endRecording();
     mIsRecording = false;
 }
@@ -1731,15 +1736,18 @@ void IPCRecordingCanvas::onDrawDrawable(SkDrawable* drawable, const SkMatrix* ma
     }
 }
 
-#define OOPR_CHECK_CALL(...)                                          \
-    ({                                                                \
-        IPC_CANVAS_TRACE_CALL;                                        \
-        LOG_ALWAYS_FATAL_IF(!mIsRecording, "Not recording");          \
-        auto op_ = (__VA_ARGS__);                                     \
-        LOG_ALWAYS_FATAL_IF(!op_, "%s : Failed create op", __func__); \
-        if constexpr (DUMP_OPS) {                                     \
-            ALOGI("Recorded %s", opToString(op_).c_str());            \
-        }                                                             \
+#define OOPR_CHECK_CALL(...)                                   \
+    ({                                                         \
+        IPC_CANVAS_TRACE_CALL;                                 \
+        assert(mIsRecording);                                  \
+        auto op_ = (__VA_ARGS__);                              \
+        if (!op_) {                                            \
+            ALOGE("%s : Failed create op", __func__);          \
+        } else {                                               \
+            if constexpr (DUMP_OPS) {                          \
+                ALOGI("Recorded %s", opToString(op_).c_str()); \
+            }                                                  \
+        }                                                      \
     })
 
 void IPCRecordingCanvas::willSave() {
@@ -1842,8 +1850,7 @@ void IPCRecordingCanvas::onDrawShadowRec(const SkPath& path, const SkDrawShadowR
 }
 void IPCRecordingCanvas::beginRenderTarget(OoprNodeHandle handle) {
     // All commands inside a render target should be inside mPreDrawOps
-    IPCRenderCommandFrame* frame = mRenderCommandBufferProducer->getRenderRegion()
-                                           ->mCmds.getCurrent<IPCRenderCommandFrame>();
+    OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
     frame->mRecordingList = &frame->mPreDrawOps;
 
     OOPR_CHECK_CALL(createBeginRenderTargetOp(getCmdBuffer(), handle));
@@ -1853,8 +1860,7 @@ void IPCRecordingCanvas::endRenderTarget() {
 
     // We are done with the render target, anything outside the render target should to to
     // DrawingOps
-    IPCRenderCommandFrame* frame = mRenderCommandBufferProducer->getRenderRegion()
-                                           ->mCmds.getCurrent<IPCRenderCommandFrame>();
+    OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
     frame->mRecordingList = &frame->mDrawingOps;
 }
 void IPCRecordingCanvas::createNode(OoprNodeHandle handle) {

@@ -22,8 +22,7 @@
 
 #include <android-base/thread_annotations.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
-#include <gui/RenderCommandBuffer.h>
-#include <gui/RenderCommandBufferConsumer.h>
+#include <gui/OoprQueue.h>
 #include <include/core/SkImageInfo.h>
 #include <include/core/SkSurface.h>
 #include <include/gpu/ganesh/GrBackendSemaphore.h>

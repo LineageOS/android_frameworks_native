@@ -26,7 +26,7 @@
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 
 #include <getopt.h>
-#include <gui/RenderCommandBuffer.h>
+#include <gui/OoprQueue.h>
 #include <cstdlib>
 #include <ctime>
 #include <fstream>

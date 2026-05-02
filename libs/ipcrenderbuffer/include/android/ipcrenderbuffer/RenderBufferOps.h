@@ -16,9 +16,7 @@
 
 #pragma once
 
-#include <gui/RenderCommandBuffer.h>
-#include <gui/RenderCommandBufferConsumer.h>
-#include <gui/RenderCommandBufferProducer.h>
+#include <gui/OoprQueue.h>
 #include <ui/GraphicBuffer.h>
 
 #pragma clang diagnostic push

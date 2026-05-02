@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+#include <binder/Parcel.h>
 #include <gtest/gtest.h>
-#include <gui/RenderCommandBuffer.h>
+#include <gui/OoprQueue.h>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -57,10 +59,11 @@ TEST(RenderCommandBufferTest, AllocAndPushOp) {
     auto bufferOriginal = std::make_unique<RenderCommandBuffer>();
     ASSERT_NE(nullptr, bufferOriginal.get());
 
-    auto* frameOriginal = bufferOriginal->reserve<IPCRenderCommandFrame>();
+    auto* frameOriginal = bufferOriginal->getWritePtr();
+    *frameOriginal = {};
     ASSERT_NE(nullptr, frameOriginal);
 
-    auto* opOriginal = bufferOriginal->append<IPCRenderBufferOp>();
+    auto* opOriginal = bufferOriginal->alloc<IPCRenderBufferOp>();
     ASSERT_NE(nullptr, opOriginal);
 
     opOriginal->type = 1;
@@ -71,7 +74,7 @@ TEST(RenderCommandBufferTest, AllocAndPushOp) {
     auto bufferCopy = std::make_unique<RenderCommandBuffer>();
     memcpy(bufferCopy.get(), bufferOriginal.get(), sizeof(RenderCommandBuffer));
 
-    auto* frameCopy = static_cast<IPCRenderCommandFrame*>(bufferCopy->peek());
+    auto* frameCopy = bufferCopy->getReadPtr();
     ASSERT_NE(nullptr, frameCopy);
     IPCRenderBufferOp* opCopy = frameCopy->mDrawingOps.mHead.get();
     ASSERT_NE(nullptr, opCopy);
@@ -84,14 +87,15 @@ TEST(RenderCommandBufferTest, PushMultipleOps) {
     auto bufferOriginal = std::make_unique<RenderCommandBuffer>();
     ASSERT_NE(nullptr, bufferOriginal.get());
 
-    auto* frameOriginal = bufferOriginal->reserve<IPCRenderCommandFrame>();
+    auto* frameOriginal = bufferOriginal->getWritePtr();
+    *frameOriginal = {};
     ASSERT_NE(nullptr, frameOriginal);
 
     constexpr unsigned int opCount = 3;
     IPCRenderBufferOp* opsOriginal[opCount];
 
     for (unsigned int i = 0; i < opCount; i++) {
-        opsOriginal[i] = bufferOriginal->append<IPCRenderBufferOp>();
+        opsOriginal[i] = bufferOriginal->alloc<IPCRenderBufferOp>();
         ASSERT_NE(nullptr, opsOriginal[i]);
         opsOriginal[i]->type = i;
         frameOriginal->mDrawingOps.pushBack(opsOriginal[i]);
@@ -102,7 +106,7 @@ TEST(RenderCommandBufferTest, PushMultipleOps) {
     auto bufferCopy = std::make_unique<RenderCommandBuffer>();
     memcpy(bufferCopy.get(), bufferOriginal.get(), sizeof(RenderCommandBuffer));
 
-    auto* frameCopy = static_cast<IPCRenderCommandFrame*>(bufferCopy->peek());
+    auto* frameCopy = bufferCopy->getReadPtr();
     ASSERT_NE(nullptr, frameCopy);
     IPCRenderBufferOp* opCopy = frameCopy->mDrawingOps.mHead.get();
     for (unsigned int i = 0; i < opCount; i++) {
@@ -124,7 +128,8 @@ TEST(RenderCommandBufferTest, PushMultipleOpsWithData) {
         RSpan<int> data;
     };
 
-    auto* frameOriginal = bufferOriginal->reserve<IPCRenderCommandFrame>();
+    auto* frameOriginal = bufferOriginal->getWritePtr();
+    *frameOriginal = {};
     ASSERT_NE(nullptr, frameOriginal);
 
     constexpr unsigned int opCount = 3;
@@ -132,7 +137,7 @@ TEST(RenderCommandBufferTest, PushMultipleOpsWithData) {
     std::vector<std::vector<int>> testData(opCount);
 
     for (unsigned int i = 0; i < opCount; i++) {
-        TestOp* op = bufferOriginal->append<TestOp>();
+        TestOp* op = bufferOriginal->alloc<TestOp>();
         ASSERT_NE(nullptr, op);
         opsOriginal[i] = op;
 
@@ -153,7 +158,7 @@ TEST(RenderCommandBufferTest, PushMultipleOpsWithData) {
     auto bufferCopy = std::make_unique<RenderCommandBuffer>();
     memcpy(bufferCopy.get(), bufferOriginal.get(), sizeof(RenderCommandBuffer));
 
-    auto* frameCopy = static_cast<IPCRenderCommandFrame*>(bufferCopy->peek());
+    auto* frameCopy = bufferCopy->getReadPtr();
     ASSERT_NE(nullptr, frameCopy);
     IPCRenderBufferOp* opCopy = frameCopy->mDrawingOps.mHead.get();
     for (unsigned int i = 0; i < opCount; i++) {
@@ -169,6 +174,78 @@ TEST(RenderCommandBufferTest, PushMultipleOpsWithData) {
         opCopy = opCopy->next.get();
     }
     ASSERT_EQ(nullptr, opCopy);
+}
+
+static size_t getRssPages() {
+    FILE* f = fopen("/proc/self/statm", "r");
+    if (!f) return 0;
+    size_t size = 0, rss = 0;
+    fscanf(f, "%zu %zu", &size, &rss);
+    fclose(f);
+    return rss;
+}
+
+TEST(RenderCommandBufferTest, FallocateReducesRSS) {
+    RenderCommandBufferProducer producer;
+
+    // Warm up the queue to stabilize initial RSS
+    producer.startRecording(1, 1);
+    producer.endRecording();
+    producer.getRenderRegion()->mCmds.pop();
+
+    size_t initialRss = getRssPages();
+
+    //  Create a massive frame to spike RSS.
+    ASSERT_TRUE(producer.startRecording(100, 100));
+
+    // Allocate 40MB
+    size_t allocSize = 40 * 1024 * 1024;
+    uint8_t* bigData = producer.getRenderRegion()->mCmds.alloc<uint8_t>(allocSize);
+    ASSERT_NE(nullptr, bigData);
+
+    // Touch all pages to force physical memory allocation (page faults).
+    memset(bigData, 0xAB, allocSize);
+
+    producer.endRecording();
+    producer.getRenderRegion()->mCmds.pop();
+
+    size_t peakRss = getRssPages();
+
+    // The peak RSS should be at least ~40MB (approx 10000 pages at 4KB/page) larger than initial
+    EXPECT_GT(peakRss, initialRss + 9000);
+
+    // Loop through history size (120) with small frames to advance the sliding window
+    for (int i = 0; i < 120; i++) {
+        ASSERT_TRUE(producer.startRecording(1, 1));
+        producer.endRecording();
+        producer.getRenderRegion()->mCmds.pop();
+    }
+
+    size_t finalRss = getRssPages();
+
+    // The final RSS should have dropped significantly because fallocate punched a hole in the 40MB
+    // frame
+    EXPECT_LT(finalRss, peakRss - 9000);
+}
+
+TEST(RenderCommandBufferTest, ParcelProducer) {
+    RenderCommandBufferProducer producer;
+    Parcel parcel;
+
+    // Write producer to parcel (this duplicates the FD)
+    ASSERT_EQ(NO_ERROR, producer.writeToParcel(&parcel));
+
+    // Reset parcel data position for reading
+    parcel.setDataPosition(0);
+
+    RenderCommandBufferConsumer consumer;
+    // Read from parcel into consumer.
+    // This should NOT crash with fdsan error if implemented correctly.
+    ASSERT_EQ(NO_ERROR, RenderCommandBufferConsumer::readFromParcel(parcel, &consumer));
+
+    // Verify mapping works
+    ASSERT_NE(nullptr, consumer.getRenderRegion());
+    ASSERT_EQ(producer.getProducerFrameId(), consumer.getRenderRegion()->mCmds.getHi());
 }
 
 } // namespace android
