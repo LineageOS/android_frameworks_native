@@ -19,5 +19,8 @@ mod hid_device_native;
 mod hid_manager_native;
 mod raw_hid;
 
+/// Permission checking trait and implementations.
+pub mod permission;
+
 /// Implements `IHidManager` service
 pub mod hid_manager;

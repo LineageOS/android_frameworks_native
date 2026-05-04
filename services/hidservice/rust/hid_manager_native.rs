@@ -13,17 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::device_events_handler::{DeviceEventCallback, DeviceEventsHandler};
+use crate::device_events_handler::DeviceEventCallback;
 use crate::hid_device_native::HidDeviceNative;
 use android_hardware_hid::aidl::android::hardware::hid::{
     HidDeviceInfo::HidDeviceInfo, HidReport::HidReport,
 };
 
 use anyhow::Result;
-use futures::StreamExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use ueventd::device_node::watcher::Watcher;
+
+use crate::device_events_handler::DeviceEventsHandler;
+use futures::stream::BoxStream;
+use ueventd::event::DeviceEvent;
 
 #[cfg(test)]
 use mockall::automock;
@@ -58,7 +60,7 @@ pub struct HidManagerNative {
 
 impl HidManagerNative {
     /// Returns an instance of HidManagerNative
-    pub async fn new() -> Self {
+    pub async fn new(stream: BoxStream<'static, DeviceEvent>) -> Self {
         let instance = HidManagerNative {
             hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
             factory: Arc::new(DeviceFactory),
@@ -66,13 +68,8 @@ impl HidManagerNative {
         };
 
         // TODO: b/496259912 - Investigate SysfsWatcher and monitoring /sys/class/hidraw
-        let (mut watcher, stream) = Watcher::new().await.expect("failed to watch /dev");
-
-        tokio::spawn(async move {
-            watcher.run_event_loop().await;
-        });
         DeviceEventsHandler::start_new(
-            stream.boxed(),
+            stream,
             Box::new(instance.clone()) as Box<dyn DeviceEventCallback + Send>,
         )
         .await;
@@ -643,5 +640,55 @@ mod tests {
         let err_str = result.unwrap_err().to_string();
         assert!(!err_str.contains("Device not found"));
         assert!(!err_str.contains("Device is not open"));
+    }
+
+    #[tokio::test]
+    async fn test_stream_remove_device_integration() {
+        use futures::StreamExt;
+        use std::path::Path;
+        use tokio::sync::mpsc;
+        use tokio_stream::wrappers::UnboundedReceiverStream;
+        use ueventd::device::Device;
+        use ueventd::event::{DeviceEvent, DeviceType, EventType};
+        use ueventd::mock_sysfs::{MockSysfs, SysfsFile};
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        let stream = UnboundedReceiverStream::new(rx).boxed();
+
+        let manager = HidManagerNative::new(stream).await;
+
+        // Insert a fake device to be removed
+        let path = "/dev/hidraw0";
+        let device = create_fake_device("test_dev", path);
+        manager.hidraw_devices.lock().unwrap().insert(path.to_string(), device);
+
+        assert_eq!(manager.get_devices().len(), 1);
+
+        // Setup mock listener to expect remove notification
+        let mut mock_listener = MockHidDeviceNativeListener::new();
+        mock_listener.expect_on_device_removed().times(1).returning(|_| ());
+        manager.register_listener(Arc::new(mock_listener));
+
+        // Inject remove event
+        let sysfs = SysfsFile::Dir(HashMap::from([(
+            "mock_device",
+            SysfsFile::Dir(HashMap::from([("uevent", SysfsFile::RegularFile(""))])),
+        )]));
+        let mock_sysfs = MockSysfs::new(sysfs).unwrap();
+        let sysfs_path = mock_sysfs.path().join("mock_device");
+        let uevent_device = Device::with_root_and_syspath(mock_sysfs.path(), &sysfs_path).unwrap();
+
+        tx.send(DeviceEvent {
+            event_type: EventType::Remove,
+            device_type: DeviceType::DeviceNode { devnode_path: Path::new(path).to_path_buf() },
+            device: uevent_device,
+            extra_data: None,
+        })
+        .unwrap();
+
+        // Wait a bit for the handler to process
+        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+
+        assert!(manager.get_devices().is_empty());
     }
 }

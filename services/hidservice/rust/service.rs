@@ -24,7 +24,11 @@ use binder::BinderFeatures;
 use binder_tokio::TokioRuntime;
 use tokio::runtime::Handle;
 
+use futures::StreamExt;
 use hidservice::hid_manager::HidManager;
+use hidservice::permission::RealPermissionChecker;
+use std::sync::Arc;
+use ueventd::device_node::watcher::Watcher;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -41,10 +45,17 @@ async fn main() -> Result<()> {
         bail!("Native HID service is disabled");
     }
 
+    let (mut watcher, stream) = Watcher::new().await.expect("failed to watch /dev");
+
+    // TODO(b/509487798): implement thread joining and graceful shutdown.
+    tokio::spawn(async move {
+        watcher.run_event_loop().await;
+    });
+
     binder::register_lazy_service(
         "hid",
         BnHidManager::new_async_binder(
-            HidManager::new().await,
+            HidManager::new(Arc::new(RealPermissionChecker::new()?), stream.boxed()).await,
             TokioRuntime(Handle::current()),
             BinderFeatures::default(),
         )

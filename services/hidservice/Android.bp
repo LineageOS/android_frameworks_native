@@ -23,6 +23,7 @@ rust_defaults {
     ],
     rustlibs: [
         "android.hardware.hid-rust",
+        "framework-permission-aidl-rust",
         "libfutures",
         "liblog_rust",
         "liblogger",
@@ -45,6 +46,7 @@ rust_binary {
     rustlibs: [
         "libandroid_hardware_input_flags_rust",
         "libhidservice",
+        "libueventd",
     ],
     prefer_rlib: true,
 }
