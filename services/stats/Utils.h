@@ -29,30 +29,32 @@ struct AtomIdRange {
     int32_t end;
 };
 
-constexpr AtomIdRange VENDOR_PUSHED_ATOMS_RANGE = {100000, 149999};
-constexpr AtomIdRange VENDOR_PULLED_ATOMS_RANGE = {150000, 199999};
-constexpr AtomIdRange GENERIC_VENDOR_PUSHED_ATOMS_RANGE = {300000, 349999};
-constexpr AtomIdRange GENERIC_VENDOR_PULLED_ATOMS_RANGE = {350000, 399999};
+constexpr AtomIdRange kVendorPushedAtomsRange = {100000, 149999};
+constexpr AtomIdRange kVendorPulledAtomsRange = {150000, 199999};
+constexpr AtomIdRange kGenericVendorPushedAtomsRange = {300000, 349999};
+constexpr AtomIdRange kGenericVendorPulledAtomsRange = {350000, 399999};
 
 static bool isAtomIdInRange(int atomId, const AtomIdRange& range) {
     return atomId >= range.start && atomId <= range.end;
 }
 
 inline bool isPulledVendorAtom(int atomId) {
-    return isAtomIdInRange(atomId, VENDOR_PULLED_ATOMS_RANGE) ||
-           isAtomIdInRange(atomId, GENERIC_VENDOR_PULLED_ATOMS_RANGE);
+    return isAtomIdInRange(atomId, kVendorPulledAtomsRange) ||
+           isAtomIdInRange(atomId, kGenericVendorPulledAtomsRange);
 }
 
 inline bool isPushedVendorAtom(int atomId) {
-    return isAtomIdInRange(atomId, VENDOR_PUSHED_ATOMS_RANGE) ||
-           isAtomIdInRange(atomId, GENERIC_VENDOR_PUSHED_ATOMS_RANGE);
+    return isAtomIdInRange(atomId, kVendorPushedAtomsRange) ||
+           isAtomIdInRange(atomId, kGenericVendorPushedAtomsRange);
 }
 
 // These must be in sync with StatsD and stats_pull_atom_callback.cpp
-constexpr int64_t DEFAULT_TIMEOUT_MILLIS = 1500LL;  // 1.5 seconds.
-constexpr int64_t MAX_TIMEOUT_MILLIS = 10'000LL;    // 10 seconds.
+constexpr int64_t kDefaultTimeoutMillis = 1500LL;  // 1.5 seconds.
+constexpr int64_t kMaxTimeoutMillis = 10'000LL;    // 10 seconds.
 
 static const char* kAtomErrorMetricName = "statsd_errors.value_report_vendor_atom_errors_count";
+
+ndk::ScopedAStatus toAStatsEvent(const VendorAtom& vendorAtom, AStatsEvent* event);
 
 }  // namespace stats
 }  // namespace frameworks

@@ -28,7 +28,7 @@ public:
     /**
      * Binder call to get vendor atom.
      */
-    virtual ndk::ScopedAStatus reportVendorAtom(const VendorAtom& in_vendorAtom) override;
+    virtual ndk::ScopedAStatus reportVendorAtom(const VendorAtom& vendorAtom) override;
 
     virtual ndk::ScopedAStatus setPullAtomCallback(
             int32_t atomTag, const std::optional<VendorPullAtomMetadata>& metadata,
