@@ -127,6 +127,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(adpf_gpu_sf);
     DUMP_ACONFIG_FLAG(align_adpf_with_sf_opt_policy);
     DUMP_ACONFIG_FLAG(bugfix_clear_content_requirements);
+    DUMP_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off);
     DUMP_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id);
     DUMP_ACONFIG_FLAG(color_transform_translation);
     DUMP_ACONFIG_FLAG(color_transform_box_shadows_and_border);
@@ -321,6 +322,7 @@ FLAG_MANAGER_ACONFIG_FLAG(window_blur_kawase2_preallocate_buffers, "");
 FLAG_MANAGER_ACONFIG_FLAG(adpf_gpu_sf, "")
 FLAG_MANAGER_ACONFIG_FLAG(align_adpf_with_sf_opt_policy, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_content_requirements, "");
+FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_layer_caching_color_inversion_flickering,
                           "debug.sf.layer_caching_color_inversion_flickering_fix");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id, "");
