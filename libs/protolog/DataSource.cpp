@@ -17,6 +17,7 @@
 #define LOG_TAG "ProtoLog"
 
 #include "DataSource.h"
+#include "Fnv1a64Hasher.h"
 #include "ProtoLogConfig.h"
 #include "ProtoLogTypes.h"
 #include "perfetto/public/protos/trace/trace.pzc.h"
@@ -25,7 +26,6 @@
 
 #include <config/android/protolog_config.pzc.h>
 #include <log/log.h>
-#include <perfetto/ext/base/fnv_hash.h>
 #include <perfetto/public/abi/pb_decoder_abi.h>
 #include <perfetto/public/data_source.h>
 #include <perfetto/public/pb_utils.h>
@@ -237,7 +237,7 @@ void InitDataSource(uint32_t backends) {
 }
 
 InternResult IncrementalState::internGroup(std::string_view group) {
-    perfetto::base::FnvHasher hasher;
+    Fnv1a64Hasher hasher;
     hasher.Update(group);
     uint64_t hash = hasher.digest();
     auto [id, is_new] = group_intern_table.getOrEmplace(group, hash);
@@ -246,7 +246,7 @@ InternResult IncrementalState::internGroup(std::string_view group) {
 
 InternResult IncrementalState::internMessage(ProtoLogLevel level, std::string_view group,
                                              std::string_view format) {
-    perfetto::base::FnvHasher hasher;
+    Fnv1a64Hasher hasher;
     hasher.Update(group);
     hasher.Update(format);
     hasher.Update(static_cast<uint64_t>(level));
