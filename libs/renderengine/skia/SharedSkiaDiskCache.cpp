@@ -16,13 +16,12 @@
 
 #include "SharedSkiaDiskCache.h"
 
-#include "FileBlobCache.h"
+#include "protos/SerializedKeyProtoUtils.h"
 
 #include <SkData.h>
 #include <gui/TraceUtils.h>
 #include <include/gpu/graphite/Context.h>
 #include <log/log.h>
-#include <openssl/sha.h>
 
 #include <algorithm>
 #include <array>
@@ -31,139 +30,65 @@
 
 namespace android::renderengine::skia {
 
-SharedSkiaDiskCache::SharedSkiaDiskCache(const char* filename, size_t maxKeySize,
-                                         size_t maxValueSize, size_t maxTotalSize,
-                                         uint32_t saveDelayMS)
-      : mFilename(filename),
-        mMaxKeySize(maxKeySize),
-        mMaxValueSize(maxValueSize),
-        mMaxTotalSize(maxTotalSize),
-        mDeferredSaveDelayMs(saveDelayMS) {
-    // There is an "incomplete FileBlobCache type" compilation error, if ctor is moved to header.
-}
+SharedSkiaDiskCache::SharedSkiaDiskCache(const char* filename) : mFilename(filename) {}
 
 void SharedSkiaDiskCache::enable() {
     std::lock_guard lock(mMutex);
-    mEnabled = true;
+    mEnabled = !mFilename.empty();
 }
 
-bool SharedSkiaDiskCache::validateCache() {
-    ATRACE_NAME("SharedSkiaDiskCache::validateCache");
-
-    const void* identity = &mDriverVersion;
-    ssize_t size = sizeof(mDriverVersion);
-
-    SHA256_CTX ctx;
-    SHA256_Init(&ctx);
-
-    SHA256_Update(&ctx, identity, size);
-    mIDHash.resize(SHA256_DIGEST_LENGTH);
-    SHA256_Final(mIDHash.data(), &ctx);
-
-    std::array<uint8_t, SHA256_DIGEST_LENGTH> hash;
-    uint32_t key = sIDKey;
-    size_t loaded = mBlobCache->get(&key, sizeof(key), hash.data(), hash.size());
-
-    if (loaded && std::equal(hash.begin(), hash.end(), mIDHash.begin())) {
-        return true;
-    }
-
-    mBlobCache->clear();
-    return false;
-}
-
-bool SharedSkiaDiskCache::setDriverVersion(uint32_t driverVersion) {
+void SharedSkiaDiskCache::setDriverVersion(uint32_t driverVersion) {
     ATRACE_NAME("SharedSkiaDiskCache::setDriverVersion");
     std::lock_guard lock(mMutex);
 
-    bool validationSucceeded = false;
-
-    if (mEnabled && mFilename.length() > 0) {
+    if (mEnabled) {
         mDriverVersion = driverVersion;
-        mBlobCache.reset(new FileBlobCache(mMaxKeySize, mMaxValueSize, mMaxTotalSize, mFilename));
-        validationSucceeded = this->validateCache();
         mInitialized = true;
-        if (mIDHash.size()) {
-            set(&sIDKey, sizeof(sIDKey), mIDHash.data(), mIDHash.size());
-        }
     }
-
-    return validationSucceeded;
 }
 
-sk_sp<SkData> SharedSkiaDiskCache::load(const SkData& key) {
+void SharedSkiaDiskCache::load(uint32_t* unprotEpochOfSave,
+                               std::vector<PipelineCallbackHandler::SerializedKeyInfo>* unprotKeys,
+                               uint32_t* protEpochOfSave,
+                               std::vector<PipelineCallbackHandler::SerializedKeyInfo>* protKeys) {
     ATRACE_NAME("SharedSkiaDiskCache::load");
-
-    const size_t keySize = key.size();
 
     std::lock_guard lock(mMutex);
     if (!mInitialized) {
-        return nullptr;
+        return;
     }
 
-    size_t testValueSize = mBlobCache->get(key.data(), keySize, nullptr, 0);
-    if (testValueSize > mMaxValueSize || testValueSize == 0) {
-        return nullptr;
-    }
-
-    // Allocate a buffer with malloc. SkData takes ownership of that allocation and will call free.
-    void* valueBuffer = malloc(testValueSize);
-    if (!valueBuffer) {
-        return nullptr;
-    }
-    size_t realValueSize = mBlobCache->get(key.data(), keySize, valueBuffer, testValueSize);
-    if (realValueSize != testValueSize) {
-        free(valueBuffer);
-        return nullptr;
-    }
-
-    return SkData::MakeFromMalloc(valueBuffer, realValueSize);
+    SerializedKeysProtoUtils::ReadFromFile(mFilename, mDriverVersion, unprotEpochOfSave, unprotKeys,
+                                           protEpochOfSave, protKeys);
 }
 
-void SharedSkiaDiskCache::set(const void* key, size_t keySize, const void* value,
-                              size_t valueSize) {
-    switch (mBlobCache->set(key, keySize, value, valueSize)) {
-        case BlobCache::InsertResult::kInserted:
-            // This is what we expect/hope. It means the cache is large enough.
-            return;
-        case BlobCache::InsertResult::kDidClean: {
-            ATRACE_FORMAT("SharedSkiaDiskCache: evicted an entry to fit {key: %lu value "
-                          "%lu}!",
-                          keySize, valueSize);
-            if (mIDHash.size()) {
-                set(&sIDKey, sizeof(sIDKey), mIDHash.data(), mIDHash.size());
-            }
-            return;
-        }
-        case BlobCache::InsertResult::kNotEnoughSpace: {
-            ATRACE_FORMAT("SharedSkiaDiskCache: could not fit {key: %lu value %lu}!", keySize,
-                          valueSize);
-            return;
-        }
-        case BlobCache::InsertResult::kInvalidValueSize:
-        case BlobCache::InsertResult::kInvalidKeySize: {
-            ATRACE_FORMAT("SharedSkiaDiskCache: invalid size {key: %lu value %lu}!", keySize,
-                          valueSize);
-            return;
-        }
-        case BlobCache::InsertResult::kKeyTooBig:
-        case BlobCache::InsertResult::kValueTooBig:
-        case BlobCache::InsertResult::kCombinedTooBig: {
-            ATRACE_FORMAT("SharedSkiaDiskCache: entry too big: {key: %lu value %lu}!", keySize,
-                          valueSize);
-            return;
-        }
+void SharedSkiaDiskCache::saveToDisk() {
+    ATRACE_NAME("SharedSkiaDiskCache::saveToDisk");
+
+    if (!mInitialized || mSavePending || mSavesDisabled) {
+        return;
     }
+
+    mSavePending = true;
+
+    std::thread deferredSaveThread([this]() {
+        std::lock_guard lock(mMutex);
+
+        /*bool result =*/SerializedKeysProtoUtils::WriteToFile(mFilename, mDriverVersion,
+                                                               mUnprotectedEpochOfSave,
+                                                               mUnprotectedKeys,
+                                                               mProtectedEpochOfSave,
+                                                               mProtectedKeys);
+
+        ++mNumSaves;
+        mSavePending = false;
+    });
+    deferredSaveThread.detach();
 }
 
-void SharedSkiaDiskCache::saveToDiskLocked() {
-    ATRACE_NAME("SharedSkiaDiskCache::saveToDiskLocked");
-    if (mInitialized) {
-        mBlobCache->writeToFile();
-    }
-}
-
-bool SharedSkiaDiskCache::store(const SkData& key, const SkData& data) {
+bool SharedSkiaDiskCache::store(
+        bool isProtected, uint32_t epochOfSave,
+        std::vector<PipelineCallbackHandler::SerializedKeyInfo>&& pipelineKeysToSave) {
     ATRACE_NAME("SharedSkiaDiskCache::store");
 
     std::unique_lock<std::mutex> lock(mMutex, std::try_to_lock);
@@ -175,28 +100,16 @@ bool SharedSkiaDiskCache::store(const SkData& key, const SkData& data) {
         return false;
     }
 
-    size_t valueSize = data.size();
-    size_t keySize = key.size();
-    if (keySize == 0 || keySize > mMaxKeySize || valueSize == 0 || valueSize > mMaxValueSize) {
-        ALOGW("SharedSkiaDiskCache::store: sizes %d %d not allowed - maxs %zu %zu", (int)keySize,
-              (int)valueSize, mMaxKeySize, mMaxValueSize);
-        return false;
+    if (isProtected) {
+        mProtectedEpochOfSave = epochOfSave;
+        mProtectedKeys = std::move(pipelineKeysToSave);
+    } else {
+        mUnprotectedEpochOfSave = epochOfSave;
+        mUnprotectedKeys = std::move(pipelineKeysToSave);
     }
-
-    set(key.data(), keySize, data.data(), valueSize);
 
     // The disk cache is out of date - try to update it
-    if (!mSavePending && mDeferredSaveDelayMs > 0) {
-        mSavePending = true;
-        std::thread deferredSaveThread([this]() {
-            usleep(mDeferredSaveDelayMs * 1000); // milliseconds to microseconds
-            std::lock_guard lock(mMutex);
-            saveToDiskLocked();
-            ++mNumSaves;
-            mSavePending = false;
-        });
-        deferredSaveThread.detach();
-    }
+    this->saveToDisk();
 
     return true;
 }

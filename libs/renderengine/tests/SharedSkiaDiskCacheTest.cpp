@@ -20,15 +20,14 @@
 #include <SkData.h>
 
 #include <gtest/gtest.h>
-#include <openssl/sha.h>
 #include <chrono>
 #include <thread>
-
-static const uint32_t kDriverVersion = 1;
 
 using namespace std::chrono_literals;
 using namespace android::renderengine::skia;
 using namespace android::renderengine::testutils;
+
+static const uint32_t kDriverVersion = 1;
 
 namespace android::renderengine::skia {
 
@@ -37,33 +36,9 @@ public:
     /**
      * Access the protected constructor
      */
-    static SharedSkiaDiskCache Make(const std::string& filename, size_t maxKeySize,
-                                    size_t maxValueSize, size_t maxTotalSize,
-                                    uint32_t saveDelayMS) {
-        return SharedSkiaDiskCache(filename.c_str(), maxKeySize, maxValueSize, maxTotalSize,
-                                   saveDelayMS);
+    static SharedSkiaDiskCache Make(const std::string& filename) {
+        return SharedSkiaDiskCache(filename.c_str());
     }
-
-    /**
-     * Get the size the cache will occupy on disk.
-     */
-    static size_t GetFlattenedSize(SharedSkiaDiskCache& cache) {
-        std::lock_guard lock(cache.mMutex);
-        return cache.mBlobCache ? cache.mBlobCache->getSize() : 0;
-    }
-
-    /**
-     * Release the in-memory cache after, optionally, writing it to disk.
-     */
-    static void Terminate(SharedSkiaDiskCache& cache, bool saveContent) {
-        std::lock_guard lock(cache.mMutex);
-        if (saveContent) {
-            cache.saveToDiskLocked();
-        }
-        cache.mBlobCache = nullptr;
-    }
-
-    static uint32_t IdentityKey() { return SharedSkiaDiskCache::sIDKey; }
 };
 
 } /* namespace android::renderengine::skia */
@@ -72,55 +47,40 @@ namespace {
 
 static const char* kTestFilename = "/skia_shared_disk_cache_test";
 
-void write_to_cache(SharedSkiaDiskCache* cache, uint32_t key, uint32_t value, bool expectedResult) {
-    sk_sp<SkData> keyData = SkData::MakeWithoutCopy(&key, sizeof(uint32_t));
+void write_to_cache(SharedSkiaDiskCache* cache, uint32_t epoch, uint32_t value,
+                    bool expectedResult) {
+    std::vector<PipelineCallbackHandler::SerializedKeyInfo> keys;
 
-    sk_sp<SkData> valueData = SkData::MakeWithoutCopy(&value, sizeof(uint32_t));
+    keys.push_back({epoch, SkData::MakeWithCopy(&value, sizeof(value))});
 
-    bool result = cache->store(*keyData, *valueData);
+    bool result = cache->store(/* isProtected= */ false, epoch, std::move(keys));
     ASSERT_EQ(result, expectedResult);
+
+    // This should be plenty for file I/O to finish
+    std::this_thread::sleep_for(100ms);
 }
 
-void read_from_cache(SharedSkiaDiskCache* cache, uint32_t key, uint32_t expectedValue,
+void read_from_cache(SharedSkiaDiskCache* cache, uint32_t epoch, uint32_t expectedValue,
                      bool expectedResult) {
-    sk_sp<SkData> keyData = SkData::MakeWithoutCopy(&key, sizeof(uint32_t));
+    uint32_t unprotectedEpoch, protectedEpoch;
+    std::vector<PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys, protectedKeys;
 
-    sk_sp<SkData> readback = cache->load(*keyData);
+    cache->load(&unprotectedEpoch, &unprotectedKeys, &protectedEpoch, &protectedKeys);
 
     if (expectedResult) {
-        ASSERT_NE(readback, nullptr);
-        if (readback) {
+        ASSERT_EQ(unprotectedEpoch, epoch);
+        ASSERT_EQ(unprotectedKeys.size(), 1u);
+        if (unprotectedKeys.size()) {
             sk_sp<SkData> valueData = SkData::MakeWithoutCopy(&expectedValue, sizeof(uint32_t));
-            ASSERT_TRUE(valueData->equals(readback.get()));
+            ASSERT_EQ(epoch, unprotectedKeys[0].mLastUsageEpoch);
+            ASSERT_TRUE(valueData->equals(unprotectedKeys[0].mSerializedKey.get()));
         }
     } else {
-        ASSERT_EQ(readback, nullptr);
-    }
-}
-
-void check_identity_exists(SharedSkiaDiskCache* cache, bool expectedResult) {
-    uint32_t keyValue = SharedSkiaDiskCacheUtils::IdentityKey();
-    sk_sp<SkData> keyData = SkData::MakeWithoutCopy(&keyValue, sizeof(uint32_t));
-
-    sk_sp<SkData> readback = cache->load(*keyData);
-
-    if (expectedResult) {
-        ASSERT_NE(readback, nullptr);
-        if (readback) {
-            ASSERT_TRUE(readback->size() == SHA256_DIGEST_LENGTH);
-        }
-    } else {
-        ASSERT_EQ(readback, nullptr);
+        ASSERT_TRUE(unprotectedKeys.empty());
     }
 }
 
 } // anonymous namespace
-
-constexpr int kTestKeySize = sizeof(uint32_t);
-constexpr int kTestDataSize = sizeof(uint32_t);
-// The identity key + the identity hash + one testing key/value pair
-constexpr int kOneBlobCacheSize =
-        kTestKeySize + SHA256_DIGEST_LENGTH + kTestKeySize + kTestDataSize;
 
 // Try using store and load without ever enabling the cache - both calls should fail
 TEST(SharedSkiaDiskCacheTest, testNoEnable) {
@@ -128,24 +88,16 @@ TEST(SharedSkiaDiskCacheTest, testNoEnable) {
 
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
-    SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                           /* maxKeySize= */ kTestKeySize,
-                                           /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* maxTotalSize= */ kOneBlobCacheSize,
-                                           /* saveDelayMS= */ 0); // disables saves
+    SharedSkiaDiskCache cache = SharedSkiaDiskCacheUtils::Make(cleaner.getFullName());
 
     // cache.enable() would normally be called here
 
-    bool validationResult = cache.setDriverVersion(kDriverVersion);
-    ASSERT_FALSE(validationResult); // No prior identity
+    cache.setDriverVersion(kDriverVersion);
 
-    check_identity_exists(&cache, /* expectedResult= */ false);
-
-    constexpr uint32_t kKey = 77;
+    constexpr uint32_t kEpoch = 77;
     constexpr uint32_t kValue = 777;
-    write_to_cache(&cache, kKey, kValue, /* expectedResult= */ false);
-    read_from_cache(&cache, kKey, kValue, /* expectedResult= */ false);
+    write_to_cache(&cache, kEpoch, kValue, /* expectedResult= */ false);
+    read_from_cache(&cache, kEpoch, kValue, /* expectedResult= */ false);
 }
 
 // Try using store and load with an empty filename - both calls should fail
@@ -155,24 +107,16 @@ TEST(SharedSkiaDiskCacheTest, testNoFilename) {
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     const std::string kEmptyString;
-    SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(kEmptyString,
-                                           /* maxKeySize= */ kTestKeySize,
-                                           /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* maxTotalSize= */ kOneBlobCacheSize,
-                                           /* saveDelayMS= */ 0); // disables saves
+    SharedSkiaDiskCache cache = SharedSkiaDiskCacheUtils::Make(kEmptyString);
 
     cache.enable();
 
-    bool validationResult = cache.setDriverVersion(kDriverVersion);
-    ASSERT_FALSE(validationResult); // No prior identity
+    cache.setDriverVersion(kDriverVersion);
 
-    check_identity_exists(&cache, /* expectedResult= */ false);
-
-    constexpr uint32_t kKey = 77;
+    constexpr uint32_t kEpoch = 77;
     constexpr uint32_t kValue = 777;
-    write_to_cache(&cache, kKey, kValue, /* expectedResult= */ false);
-    read_from_cache(&cache, kKey, kValue, /* expectedResult= */ false);
+    write_to_cache(&cache, kEpoch, kValue, /* expectedResult= */ false);
+    read_from_cache(&cache, kEpoch, kValue, /* expectedResult= */ false);
 }
 
 // Try using store and load with out calling setDriverVersion - both calls should fail
@@ -181,23 +125,16 @@ TEST(SharedSkiaDiskCacheTest, testNoSetDriverVersion) {
 
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
-    SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                           /* maxKeySize= */ kTestKeySize,
-                                           /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* maxTotalSize= */ kOneBlobCacheSize,
-                                           /* saveDelayMS= */ 0); // disables saves
+    SharedSkiaDiskCache cache = SharedSkiaDiskCacheUtils::Make(cleaner.getFullName());
 
     cache.enable();
 
     // cache.setDriverVersion() would normally be called here
 
-    check_identity_exists(&cache, /* expectedResult= */ false);
-
-    constexpr uint32_t kKey = 77;
+    constexpr uint32_t kEpoch = 77;
     constexpr uint32_t kValue = 777;
-    write_to_cache(&cache, kKey, kValue, /* expectedResult= */ false);
-    read_from_cache(&cache, kKey, kValue, /* expectedResult= */ false);
+    write_to_cache(&cache, kEpoch, kValue, /* expectedResult= */ false);
+    read_from_cache(&cache, kEpoch, kValue, /* expectedResult= */ false);
 }
 
 // Test reading from a nonexistent file
@@ -206,234 +143,111 @@ TEST(SharedSkiaDiskCacheTest, testNonexistentFile) {
 
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
-    SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                           /* maxKeySize= */ kTestKeySize,
-                                           /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* maxTotalSize= */ kOneBlobCacheSize,
-                                           /* saveDelayMS= */ 0); // disables saves
+    SharedSkiaDiskCache cache = SharedSkiaDiskCacheUtils::Make(cleaner.getFullName());
 
     cache.enable();
 
-    bool validationResult = cache.setDriverVersion(kDriverVersion);
-    ASSERT_FALSE(validationResult); // No prior identity
+    cache.setDriverVersion(kDriverVersion);
 
-    check_identity_exists(&cache, /* expectedResult= */ true);
-
-    constexpr uint32_t kKey = 77;
+    constexpr uint32_t kEpoch = 77;
     constexpr uint32_t kValue = 777;
-    read_from_cache(&cache, kKey, kValue, /* expectedResult= */ false); // cache should be empty
+    read_from_cache(&cache, kEpoch, kValue, /* expectedResult= */ false);
 }
 
-// Check that store/load work as expected w/ memory-only cache
+// Test that a simple round trip works
 TEST(SharedSkiaDiskCacheTest, testStoreLoad) {
     AutoTestCleaner cleaner(kTestFilename);
 
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
-    SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                           /* maxKeySize= */ kTestKeySize,
-                                           /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* maxTotalSize= */ kOneBlobCacheSize,
-                                           /* saveDelayMS= */ 0); // disables saves
+    SharedSkiaDiskCache cache = SharedSkiaDiskCacheUtils::Make(cleaner.getFullName());
 
     cache.enable();
 
-    bool validationResult = cache.setDriverVersion(kDriverVersion);
-    ASSERT_FALSE(validationResult); // No prior identity
+    cache.setDriverVersion(kDriverVersion);
 
-    check_identity_exists(&cache, /* expectedResult= */ true);
-
-    constexpr uint32_t kKey = 77;
+    constexpr uint32_t kEpoch = 77;
     constexpr uint32_t kValue = 777;
-    write_to_cache(&cache, kKey, kValue, /* expectedResult= */ true);
-    read_from_cache(&cache, kKey, kValue, /* expectedResult= */ true);
+    write_to_cache(&cache, kEpoch, kValue, /* expectedResult= */ true);
+    read_from_cache(&cache, kEpoch, kValue, /* expectedResult= */ true);
 }
 
-// Test out saving to a file and reading back. This additionally tests out the
-// successful validation path.
-TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
+// Check that overwriting the file works
+TEST(SharedSkiaDiskCacheTest, testSaveReadCycle) {
     AutoTestCleaner cleaner(kTestFilename);
 
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
-    constexpr uint32_t kKey = 77;
+    constexpr uint32_t kEpoch = 77;
     constexpr uint32_t kValue1 = 777;
     constexpr uint32_t kValue2 = 111;
 
-    size_t flattenedSize;
-
     // Save in the first cache instance
     {
-        SharedSkiaDiskCache cache1 =
-                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                               /* maxKeySize= */ kTestKeySize,
-                                               /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* maxTotalSize= */ kOneBlobCacheSize,
-                                               /* saveDelayMS= */ 1u);
+        SharedSkiaDiskCache cache1 = SharedSkiaDiskCacheUtils::Make(cleaner.getFullName());
         cache1.enable();
 
-        bool validationResult = cache1.setDriverVersion(kDriverVersion);
-        ASSERT_FALSE(validationResult); // No prior identity
+        cache1.setDriverVersion(kDriverVersion);
 
-        check_identity_exists(&cache1, /* expectedResult= */ true);
-
-        write_to_cache(&cache1, kKey, kValue1, /* expectedResult= */ true);
-
-        flattenedSize = SharedSkiaDiskCacheUtils::GetFlattenedSize(cache1);
-
-        SharedSkiaDiskCacheUtils::Terminate(cache1, /* saveContent= */ true);
+        write_to_cache(&cache1, kEpoch, kValue1, /* expectedResult= */ true);
     }
-    // Load in the cache, verify the key/value pair and then modify the value
+    // Load in the cache, verify the contents and then write out new contents
     {
-        SharedSkiaDiskCache cache2 =
-                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                               /* maxKeySize= */ kTestKeySize,
-                                               /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* maxTotalSize= */ flattenedSize,
-                                               /* saveDelayMS= */ 1u);
+        SharedSkiaDiskCache cache2 = SharedSkiaDiskCacheUtils::Make(cleaner.getFullName());
         cache2.enable();
 
-        bool validationResult = cache2.setDriverVersion(kDriverVersion);
-        ASSERT_TRUE(validationResult);
+        cache2.setDriverVersion(kDriverVersion);
 
-        check_identity_exists(&cache2, /* expectedResult= */ true);
-
-        read_from_cache(&cache2, kKey, kValue1, /* expectedResult= */ true);
-        write_to_cache(&cache2, kKey, kValue2, /* expectedResult= */ true);
-        SharedSkiaDiskCacheUtils::Terminate(cache2, /* saveContent= */ true);
+        read_from_cache(&cache2, kEpoch, kValue1, /* expectedResult= */ true);
+        write_to_cache(&cache2, kEpoch, kValue2, /* expectedResult= */ true);
     }
-    // Reload the cache and verify the modified value
+    // Reload the cache and verify the contents have updated
     {
-        SharedSkiaDiskCache cache3 =
-                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                               /* maxKeySize= */ kTestKeySize,
-                                               /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* maxTotalSize= */ flattenedSize,
-                                               /* saveDelayMS= */ 1u);
+        SharedSkiaDiskCache cache3 = SharedSkiaDiskCacheUtils::Make(cleaner.getFullName());
         cache3.enable();
 
-        bool validationResult = cache3.setDriverVersion(kDriverVersion);
-        ASSERT_TRUE(validationResult);
+        cache3.setDriverVersion(kDriverVersion);
 
-        check_identity_exists(&cache3, /* expectedResult= */ true);
-
-        read_from_cache(&cache3, kKey, kValue2, /* expectedResult= */ true);
+        read_from_cache(&cache3, kEpoch, kValue2, /* expectedResult= */ true);
     }
 }
 
-// Test out cache limits
-TEST(SharedSkiaDiskCacheTest, testCacheLimits) {
-    AutoTestCleaner cleaner(kTestFilename);
-
-    ASSERT_TRUE(cleaner.cleanUpTestDir());
-
-    SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                           /* maxKeySize= */ kTestKeySize,
-                                           /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                           /* maxTotalSize= */ kOneBlobCacheSize,
-                                           /* saveDelayMS= */ 0); // disables saves
-
-    cache.enable();
-
-    bool validationResult = cache.setDriverVersion(kDriverVersion);
-    ASSERT_FALSE(validationResult); // No prior identity
-
-    check_identity_exists(&cache, /* expectedResult= */ true);
-
-    uint32_t goodKey = 77;
-    sk_sp<SkData> goodKeyData = SkData::MakeWithoutCopy(&goodKey, sizeof(goodKey));
-    uint64_t tooLargeKey = 77;
-    sk_sp<SkData> tooLargeKeyData = SkData::MakeWithoutCopy(&tooLargeKey, sizeof(tooLargeKey));
-
-    sk_sp<SkData> goodValue = SkData::MakeZeroInitialized(SHA256_DIGEST_LENGTH);
-    sk_sp<SkData> tooLargeValue = SkData::MakeZeroInitialized(SHA256_DIGEST_LENGTH + 1);
-
-    bool result = cache.store(*tooLargeKeyData, *goodValue);
-    ASSERT_EQ(result, false); // key too large
-
-    result = cache.store(*goodKeyData, *tooLargeValue);
-    ASSERT_EQ(result, false); // value too large
-
-    result = cache.store(*tooLargeKeyData, *tooLargeValue);
-    ASSERT_EQ(result, false); // both key and value are too large
-
-    result = cache.store(*goodKeyData, *goodValue);
-    ASSERT_EQ(result, true);
-}
-
-// Verify that the validation correctly handles changing identities
+// Verify that the validation correctly handles changing driver versions
 TEST(SharedSkiaDiskCacheTest, testValidation) {
     AutoTestCleaner cleaner(kTestFilename);
 
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
-    constexpr uint32_t kKey = 77;
+    constexpr uint32_t kEpoch = 77;
     constexpr uint32_t kValue = 777;
-
-    size_t flattenedSize;
 
     // Create the cache with the correct identity and save it to disk
     {
-        SharedSkiaDiskCache cache1 =
-                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                               /* maxKeySize= */ kTestKeySize,
-                                               /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* maxTotalSize= */ kOneBlobCacheSize,
-                                               /* saveDelayMS= */ 1u);
-
+        SharedSkiaDiskCache cache1 = SharedSkiaDiskCacheUtils::Make(cleaner.getFullName());
         cache1.enable();
 
-        bool validationResult = cache1.setDriverVersion(kDriverVersion);
-        ASSERT_FALSE(validationResult); // No prior identity
+        cache1.setDriverVersion(kDriverVersion);
 
-        check_identity_exists(&cache1, /* expectedResult= */ true);
-
-        write_to_cache(&cache1, kKey, kValue, /* expectedResult= */ true);
-
-        flattenedSize = SharedSkiaDiskCacheUtils::GetFlattenedSize(cache1);
-
-        SharedSkiaDiskCacheUtils::Terminate(cache1, /* saveContent= */ true);
+        write_to_cache(&cache1, kEpoch, kValue, /* expectedResult= */ true);
     }
-    // Try loading with the incorrect identity - it should fail and empty the cache
+    // Try loading with the incorrect identity - it should fail
     {
-        SharedSkiaDiskCache cache2 =
-                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                               /* maxKeySize= */ kTestKeySize,
-                                               /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* maxTotalSize= */ flattenedSize,
-                                               /* saveDelayMS= */ 1u);
-
+        SharedSkiaDiskCache cache2 = SharedSkiaDiskCacheUtils::Make(cleaner.getFullName());
         cache2.enable();
 
         const uint32_t kInvalidDriverVersion = 2048;
 
-        bool validationResult = cache2.setDriverVersion(kInvalidDriverVersion);
-        ASSERT_FALSE(validationResult); // Identity mismatch
+        cache2.setDriverVersion(kInvalidDriverVersion);
 
-        check_identity_exists(&cache2, /* expectedResult= */ true);
-
-        read_from_cache(&cache2, kKey, kValue, /* expectedResult= */ false);
-        SharedSkiaDiskCacheUtils::Terminate(cache2, /* saveContent= */ false); // Note: not saving
+        read_from_cache(&cache2, kEpoch, kValue, /* expectedResult= */ false);
     }
     // Reload w/ correct identity and verify contents
     {
-        SharedSkiaDiskCache cache3 =
-                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
-                                               /* maxKeySize= */ kTestKeySize,
-                                               /* maxValueSize= */ SHA256_DIGEST_LENGTH,
-                                               /* maxTotalSize= */ flattenedSize,
-                                               /* saveDelayMS= */ 1u);
-
+        SharedSkiaDiskCache cache3 = SharedSkiaDiskCacheUtils::Make(cleaner.getFullName());
         cache3.enable();
 
-        bool validationResult = cache3.setDriverVersion(kDriverVersion);
-        ASSERT_TRUE(validationResult); // Identity match
+        cache3.setDriverVersion(kDriverVersion);
 
-        check_identity_exists(&cache3, /* expectedResult= */ true);
-
-        read_from_cache(&cache3, kKey, kValue, /* expectedResult= */ true);
+        read_from_cache(&cache3, kEpoch, kValue, /* expectedResult= */ true);
     }
 }

@@ -54,19 +54,17 @@ void traceSerializedKey(sk_sp<SkData> data) {
 
 } // anonymous namespace
 
-PipelineCallbackHandler::PipelineCallbackHandler(bool isProtected, bool storeSerializedKeys)
+PipelineCallbackHandler::PipelineCallbackHandler(bool isProtected, bool storeSerializedKeys,
+                                                 uint32_t epochOfSave,
+                                                 std::vector<SerializedKeyInfo>&& keysFromFile)
       : mIsProtected(isProtected),
         mStoreSerializedKeys(storeSerializedKeys),
+        mKeysFromFile(std::move(keysFromFile)),
         mStartTime(std::chrono::steady_clock::now()) {
-    mCurrentEpoch = 0;
-    mEpochOfLastSave = 0;
+    mCurrentEpoch = epochOfSave;
+    mEpochOfLastSave = epochOfSave;
     mLastEpochUpdateTime = mStartTime;
 
-    // The Handler's saving delays should be larger than the SerializedPipelineKeyCache' I/O delay.
-    // It wouldn't be the end of the world if this wasn't true but it seems like things could be a
-    // bit weird.
-    static_assert(kNumEpochsBetweenNewPipelineSaves * kSecondsPerEpoch >
-                  SerializedPipelineKeyCache::kDeferredSaveDelaySeconds);
     static_assert(kNumEpochsBetweenUsesSaves > kNumEpochsBetweenNewPipelineSaves);
 }
 
@@ -229,196 +227,6 @@ void PipelineCallbackHandler::report(const char* label, std::string& result) con
     }
 }
 
-namespace {
-
-static constexpr uint32_t kKeyCacheTag = SkSetFourByteTag('k', 'e', 'y', 's');
-static constexpr uint32_t kKeyCacheVersion = 1;
-
-RE_BEGIN_REQUIRE_DENSE
-struct HeaderInfo {
-    uint32_t fKeyCacheTag = kKeyCacheTag;
-    uint32_t fKeyCacheVersion = kKeyCacheVersion;
-    uint32_t fEpochOfSave;
-    uint32_t fNumPipelineKeys;
-};
-RE_END_REQUIRE_DENSE
-static constexpr uint32_t kHeaderSizeInBytes = sizeof(HeaderInfo);
-
-SkSpan<uint8_t> write_header(SkSpan<uint8_t> dst, const HeaderInfo& info) {
-    if (dst.size() < kHeaderSizeInBytes) {
-        return {};
-    }
-
-    std::memcpy(dst.data(), &info, kHeaderSizeInBytes);
-    return {dst.data() + kHeaderSizeInBytes, dst.size() - kHeaderSizeInBytes};
-}
-
-SkSpan<const uint8_t> read_header(SkSpan<const uint8_t> src, HeaderInfo* info) {
-    if (src.size() < kHeaderSizeInBytes) {
-        return {};
-    }
-
-    std::memcpy(info, src.data(), kHeaderSizeInBytes);
-    if (info->fKeyCacheTag != kKeyCacheTag || info->fKeyCacheVersion != kKeyCacheVersion) {
-        return {};
-    }
-
-    return {src.data() + kHeaderSizeInBytes, src.size() - kHeaderSizeInBytes};
-}
-
-RE_BEGIN_REQUIRE_DENSE
-struct KeyPrefix {
-    uint32_t fLastUseEpoch;
-    uint32_t fKeySizeInBytes;
-};
-RE_END_REQUIRE_DENSE
-static constexpr uint32_t kKeyPrefixSizeInBytes = sizeof(KeyPrefix);
-
-SkSpan<uint8_t> write_key_prefix(SkSpan<uint8_t> dst, const KeyPrefix& prefix) {
-    if (dst.size() < kKeyPrefixSizeInBytes) {
-        return {};
-    }
-
-    std::memcpy(dst.data(), &prefix, kKeyPrefixSizeInBytes);
-    return {dst.data() + kKeyPrefixSizeInBytes, dst.size() - kKeyPrefixSizeInBytes};
-}
-
-SkSpan<const uint8_t> read_key_prefix(SkSpan<const uint8_t> src, KeyPrefix* prefix) {
-    if (src.size() < kKeyPrefixSizeInBytes) {
-        return {};
-    }
-
-    std::memcpy(prefix, src.data(), kKeyPrefixSizeInBytes);
-    return {src.data() + kKeyPrefixSizeInBytes, src.size() - kKeyPrefixSizeInBytes};
-}
-
-SkSpan<uint8_t> write_key_data(SkSpan<uint8_t> dst, SkData* data) {
-    if (!data) {
-        return dst;
-    }
-
-    if (dst.size() < data->size()) {
-        return {};
-    }
-
-    std::memcpy(dst.data(), data->bytes(), data->size());
-    return {dst.data() + data->size(), dst.size() - data->size()};
-}
-
-SkSpan<const uint8_t> read_key_data(SkSpan<const uint8_t> src, SkData* data) {
-    if (!data) {
-        return src;
-    }
-
-    if (src.size() < data->size()) {
-        return {};
-    }
-
-    std::memcpy(data->writable_data(), src.data(), data->size());
-    return {src.data() + data->size(), src.size() - data->size()};
-}
-
-} // anonymous namespace
-
-// The structure of a cache blob is:
-//     // header
-//     uint32_t magic ID ("keys")
-//     uint32_t version number
-//     uint32_t epoch-of-the-save
-//     uint32_t num-pipelines-being-saved
-//     for (each pipeline being saved) {
-//         // key prefix
-//         uint32_t last use epoch
-//         uint32_t size-in-bytes
-//         // key data
-//         the-actual-bytes
-//     }
-sk_sp<SkData> PipelineCallbackHandler::CreateBlob(const std::vector<SerializedKeyInfo>& keys,
-                                                  uint32_t epochOfSave) {
-    if (keys.size() > kMaxNumSerializedPipelineKeys) {
-        ALOGW("Failed max number of serialized keys limit");
-    }
-
-    uint32_t requiredBytes = kHeaderSizeInBytes + keys.size() * kKeyPrefixSizeInBytes;
-    for (const SerializedKeyInfo& key : keys) {
-        uint32_t keySizeInBytes =
-                key.mSerializedKey ? static_cast<uint32_t>(key.mSerializedKey->size()) : 0;
-        if (keySizeInBytes > kMaxSerializedKeySizeInBytes) {
-            ALOGW("Failed max serialized key size limit");
-        }
-        requiredBytes += keySizeInBytes;
-    }
-
-    std::unique_ptr<uint8_t> base(static_cast<uint8_t*>(malloc(requiredBytes)));
-
-    HeaderInfo info;
-    info.fEpochOfSave = epochOfSave;
-    info.fNumPipelineKeys = keys.size();
-    SkSpan<uint8_t> bytes = write_header({base.get(), requiredBytes}, info);
-    if (!bytes.begin()) {
-        ALOGE("Failed to write serialized key blob header");
-        return nullptr;
-    }
-    for (const SerializedKeyInfo& key : keys) {
-        uint32_t keySizeInBytes =
-                key.mSerializedKey ? static_cast<uint32_t>(key.mSerializedKey->size()) : 0;
-
-        bytes = write_key_prefix(bytes, {key.mLastUsageEpoch, keySizeInBytes});
-        if (!bytes.begin()) {
-            ALOGE("Failed to write serialized key blob key prefix");
-            return nullptr;
-        }
-        bytes = write_key_data(bytes, key.mSerializedKey.get());
-        if (!bytes.begin()) {
-            ALOGE("Failed to write serialized key blob key data");
-            return nullptr;
-        }
-    }
-
-    return SkData::MakeFromMalloc(base.release(), requiredBytes);
-}
-
-bool PipelineCallbackHandler::UnpackBlob(SkData* src, std::vector<SerializedKeyInfo>* keysOut,
-                                         uint32_t* epochOfSave) {
-    HeaderInfo info;
-    SkSpan<const uint8_t> bytes = read_header(src->byteSpan(), &info);
-    if (!bytes.begin()) {
-        ALOGE("Failed to read serialized key blob header");
-        return false;
-    }
-    if (info.fNumPipelineKeys > kMaxNumSerializedPipelineKeys) {
-        ALOGE("Failed max number of keys in blob invariant %u", info.fNumPipelineKeys);
-        return false;
-    }
-    *epochOfSave = info.fEpochOfSave;
-
-    keysOut->reserve(info.fNumPipelineKeys);
-    for (int i = 0; i < info.fNumPipelineKeys; ++i) {
-        KeyPrefix prefix;
-        bytes = read_key_prefix(bytes, &prefix);
-        if (!bytes.begin()) {
-            ALOGE("Failed to read serialized key blob key prefix");
-            return false;
-        }
-        if (prefix.fKeySizeInBytes > kMaxSerializedKeySizeInBytes) {
-            ALOGE("Failed max serialized key size invariant %u", prefix.fKeySizeInBytes);
-            return false;
-        }
-        sk_sp<SkData> key = prefix.fKeySizeInBytes
-                ? SkData::MakeUninitialized(prefix.fKeySizeInBytes)
-                : nullptr;
-        bytes = read_key_data(bytes, key.get());
-        if (!bytes.begin()) {
-            ALOGE("Failed to read serialized key blob key data");
-            return false;
-        }
-
-        keysOut->push_back({prefix.fLastUseEpoch, std::move(key)});
-    }
-
-    return true;
-}
-
 // Gather reduces the current set of tracked Pipelines down to a set to be
 // serialized and returns that set. As part of this it enforces the following
 // constraints:
@@ -436,7 +244,7 @@ std::vector<PipelineCallbackHandler::SerializedKeyInfo> PipelineCallbackHandler:
         const PipelineMap& map, uint32_t currentEpoch, uint32_t* epochOfSave) {
     std::vector<SerializedKeyInfo> result;
 
-    size_t totalMemInBlob = kHeaderSizeInBytes;
+    size_t totalMemInBlob = 0;
     uint32_t rebaseEpoch = currentEpoch;
 
     result.reserve(map.size());
@@ -449,7 +257,6 @@ std::vector<PipelineCallbackHandler::SerializedKeyInfo> PipelineCallbackHandler:
             if (epochDelta > kTooOldInEpochs) {
                 continue;
             }
-            totalMemInBlob += kKeyPrefixSizeInBytes;
             totalMemInBlob += value->mSerializedKey->size();
             rebaseEpoch = std::min(rebaseEpoch, value->mLastUsageEpoch);
             result.push_back({value->mLastUsageEpoch, value->mSerializedKey});
@@ -470,7 +277,6 @@ std::vector<PipelineCallbackHandler::SerializedKeyInfo> PipelineCallbackHandler:
               });
 
     while (totalMemInBlob > kMaxBlobSizeInBytes) {
-        totalMemInBlob -= kKeyPrefixSizeInBytes;
         totalMemInBlob -= result.back().mSerializedKey->size();
         result.pop_back();
     }
@@ -512,40 +318,10 @@ bool PipelineCallbackHandler::maybeSaveCache() {
     uint32_t epochOfSave = 0;
     std::vector<SerializedKeyInfo> pipelinesToSave = Gather(mMap, mCurrentEpoch, &epochOfSave);
 
-    sk_sp<SkData> blob = CreateBlob(pipelinesToSave, epochOfSave);
-    if (!blob) {
-        return false;
-    }
-
     mPipelineAddedSinceLastSave = false;
     mEpochOfLastSave = mCurrentEpoch;
 
-    return SerializedPipelineKeyCache::Store(mIsProtected, *blob);
-}
-
-bool PipelineCallbackHandler::initFromDisk() {
-    std::lock_guard<std::mutex> guard(mMutex);
-
-    if (!mStoreSerializedKeys) {
-        return false;
-    }
-
-    sk_sp<SkData> result = SerializedPipelineKeyCache::Load(mIsProtected);
-    if (!result) {
-        return false;
-    }
-
-    uint32_t epochOfSave = 0;
-    if (!UnpackBlob(result.get(), &mKeysFromFile, &epochOfSave)) {
-        return false;
-    }
-
-    mCurrentEpoch = epochOfSave;
-    mEpochOfLastSave = epochOfSave;
-
-    mStartTime = std::chrono::steady_clock::now();
-    mLastEpochUpdateTime = mStartTime;
-    return true;
+    return SerializedPipelineKeyCache::Store(mIsProtected, epochOfSave, std::move(pipelinesToSave));
 }
 
 void PipelineCallbackHandler::reset() {

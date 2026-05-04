@@ -78,10 +78,6 @@ public:
         SerializedPipelineKeyCache::OverrideFilename(filename);
     }
 
-    static void OverrideSaveDelay(uint32_t delayMS) {
-        SerializedPipelineKeyCache::OverrideSaveDelay(delayMS);
-    }
-
     static uint32_t NumSaves() { return SerializedPipelineKeyCache::NumSaves(); }
 };
 
@@ -214,7 +210,6 @@ TEST(GraphiteRenderEnginePrecompileTest, serializedKeys) {
 
     skia::GraphiteVkRenderEngineTestUtils::AutoForceOnSerialization afos;
     SerializedPipelineKeyCacheTestUtils::OverrideFilename(cleaner.getFullName());
-    SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(1 /* ms */);
 
     int numWarmFromFirstPass = 0;
     int numPrecompFromFirstPass = 0;

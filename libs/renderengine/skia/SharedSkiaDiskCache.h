@@ -16,7 +16,8 @@
 
 #pragma once
 
-#include <FileBlobCache.h>
+#include "compat/PipelineCallbackHandler.h"
+
 #include <SkRefCnt.h>
 #include <utils/Mutex.h>
 
@@ -28,49 +29,49 @@ class SkData;
 
 namespace android::renderengine::skia {
 
-// SharedSkiaDiskCache attempts to isolate the management of the FileBlobCache from
-// any interface obligations (c.f. b/487728260).
-//
 // To use this class one should:
-//    Call setFilename() to enable the rest of the API. If setFilename() isn't called
-//    the load() and store() calls won't do anything.
+//     Provide a non-null filename in the constructor
+//     Call enable first to enable reading and writing
+//     Call setDriverVersion to provide identification information
 //
-//    Before load/store are called, call init(). If the filename has been set this
-//    will load the cache contents.
+// If any of those steps are skipped the load and store methods will
+// be inoperative.
+//
+// For the setDriverVersion call, if the provided identity doesn't match the value
+// stored in the file, the load will return nothing.
 class SharedSkiaDiskCache {
 public:
     void enable() EXCLUDES(mMutex);
 
     /**
-     * This call loads the cache contents from disk,
-     * checks that the on-disk cache matches a provided identity,
-     * and puts the Cache into an initialized state, such that it is
-     * able to insert and retrieve entries from the cache. If identity is
-     * non-null and validation fails, the cache is initialized but contains
-     * no data. If size is less than zero, the cache is initialized but
-     * contains no data.
+     * If a valid filename has been provided and enable has been called,
+     * setDriverVersion simply stores away the provided version number and
+     * marks the cache as having been successfully initialized.
      *
      * When not in the initialized state the load and store methods will return without
      * performing any cache operations.
-     * Returns if validation succeeded.
      */
-    bool setDriverVersion(uint32_t driverVersion) EXCLUDES(mMutex);
+    void setDriverVersion(uint32_t driverVersion) EXCLUDES(mMutex);
 
     /**
-     * "load" attempts to retrieve the value blob associated with a given key
-     * from cache.
+     * "load" attempts to retrieve all the data from the file.
      */
-    sk_sp<SkData> load(const SkData& key) EXCLUDES(mMutex);
+    void load(uint32_t* unprotectedEpochOfSave,
+              std::vector<PipelineCallbackHandler::SerializedKeyInfo>* unprotectedKeys,
+              uint32_t* protectedEpochOfSave,
+              std::vector<PipelineCallbackHandler::SerializedKeyInfo>* protectedKeys)
+            EXCLUDES(mMutex);
 
     /**
-     * "store" attempts to insert a new key/value blob pair into the cache.
+     * "store" takes ownership of the pipelines and may kick off a save to disk.
      */
-    bool store(const SkData& key, const SkData& data) NO_THREAD_SAFETY_ANALYSIS;
+    bool store(bool isProtected, uint32_t epochOfSave,
+               std::vector<PipelineCallbackHandler::SerializedKeyInfo>&& pipelineKeysToSave)
+            NO_THREAD_SAFETY_ANALYSIS;
 
 protected:
     // Creation and (the lack of) destruction is handled internally.
-    SharedSkiaDiskCache(const char* filename, size_t maxKeySize, size_t maxValueSize,
-                        size_t maxTotalSize, uint32_t saveDelayMS);
+    SharedSkiaDiskCache(const char* filename);
 
 private:
     // Copying is disallowed.
@@ -78,23 +79,10 @@ private:
     void operator=(const SharedSkiaDiskCache&) = delete;
 
     /**
-     * "validateCache" updates the cache to match 'mDriverVersion'.  If the
-     * cache currently has the wrong identity, all entries in the cache are cleared.
+     * "saveToDisk" is a helper function that may kick off a thread to
+     * actually save the keys to disk.
      */
-    bool validateCache() REQUIRES(mMutex);
-
-    /**
-     * Helper for BlobCache::set to trace the result and ensure the identity hash
-     * does not get evicted.
-     */
-    void set(const void* key, size_t keySize, const void* value, size_t valueSize) REQUIRES(mMutex);
-
-    /**
-     * "saveToDiskLocked" attempts to save the current contents of the cache to
-     * disk. If the identity hash exists, we will insert the identity hash into
-     * the cache for next validation.
-     */
-    void saveToDiskLocked() REQUIRES(mMutex);
+    void saveToDisk() REQUIRES(mMutex);
 
     /**
      * "mMutex" prevents concurrent access to the member variables. It must be
@@ -102,78 +90,50 @@ private:
      */
     std::mutex mMutex;
 
+    bool mEnabled GUARDED_BY(mMutex) = false;
+
     /**
      * "mInitialized" indicates whether the Cache is in the initialized
      * state.  It is initialized to false at construction time, and gets set to
-     * true when SetDriverVersion is called.
+     * true when setDriverVersion is called.
      * When in this state, the cache behaves as normal.  When not,
      * the load and store methods will return without performing any cache
      * operations.
      */
     bool mInitialized GUARDED_BY(mMutex) = false;
 
-    /**
-     * "mBlobCache" is the cache in which the key/value blob pairs are stored.
-     * The blob cache contains the Android build number. We treat version mismatches
-     * as an empty cache (logic implemented in BlobCache::unflatten).
-     */
-    std::unique_ptr<FileBlobCache> mBlobCache GUARDED_BY(mMutex);
-
-    bool mEnabled GUARDED_BY(mMutex) = false;
+    bool mSavesDisabled GUARDED_BY(mMutex) = false; // debugging only
 
     /**
-     * "mSavePending" indicates whether or not a deferred save operation is
-     * pending.
+     * "mSavePending" indicates whether or not a threaded save operation is
+     * in flight. On every store call, a deferred save is initiated if one
+     * is not already in progress.
      */
     bool mSavePending GUARDED_BY(mMutex) = false;
 
+    /**
+     * The number of times the keys have actually been written out to a file.
+     */
     uint32_t mNumSaves GUARDED_BY(mMutex) = 0;
 
     /**
-     * This stores the driver version provided by RenderEngine. Because there
-     * is no specified bad version 'mInitialized' is used to mark if it has
-     * been set.
+     * For Vulkan, this should be the value of VkPhysicalDeviceProperties::driverVersion.
      */
     uint32_t mDriverVersion GUARDED_BY(mMutex) = 0;
 
+    uint32_t mUnprotectedEpochOfSave GUARDED_BY(mMutex) = 0;
+    uint32_t mProtectedEpochOfSave GUARDED_BY(mMutex) = 0;
+    std::vector<PipelineCallbackHandler::SerializedKeyInfo> mUnprotectedKeys GUARDED_BY(mMutex);
+    std::vector<PipelineCallbackHandler::SerializedKeyInfo> mProtectedKeys GUARDED_BY(mMutex);
+
     /**
      * "mFilename" is the name of the file for storing cache contents in between
-     * program invocations.  It is initialized to an empty string at
-     * construction time, and can be set with the setCacheFilename method.  An
-     * empty string indicates that the cache should not be saved to or restored
-     * from disk.
+     * program invocations.
      */
     std::string mFilename GUARDED_BY(mMutex);
 
-    /**
-     * "mIDHash" is the current identity hash for the cache validation. It is
-     * initialized to an empty vector at construction time, and its content is
-     * generated in the call of the validateCache method. An empty vector
-     * indicates that cache validation is not performed, and the hash should
-     * not be stored on disk.
-     */
-    std::vector<uint8_t> mIDHash GUARDED_BY(mMutex);
-
-    static constexpr size_t kInvalidCacheSize = std::numeric_limits<size_t>::max();
-
-    /**
-     * "sIDKey" is the cache key of the identity hash
-     */
-    static constexpr uint32_t sIDKey = 0;
-
-    // Ctor parameters - passed on to FileBlobCache in init()
-    const size_t mMaxKeySize;
-    const size_t mMaxValueSize;
-    const size_t mMaxTotalSize;
-    /**
-     *  The time in milliseconds to wait before saving newly inserted cache entries.
-     *
-     *  WARNING: setting this to 0 will disable writing the cache to disk.
-     */
-    uint32_t mDeferredSaveDelayMs = 4 * 1000;
-
-    friend class SerializedPipelineKeyCache; // for overrideFilename for testing
-    friend class SharedSkiaDiskCacheUtils;   // used for unit testing
+    friend class SerializedPipelineKeyCache; // for unit testing
+    friend class SharedSkiaDiskCacheUtils;   // for unit testing
 };
 
 } /* namespace android::renderengine::skia */

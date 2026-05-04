@@ -20,18 +20,15 @@
 
 namespace android::renderengine::skia {
 
+using SerializedKeyInfo = PipelineCallbackHandler::SerializedKeyInfo;
+
 static const char* kDefaultGraphiteSerializedKeyCacheFilename =
         "/data/misc/surfaceflinger/skia_graphite_serialized_keys";
 
 SharedSkiaDiskCache SerializedPipelineKeyCache::sGraphiteSerializedPipelineKeyCache(
-        kDefaultGraphiteSerializedKeyCacheFilename, SerializedPipelineKeyCache::kMaxKeySize,
-        SerializedPipelineKeyCache::kMaxValueSize, SerializedPipelineKeyCache::kMaxTotalSize,
-        SerializedPipelineKeyCache::kDeferredSaveDelaySeconds);
+        kDefaultGraphiteSerializedKeyCacheFilename);
 
-SerializedPipelineKeyCache::SerializedPipelineKeyCache() {
-    static_assert(sizeof(kGraphiteSerializedPipelineKeyCacheKeyProtected) == kMaxKeySize);
-    static_assert(sizeof(kGraphiteSerializedPipelineKeyCacheKeyUnprotected) == kMaxKeySize);
-}
+SerializedPipelineKeyCache::SerializedPipelineKeyCache() {}
 
 void SerializedPipelineKeyCache::Enable() {
     sGraphiteSerializedPipelineKeyCache.enable();
@@ -42,19 +39,14 @@ void SerializedPipelineKeyCache::OverrideFilename(const std::string& filename) {
     sGraphiteSerializedPipelineKeyCache.mFilename = filename;
 }
 
-void SerializedPipelineKeyCache::OverrideSaveDelay(uint32_t delayMS) {
-    std::lock_guard lock(sGraphiteSerializedPipelineKeyCache.mMutex);
-    sGraphiteSerializedPipelineKeyCache.mDeferredSaveDelayMs = delayMS;
-}
-
 void SerializedPipelineKeyCache::DisableSaves() {
     std::lock_guard lock(sGraphiteSerializedPipelineKeyCache.mMutex);
-    sGraphiteSerializedPipelineKeyCache.mDeferredSaveDelayMs = 0;
+    sGraphiteSerializedPipelineKeyCache.mSavesDisabled = true;
 }
 
 void SerializedPipelineKeyCache::EnableSaves() {
     std::lock_guard lock(sGraphiteSerializedPipelineKeyCache.mMutex);
-    sGraphiteSerializedPipelineKeyCache.mDeferredSaveDelayMs = 1;
+    sGraphiteSerializedPipelineKeyCache.mSavesDisabled = false;
 }
 
 uint32_t SerializedPipelineKeyCache::NumSaves() {
@@ -71,27 +63,28 @@ void SerializedPipelineKeyCache::Reset() {
     std::lock_guard lock(sGraphiteSerializedPipelineKeyCache.mMutex);
 
     sGraphiteSerializedPipelineKeyCache.mInitialized = false;
-    sGraphiteSerializedPipelineKeyCache.mBlobCache.reset();
+    sGraphiteSerializedPipelineKeyCache.mUnprotectedEpochOfSave = 0;
+    sGraphiteSerializedPipelineKeyCache.mUnprotectedKeys.clear();
+    sGraphiteSerializedPipelineKeyCache.mProtectedEpochOfSave = 0;
+    sGraphiteSerializedPipelineKeyCache.mProtectedKeys.clear();
 }
 
 void SerializedPipelineKeyCache::SetDriverVersion(uint32_t driverVersion) {
     sGraphiteSerializedPipelineKeyCache.setDriverVersion(driverVersion);
 }
 
-sk_sp<SkData> SerializedPipelineKeyCache::Load(bool isProtected) {
-    uint32_t key = isProtected ? kGraphiteSerializedPipelineKeyCacheKeyProtected
-                               : kGraphiteSerializedPipelineKeyCacheKeyUnprotected;
-    sk_sp<SkData> keyData = SkData::MakeWithoutCopy(&key, sizeof(uint32_t));
-
-    return sGraphiteSerializedPipelineKeyCache.load(*keyData);
+void SerializedPipelineKeyCache::Load(uint32_t* unprotectedEpochOfSave,
+                                      std::vector<SerializedKeyInfo>* unprotectedKeys,
+                                      uint32_t* protectedEpochOfSave,
+                                      std::vector<SerializedKeyInfo>* protectedKeys) {
+    sGraphiteSerializedPipelineKeyCache.load(unprotectedEpochOfSave, unprotectedKeys,
+                                             protectedEpochOfSave, protectedKeys);
 }
 
-bool SerializedPipelineKeyCache::Store(bool isProtected, const SkData& data) {
-    uint32_t key = isProtected ? kGraphiteSerializedPipelineKeyCacheKeyProtected
-                               : kGraphiteSerializedPipelineKeyCacheKeyUnprotected;
-    sk_sp<SkData> keyData = SkData::MakeWithoutCopy(&key, sizeof(uint32_t));
-
-    return sGraphiteSerializedPipelineKeyCache.store(*keyData, data);
+bool SerializedPipelineKeyCache::Store(bool isProtected, uint32_t epochOfSave,
+                                       std::vector<SerializedKeyInfo>&& pipelinesToSave) {
+    return sGraphiteSerializedPipelineKeyCache.store(isProtected, epochOfSave,
+                                                     std::move(pipelinesToSave));
 }
 
 } /* namespace android::renderengine::skia */
