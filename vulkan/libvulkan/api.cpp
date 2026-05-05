@@ -156,9 +156,12 @@ class OverrideLayerNames {
         if (!is_instance_)
             return;
 
+        // Get the list of per-application "debug" (a.k.a. implicit) layers that
+        // apply to this application
         GetLayersFromSettings();
 
-        // If no layers specified via Settings, check legacy properties
+        // If no per-application debug layers are specified, get the legacy
+        // lists of global "debug" (a.k.a. implicit) layers and prioritize them
         if (implicit_layers_.count <= 0) {
             ParseDebugVulkanLayers();
             ParseDebugVulkanLayer();
@@ -185,6 +188,8 @@ class OverrideLayerNames {
         }
     }
 
+    // Read and parse the documented legacy list of global "debug"
+    // (a.k.a. implicit) layers (i.e. "debug.vulkan.layers")
     void ParseDebugVulkanLayers() {
         // debug.vulkan.layers specifies colon-separated layer names
         char prop[PROPERTY_VALUE_MAX];
@@ -208,6 +213,8 @@ class OverrideLayerNames {
             AddImplicitLayer(prio, p, strlen(p));
     }
 
+    // Read and parse the UNDOCUMENTED legacy lists of prioritized global
+    // "debug" (a.k.a. implicit) layers (i.e. "debug.vulkan.layer.<priority>")
     void ParseDebugVulkanLayer() {
         // Checks for consecutive debug.vulkan.layer.<priority> system
         // properties after always checking an initial fixed range.
