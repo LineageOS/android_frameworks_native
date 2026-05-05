@@ -36,6 +36,7 @@
 #include <android-base/logging.h>
 #include <android-base/result.h>
 #include <gmock/gmock.h>
+#include <gui/DisplayInfo.h>
 #include <input/InputDevice.h>
 #include <input/KeyCharacterMap.h>
 #include <input/KeyLayoutMap.h>
@@ -47,6 +48,7 @@
 #include <utils/Timers.h>
 
 #include "InputReaderTracer.h"
+#include "PointerControllerInterface.h"
 
 namespace android {
 
@@ -196,7 +198,9 @@ public:
 class MockPointerChoreographerPolicyInterface : public PointerChoreographerPolicyInterface {
 public:
     MOCK_METHOD(std::shared_ptr<PointerControllerInterface>, createPointerController,
-                (PointerControllerInterface::ControllerType), (override));
+                (PointerControllerInterface::ControllerType type,
+                 const std::vector<gui::DisplayInfo>& initialDisplayInfos),
+                (override));
     MOCK_METHOD(void, notifyPointerDisplayIdChanged,
                 (ui::LogicalDisplayId displayId, const vec2& position), (override));
     MOCK_METHOD(bool, isInputMethodConnectionActive, (), (override));
