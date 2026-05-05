@@ -27,6 +27,7 @@
 #include <android-base/logging.h>
 #include <android-base/unique_fd.h>
 #include <binder/IBinder.h>
+#include <ftl/enum.h>
 #include <utils/StrongPointer.h>
 
 namespace android {
@@ -92,6 +93,26 @@ void TestInputChannel::assertFinishMessage(uint32_t seq, bool handled) {
             << ". Handled value mismatch. Message val: " << std::boolalpha
             << finishMessage.body.finished.handled << "Expected val: " << handled
             << std::noboolalpha;
+    mSentMessages.pop();
+}
+
+void TestInputChannel::assertTimelineMessage(int32_t inputEventId, nsecs_t gpuCompletedTime,
+                                             nsecs_t presentTime) {
+    ASSERT_FALSE(mSentMessages.empty())
+            << "TestInputChannel " << getName() << ". Cannot assert. mSentMessages is empty.";
+
+    const InputMessage& timelineMessage = mSentMessages.front();
+
+    EXPECT_EQ(timelineMessage.header.type, InputMessage::Type::TIMELINE)
+            << "TestInputChannel " << getName() << ". Expected TIMELINE message, got "
+            << ftl::enum_string(timelineMessage.header.type);
+
+    EXPECT_EQ(timelineMessage.body.timeline.eventId, inputEventId);
+    EXPECT_EQ(timelineMessage.body.timeline.graphicsTimeline[GraphicsTimeline::GPU_COMPLETED_TIME],
+              gpuCompletedTime);
+    EXPECT_EQ(timelineMessage.body.timeline.graphicsTimeline[GraphicsTimeline::PRESENT_TIME],
+              presentTime);
+
     mSentMessages.pop();
 }
 

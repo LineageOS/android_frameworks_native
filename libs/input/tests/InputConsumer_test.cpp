@@ -597,4 +597,17 @@ TEST_F(InputConsumerTest, EarlyReturnOnError) {
     EXPECT_EQ(mKeyEvents.front()->getKeyCode(), AKEYCODE_B);
 }
 
+TEST_F(InputConsumerTest, TimelinePublisherSendsMessage) {
+    sp<InputConsumerNoResampling::TimelinePublisher> publisher = mConsumer->getTimelinePublisher();
+    ASSERT_NE(publisher, nullptr);
+
+    publisher->enqueueTimeline(/*inputEventId=*/42, /*gpuCompletedTime=*/1000,
+                               /*presentTime=*/2000);
+
+    mLooper->pollOnce(0);
+
+    mClientTestChannel->assertTimelineMessage(/*inputEventId=*/42, /*gpuCompletedTime=*/1000,
+                                              /*presentTime=*/2000);
+}
+
 } // namespace android

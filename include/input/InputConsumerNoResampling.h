@@ -16,15 +16,14 @@
 
 #pragma once
 
-#include <atomic>
 #include <expected>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
-#include <input/BlockingQueue.h>
 #include <input/Input.h>
 #include <input/InputTransport.h>
 #include <input/Resampler.h>
@@ -85,6 +84,34 @@ public:
 class InputConsumerNoResampling final {
 public:
     /**
+     * A class to publish timeline metrics for input events.
+     * The implementation must be thread-safe as it may be called from the RenderThread.
+     * Events are queued and processed on the Looper thread to ensure safe interaction
+     * with the InputConsumer.
+     */
+    class TimelinePublisher : public MessageHandler {
+    public:
+        struct Timeline {
+            int32_t inputEventId;
+            nsecs_t gpuCompletedTime;
+            nsecs_t presentTime;
+        };
+
+        TimelinePublisher(InputConsumerNoResampling* consumer, sp<Looper> looper);
+        void enqueueTimeline(int32_t inputEventId, nsecs_t gpuCompletedTime, nsecs_t presentTime);
+        void handleMessage(const Message& message) override;
+        void stop();
+
+    private:
+        static constexpr int MSG_HANDLE_TIMELINE = 0;
+
+        InputConsumerNoResampling* mConsumer;
+        sp<Looper> mLooper;
+
+        std::mutex mLock;
+        std::vector<Timeline> mPendingTimelineEvents GUARDED_BY(mLock);
+    };
+    /**
      * @param callbacks are used to interact with InputConsumerNoResampling. They're called whenever
      * the event is ready to consume.
      * @param looper needs to be sp and not shared_ptr because it inherits from
@@ -103,7 +130,9 @@ public:
      * Must be called exactly once for each event received through the callbacks.
      */
     void finishInputEvent(uint32_t seq, bool handled);
-    void enqueueTimeline(int32_t inputEventId, nsecs_t gpuCompletedTime, nsecs_t presentTime);
+
+    sp<TimelinePublisher> getTimelinePublisher();
+
     /**
      * If you want to consume all events immediately (disable batching), then you still must call
      * this. For requestedFrameTime, use a std::nullopt. It is not guaranteed that the consumption
@@ -144,35 +173,6 @@ public:
     std::unique_ptr<InputChannel> stopProcessing();
 
 private:
-    struct Timeline {
-        int32_t inputEventId;
-        nsecs_t gpuCompletedTime;
-        nsecs_t presentTime;
-    };
-
-    /**
-     * TimelineMessageHandler holds a reference to InputConsumerNoResampling.
-     * This is safe because:
-     * 1. Lifetime: TimelineMessageHandler is solely owned by InputConsumerNoResampling (via sp)
-     *    and no other references are shared externally, so it cannot outlive
-     *    InputConsumerNoResampling.
-     * 2. Dispatch Safety: Messages are posted to the looper using WeakMessageHandler.
-     *    If InputConsumerNoResampling is destroyed, WeakMessageHandler will fail to
-     *    promote the weak reference and will safely drop the message instead of
-     *    invoking it on a dangling reference.
-     *    Note that a race can occur if the consumer is destroyed after the weak
-     *    pointer is promoted to sp, but this is safe because the destructor is
-     *    guaranteed to run on the same looper thread.
-     */
-    class TimelineMessageHandler : public MessageHandler {
-    public:
-        TimelineMessageHandler(InputConsumerNoResampling& consumer) : mConsumer(consumer) {}
-        void handleMessage(const Message&) override { mConsumer.handleTimelineMessage(); }
-
-    private:
-        InputConsumerNoResampling& mConsumer;
-    };
-
     std::unique_ptr<InputChannel> mChannel;
     sp<Looper> mLooper;
     InputConsumerCallbacks& mCallbacks;
@@ -180,6 +180,7 @@ private:
     std::string mProcessingTraceTag;
     std::string mLifetimeTraceTag;
     int32_t mLifetimeTraceCookie;
+    sp<TimelinePublisher> mTimelinePublisher;
 
     /**
      * A map to manage multidevice resampling. Each contained resampler is never null. This map is
@@ -206,38 +207,11 @@ private:
     sp<LooperEventCallback> mCallback;
 
     /**
-     * mTimelineQueue is used to safely pass timeline data from the Render Thread
-     * to the Looper Thread.
-     *
-     * We use a BlockingQueue here because:
-     * - mOutboundQueue is not thread-safe and is only accessed on the looper thread.
-     * - Locking mOutboundQueue instead would add overhead to finishInputEvent,
-     *   which is on the hot path for every input event.
-     */
-    BlockingQueue<Timeline> mTimelineQueue;
-    /**
-     * Handler used to receive timeline messages on the looper thread.
-     */
-    sp<TimelineMessageHandler> mTimelineMessageHandler;
-    /*
-     * Weak reference to the timeline message handler.
-     */
-    sp<WeakMessageHandler> mWeakTimelineMessageHandler;
-    /**
-     * Flag to track if a timeline message is pending on the looper.
-     */
-    std::atomic<bool> mTimelineMessagePending{false};
-    /**
      * The actual code that executes when the looper encounters available data on the InputChannel.
      */
     int handleReceiveCallback(int events);
     int mFdEvents;
     void setFdEvents(int events);
-
-    /**
-     * Drains `mTimelineQueue` and processes the timeline events.
-     */
-    void handleTimelineMessage();
 
     void ensureCalledOnLooperThread(const char* func) const;
 

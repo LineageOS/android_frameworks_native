@@ -486,8 +486,9 @@ void InputPublisherAndConsumerNoResamplingTest::handleMessage(const Message& mes
                 ADD_FAILURE() << "Couldn't get the 'reportTimeline' args in time";
                 return;
             }
-            mConsumer->enqueueTimeline(args->inputEventId, args->gpuCompletedTime,
-                                       args->presentTime);
+            mConsumer->getTimelinePublisher()->enqueueTimeline(args->inputEventId,
+                                                               args->gpuCompletedTime,
+                                                               args->presentTime);
             break;
         }
         case LooperMessage::BLOCK_LOOPER: {

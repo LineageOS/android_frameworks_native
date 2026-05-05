@@ -18,11 +18,14 @@
 #define ATRACE_TAG ATRACE_TAG_INPUT
 
 #include <inttypes.h>
+#include <mutex>
 #include <set>
+#include <vector>
 
 #include <android-base/logging.h>
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
+#include <android-base/thread_annotations.h>
 #include <cutils/properties.h>
 #include <ftl/enum.h>
 #include <utils/Trace.h>
@@ -46,8 +49,6 @@ using android::base::Result;
  */
 const bool DEBUG_TRANSPORT_CONSUMER =
         __android_log_is_loggable(ANDROID_LOG_DEBUG, LOG_TAG "Consumer", ANDROID_LOG_INFO);
-
-constexpr int MSG_HANDLE_TIMELINE = 0;
 
 std::unique_ptr<KeyEvent> createKeyEvent(const InputMessage& msg) {
     std::unique_ptr<KeyEvent> event = std::make_unique<KeyEvent>();
@@ -163,20 +164,87 @@ InputMessage createFinishedMessage(uint32_t seq, bool handled, nsecs_t consumeTi
     return msg;
 }
 
-InputMessage createTimelineMessage(int32_t inputEventId, nsecs_t gpuCompletedTime,
-                                   nsecs_t presentTime) {
-    InputMessage msg;
-    msg.header.type = InputMessage::Type::TIMELINE;
-    msg.header.seq = 0;
-    msg.body.timeline.eventId = inputEventId;
-    msg.body.timeline.graphicsTimeline[GraphicsTimeline::GPU_COMPLETED_TIME] = gpuCompletedTime;
-    msg.body.timeline.graphicsTimeline[GraphicsTimeline::PRESENT_TIME] = presentTime;
-    return msg;
-}
-
 } // namespace
 
 // --- InputConsumerNoResampling ---
+
+/**
+ * TimelinePublisher is responsible for publishing timeline metrics for input events.
+ * It marshals calls from the RenderThread to the Looper thread to ensure safe interaction
+ * with the InputConsumerNoResampling.
+ *
+ * Lifetime and Thread Safety:
+ * 1. Lifetime: TimelinePublisher is shared with the RenderThread via sp<>,
+ *    so it can outlive InputConsumerNoResampling. To prevent accessing a dangling
+ *    pointer, stop() is called during the destruction of InputConsumerNoResampling
+ *    to null out the mConsumer pointer under lock.
+ * 2. Dispatch Safety: Messages are posted to the looper using a strong reference
+ *    to this. If InputConsumerNoResampling is destroyed, stop() removes all pending
+ *    messages. If a message executes after stop() but before being removed (or if
+ *    it was already in-flight), it will see mConsumer as nullptr and safely return early.
+ *    Since both handleMessage and stop run on the same Looper thread, they cannot
+ *    race with each other.
+ */
+InputConsumerNoResampling::TimelinePublisher::TimelinePublisher(InputConsumerNoResampling* consumer,
+                                                                sp<Looper> looper)
+      : mConsumer(consumer), mLooper(std::move(looper)) {}
+
+void InputConsumerNoResampling::TimelinePublisher::enqueueTimeline(int32_t inputEventId,
+                                                                   nsecs_t gpuCompletedTime,
+                                                                   nsecs_t presentTime) {
+    bool wasEmpty;
+    {
+        std::scoped_lock lock(mLock);
+        wasEmpty = mPendingTimelineEvents.empty();
+        mPendingTimelineEvents.push_back({inputEventId, gpuCompletedTime, presentTime});
+    }
+
+    if (wasEmpty) {
+        mLooper->sendMessage(sp<TimelinePublisher>::fromExisting(this),
+                             Message(MSG_HANDLE_TIMELINE));
+    }
+}
+
+void InputConsumerNoResampling::TimelinePublisher::handleMessage(const Message& /*message*/) {
+    // This is safe because `mConsumer` is only modified on the looper thread.
+    if (mConsumer == nullptr) return;
+
+    std::vector<Timeline> eventsToProcess;
+    {
+        std::scoped_lock lock(mLock);
+        eventsToProcess = std::move(mPendingTimelineEvents);
+    }
+
+    if (eventsToProcess.empty()) return;
+
+    for (const Timeline& timeline : eventsToProcess) {
+        InputMessage msg;
+        msg.header.type = InputMessage::Type::TIMELINE;
+        msg.header.seq = 0;
+        msg.body.timeline.eventId = timeline.inputEventId;
+        msg.body.timeline.graphicsTimeline[GraphicsTimeline::GPU_COMPLETED_TIME] =
+                timeline.gpuCompletedTime;
+        msg.body.timeline.graphicsTimeline[GraphicsTimeline::PRESENT_TIME] = timeline.presentTime;
+
+        mConsumer->mOutboundQueue.push(msg);
+    }
+    mConsumer->processOutboundEvents();
+}
+
+void InputConsumerNoResampling::TimelinePublisher::stop() {
+    LOG_ALWAYS_FATAL_IF(Looper::getForThread() != mLooper,
+                        "The function %s can only be called on the looper thread", __func__);
+    {
+        std::scoped_lock lock(mLock);
+        mConsumer = nullptr;
+        mPendingTimelineEvents.clear();
+    }
+    mLooper->removeMessages(sp<TimelinePublisher>::fromExisting(this));
+}
+
+sp<InputConsumerNoResampling::TimelinePublisher> InputConsumerNoResampling::getTimelinePublisher() {
+    return mTimelinePublisher;
+}
 
 InputConsumerNoResampling::InputConsumerNoResampling(
         std::unique_ptr<InputChannel> channel, sp<Looper> looper, InputConsumerCallbacks& callbacks,
@@ -190,8 +258,7 @@ InputConsumerNoResampling::InputConsumerNoResampling(
         mLifetimeTraceTag(android::base::StringPrintf("InputConsumer lifetime on %s (%p)",
                                                       mChannel->getName().c_str(), this)),
         mLifetimeTraceCookie(static_cast<int32_t>(reinterpret_cast<std::uintptr_t>(this))),
-        mTimelineMessageHandler(sp<TimelineMessageHandler>::make(*this)),
-        mWeakTimelineMessageHandler(sp<WeakMessageHandler>::make(mTimelineMessageHandler)),
+        mTimelinePublisher(sp<TimelinePublisher>::make(this, mLooper)),
         mFdEvents(0) {
     LOG_ALWAYS_FATAL_IF(mLooper == nullptr);
     mCallback = sp<LooperEventCallback>::make(
@@ -299,32 +366,6 @@ bool InputConsumerNoResampling::probablyHasInput() const {
     return (!mBatches.empty()) || (mChannel != nullptr && mChannel->probablyHasInput());
 }
 
-void InputConsumerNoResampling::enqueueTimeline(int32_t inputEventId, nsecs_t gpuCompletedTime,
-                                                nsecs_t presentTime) {
-    mTimelineQueue.emplace(inputEventId, gpuCompletedTime, presentTime);
-    if (!mTimelineMessagePending.exchange(true)) {
-        mLooper->sendMessage(mWeakTimelineMessageHandler, Message(MSG_HANDLE_TIMELINE));
-    }
-}
-
-void InputConsumerNoResampling::handleTimelineMessage() {
-    mTimelineMessagePending.store(false);
-    if (mChannel == nullptr) return;
-    for (;;) {
-        std::optional<Timeline> timeline =
-                mTimelineQueue.popWithTimeout(std::chrono::milliseconds(0));
-        if (!timeline.has_value()) {
-            break;
-        }
-        mOutboundQueue.push(createTimelineMessage(timeline->inputEventId,
-                                                  timeline->gpuCompletedTime,
-                                                  timeline->presentTime));
-    }
-    if (!mOutboundQueue.empty()) {
-        processOutboundEvents();
-    }
-}
-
 nsecs_t InputConsumerNoResampling::popConsumeTime(uint32_t seq) {
     auto it = mConsumeTimes.find(seq);
     // Consume time will be missing if either 'finishInputEvent' is called twice, or if it was
@@ -349,6 +390,7 @@ void InputConsumerNoResampling::setFdEvents(int events) {
 
 std::unique_ptr<InputChannel> InputConsumerNoResampling::stopProcessing() {
     ensureCalledOnLooperThread(__func__);
+    mTimelinePublisher->stop();
     if (mChannel == nullptr) {
         return nullptr;
     }

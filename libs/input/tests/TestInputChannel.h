@@ -53,6 +53,8 @@ public:
 
     void assertFinishMessage(uint32_t seq, bool handled);
 
+    void assertTimelineMessage(int32_t inputEventId, nsecs_t gpuCompletedTime, nsecs_t presentTime);
+
     void assertNoSentMessages() const;
 
     void setLooperFd(int fd) { mLooperFd = fd; }
