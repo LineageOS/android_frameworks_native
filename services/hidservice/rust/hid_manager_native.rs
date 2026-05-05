@@ -117,6 +117,23 @@ impl HidManagerNative {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn insert_device_for_test(&self, path: &str, dev: HidDeviceNative) {
+        self.hidraw_devices.lock().unwrap().insert(path.to_string(), dev);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_device_open_for_test(&self, path: &str) -> bool {
+        let devices = self.hidraw_devices.lock().unwrap();
+        devices.get(path).is_some_and(|dev| dev.session.lock().unwrap().is_some())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_device_owned_for_test(&self, path: &str) -> bool {
+        let devices = self.hidraw_devices.lock().unwrap();
+        devices.get(path).is_some_and(|dev| dev.session.lock().unwrap().is_some())
+    }
+
     pub fn open_device(
         &self,
         info: &HidDeviceInfo,

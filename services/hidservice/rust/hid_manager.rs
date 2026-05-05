@@ -96,6 +96,42 @@ impl HidManager {
             permission_checker,
         }
     }
+
+    fn check_permission_and_enforce_revocation(
+        &self,
+        info: &HidDeviceInfo,
+        package_name: Option<&str>,
+    ) -> BinderResult<()> {
+        if let Err(status) = self.permission_checker.check_permission(package_name) {
+            if status.exception_code() == binder::ExceptionCode::SECURITY {
+                log::warn!(
+                    "Permission revoked for device {:?}. Revoking device ownership and closing.",
+                    info.hidrawPath
+                );
+                let calling_uid = ThreadState::get_calling_uid();
+                if let Err(close_err) = self.native_manager.close_device(info, calling_uid) {
+                    log::debug!(
+                        "Failed to force close device after permission revocation (caller might not be owner): {:?}",
+                        close_err
+                    );
+                }
+            }
+            return Err(status);
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn new_for_test(
+        permission_checker: Arc<dyn PermissionChecker>,
+        native_manager: HidManagerNative,
+    ) -> Self {
+        HidManager {
+            native_manager,
+            listener_map: Arc::new(Mutex::new(BTreeMap::new())),
+            permission_checker,
+        }
+    }
 }
 
 impl Interface for HidManager {}
@@ -180,7 +216,7 @@ impl IHidManagerAsyncServer for HidManager {
 
     async fn close(&self, info: &HidDeviceInfo) -> BinderResult<()> {
         let package_name = self.native_manager.get_device_owner_package(info);
-        self.permission_checker.check_permission(package_name.as_deref())?;
+        self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager.close_device(info, calling_uid).map_err(Into::into)
     }
@@ -191,7 +227,7 @@ impl IHidManagerAsyncServer for HidManager {
         report: &HidReport,
     ) -> BinderResult<()> {
         let package_name = self.native_manager.get_device_owner_package(info);
-        self.permission_checker.check_permission(package_name.as_deref())?;
+        self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager.send_feature_report(info, report, calling_uid).map_err(Into::into)
     }
@@ -202,14 +238,14 @@ impl IHidManagerAsyncServer for HidManager {
         report_id: i32,
     ) -> BinderResult<HidReport> {
         let package_name = self.native_manager.get_device_owner_package(info);
-        self.permission_checker.check_permission(package_name.as_deref())?;
+        self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager.get_feature_report(info, report_id, calling_uid).map_err(Into::into)
     }
 
     async fn sendOutputReport(&self, info: &HidDeviceInfo, report: &HidReport) -> BinderResult<()> {
         let package_name = self.native_manager.get_device_owner_package(info);
-        self.permission_checker.check_permission(package_name.as_deref())?;
+        self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager.send_output_report(info, report, calling_uid).map_err(Into::into)
     }
@@ -570,5 +606,64 @@ mod tests {
                 panic!("Timed out waiting for getDevices to resolve after InitDone!");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn test_permission_revocation_closes_device() {
+        use crate::hid_device_native::HidDeviceNative;
+        use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
+        use futures::StreamExt;
+        use std::fs::File;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        // Create a fake device
+        let device_info = HidDeviceInfo {
+            vendorId: 0x1234,
+            productId: 0x5678,
+            physicalAddress: "fake".to_string(),
+            uniqueId: "fake".to_string(),
+            reportDescriptor: vec![0x01],
+            transport: HidTransport::USB,
+            name: "fake_dev".to_string(),
+            hidrawPath: path_str.clone(),
+        };
+
+        let device = HidDeviceNative {
+            device_info: device_info.clone(),
+            session: Arc::new(Mutex::new(None)),
+        };
+
+        // Create HidManagerNative using public constructor and inject device
+        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        native_manager.insert_device_for_test(&path_str, device);
+
+        // Create HidManager with MockPermissionChecker (initially succeeding)
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new_for_test(mock_checker.clone(), native_manager.clone()).await;
+
+        // 1. Open the device successfully
+        manager.open(&device_info, "com.example.app").await.expect("Failed to open");
+
+        // Verify it is open and has owner using helpers
+        assert!(native_manager.is_device_open_for_test(&path_str));
+        assert!(native_manager.is_device_owned_for_test(&path_str));
+
+        // 2. Toggle permission checker to fail (revoke permission)
+        mock_checker.set_should_succeed(false);
+
+        // 3. Call sendFeatureReport (should fail with SECURITY error)
+        let report = HidReport::default();
+        let result = manager.sendFeatureReport(&device_info, &report).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+
+        // 4. Verify the device is now closed and owner is cleared using helpers
+        assert!(!native_manager.is_device_open_for_test(&path_str));
+        assert!(!native_manager.is_device_owned_for_test(&path_str));
     }
 }
