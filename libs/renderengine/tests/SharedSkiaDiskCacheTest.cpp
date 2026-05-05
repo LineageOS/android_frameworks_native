@@ -15,14 +15,15 @@
  */
 
 #include "../skia/SharedSkiaDiskCache.h"
+#include "RenderEngineTestUtils.h"
 
 #include <SkData.h>
 
-#include <dirent.h>
 #include <gtest/gtest.h>
 #include <openssl/sha.h>
 
 using namespace android::uirenderer::skiapipeline;
+using namespace android::renderengine::testutils;
 
 namespace android {
 namespace uirenderer {
@@ -68,44 +69,7 @@ public:
 
 namespace {
 
-std::string getExternalStorageFolder() {
-    return getenv("EXTERNAL_STORAGE");
-}
-
-std::string getCacheFilename() {
-    return getExternalStorageFolder() + "/sharedSkiaDiskCacheTest";
-}
-
-bool folderExist(const std::string& folderName) {
-    DIR* dir = opendir(folderName.c_str());
-    if (dir) {
-        closedir(dir);
-        return true;
-    }
-    return false;
-}
-
-/**
- * Attempts to delete the given file, return true if either the deletion was successful or
- * the file did not exist.
- */
-bool deleteFile(const std::string& filePath) {
-    int deleteResult = remove(filePath.c_str());
-    return 0 == deleteResult || ENOENT == errno;
-}
-
-bool clean_up_test_dir() {
-    if (!folderExist(getExternalStorageFolder())) {
-        // don't run the test if external storage folder is not available
-        return false;
-    }
-
-    // remove any test files from previous test run
-    if (!deleteFile(getCacheFilename())) {
-        return false;
-    }
-    return true;
-}
+static const char* kTestFilename = "/skia_shared_disk_cache_test";
 
 void write_to_cache(SharedSkiaDiskCache* cache, uint32_t key, uint32_t value, bool expectedResult) {
     sk_sp<SkData> keyData = SkData::MakeWithoutCopy(&key, sizeof(uint32_t));
@@ -159,10 +123,12 @@ constexpr int kOneBlobCacheSize =
 
 // Try using store and load without ever enabling the cache - both calls should fail
 TEST(SharedSkiaDiskCacheTest, testNoEnable) {
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+            SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                            /* maxKeySize= */ kTestKeySize,
                                            /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                            /* maxTotalSize= */ kOneBlobCacheSize,
@@ -180,13 +146,13 @@ TEST(SharedSkiaDiskCacheTest, testNoEnable) {
     constexpr uint32_t kValue = 777;
     write_to_cache(&cache, kKey, kValue, /* expectedResult= */ false);
     read_from_cache(&cache, kKey, kValue, /* expectedResult= */ false);
-
-    clean_up_test_dir();
 }
 
 // Try using store and load with an empty filename - both calls should fail
 TEST(SharedSkiaDiskCacheTest, testNoFilename) {
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     const std::string kEmptyString;
     SharedSkiaDiskCache cache =
@@ -208,16 +174,16 @@ TEST(SharedSkiaDiskCacheTest, testNoFilename) {
     constexpr uint32_t kValue = 777;
     write_to_cache(&cache, kKey, kValue, /* expectedResult= */ false);
     read_from_cache(&cache, kKey, kValue, /* expectedResult= */ false);
-
-    clean_up_test_dir();
 }
 
 // Try using store and load after setting the filename but not calling init - both calls should fail
 TEST(SharedSkiaDiskCacheTest, testNoInit) {
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+            SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                            /* maxKeySize= */ kTestKeySize,
                                            /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                            /* maxTotalSize= */ kOneBlobCacheSize,
@@ -231,16 +197,16 @@ TEST(SharedSkiaDiskCacheTest, testNoInit) {
     constexpr uint32_t kValue = 777;
     write_to_cache(&cache, kKey, kValue, /* expectedResult= */ false);
     read_from_cache(&cache, kKey, kValue, /* expectedResult= */ false);
-
-    clean_up_test_dir();
 }
 
 // Test reading from a nonexistent file
 TEST(SharedSkiaDiskCacheTest, testNonexistentFile) {
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+            SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                            /* maxKeySize= */ kTestKeySize,
                                            /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                            /* maxTotalSize= */ kOneBlobCacheSize,
@@ -257,16 +223,16 @@ TEST(SharedSkiaDiskCacheTest, testNonexistentFile) {
     constexpr uint32_t kKey = 77;
     constexpr uint32_t kValue = 777;
     read_from_cache(&cache, kKey, kValue, /* expectedResult= */ false); // cache should be empty
-
-    clean_up_test_dir();
 }
 
 // Check that store/load work as expected w/ memory-only cache
 TEST(SharedSkiaDiskCacheTest, testStoreLoad) {
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+            SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                            /* maxKeySize= */ kTestKeySize,
                                            /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                            /* maxTotalSize= */ kOneBlobCacheSize,
@@ -284,14 +250,14 @@ TEST(SharedSkiaDiskCacheTest, testStoreLoad) {
     constexpr uint32_t kValue = 777;
     write_to_cache(&cache, kKey, kValue, /* expectedResult= */ true);
     read_from_cache(&cache, kKey, kValue, /* expectedResult= */ true);
-
-    clean_up_test_dir();
 }
 
 // Test out saving to a file and reading back. This additionally tests out the
 // successful validation path.
 TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     uint32_t identity = 1024;
 
@@ -304,7 +270,7 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
     // Save in the first cache instance
     {
         SharedSkiaDiskCache cache1 =
-                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                                /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                                /* maxTotalSize= */ kOneBlobCacheSize,
@@ -325,7 +291,7 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
     // Load in the cache, verify the key/value pair and then modify the value
     {
         SharedSkiaDiskCache cache2 =
-                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                                /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                                /* maxTotalSize= */ flattenedSize,
@@ -344,7 +310,7 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
     // Reload the cache and verify the modified value
     {
         SharedSkiaDiskCache cache3 =
-                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                                /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                                /* maxTotalSize= */ flattenedSize,
@@ -358,16 +324,16 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
 
         read_from_cache(&cache3, kKey, kValue2, /* expectedResult= */ true);
     }
-
-    clean_up_test_dir();
 }
 
 // Test out cache limits
 TEST(SharedSkiaDiskCacheTest, testCacheLimits) {
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     SharedSkiaDiskCache cache =
-            SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+            SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                            /* maxKeySize= */ kTestKeySize,
                                            /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                            /* maxTotalSize= */ kOneBlobCacheSize,
@@ -400,13 +366,13 @@ TEST(SharedSkiaDiskCacheTest, testCacheLimits) {
 
     result = cache.store(*goodKeyData, *goodValue);
     ASSERT_EQ(result, true);
-
-    clean_up_test_dir();
 }
 
 // Verify that the validation correctly handles changing identities
 TEST(SharedSkiaDiskCacheTest, testValidation) {
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     constexpr uint32_t kKey = 77;
     constexpr uint32_t kValue = 777;
@@ -419,7 +385,7 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
     // Create the cache with the correct identity and save it to disk
     {
         SharedSkiaDiskCache cache1 =
-                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                                /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                                /* maxTotalSize= */ kOneBlobCacheSize,
@@ -441,7 +407,7 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
     // Try loading with the incorrect identity - it should fail and empty the cache
     {
         SharedSkiaDiskCache cache2 =
-                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                                /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                                /* maxTotalSize= */ flattenedSize,
@@ -460,7 +426,7 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
     // Reload w/ correct identity and verify contents
     {
         SharedSkiaDiskCache cache3 =
-                SharedSkiaDiskCacheUtils::Make(getCacheFilename(),
+                SharedSkiaDiskCacheUtils::Make(cleaner.getFullName(),
                                                /* maxKeySize= */ kTestKeySize,
                                                /* maxValueSize= */ SHA256_DIGEST_LENGTH,
                                                /* maxTotalSize= */ flattenedSize,
@@ -475,6 +441,4 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
 
         read_from_cache(&cache3, kKey, kValue, /* expectedResult= */ true);
     }
-
-    clean_up_test_dir();
 }

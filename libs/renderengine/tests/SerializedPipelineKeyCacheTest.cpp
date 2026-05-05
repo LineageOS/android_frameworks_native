@@ -16,10 +16,10 @@
 
 #include "../skia/SerializedPipelineKeyCache.h"
 #include "../skia/compat/PipelineCallbackHandler.h"
+#include "RenderEngineTestUtils.h"
 
 #include <SkData.h>
 
-#include <dirent.h>
 #include <gtest/gtest.h>
 #include <log/log_main.h>
 
@@ -27,6 +27,7 @@
 #include <thread>
 
 using namespace std::chrono_literals;
+using namespace android::renderengine::testutils;
 
 namespace android::uirenderer::skiapipeline {
 
@@ -129,40 +130,7 @@ using android::renderengine::skia::PipelineCallbackHandlerTestUtils;
 
 namespace {
 
-std::string getExternalStorageFolder() {
-    return getenv("EXTERNAL_STORAGE");
-}
-
-std::string getCacheFilename() {
-    return getExternalStorageFolder() + "/skia_graphite_serialized_keys_test";
-}
-
-bool folderExist(const std::string& folderName) {
-    DIR* dir = opendir(folderName.c_str());
-    if (dir) {
-        closedir(dir);
-        return true;
-    }
-    return false;
-}
-
-bool deleteFile(const std::string& filePath) {
-    int deleteResult = remove(filePath.c_str());
-    return 0 == deleteResult || ENOENT == errno;
-}
-
-bool clean_up_test_dir() {
-    if (!folderExist(getExternalStorageFolder())) {
-        // don't run the test if external storage folder is not available
-        return false;
-    }
-
-    // remove any test files from previous test run
-    if (!deleteFile(getCacheFilename())) {
-        return false;
-    }
-    return true;
-}
+static const char* kTestFilename = "/skia_graphite_serialized_keys_test";
 
 void add(PipelineCallbackHandler* handler, uint32_t id) {
     using skgpu::graphite::ContextOptions::PipelineCacheOp::kAddingPipeline;
@@ -225,9 +193,11 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
     constexpr uint32_t kAddWait =
             PipelineCallbackHandlerTestUtils::kNumEpochsBetweenNewPipelineSaves + 1;
 
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
 
-    SerializedPipelineKeyCacheTestUtils::OverrideFilename(getCacheFilename());
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
+
+    SerializedPipelineKeyCacheTestUtils::OverrideFilename(cleaner.getFullName());
     SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(100u /* ms */);
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
     SerializedPipelineKeyCache::Enable();
@@ -293,8 +263,6 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
         check_keys(handler1, {{1, 0}, {2, kAddWait}});
         check_keys(handler2, {{3, 0}, {4, kAddWait}});
     }
-
-    clean_up_test_dir();
 }
 
 // Verify that round tripping a Pipeline through the file rebases the epochs
@@ -302,9 +270,11 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
     constexpr uint32_t kAddWait =
             PipelineCallbackHandlerTestUtils::kNumEpochsBetweenNewPipelineSaves + 1;
 
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
 
-    SerializedPipelineKeyCacheTestUtils::OverrideFilename(getCacheFilename());
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
+
+    SerializedPipelineKeyCacheTestUtils::OverrideFilename(cleaner.getFullName());
     SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(1u /* ms */);
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
     SerializedPipelineKeyCache::Enable();
@@ -352,6 +322,4 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
         // The epoch in the Pipeline data gets rebased
         check_keys(handler, {{1, 0}});
     }
-
-    clean_up_test_dir();
 }

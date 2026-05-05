@@ -25,10 +25,16 @@
 #include "../skia/GraphiteVkRenderEngine.h"
 #include "../skia/SerializedPipelineKeyCache.h"
 #include "../threaded/RenderEngineThreaded.h"
+#include "RenderEngineTestUtils.h"
 
 #include <include/gpu/graphite/PrecompileContext.h>
 
 #include <log/log_main.h>
+
+using namespace android::uirenderer::skiapipeline;
+using namespace android::renderengine::testutils;
+
+static const char* kTestFilename = "/skia_graphite_serialized_keys_test";
 
 namespace android {
 namespace renderengine {
@@ -65,47 +71,6 @@ public:
 
 } // namespace renderengine
 } // namespace android
-
-namespace {
-
-std::string getExternalStorageFolder() {
-    return getenv("EXTERNAL_STORAGE");
-}
-
-std::string getCacheFilename() {
-    return getExternalStorageFolder() + "/skia_graphite_serialized_keys_test";
-}
-
-bool folderExist(const std::string& folderName) {
-    DIR* dir = opendir(folderName.c_str());
-    if (dir) {
-        closedir(dir);
-        return true;
-    }
-    return false;
-}
-
-bool deleteFile(const std::string& filePath) {
-    int deleteResult = remove(filePath.c_str());
-    return 0 == deleteResult || ENOENT == errno;
-}
-
-bool clean_up_test_dir() {
-    if (!folderExist(getExternalStorageFolder())) {
-        // don't run the test if external storage folder is not available
-        return false;
-    }
-
-    // remove any test files from previous test run
-    if (!deleteFile(getCacheFilename())) {
-        return false;
-    }
-    return true;
-}
-
-} // namespace
-
-using namespace android::uirenderer::skiapipeline;
 
 namespace android::uirenderer::skiapipeline {
 
@@ -248,13 +213,15 @@ TEST(GraphiteRenderEnginePrecompileTest, serializedKeys) {
         GTEST_SKIP();
     }
 
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     PrimeCacheConfig primeCacheConfig;
     primeCacheConfig.cacheUltraHDR = false;
 
     skia::GraphiteVkRenderEngineTestUtils::AutoForceOnSerialization afos;
-    SerializedPipelineKeyCacheTestUtils::OverrideFilename(getCacheFilename());
+    SerializedPipelineKeyCacheTestUtils::OverrideFilename(cleaner.getFullName());
     SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(1 /* ms */);
 
     int numWarmFromFirstPass = 0;
@@ -358,8 +325,6 @@ TEST(GraphiteRenderEnginePrecompileTest, serializedKeys) {
 
         ASSERT_EQ(stats6.mPrepop0, 0);
     }
-
-    clean_up_test_dir();
 }
 
 } // namespace android::renderengine

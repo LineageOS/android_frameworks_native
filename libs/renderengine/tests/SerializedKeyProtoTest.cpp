@@ -17,57 +17,21 @@
 #include "../skia/compat/PipelineCallbackHandler.h"
 #include "../skia/protos/SerializedKeyProtoHeader.h"
 #include "../skia/protos/SerializedKeyProtoUtils.h"
+#include "RenderEngineTestUtils.h"
 
 #include <SkData.h>
 
-#include <dirent.h>
 #include <gtest/gtest.h>
 #include <log/log_main.h>
 #include <openssl/sha.h>
 
+using namespace android::renderengine::testutils;
 using namespace android::renderengine::skia;
 using SerializedKeyInfo = android::renderengine::skia::PipelineCallbackHandler::SerializedKeyInfo;
 
 namespace {
 
-std::string getExternalStorageFolder() {
-    return getenv("EXTERNAL_STORAGE");
-}
-
-std::string getCacheFilename() {
-    return getExternalStorageFolder() + "/serialized_keys_proto_test";
-}
-
-bool folderExist(const std::string& folderName) {
-    DIR* dir = opendir(folderName.c_str());
-    if (dir) {
-        closedir(dir);
-        return true;
-    }
-    return false;
-}
-
-/**
- * Attempts to delete the given file, return true if either the deletion was successful or
- * the file did not exist.
- */
-bool deleteFile(const std::string& filePath) {
-    int deleteResult = remove(filePath.c_str());
-    return 0 == deleteResult || ENOENT == errno;
-}
-
-bool clean_up_test_dir() {
-    if (!folderExist(getExternalStorageFolder())) {
-        // don't run the test if external storage folder is not available
-        return false;
-    }
-
-    // remove any test files from previous test run
-    if (!deleteFile(getCacheFilename())) {
-        return false;
-    }
-    return true;
-}
+static const char* kTestFilename = "/skia_serialized_keys_proto_test";
 
 void get_identity_hash(std::array<uint8_t, SHA256_DIGEST_LENGTH>* hash) {
     static const char* kIdentity = "driver version";
@@ -82,9 +46,9 @@ void get_identity_hash(std::array<uint8_t, SHA256_DIGEST_LENGTH>* hash) {
 } // anonymous namespace
 
 TEST(SerializedKeyProtoTest, readWrite) {
-    ASSERT_TRUE(clean_up_test_dir());
+    AutoTestCleaner cleaner(kTestFilename);
 
-    std::string filename = getCacheFilename();
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     const uint32_t kUnprotectedEpochOfSave = 2;
     uint32_t key1 = 1;
@@ -107,7 +71,7 @@ TEST(SerializedKeyProtoTest, readWrite) {
     origProtectedKeys.push_back({5, SkData::MakeWithoutCopy(key5, sizeof(key5))});
 
     // Write the file
-    ASSERT_TRUE(SerializedKeysProtoUtils::WriteToFile(filename, identityHash,
+    ASSERT_TRUE(SerializedKeysProtoUtils::WriteToFile(cleaner.getFullName(), identityHash,
                                                       kUnprotectedEpochOfSave, origUnprotectedKeys,
                                                       kProtectedEpochOfSave, origProtectedKeys));
 
@@ -118,7 +82,7 @@ TEST(SerializedKeyProtoTest, readWrite) {
         uint32_t protectedEpochOfSave = 0;
         std::vector<SerializedKeyInfo> readProtectedKeys;
 
-        ASSERT_TRUE(SerializedKeysProtoUtils::ReadFromFile(filename, identityHash,
+        ASSERT_TRUE(SerializedKeysProtoUtils::ReadFromFile(cleaner.getFullName(), identityHash,
                                                            &unprotectedEpochOfSave,
                                                            &readUnprotectedKeys,
                                                            &protectedEpochOfSave,
@@ -152,12 +116,10 @@ TEST(SerializedKeyProtoTest, readWrite) {
 
         std::array<uint8_t, SHA256_DIGEST_LENGTH> invalidIdentityHash{};
 
-        ASSERT_FALSE(SerializedKeysProtoUtils::ReadFromFile(filename, invalidIdentityHash,
-                                                            &unprotectedEpochOfSave,
-                                                            &readUnprotectedKeys,
-                                                            &protectedEpochOfSave,
-                                                            &readProtectedKeys));
+        ASSERT_FALSE(
+                SerializedKeysProtoUtils::ReadFromFile(cleaner.getFullName(), invalidIdentityHash,
+                                                       &unprotectedEpochOfSave,
+                                                       &readUnprotectedKeys, &protectedEpochOfSave,
+                                                       &readProtectedKeys));
     }
-
-    clean_up_test_dir();
 }
