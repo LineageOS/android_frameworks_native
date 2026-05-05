@@ -19,7 +19,7 @@
 use android_hardware_hid::aidl::android::hardware::hid::IHidManager::BnHidManager;
 use android_hardware_input_flags::hid_api;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use binder::BinderFeatures;
 use binder_tokio::TokioRuntime;
 use tokio::runtime::Handle;
@@ -29,6 +29,7 @@ use hidservice::hid_manager::HidManager;
 use hidservice::permission::RealPermissionChecker;
 use std::sync::Arc;
 use ueventd::device_node::watcher::Watcher;
+const BINDER_THREAD_POOL_MAX_THREADS: u32 = 15;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -51,6 +52,10 @@ async fn main() -> Result<()> {
     tokio::spawn(async move {
         watcher.run_event_loop().await;
     });
+
+    // Configure Binder thread pool to prevent deadlocks during async callbacks.
+    binder::ProcessState::set_thread_pool_max_thread_count(BINDER_THREAD_POOL_MAX_THREADS);
+    binder::ProcessState::start_thread_pool();
 
     binder::register_lazy_service(
         "hid",
