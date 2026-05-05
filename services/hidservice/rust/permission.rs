@@ -32,7 +32,7 @@ const PERMISSION_ACCESS_HID: &str = "android.permission.ACCESS_HID";
 /// Trait for checking Android permissions.
 pub trait PermissionChecker: Send + Sync {
     /// Checks if the caller has the specified permission and AppOp.
-    fn check_permission(&self) -> BinderResult<()>;
+    fn check_permission(&self, package_name: Option<&str>) -> BinderResult<()>;
 }
 
 /// Real implementation that calls IPermissionChecker.
@@ -55,13 +55,14 @@ impl RealPermissionChecker {
 }
 
 impl PermissionChecker for RealPermissionChecker {
-    fn check_permission(&self) -> BinderResult<()> {
+    fn check_permission(&self, package_name: Option<&str>) -> BinderResult<()> {
         let calling_uid = binder::ThreadState::get_calling_uid();
         let calling_pid = binder::ThreadState::get_calling_pid();
 
         let attribution_source = AttributionSourceState {
             uid: calling_uid as i32,
             pid: calling_pid,
+            packageName: package_name.map(String::from),
             ..Default::default()
         };
 
@@ -101,7 +102,7 @@ impl MockPermissionChecker {
 }
 
 impl PermissionChecker for MockPermissionChecker {
-    fn check_permission(&self) -> BinderResult<()> {
+    fn check_permission(&self, _package_name: Option<&str>) -> BinderResult<()> {
         if self.should_succeed.load(Ordering::Relaxed) {
             Ok(())
         } else {

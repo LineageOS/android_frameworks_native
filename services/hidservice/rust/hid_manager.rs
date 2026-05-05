@@ -103,7 +103,7 @@ impl Interface for HidManager {}
 #[async_trait]
 impl IHidManagerAsyncServer for HidManager {
     async fn getDevices(&self) -> BinderResult<Vec<HidDeviceInfo>> {
-        self.permission_checker.check_permission()?;
+        self.permission_checker.check_permission(None)?;
         Ok(self.native_manager.get_devices())
     }
 
@@ -111,7 +111,7 @@ impl IHidManagerAsyncServer for HidManager {
         &self,
         listener: &Strong<dyn IHidDeviceListener>,
     ) -> BinderResult<()> {
-        self.permission_checker.check_permission()?;
+        self.permission_checker.check_permission(None)?;
         let mut listener_binder = listener.as_binder();
         {
             let listener_map = self.listener_map.lock().unwrap();
@@ -154,7 +154,7 @@ impl IHidManagerAsyncServer for HidManager {
         &self,
         listener: &Strong<dyn IHidDeviceListener>,
     ) -> BinderResult<()> {
-        self.permission_checker.check_permission()?;
+        self.permission_checker.check_permission(None)?;
         let listener_binder = listener.as_binder();
         if let Some(container) = self.listener_map.lock().unwrap().remove(&listener_binder) {
             self.native_manager
@@ -164,13 +164,13 @@ impl IHidManagerAsyncServer for HidManager {
     }
 
     async fn open(&self, info: &HidDeviceInfo, calling_package: &str) -> BinderResult<()> {
-        self.permission_checker.check_permission()?;
         if calling_package.is_empty() {
             return Err(binder::Status::new_exception(
                 binder::ExceptionCode::SECURITY,
                 Some(c"Package name is required"),
             ));
         }
+        self.permission_checker.check_permission(Some(calling_package))?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager
             .open_device(info, calling_uid, calling_package.to_string())
@@ -178,7 +178,8 @@ impl IHidManagerAsyncServer for HidManager {
     }
 
     async fn close(&self, info: &HidDeviceInfo) -> BinderResult<()> {
-        self.permission_checker.check_permission()?;
+        let package_name = self.native_manager.get_device_owner_package(info);
+        self.permission_checker.check_permission(package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager.close_device(info, calling_uid).map_err(Into::into)
     }
@@ -188,7 +189,8 @@ impl IHidManagerAsyncServer for HidManager {
         info: &HidDeviceInfo,
         report: &HidReport,
     ) -> BinderResult<()> {
-        self.permission_checker.check_permission()?;
+        let package_name = self.native_manager.get_device_owner_package(info);
+        self.permission_checker.check_permission(package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager.send_feature_report(info, report, calling_uid).map_err(Into::into)
     }
@@ -198,13 +200,15 @@ impl IHidManagerAsyncServer for HidManager {
         info: &HidDeviceInfo,
         report_id: i32,
     ) -> BinderResult<HidReport> {
-        self.permission_checker.check_permission()?;
+        let package_name = self.native_manager.get_device_owner_package(info);
+        self.permission_checker.check_permission(package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager.get_feature_report(info, report_id, calling_uid).map_err(Into::into)
     }
 
     async fn sendOutputReport(&self, info: &HidDeviceInfo, report: &HidReport) -> BinderResult<()> {
-        self.permission_checker.check_permission()?;
+        let package_name = self.native_manager.get_device_owner_package(info);
+        self.permission_checker.check_permission(package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager.send_output_report(info, report, calling_uid).map_err(Into::into)
     }

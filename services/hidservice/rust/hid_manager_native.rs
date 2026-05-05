@@ -98,6 +98,13 @@ impl HidManagerNative {
         self.listeners.lock().unwrap().len()
     }
 
+    pub fn get_device_owner_package(&self, info: &HidDeviceInfo) -> Option<String> {
+        let devices = self.hidraw_devices.lock().unwrap();
+        devices.get(&info.hidrawPath).and_then(|dev| {
+            dev.session.lock().unwrap().as_ref().map(|s| s.owner.package_name.clone())
+        })
+    }
+
     pub fn open_device(
         &self,
         info: &HidDeviceInfo,
