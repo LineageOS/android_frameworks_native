@@ -17,6 +17,7 @@
 #pragma once
 
 #include <android-base/result.h>
+#include <ftl/flags.h>
 #include <input/Input.h>
 #include <utils/Timers.h>
 #include "rust/cxx.h"
@@ -51,8 +52,9 @@ public:
                                                 int32_t source, int32_t action,
                                                 int32_t actionButton, uint32_t pointerCount,
                                                 const PointerProperties* pointerProperties,
-                                                const PointerCoords* pointerCoords, int32_t flags,
-                                                int32_t buttonState, nsecs_t downTime);
+                                                const PointerCoords* pointerCoords,
+                                                ftl::Flags<MotionFlag> flags, int32_t buttonState,
+                                                nsecs_t downTime);
     bool isEmpty() const;
     std::string dump() const;
 

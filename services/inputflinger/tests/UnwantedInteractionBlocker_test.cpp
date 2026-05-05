@@ -53,7 +53,7 @@ constexpr int MOVE = AMOTION_EVENT_ACTION_MOVE;
 constexpr int UP = AMOTION_EVENT_ACTION_UP;
 constexpr int CANCEL = AMOTION_EVENT_ACTION_CANCEL;
 
-constexpr int32_t FLAG_CANCELED = AMOTION_EVENT_FLAG_CANCELED;
+constexpr ftl::Flags<MotionFlag> FLAG_CANCELED = MotionFlag::CANCELED;
 
 static nsecs_t toNs(std::chrono::nanoseconds duration) {
     return duration.count();
@@ -90,7 +90,7 @@ static NotifyMotionArgs generateMotionArgs(nsecs_t downTime, nsecs_t eventTime, 
     NotifyMotionArgs args(/*id=*/0, eventTime, /*readTime=*/0, DEVICE_ID, AINPUT_SOURCE_TOUCHSCREEN,
                           ui::LogicalDisplayId::DEFAULT, POLICY_FLAG_PASS_TO_USER, action,
                           /*actionButton=*/0,
-                          /*flags=*/0, AMETA_NONE, /*buttonState=*/0, MotionClassification::NONE,
+                          /*flags=*/{}, AMETA_NONE, /*buttonState=*/0, MotionClassification::NONE,
                           pointerCount, pointerProperties, pointerCoords, /*xPrecision=*/0,
                           /*yPrecision=*/0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
                           AMOTION_EVENT_INVALID_CURSOR_POSITION, downTime, /*videoFrames=*/{});
@@ -356,7 +356,7 @@ TEST(CancelSuppressedPointersTest, NewPointerDownBecomesDown) {
                                      /*newSuppressedPointerIds=*/{0, 1});
     ASSERT_EQ(1u, result.size());
     assertArgs(result[0], DOWN, {{2, {7, 8, 9}}});
-    ASSERT_EQ(0, result[0].flags);
+    ASSERT_EQ(ftl::Flags<MotionFlag>{}, result[0].flags);
 }
 
 /**
@@ -748,7 +748,7 @@ TEST_F(PalmRejectorTest, TwoPointersAreCanceled) {
             generateMotionArgs(downTime, toNs(80ms), MOVE,
                                {{1432.0, 750.0, 44.0}, {1069.0, 772.0, 13.0}}));
     ASSERT_EQ(1u, argsList.size());
-    ASSERT_EQ(0 /* No FLAG_CANCELED */, argsList[0].flags);
+    ASSERT_EQ(ftl::Flags<MotionFlag>{/* No FLAG_CANCELED*/}, argsList[0].flags);
     argsList = mPalmRejector->processMotion(
             generateMotionArgs(downTime, toNs(88ms), MOVE,
                                {{1433.0, 751.0, 44.0}, {1070.0, 771.0, 13.0}}));
@@ -757,7 +757,7 @@ TEST_F(PalmRejectorTest, TwoPointersAreCanceled) {
     ASSERT_EQ(FLAG_CANCELED, argsList[0].flags);
     ASSERT_EQ(MOVE, argsList[1].action);
     ASSERT_EQ(1u, argsList[1].getPointerCount());
-    ASSERT_EQ(0, argsList[1].flags);
+    ASSERT_EQ(ftl::Flags<MotionFlag>{}, argsList[1].flags);
 
     mPalmRejector->processMotion(
             generateMotionArgs(downTime, toNs(96ms), MOVE,
@@ -934,7 +934,7 @@ TEST_F(PalmRejectorFakeFilterTest, OneOfTwoPointersIsCanceled) {
     ASSERT_EQ(FLAG_CANCELED, argsList[0].flags);
     // Second event - send MOVE for the remaining pointer
     ASSERT_EQ(MOVE, argsList[1].action);
-    ASSERT_EQ(0, argsList[1].flags);
+    ASSERT_EQ(ftl::Flags<MotionFlag>{}, argsList[1].flags);
 
     // Future move events only contain 1 pointer, because the second pointer will continue
     // to be suppressed
@@ -1055,7 +1055,7 @@ TEST_F(PalmRejectorFakeFilterTest, CancelTwoPointers) {
     ASSERT_EQ(FLAG_CANCELED, argsList[0].flags);
 
     ASSERT_EQ(MOVE, argsList[1].action) << MotionEvent::actionToString(argsList[1].action);
-    ASSERT_EQ(0, argsList[1].flags);
+    ASSERT_EQ(ftl::Flags<MotionFlag>{}, argsList[1].flags);
 
     // A new pointer goes down and gets suppressed right away. It should just be dropped
     suppressPointerAtPosition(1001, 601);
