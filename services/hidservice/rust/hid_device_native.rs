@@ -183,10 +183,19 @@ impl HidDeviceNative {
 
     pub fn open(&mut self, calling_uid: u32, calling_package: String) -> HidResult<()> {
         let mut session = self.session.lock().unwrap();
-        if session.is_some() {
-            return Err(HidError::InvalidState(
-                "Attempted to open a device that was already open.".to_string(),
-            ));
+        if let Some(active_session) = &*session {
+            let is_same_owner = active_session.owner.uid == calling_uid
+                && active_session.owner.package_name == calling_package;
+            if is_same_owner {
+                log::info!("Device already open by same owner, no-op");
+                return Ok(());
+            }
+            log::info!(
+                "Device already open by {:?}. Revoking access to grant to new requester: uid={}, package={}",
+                active_session.owner,
+                calling_uid,
+                calling_package
+            );
         }
         match OpenOptions::new()
             .read(true)
@@ -555,5 +564,60 @@ mod tests {
         let result = device.send_output_report(&report, 123);
         assert!(result.is_err());
         assert!(matches!(result, Err(HidError::InvalidArgument(_))));
+    }
+
+    #[test]
+    fn test_open_last_requester_wins() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+
+        let mut device = create_fake_device("test", file_path.to_str().unwrap());
+
+        // App A opens device
+        device.open(123, "com.example.appA".to_string()).expect("App A failed to open");
+        assert_eq!(
+            device.session.lock().unwrap().as_ref().map(|s| &s.owner),
+            Some(&HidDeviceOwner { uid: 123, package_name: "com.example.appA".to_string() })
+        );
+
+        // App B opens device (different owner) -> should succeed and revoke App A
+        device.open(456, "com.example.appB".to_string()).expect("App B failed to open");
+        assert_eq!(
+            device.session.lock().unwrap().as_ref().map(|s| &s.owner),
+            Some(&HidDeviceOwner { uid: 456, package_name: "com.example.appB".to_string() })
+        );
+
+        // App A tries to perform operation -> should fail (no longer owner)
+        let report = HidReport { reportId: 1, data: vec![0x01] };
+        let result = device.send_feature_report(&report, 123);
+        assert!(result.is_err());
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
+
+        // App B tries to perform operation -> should succeed (passes owner check)
+        let result = device.send_feature_report(&report, 456);
+        // It should fail with IoError (because it's a tempfile), but NOT "Caller is not the owner".
+        assert!(result.is_err());
+        assert!(!matches!(result, Err(HidError::InvalidState(_))));
+    }
+
+    #[test]
+    fn test_open_same_owner_noop() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+
+        let mut device = create_fake_device("test", file_path.to_str().unwrap());
+
+        // App A opens device
+        device.open(123, "com.example.appA".to_string()).expect("First open failed");
+
+        // App A opens device again (same owner) -> should succeed (noop)
+        device.open(123, "com.example.appA".to_string()).expect("Second open failed");
+
+        assert_eq!(
+            device.session.lock().unwrap().as_ref().map(|s| &s.owner),
+            Some(&HidDeviceOwner { uid: 123, package_name: "com.example.appA".to_string() })
+        );
     }
 }
