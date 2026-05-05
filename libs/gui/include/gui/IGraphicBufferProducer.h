@@ -129,6 +129,7 @@ public:
         SurfaceConfig(const SurfaceConfig& src) = delete;
         SurfaceConfig& operator=(const SurfaceConfig& src) = delete;
 
+        uint64_t uniqueId = 0;
         String8 consumerName;
         size_t slotCount = BufferQueueDefs::NUM_BUFFER_SLOTS;
         bool isSlotExpansionAllowed = false;
