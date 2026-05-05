@@ -635,9 +635,11 @@ protected:
         mReader->loopOnce();
         ASSERT_NO_FATAL_FAILURE(mFakePolicy->assertInputDevicesChanged());
 
-        NotifyDeviceResetArgs resetArgs;
-        ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
-        ASSERT_EQ(IdGenerator::Source::INPUT_READER, IdGenerator::getSource(resetArgs.id));
+        if (!input_flags::stop_sending_device_reset()) {
+            NotifyDeviceResetArgs resetArgs;
+            ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
+            ASSERT_EQ(IdGenerator::Source::INPUT_READER, IdGenerator::getSource(resetArgs.id));
+        }
         ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());
         ASSERT_NO_FATAL_FAILURE(mFakeEventHub->assertQueueIsEmpty());
     }
@@ -1005,25 +1007,31 @@ TEST_F(InputReaderTest, DeviceReset_RandomId) {
 
     disableDevice(deviceId);
     mReader->loopOnce();
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
+    if (!input_flags::stop_sending_device_reset()) {
+        ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
+        ASSERT_NE(prevId, resetArgs.id);
+        prevId = resetArgs.id;
+    }
     ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());
-    ASSERT_NE(prevId, resetArgs.id);
-    prevId = resetArgs.id;
 
     enableDevice(deviceId);
     mReader->loopOnce();
 
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
+    if (!input_flags::stop_sending_device_reset()) {
+        ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
+        ASSERT_NE(prevId, resetArgs.id);
+        prevId = resetArgs.id;
+    }
     ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());
-    ASSERT_NE(prevId, resetArgs.id);
-    prevId = resetArgs.id;
 
     disableDevice(deviceId);
     mReader->loopOnce();
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
+    if (!input_flags::stop_sending_device_reset()) {
+        ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
+        ASSERT_NE(prevId, resetArgs.id);
+        prevId = resetArgs.id;
+    }
     ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyInputDevicesChangedWasCalled());
-    ASSERT_NE(prevId, resetArgs.id);
-    prevId = resetArgs.id;
 }
 
 TEST_F(InputReaderTest, Device_CanDispatchToDisplay) {
@@ -2814,10 +2822,12 @@ TEST_F(InputDeviceTest, WhenNoMappersAreRegistered_DeviceIsIgnored) {
     // Reset.
     unused += mDevice->reset(ARBITRARY_TIME);
 
-    NotifyDeviceResetArgs resetArgs;
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
-    ASSERT_EQ(ARBITRARY_TIME, resetArgs.eventTime);
-    ASSERT_EQ(DEVICE_ID, resetArgs.deviceId);
+    if (!input_flags::stop_sending_device_reset()) {
+        NotifyDeviceResetArgs resetArgs;
+        ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
+        ASSERT_EQ(ARBITRARY_TIME, resetArgs.eventTime);
+        ASSERT_EQ(DEVICE_ID, resetArgs.deviceId);
+    }
 
     // Metadata.
     ASSERT_TRUE(mDevice->isIgnored());
@@ -2885,10 +2895,12 @@ TEST_F(InputDeviceTest, WhenMappersAreRegistered_DeviceIsNotIgnoredAndForwardsRe
     ASSERT_NO_FATAL_FAILURE(mapper1.assertResetWasCalled());
     ASSERT_NO_FATAL_FAILURE(mapper2.assertResetWasCalled());
 
-    NotifyDeviceResetArgs resetArgs;
-    ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
-    ASSERT_EQ(ARBITRARY_TIME, resetArgs.eventTime);
-    ASSERT_EQ(DEVICE_ID, resetArgs.deviceId);
+    if (!input_flags::stop_sending_device_reset()) {
+        NotifyDeviceResetArgs resetArgs;
+        ASSERT_NO_FATAL_FAILURE(mFakeListener->assertNotifyDeviceResetWasCalled(&resetArgs));
+        ASSERT_EQ(ARBITRARY_TIME, resetArgs.eventTime);
+        ASSERT_EQ(DEVICE_ID, resetArgs.deviceId);
+    }
 
     // Metadata.
     ASSERT_FALSE(mDevice->isIgnored());
