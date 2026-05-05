@@ -174,7 +174,7 @@ status_t InputReader::start() {
 #if defined(__ANDROID__)
     android::base::Result<gui::WindowInfosUpdate> result =
             SurfaceComposerClient::getDefault()->addWindowInfosListener(mWindowListener);
-    LOG_IF(FATAL, !result.ok()) << "Can't listen for window info. Input will not work";
+    LOG_IF(FATAL, !result.has_value()) << "Can't listen for window info. Input will not work";
     onWindowInfosChanged(*result);
 #endif
     return OK;

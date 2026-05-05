@@ -448,7 +448,7 @@ void InputConsumerNoResampling::consumeMessages() {
     ensureCalledOnLooperThread(__func__);
     while (mChannel != nullptr) {
         android::base::Result<InputMessage> result = mChannel->receiveMessage();
-        if (!result.ok()) {
+        if (!result.has_value()) {
             switch (result.error().code()) {
                 case WOULD_BLOCK: {
                     break;
