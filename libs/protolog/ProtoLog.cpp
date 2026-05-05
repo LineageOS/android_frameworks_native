@@ -19,6 +19,7 @@
 #ifdef __ANDROID__
 
 #include <android_tracing.h>
+#include <cutils/compiler.h>
 #include <log/log.h>
 #include <perfetto/public/producer.h>
 #include "DataSource.h"
@@ -189,6 +190,13 @@ void LogInternal(ProtoLogLevel level, const std::string_view group,
     PERFETTO_DS_TRACE(datasource::gDataSource, ctx) {
         datasource::ProtoLogTlsState* tls_state = static_cast<datasource::ProtoLogTlsState*>(
                 PerfettoDsGetCustomTls(&datasource::gDataSource, &ctx));
+
+        // This might happen during race conditions in data source setup or teardown depending on
+        // when Perfetto calls the callbacks (see b/506563979).
+        if (CC_UNLIKELY(!tls_state || !tls_state->config)) {
+            continue;
+        }
+
         auto group_config = tls_state->config->getConfigForGroup(group);
         if (level < group_config.log_from) {
             continue;
