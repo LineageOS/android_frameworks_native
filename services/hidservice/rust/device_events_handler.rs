@@ -24,11 +24,13 @@ use ueventd::event::{DeviceEvent, DeviceType, EventType};
 pub trait DeviceEventCallback {
     fn on_device_added(&mut self, address: &str);
     fn on_device_removed(&mut self, address: &str);
+    fn on_initial_enumeration_complete(&mut self);
 }
 
 pub struct DeviceEventsHandler {
     stream: BoxStream<'static, DeviceEvent>,
     callback: Box<dyn DeviceEventCallback + Send>,
+    initial_enumeration_completed: bool,
 }
 
 impl DeviceEventsHandler {
@@ -36,7 +38,8 @@ impl DeviceEventsHandler {
         stream: BoxStream<'static, DeviceEvent>,
         callback: Box<dyn DeviceEventCallback + Send>,
     ) -> JoinHandle<()> {
-        let handler = DeviceEventsHandler { stream, callback };
+        let handler =
+            DeviceEventsHandler { stream, callback, initial_enumeration_completed: false };
         tokio::spawn(async move {
             if let Err(e) = handler.run().await {
                 log::error!("Error running DeviceEventsHandler: {}", e);
@@ -48,10 +51,22 @@ impl DeviceEventsHandler {
         while let Some(event) = self.stream.next().await {
             self.handle_device_event(event).await?;
         }
+        if !self.initial_enumeration_completed {
+            self.callback.on_initial_enumeration_complete();
+            self.initial_enumeration_completed = true;
+        }
         Ok(())
     }
 
     async fn handle_device_event(&mut self, device_event: DeviceEvent) -> Result<()> {
+        if device_event.event_type == EventType::InitDone {
+            if !self.initial_enumeration_completed {
+                self.callback.on_initial_enumeration_complete();
+                self.initial_enumeration_completed = true;
+            }
+            return Ok(());
+        }
+
         let DeviceType::DeviceNode { devnode_path } = device_event.device_type else {
             log::error!("unexpected device type {:?}", device_event.device_type);
             return Ok(());
@@ -133,6 +148,7 @@ mod tests {
             .times(1)
             .returning(|_| ());
         callback.expect_on_device_removed().never();
+        callback.expect_on_initial_enumeration_complete().times(1).returning(|| ());
 
         let handle = DeviceEventsHandler::start_new(stream, Box::new(callback)).await;
         handle.await.unwrap();
@@ -159,6 +175,7 @@ mod tests {
             .with(mockall::predicate::eq("/dev/hidraw0"))
             .times(1)
             .returning(|_| ());
+        callback.expect_on_initial_enumeration_complete().times(1).returning(|| ());
 
         let handle = DeviceEventsHandler::start_new(stream, Box::new(callback)).await;
         handle.await.unwrap();
@@ -181,6 +198,28 @@ mod tests {
         let mut callback = MockDeviceEventCallback::new();
         callback.expect_on_device_added().never();
         callback.expect_on_device_removed().never();
+        callback.expect_on_initial_enumeration_complete().times(1).returning(|| ());
+
+        let handle = DeviceEventsHandler::start_new(stream, Box::new(callback)).await;
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_handle_init_done() {
+        init_test_logging();
+        let device = create_hidraw_device();
+        let stream = tokio_stream::iter(vec![DeviceEvent {
+            event_type: EventType::InitDone,
+            device_type: DeviceType::Raw,
+            device,
+            extra_data: None,
+        }])
+        .boxed();
+
+        let mut callback = MockDeviceEventCallback::new();
+        callback.expect_on_device_added().never();
+        callback.expect_on_device_removed().never();
+        callback.expect_on_initial_enumeration_complete().times(1).returning(|| ());
 
         let handle = DeviceEventsHandler::start_new(stream, Box::new(callback)).await;
         handle.await.unwrap();

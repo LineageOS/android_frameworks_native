@@ -57,6 +57,8 @@ pub struct HidManagerNative {
     hidraw_devices: Arc<Mutex<HashMap<String, HidDeviceNative>>>,
     factory: Arc<dyn HidDeviceNativeFactory + Send + Sync>,
     listeners: Arc<Mutex<Vec<Arc<dyn HidDeviceNativeListener>>>>,
+    initialized: Arc<Mutex<bool>>,
+    init_notifier: Arc<tokio::sync::Notify>,
 }
 
 impl HidManagerNative {
@@ -66,6 +68,8 @@ impl HidManagerNative {
             hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
             factory: Arc::new(DeviceFactory),
             listeners: Arc::new(Mutex::new(Vec::new())),
+            initialized: Arc::new(Mutex::new(false)),
+            init_notifier: Arc::new(tokio::sync::Notify::new()),
         };
 
         // TODO: b/496259912 - Investigate SysfsWatcher and monitoring /sys/class/hidraw
@@ -81,6 +85,14 @@ impl HidManagerNative {
     pub fn get_devices(&self) -> Vec<HidDeviceInfo> {
         let node_map = self.hidraw_devices.lock().unwrap();
         node_map.values().map(|native_dev| native_dev.device_info.clone()).collect()
+    }
+
+    pub async fn wait_until_initialized(&self) {
+        let notified = self.init_notifier.notified();
+        if *self.initialized.lock().unwrap() {
+            return;
+        }
+        notified.await;
     }
 
     pub fn register_listener(&self, listener: Arc<dyn HidDeviceNativeListener>) {
@@ -212,6 +224,12 @@ impl DeviceEventCallback for HidManagerNative {
             log::warn!("Tried to remove non-existent device at path: {}", devnode_str);
         }
     }
+
+    fn on_initial_enumeration_complete(&mut self) {
+        log::info!("Initial device enumeration complete.");
+        *self.initialized.lock().unwrap() = true;
+        self.init_notifier.notify_waiters();
+    }
 }
 
 #[cfg(test)]
@@ -235,6 +253,19 @@ mod tests {
         }
     }
 
+    fn create_manager(
+        devices: HashMap<String, HidDeviceNative>,
+        factory: Arc<dyn HidDeviceNativeFactory + Send + Sync>,
+    ) -> HidManagerNative {
+        HidManagerNative {
+            hidraw_devices: Arc::new(Mutex::new(devices)),
+            factory,
+            listeners: Arc::new(Mutex::new(Vec::new())),
+            initialized: Arc::new(Mutex::new(true)),
+            init_notifier: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+
     #[test]
     fn test_on_device_added_success() {
         let mut mock_factory = MockHidDeviceNativeFactory::new();
@@ -248,11 +279,7 @@ mod tests {
             .times(1)
             .returning(move |_| Ok(device_clone.clone()));
 
-        let mut manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
-            factory: Arc::new(mock_factory),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let mut manager = create_manager(HashMap::new(), Arc::new(mock_factory));
 
         manager.on_device_added(path);
 
@@ -273,11 +300,7 @@ mod tests {
             .times(1)
             .returning(|_| Err(anyhow::anyhow!("Mock failure")));
 
-        let mut manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
-            factory: Arc::new(mock_factory),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let mut manager = create_manager(HashMap::new(), Arc::new(mock_factory));
 
         manager.on_device_added(path);
 
@@ -291,11 +314,7 @@ mod tests {
         let path = "/dev/hidraw0";
         devices.insert(path.to_string(), create_fake_device("dev0", path));
 
-        let mut manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(devices)),
-            factory: Arc::new(mock_factory),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let mut manager = create_manager(devices, Arc::new(mock_factory));
 
         assert_eq!(manager.get_devices().len(), 1);
 
@@ -306,11 +325,7 @@ mod tests {
 
     #[test]
     fn test_register_unregister_listener() {
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(HashMap::new(), Arc::new(MockHidDeviceNativeFactory::new()));
 
         let mut mock_listener = MockHidDeviceNativeListener::new();
         // unregister_listener calls equals, so set expectation for it
@@ -338,11 +353,7 @@ mod tests {
             .times(1)
             .returning(move |_| Ok(device_clone.clone()));
 
-        let mut manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
-            factory: Arc::new(mock_factory),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let mut manager = create_manager(HashMap::new(), Arc::new(mock_factory));
 
         let mut mock_listener = MockHidDeviceNativeListener::new();
         mock_listener.expect_on_device_added().times(1).returning(|_| ());
@@ -370,11 +381,7 @@ mod tests {
         let mut devices = HashMap::new();
         devices.insert(path_str.clone(), device.clone());
 
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(devices)),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
         // Test open_device
         manager
@@ -413,11 +420,7 @@ mod tests {
         let mut devices = HashMap::new();
         devices.insert(path.to_string(), device.clone());
 
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(devices)),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
         let mut mismatch_info = device.device_info.clone();
         mismatch_info.vendorId = 0x9999; // Different vendorId
@@ -429,11 +432,7 @@ mod tests {
 
     #[test]
     fn test_open_close_device_not_found() {
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(HashMap::new(), Arc::new(MockHidDeviceNativeFactory::new()));
 
         let device_info = HidDeviceInfo {
             vendorId: 0,
@@ -458,11 +457,7 @@ mod tests {
 
     #[test]
     fn test_send_feature_report_not_found() {
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(HashMap::new(), Arc::new(MockHidDeviceNativeFactory::new()));
 
         let device_info = HidDeviceInfo {
             hidrawPath: "/dev/nonexistent".to_string(),
@@ -477,11 +472,7 @@ mod tests {
 
     #[test]
     fn test_get_feature_report_not_found() {
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(HashMap::new(), Arc::new(MockHidDeviceNativeFactory::new()));
 
         let device_info = HidDeviceInfo {
             hidrawPath: "/dev/nonexistent".to_string(),
@@ -495,11 +486,7 @@ mod tests {
 
     #[test]
     fn test_send_output_report_not_found() {
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(HashMap::new(), Arc::new(MockHidDeviceNativeFactory::new()));
 
         let device_info = HidDeviceInfo {
             hidrawPath: "/dev/nonexistent".to_string(),
@@ -519,11 +506,7 @@ mod tests {
         let mut devices = HashMap::new();
         devices.insert(path.to_string(), device.clone());
 
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(devices)),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
         let report = HidReport::default();
         let result = manager.send_feature_report(&device.device_info, &report, 123);
@@ -538,11 +521,7 @@ mod tests {
         let mut devices = HashMap::new();
         devices.insert(path.to_string(), device.clone());
 
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(devices)),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
         let result = manager.get_feature_report(&device.device_info, 1, 123);
         assert!(result.is_err());
@@ -556,11 +535,7 @@ mod tests {
         let mut devices = HashMap::new();
         devices.insert(path.to_string(), device.clone());
 
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(devices)),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
         let report = HidReport::default();
         let result = manager.send_output_report(&device.device_info, &report, 123);
@@ -580,11 +555,7 @@ mod tests {
         let mut devices = HashMap::new();
         devices.insert(path_str.clone(), device.clone());
 
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(devices)),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
         manager
             .open_device(&device.device_info, 123, "com.example.app".to_string())
@@ -611,11 +582,7 @@ mod tests {
         let mut devices = HashMap::new();
         devices.insert(path_str.clone(), device.clone());
 
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(devices)),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
         manager
             .open_device(&device.device_info, 123, "com.example.app".to_string())
@@ -639,11 +606,7 @@ mod tests {
         let mut devices = HashMap::new();
         devices.insert(path_str.clone(), device.clone());
 
-        let manager = HidManagerNative {
-            hidraw_devices: Arc::new(Mutex::new(devices)),
-            factory: Arc::new(MockHidDeviceNativeFactory::new()),
-            listeners: Arc::new(Mutex::new(Vec::new())),
-        };
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
         manager
             .open_device(&device.device_info, 123, "com.example.app".to_string())
