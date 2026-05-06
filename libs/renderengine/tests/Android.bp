@@ -36,6 +36,7 @@ cc_test {
         "LayerSettingsTest.cpp",
         "PipelineCallbackHandlerTest.cpp",
         "RenderEngineTest.cpp",
+        "RenderEngineTestUtils.cpp",
         "RenderEngineThreadedTest.cpp",
         "SerializedKeyProtoTest.cpp",
         "SerializedPipelineKeyCacheTest.cpp",
