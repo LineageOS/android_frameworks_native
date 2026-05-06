@@ -507,16 +507,20 @@ void PointerChoreographer::onPrivacySensitiveDisplaysChangedLocked(
         const std::unordered_set<ui::LogicalDisplayId>& privacySensitiveDisplays) {
     for (auto& [_, pc] : mTouchPointersByDevice) {
         pc->clearSkipScreenshotFlags();
+        pc->clearSkipOnUnsecureMirroredDisplayFlags();
         for (auto displayId : privacySensitiveDisplays) {
             pc->setSkipScreenshotFlagForDisplay(displayId);
+            pc->setSkipOnUnsecureMirroredDisplayFlagForDisplay(displayId);
         }
     }
 
     for (auto& [displayId, pc] : mMousePointersByDisplay) {
         if (privacySensitiveDisplays.find(displayId) != privacySensitiveDisplays.end()) {
             pc->setSkipScreenshotFlagForDisplay(displayId);
+            pc->setSkipOnUnsecureMirroredDisplayFlagForDisplay(displayId);
         } else {
             pc->clearSkipScreenshotFlags();
+            pc->clearSkipOnUnsecureMirroredDisplayFlags();
         }
     }
 
@@ -526,8 +530,10 @@ void PointerChoreographer::onPrivacySensitiveDisplaysChangedLocked(
             auto displayId = pc->getDisplayId();
             if (privacySensitiveDisplays.find(displayId) != privacySensitiveDisplays.end()) {
                 pc->setSkipScreenshotFlagForDisplay(displayId);
+                pc->setSkipOnUnsecureMirroredDisplayFlagForDisplay(displayId);
             } else {
                 pc->clearSkipScreenshotFlags();
+                pc->clearSkipOnUnsecureMirroredDisplayFlags();
             }
         }
     }

@@ -141,6 +141,16 @@ public:
     /* Resets the flag to skip screenshot of the pointer indicators for all displays. */
     virtual void clearSkipScreenshotFlags() = 0;
 
+    /* Sets the flag to hide the pointer indicators on the unsecure mirrored display for the
+     * specified displayId. This flag can only be reset with
+     * clearSkipOnUnsecureMirroredDisplayFlags()
+     */
+    virtual void setSkipOnUnsecureMirroredDisplayFlagForDisplay(ui::LogicalDisplayId displayId) = 0;
+
+    /* Resets the flag to hide the pointer indicators on unsecure mirrored displays for all
+     * displays. */
+    virtual void clearSkipOnUnsecureMirroredDisplayFlags() = 0;
+
     virtual ui::Transform getDisplayTransform() const = 0;
 
     virtual void onDisplayInfosChanged(const std::vector<gui::DisplayInfo>& displayInfos) = 0;

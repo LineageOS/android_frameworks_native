@@ -24,4 +24,8 @@ enum CompositionFilterFlag {
      * Indicates that the layer should be treated as an input method editor (IME).
      */
     FLAG_IME = 1 << 3,
+    /**
+     * Indicates that the layer should be skipped on unsecure mirrored displays.
+     */
+    FLAG_SKIP_ON_UNSECURE_MIRRORED_DISPLAY = 1 << 4,
 }
