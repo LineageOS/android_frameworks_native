@@ -44,6 +44,9 @@ async fn handle_device_events(
             EventType::Change => {
                 // Not handled for now.
             }
+            EventType::InitDone => {
+                // Not handled for now.
+            }
         }
     }
 }
