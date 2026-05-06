@@ -1086,17 +1086,15 @@ void SkiaRenderEngine::drawLayersInternal(
             // even if the blurred image does not cover the screen (for example, during
             // a rotation animation, or if blur regions are used), the entire screen is
             // initialized.
-            if (layer.blurRegions.size() || FlagManager::getInstance().restore_blur_step()) {
-                SkPaint paint;
-                paint.setBlendMode(SkBlendMode::kSrc);
-                if (CC_UNLIKELY(mCapture->isCaptureRunning())) {
-                    uint64_t id = mCapture->endOffscreenCapture(&offscreenCaptureState);
-                    dstCanvas->drawAnnotation(SkRect::Make(dstCanvas->imageInfo().dimensions()),
-                                              String8::format("SurfaceID|%" PRId64, id).c_str(),
-                                              nullptr);
-                }
-                dstCanvas->drawImage(blurInput, 0, 0, SkSamplingOptions(), &paint);
+            SkPaint paint;
+            paint.setBlendMode(SkBlendMode::kSrc);
+            if (CC_UNLIKELY(mCapture->isCaptureRunning())) {
+                uint64_t id = mCapture->endOffscreenCapture(&offscreenCaptureState);
+                dstCanvas->drawAnnotation(SkRect::Make(dstCanvas->imageInfo().dimensions()),
+                                          String8::format("SurfaceID|%" PRId64, id).c_str(),
+                                          nullptr);
             }
+            dstCanvas->drawImage(blurInput, 0, 0, SkSamplingOptions(), &paint);
             // assign dstCanvas to canvas and ensure that the canvas state is up to date
             canvas = dstCanvas;
             surfaceAutoSaveRestore.replace(canvas);

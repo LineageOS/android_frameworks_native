@@ -191,7 +191,6 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(parse_edid_version_and_input_type_v2);
     DUMP_ACONFIG_FLAG(protected_if_client);
     DUMP_ACONFIG_FLAG(renderable_buffer_usage);
-    DUMP_ACONFIG_FLAG(restore_blur_step);
     DUMP_ACONFIG_FLAG(shader_disk_cache);
     DUMP_ACONFIG_FLAG(small_blur_region_improvements);
     DUMP_ACONFIG_FLAG(skip_invisible_windows_in_input);
@@ -305,7 +304,6 @@ FLAG_MANAGER_ACONFIG_FLAG(parse_edid_version_and_input_type_v2,
                           "debug.sf.parse_edid_version_and_input_type_v2");
 FLAG_MANAGER_ACONFIG_FLAG(protected_if_client, "")
 FLAG_MANAGER_ACONFIG_FLAG(renderable_buffer_usage, "")
-FLAG_MANAGER_ACONFIG_FLAG(restore_blur_step, "debug.renderengine.restore_blur_step")
 FLAG_MANAGER_ACONFIG_FLAG(shader_disk_cache, "");
 FLAG_MANAGER_ACONFIG_FLAG(small_blur_region_improvements, "");
 FLAG_MANAGER_ACONFIG_FLAG(skip_invisible_windows_in_input, "");
