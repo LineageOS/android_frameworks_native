@@ -7937,79 +7937,157 @@ TEST_F(InputDispatcherTest, TransferTouchOnDisplay_CloneSurface) {
 }
 
 /**
- * When a focused window is moved from one display to another, it should either maintain focus,
- * or it should lose it and then gain it again.
- * This test reproduces a bug in the dispatcher - currently, even though dispatcher still thinks
- * that the window has focus after it's been moved, the last event that's written to the window's
- * input channel is focusEvent(hasFocus=false).
+ * When a focused window is moved from one display to another, the window should lose focus on the
+ * old display and then gain focus again on the new display.
+ * The focus request and the windowInfos update may arrive in any order. The order in which the
+ * displays are processed may also be non-deterministic depending on the underlaying data structure.
+ * Following tests check if the focus is transferred correctly in all these scenarios.
  */
-TEST_F(InputDispatcherTest, Focus_WindowMovedToAnotherDisplay_LosesFocus) {
-    static constexpr auto DEFAULT = ui::LogicalDisplayId::DEFAULT;
-    static constexpr auto EXTERNAL = ui::LogicalDisplayId{7};
+struct WindowMoveParams {
+    std::string name;
+    ui::LogicalDisplayId startDisplay;
+    ui::LogicalDisplayId endDisplay;
+};
+
+class InputDispatcherWindowMoveFocusTest : public InputDispatcherTest,
+                                           public ::testing::WithParamInterface<WindowMoveParams> {
+protected:
+    const NotifyKeyArgs mKeyDownArgs =
+            KeyArgsBuilder(AKEY_EVENT_ACTION_DOWN, AINPUT_SOURCE_KEYBOARD)
+                    .displayId(ui::LogicalDisplayId::INVALID)
+                    .build();
+    const NotifyKeyArgs mKeyUpArgs = KeyArgsBuilder(AKEY_EVENT_ACTION_UP, AINPUT_SOURCE_KEYBOARD)
+                                             .displayId(ui::LogicalDisplayId::INVALID)
+                                             .build();
+};
+
+INSTANTIATE_TEST_SUITE_P(FocusWindowMoveTests, InputDispatcherWindowMoveFocusTest,
+                         ::testing::Values(WindowMoveParams{.name = "ExternalToDefault",
+                                                            .startDisplay = SECOND_DISPLAY_ID,
+                                                            .endDisplay = DISPLAY_ID},
+                                           WindowMoveParams{.name = "DefaultToExternal",
+                                                            .startDisplay = DISPLAY_ID,
+                                                            .endDisplay = SECOND_DISPLAY_ID}),
+                         [](const ::testing::TestParamInfo<WindowMoveParams>& p) {
+                             return p.param.name;
+                         });
+
+/**
+ * This tests checks the scenario where focus request is sent before the
+ * windowInfos update.
+ */
+TEST_P(InputDispatcherWindowMoveFocusTest,
+       Focus_WindowMovedToAnotherDisplay_FocusRequestSentFirst) {
+    const WindowMoveParams& params = GetParam();
+    const auto startDisplay = params.startDisplay;
+    const auto endDisplay = params.endDisplay;
 
     std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
     sp<FakeWindowHandle> window =
-            sp<FakeWindowHandle>::make(application, mDispatcher, "Window", EXTERNAL);
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Window", startDisplay);
     window->setFocusable(true);
 
-    // Add another focusable window onto DEFAULT display
+    // Add another focusable window onto the other display
     sp<FakeWindowHandle> unrelatedWindow =
-            sp<FakeWindowHandle>::make(application, mDispatcher, "Unrelated Window", DEFAULT);
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Unrelated Window", endDisplay);
+    unrelatedWindow->setFocusable(true);
 
-    mDispatcher->setFocusedApplication(EXTERNAL, application);
-    mDispatcher->setFocusedDisplay(EXTERNAL);
+    mDispatcher->setFocusedApplication(startDisplay, application);
+    mDispatcher->setFocusedDisplay(startDisplay);
     mDispatcher->onWindowInfosChanged(
             {{*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
 
-    // Window initially gets focus on the external display.
+    // Window initially gets focus on the start display.
     setFocusedWindow(window);
     ASSERT_NO_FATAL_FAILURE(window->consumeFocusEvent(true));
 
     // Display-unspecified keys are sent to this window
-    mDispatcher->notifyKey(KeyArgsBuilder(AKEY_EVENT_ACTION_DOWN, AINPUT_SOURCE_KEYBOARD)
-                                   .displayId(ui::LogicalDisplayId::INVALID)
-                                   .build());
-    mDispatcher->notifyKey(KeyArgsBuilder(AKEY_EVENT_ACTION_UP, AINPUT_SOURCE_KEYBOARD)
-                                   .displayId(ui::LogicalDisplayId::INVALID)
-                                   .build());
-    window->consumeKeyEvent(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN),
-                                  WithDisplayId(ui::LogicalDisplayId::INVALID)));
-    window->consumeKeyEvent(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP),
-                                  WithDisplayId(ui::LogicalDisplayId::INVALID)));
+    mDispatcher->notifyKey(mKeyDownArgs);
+    mDispatcher->notifyKey(mKeyUpArgs);
+    window->consumeKeyDown(ui::LogicalDisplayId::INVALID);
+    window->consumeKeyUp(ui::LogicalDisplayId::INVALID);
 
-    // Now move window to another display. This won't actually happen until "onWindowInfosChanged"
+    // Now move window to the end display. This won't actually happen until "onWindowInfosChanged"
     // is fired.
-    window->editInfo()->displayId = DEFAULT;
+    window->editInfo()->displayId = endDisplay;
 
-    mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
+    mDispatcher->setFocusedApplication(endDisplay, application);
 
-    // Request focus on the default display.
-    mDispatcher->setFocusedDisplay(ui::LogicalDisplayId::DEFAULT);
+    // Request focus on the end display before the windowInfos update.
+    mDispatcher->setFocusedDisplay(endDisplay);
     setFocusedWindow(window);
 
-    // Not sure how this next call is ordered relative to the setFocusedWindow in practice.
     mDispatcher->onWindowInfosChanged(
             {{*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
 
-    // Window gains focus on the new display.
+    // Window first loses focus on the old display, and then gains it on the new one.
+    ASSERT_NO_FATAL_FAILURE(window->consumeFocusEvent(false));
     ASSERT_NO_FATAL_FAILURE(window->consumeFocusEvent(true));
 
-    // TODO(b/438569310)
-    // BUG: the last event that is written to the window is FocusEvent(hasFocus=false)
-    ASSERT_NO_FATAL_FAILURE(window->consumeFocusEvent(false));
+    window->assertNoEvents();
 
     // The key is still delivered to the window correctly.
-    mDispatcher->notifyKey(KeyArgsBuilder(AKEY_EVENT_ACTION_DOWN, AINPUT_SOURCE_KEYBOARD)
-                                   .displayId(ui::LogicalDisplayId::INVALID)
-                                   .build());
-    mDispatcher->notifyKey(KeyArgsBuilder(AKEY_EVENT_ACTION_UP, AINPUT_SOURCE_KEYBOARD)
-                                   .displayId(ui::LogicalDisplayId::INVALID)
-                                   .build());
-    window->consumeKeyEvent(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN),
-                                  WithDisplayId(ui::LogicalDisplayId::INVALID)));
-    window->consumeKeyEvent(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP),
-                                  WithDisplayId(ui::LogicalDisplayId::INVALID)));
+    mDispatcher->notifyKey(mKeyDownArgs);
+    mDispatcher->notifyKey(mKeyUpArgs);
+    window->consumeKeyDown(ui::LogicalDisplayId::INVALID);
+    window->consumeKeyUp(ui::LogicalDisplayId::INVALID);
 
+    window->assertNoEvents();
+}
+
+/**
+ * Similar to Focus_WindowMovedToAnotherDisplay_LosesFocus but This test covers the scenario where
+ * setFocusedWindow request arrives AFTER onWindowInfosChanged.
+ */
+TEST_P(InputDispatcherWindowMoveFocusTest,
+       Focus_WindowMovedToAnotherDisplay_FocusRequestAfterWindowsUpdate) {
+    const WindowMoveParams& params = GetParam();
+    const auto startDisplay = params.startDisplay;
+    const auto endDisplay = params.endDisplay;
+
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Window", startDisplay);
+    window->setFocusable(true);
+
+    // Add another focusable window onto the other display
+    sp<FakeWindowHandle> unrelatedWindow =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Unrelated Window", endDisplay);
+    unrelatedWindow->setFocusable(true);
+
+    mDispatcher->setFocusedApplication(startDisplay, application);
+    mDispatcher->setFocusedDisplay(startDisplay);
+    mDispatcher->onWindowInfosChanged(
+            {{*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+
+    // Window initially gets focus on the start display.
+    setFocusedWindow(window);
+    ASSERT_NO_FATAL_FAILURE(window->consumeFocusEvent(true));
+
+    // Display-unspecified keys are sent to this window
+    mDispatcher->notifyKey(mKeyDownArgs);
+    mDispatcher->notifyKey(mKeyUpArgs);
+    window->consumeKeyDown(ui::LogicalDisplayId::INVALID);
+    window->consumeKeyUp(ui::LogicalDisplayId::INVALID);
+
+    // Move window to the end display. In practice it will actually happen when onWindowInfosChanged
+    // is called.
+    window->editInfo()->displayId = endDisplay;
+
+    // First call onWindowInfosChanged and then setFocusedWindow.
+    mDispatcher->onWindowInfosChanged(
+            {{*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    ASSERT_NO_FATAL_FAILURE(window->consumeFocusEvent(false));
+
+    mDispatcher->setFocusedApplication(endDisplay, application);
+    mDispatcher->setFocusedDisplay(endDisplay);
+    setFocusedWindow(window);
+    ASSERT_NO_FATAL_FAILURE(window->consumeFocusEvent(true));
+
+    mDispatcher->notifyKey(mKeyDownArgs);
+    mDispatcher->notifyKey(mKeyUpArgs);
+    window->consumeKeyDown(ui::LogicalDisplayId::INVALID);
+    window->consumeKeyUp(ui::LogicalDisplayId::INVALID);
     window->assertNoEvents();
 }
 
