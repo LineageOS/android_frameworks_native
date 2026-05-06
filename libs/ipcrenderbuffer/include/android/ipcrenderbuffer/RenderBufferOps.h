@@ -170,7 +170,14 @@ struct OoprNodeImage {
     }
 };
 
-// This is the client side representation of an OoprNode
+// Client side representation of a GraphicBuffer
+struct OoprTextureProxy {
+    sp<GraphicBuffer> buffer;
+    uint32_t refCount = 0;
+    bool sent = false;
+};
+
+// Client side representation of an OoprNode
 struct OoprNodeProxy {
     uint32_t boundImages[kOoprNodeImageIndex_Count] = {};
 
@@ -197,7 +204,6 @@ struct OoprNodeProxy {
 };
 
 class IPCRecordingCanvas;
-
 struct OoprClientCache {
     void setNodeHeapBitmap(OoprNodeHandle handle, const SkBitmap& bitmap);
     void setNodeGraphicBuffer(OoprNodeHandle handle, const sp<GraphicBuffer>& buffer);
@@ -210,39 +216,65 @@ struct OoprClientCache {
     std::vector<sp<GraphicBuffer>> flushToCanvas(IPCRecordingCanvas* canvas);
     void eraseNodeMappings(const OoprNodeProxy& proxy) REQUIRES(mLock);
 
+    void decRef(sp<GraphicBuffer> buffer);
+    void incRef(sp<GraphicBuffer> buffer);
+    bool markSent(uint64_t bufferId);
+
     // Maps SkImage::uniqueID() to OoprNodeImage
     std::mutex mLock;
+
+    oopr_map<uint64_t, OoprTextureProxy> textures GUARDED_BY(mLock);
     oopr_map<uint32_t, OoprNodeImage> mappings GUARDED_BY(mLock);
     oopr_set<uint32_t> typefaces GUARDED_BY(mLock);
-    oopr_map<OoprNodeHandle, OoprNodeProxy> proxies GUARDED_BY(mLock);
+    oopr_map<OoprNodeHandle, OoprNodeProxy> nodes GUARDED_BY(mLock);
 };
 
-// This is the server side representation of an OOPR node.
-struct OoprNode {
+// Server side representation of a GraphicBuffer
+struct OoprTexture {
     sp<GraphicBuffer> buffer;
+    uint32_t refCount = 0;
+
+    sk_sp<SkImage> image;
+};
+
+// Server side representation of an OOPR node.
+struct OoprNode {
+    uint64_t graphicBufferId = 0;
     sk_sp<SkImage> images[kOoprNodeImageIndex_Count];
     sk_sp<SkSurface> surface;
-    std::shared_ptr<void> textureRef;
-    SkIRect filterSubset = SkIRect::MakeEmpty(); // Keep for offset tracking
+
+    // For filters
+    SkIRect filterSubset = SkIRect::MakeEmpty();
     SkIPoint filterOffset = SkIPoint::Make(0, 0);
 };
 
+struct OoprRenderFuncs {
+    std::function<sk_sp<SkSurface>(int32_t width, int32_t height)> createHardwareSurface =
+            [](int32_t, int32_t) { return nullptr; };
+    std::function<sk_sp<SkImage>(sp<GraphicBuffer>)> getOrCreateBackendTexture =
+            [](sp<GraphicBuffer>) { return nullptr; };
+    std::function<void(sp<GraphicBuffer>)> unmapExternalTexture = [](sp<GraphicBuffer>) {};
+    std::function<void(int)> renderProxyCallback = [](int) {};
+};
+
 struct OoprServerCache {
+    void decRefFromId(uint64_t bufferId);
+    sk_sp<SkImage> incRefFromId(uint64_t bufferId);
+    void registerBuffer(sp<GraphicBuffer> buf);
+
+    oopr_map<uint64_t, OoprTexture> textures;
+
     oopr_map<OoprNodeHandle, OoprNode> nodes;
-    oopr_map<uint64_t, sp<GraphicBuffer>> graphicBuffers; // Dedicated GraphicBuffer pool
     oopr_map<uint32_t, sk_sp<SkTypeface>> typefaces;
 
-    typedef std::function<sk_sp<SkSurface>(int32_t width, int32_t height)>
-            CreateHardwareSurfaceCallback;
-    CreateHardwareSurfaceCallback createHardwareSurface;
+    OoprRenderFuncs funcs;
 };
 
 void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsumer* consumer,
-                              uint64_t targetFrameId);
+                              uint64_t targetFrameId, OoprRenderFuncs funcs = {});
+
 bool renderCommandBufferToCanvas(OoprServerCache* cache, RenderCommandBufferConsumer* consumer,
-                                 SkCanvas* canvas,
-                                 const std::function<void(int)>& renderProxyCallback,
-                                 uint64_t targetFrameId);
+                                 SkCanvas* canvas, uint64_t targetFrameId, OoprRenderFuncs = {});
 
 class IPCRecordingCanvas : public SkCanvasVirtualEnforcer<SkNoDrawCanvas> {
 public:

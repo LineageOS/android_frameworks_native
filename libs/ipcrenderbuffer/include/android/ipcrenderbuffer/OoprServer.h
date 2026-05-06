@@ -52,7 +52,6 @@ struct OoprLayer {
     uint64_t targetFrameId;
 };
 
-void drainOoprLayers(const std::vector<OoprLayer>& layers,
-                     std::function<bool(OoprNode& node)> setNodeBufferTexture);
+void drainOoprLayers(const std::vector<OoprLayer>& layers, OoprRenderFuncs funcs);
 
 } // namespace android

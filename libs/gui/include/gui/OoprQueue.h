@@ -83,14 +83,6 @@ struct RList {
     RPointer<T> mTail;
     RPointer<T> mHead;
 
-    void pushFront(T* item) {
-        item->next = mHead;
-        mHead = item;
-        if (!mTail) {
-            mTail = item;
-        }
-    }
-
     void pushBack(T* item) {
         if (mTail) {
             mTail->next = item;
@@ -217,14 +209,21 @@ struct IPCRenderBufferOp {
 };
 
 struct OoprFrame {
+    // For creating and updating resources, has side effects
+    RList<IPCRenderBufferOp> mUpdateOps;
+
+    // For RenderNode layer rendering, has side effects
+    RList<IPCRenderBufferOp> mLayerOps;
+
+    // For rendering to main render target, no side effects
     RList<IPCRenderBufferOp> mDrawingOps;
-    // Used for uploads and offscreen rendering
-    RList<IPCRenderBufferOp> mPreDrawOps;
-    // Used for freeing resources
-    RList<IPCRenderBufferOp> mPostDrawOps;
+
+    // For freeing resources, has side effects
+    RList<IPCRenderBufferOp> mCleanupOps;
 
     // used when recording
     RPointer<RList<IPCRenderBufferOp>> mRecordingList;
+
     // These are somewhat awkward, and used to achieve compatibility with the buffer based geometry
     // calculations. Effectively this is the size that the buffer would have been in the normal
     // rendering mode.
