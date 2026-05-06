@@ -1,0 +1,17 @@
+{
+  "file_format_version": "1.0.0",
+  "layer": {
+    "name": "VK_LAYER_ANDROID_device_memory_report",
+    "type": "GLOBAL",
+    "library_path": "../../../lib64/libVkLayer_devmemreport.so",
+    "api_version": "1.1.0",
+    "implementation_version": "1",
+    "description": "Vulkan Device Memory Report Layer",
+    "enable_environment": {
+      "ENABLE_LAYER_ANDROID_DEVICE_MEMORY_REPORT": "1"
+    },
+    "disable_environment": {
+      "DISABLE_LAYER_ANDROID_DEVICE_MEMORY_REPORT": "0"
+    }
+  }
+}
