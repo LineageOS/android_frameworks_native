@@ -17,11 +17,11 @@
 #undef LOG_TAG
 #define LOG_TAG "SurfaceFlingerPowerHintTest"
 
-#include <chrono>
-
 #include <common/test/FlagUtils.h>
+
 #include "CommitAndCompositeTest.h"
 #include "DisplayHardware/Hal.h"
+#include "PowerAdvisor/Workload.h"
 
 using namespace std::chrono_literals;
 using testing::_;
@@ -60,6 +60,31 @@ TEST_F(SurfaceFlingerPowerHintTest, inactiveOnDisplayDoze) {
     mDisplay->setPowerMode(hal::PowerMode::DOZE);
     EXPECT_CALL(*mPowerAdvisor, setOptimizeForPerformance(false)).Times(1);
     mFlinger.applyOptimizationPolicy(__func__);
+}
+
+TEST_F(SurfaceFlingerPowerHintTest, colorLayerNotEffectsWorkload) {
+    // Ensure our display will include the layer
+    mDisplay->setLayerFilter({ui::DEFAULT_LAYER_STACK, true});
+
+    // Add a color layer
+    uint32_t layerId = 1;
+    mFlinger.addLayer(layerId);
+    QueuedTransactionState transaction;
+    transaction.states.emplace_back();
+    transaction.states[0].layerId = layerId;
+    transaction.states[0].state.what =
+            layer_state_t::eColorChanged | layer_state_t::eLayerStackChanged;
+    transaction.states[0].state.color.rgb = half3(1.0f, 0.0f, 0.0f);
+    transaction.states[0].state.layerStack = ui::DEFAULT_LAYER_STACK;
+    mFlinger.setTransactionStateInternal(transaction);
+
+    ftl::Flags<adpf::Workload> compositedWorkload;
+    EXPECT_CALL(*mPowerAdvisor, setCompositedWorkload(_))
+            .WillOnce(testing::SaveArg<0>(&compositedWorkload));
+
+    mFlinger.commitAndComposite();
+
+    ASSERT_FALSE(compositedWorkload.test(adpf::Workload::EFFECTS));
 }
 
 } // namespace

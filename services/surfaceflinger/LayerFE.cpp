@@ -200,8 +200,16 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     layerSettings.renderResourceCache = mSnapshot->renderResourceCache;
     layerSettings.renderCommandBufferFrameId = mSnapshot->renderCommandBufferFrameId;
 
+    if (fillsColor() && !hasBufferOrSidebandStream()) {
+        // If fill bounds are occluded or the fill color is invalid skip the fill settings.
+        if (targetSettings.realContentIsVisible) {
+            layerSettings.source.solidColor = mSnapshot->color.rgb;
+        }
+        return layerSettings;
+    }
+
     if (hasEffect() && !hasBufferOrSidebandStream()) {
-        prepareEffectsClientComposition(layerSettings, targetSettings);
+        layerSettings.skipContentDraw = true;
         return layerSettings;
     }
 
@@ -221,18 +229,6 @@ void LayerFE::prepareClearClientComposition(LayerFE::LayerSettings& layerSetting
     // If layer is blacked out, force alpha to 1 so that we draw a black color layer.
     layerSettings.alpha = blackout ? 1.0f : 0.0f;
     layerSettings.name = mSnapshot->name;
-}
-
-void LayerFE::prepareEffectsClientComposition(
-        compositionengine::LayerFE::LayerSettings& layerSettings,
-        compositionengine::LayerFE::ClientCompositionTargetSettings& targetSettings) const {
-    // If fill bounds are occluded or the fill color is invalid skip the fill settings.
-    if (targetSettings.realContentIsVisible && fillsColor()) {
-        // Set color for color fill settings.
-        layerSettings.source.solidColor = mSnapshot->color.rgb;
-    } else if (hasBlur() || drawShadows() || hasBorderSettings() || hasBoxShadowSettings()) {
-        layerSettings.skipContentDraw = true;
-    }
 }
 
 void LayerFE::prepareBufferStateClientComposition(
