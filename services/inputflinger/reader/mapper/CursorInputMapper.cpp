@@ -421,7 +421,8 @@ std::list<NotifyArgs> CursorInputMapper::produceButtonEvents(
 
     if (buttonsReleased) {
         BitSet32 released(buttonsReleased);
-        int32_t flags = isCancellation ? AMOTION_EVENT_FLAG_CANCELED : 0;
+        ftl::Flags<MotionFlag> flags =
+                isCancellation ? MotionFlag::CANCELED : ftl::Flags<MotionFlag>{};
         while (!released.isEmpty()) {
             int32_t actionButton = BitSet32::valueForBit(released.clearFirstMarkedBit());
             buttonState &= ~actionButton;
@@ -470,9 +471,9 @@ NotifyMotionArgs CursorInputMapper::makeMotionArgs(nsecs_t when, nsecs_t readTim
                                                    int32_t actionButton, int32_t metaState,
                                                    int32_t buttonState,
                                                    const PointerCoords& pointerCoords,
-                                                   nsecs_t downTime, int32_t flags) {
+                                                   nsecs_t downTime, ftl::Flags<MotionFlag> flags) {
     if (action == AMOTION_EVENT_ACTION_CANCEL) {
-        flags |= AMOTION_EVENT_FLAG_CANCELED;
+        flags |= MotionFlag::CANCELED;
     }
     return NotifyMotionArgs(getContext()->getNextId(), when, readTime, getDeviceId(), mSource,
                             *mDisplayId, policyFlags, action, actionButton, flags, metaState,

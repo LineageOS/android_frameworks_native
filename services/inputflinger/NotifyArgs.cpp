@@ -68,11 +68,11 @@ NotifyKeyArgs::NotifyKeyArgs(int32_t id, nsecs_t eventTime, nsecs_t readTime, De
 NotifyMotionArgs::NotifyMotionArgs(
         int32_t id, nsecs_t eventTime, nsecs_t readTime, DeviceId deviceId, uint32_t source,
         ui::LogicalDisplayId displayId, uint32_t policyFlags, int32_t action, int32_t actionButton,
-        int32_t flags, int32_t metaState, int32_t buttonState, MotionClassification classification,
-        uint32_t pointerCount, const PointerProperties* pointerProperties,
-        const PointerCoords* pointerCoords, float xPrecision, float yPrecision,
-        float xCursorPosition, float yCursorPosition, nsecs_t downTime,
-        const std::vector<TouchVideoFrame>& videoFrames)
+        ftl::Flags<MotionFlag> flags, int32_t metaState, int32_t buttonState,
+        MotionClassification classification, uint32_t pointerCount,
+        const PointerProperties* pointerProperties, const PointerCoords* pointerCoords,
+        float xPrecision, float yPrecision, float xCursorPosition, float yCursorPosition,
+        nsecs_t downTime, const std::vector<TouchVideoFrame>& videoFrames)
       : id(id),
         eventTime(eventTime),
         deviceId(deviceId),
@@ -141,10 +141,10 @@ std::string NotifyMotionArgs::dump() const {
     }
     return StringPrintf("NotifyMotionArgs(id=%" PRId32 ", eventTime=%" PRId64 "ns, "
                         "deviceId=%" PRId32 ", source=%s, action=%s, pointerCount=%zu, "
-                        "pointers=%s, flags=0x%08x)",
+                        "pointers=%s, flags=%s)",
                         id, eventTime, deviceId, inputEventSourceToString(source).c_str(),
                         MotionEvent::actionToString(action).c_str(), getPointerCount(),
-                        coords.c_str(), flags);
+                        coords.c_str(), flags.string().c_str());
 }
 
 // --- NotifySwitchArgs ---

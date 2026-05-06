@@ -1790,14 +1790,13 @@ std::list<NotifyArgs> TouchInputMapper::abortTouches(
     if (!currentIdBits.isEmpty()) {
         int32_t metaState = getContext()->getGlobalMetaState();
         int32_t buttonState = mCurrentCookedState.buttonState;
-        out.push_back(dispatchMotion(when, readTime, policyFlags,
-                                     currentGestureDisplayId.value_or(resolveDisplayId()),
-                                     AMOTION_EVENT_ACTION_CANCEL, 0, AMOTION_EVENT_FLAG_CANCELED,
-                                     metaState, buttonState,
-                                     mCurrentCookedState.cookedPointerData.pointerProperties,
-                                     mCurrentCookedState.cookedPointerData.pointerCoords,
-                                     mCurrentCookedState.cookedPointerData.idToIndex, currentIdBits,
-                                     -1));
+        out.push_back(
+                dispatchMotion(when, readTime, policyFlags,
+                               currentGestureDisplayId.value_or(resolveDisplayId()),
+                               AMOTION_EVENT_ACTION_CANCEL, 0, MotionFlag::CANCELED, metaState,
+                               buttonState, mCurrentCookedState.cookedPointerData.pointerProperties,
+                               mCurrentCookedState.cookedPointerData.pointerCoords,
+                               mCurrentCookedState.cookedPointerData.idToIndex, currentIdBits, -1));
         mCurrentMotionAborted = true;
     }
     return out;
@@ -1846,7 +1845,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t re
             // No pointer id changes so this is a move event.
             // The listener takes care of batching moves so we don't have to deal with that here.
             out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                         AMOTION_EVENT_ACTION_MOVE, 0, 0, metaState, buttonState,
+                                         AMOTION_EVENT_ACTION_MOVE, 0, {}, metaState, buttonState,
                                          mCurrentCookedState.cookedPointerData.pointerProperties,
                                          mCurrentCookedState.cookedPointerData.pointerCoords,
                                          mCurrentCookedState.cookedPointerData.idToIndex,
@@ -1880,14 +1879,15 @@ std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t re
             if (isCanceled) {
                 ALOGI("Canceling pointer %d for the palm event was detected.", upId);
             }
-            out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                         AMOTION_EVENT_ACTION_POINTER_UP, 0,
-                                         isCanceled ? AMOTION_EVENT_FLAG_CANCELED : 0, metaState,
-                                         buttonState,
-                                         mLastCookedState.cookedPointerData.pointerProperties,
-                                         mLastCookedState.cookedPointerData.pointerCoords,
-                                         mLastCookedState.cookedPointerData.idToIndex,
-                                         dispatchedIdBits, upId));
+            out.push_back(
+                    dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
+                                   AMOTION_EVENT_ACTION_POINTER_UP, 0,
+                                   isCanceled ? MotionFlag::CANCELED : ftl::Flags<MotionFlag>{},
+                                   metaState, buttonState,
+                                   mLastCookedState.cookedPointerData.pointerProperties,
+                                   mLastCookedState.cookedPointerData.pointerCoords,
+                                   mLastCookedState.cookedPointerData.idToIndex, dispatchedIdBits,
+                                   upId));
             dispatchedIdBits.clearBit(upId);
             mCurrentCookedState.cookedPointerData.canceledIdBits.clearBit(upId);
         }
@@ -1898,7 +1898,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t re
         if (moveNeeded && !moveIdBits.isEmpty()) {
             ALOG_ASSERT(moveIdBits.value == dispatchedIdBits.value);
             out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                         AMOTION_EVENT_ACTION_MOVE, 0, 0, metaState, buttonState,
+                                         AMOTION_EVENT_ACTION_MOVE, 0, {}, metaState, buttonState,
                                          mCurrentCookedState.cookedPointerData.pointerProperties,
                                          mCurrentCookedState.cookedPointerData.pointerCoords,
                                          mCurrentCookedState.cookedPointerData.idToIndex,
@@ -1916,7 +1916,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t re
             }
 
             out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                         AMOTION_EVENT_ACTION_POINTER_DOWN, 0, 0, metaState,
+                                         AMOTION_EVENT_ACTION_POINTER_DOWN, 0, {}, metaState,
                                          buttonState,
                                          mCurrentCookedState.cookedPointerData.pointerProperties,
                                          mCurrentCookedState.cookedPointerData.pointerCoords,
@@ -1935,7 +1935,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchHoverExit(nsecs_t when, nsecs_t 
          !mCurrentCookedState.cookedPointerData.touchingIdBits.isEmpty())) {
         int32_t metaState = getContext()->getGlobalMetaState();
         out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                     AMOTION_EVENT_ACTION_HOVER_EXIT, 0, 0, metaState,
+                                     AMOTION_EVENT_ACTION_HOVER_EXIT, 0, {}, metaState,
                                      mLastCookedState.buttonState,
                                      mLastCookedState.cookedPointerData.pointerProperties,
                                      mLastCookedState.cookedPointerData.pointerCoords,
@@ -1954,7 +1954,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchHoverEnterAndMove(nsecs_t when, 
         int32_t metaState = getContext()->getGlobalMetaState();
         if (!mSentHoverEnter) {
             out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                         AMOTION_EVENT_ACTION_HOVER_ENTER, 0, 0, metaState,
+                                         AMOTION_EVENT_ACTION_HOVER_ENTER, 0, {}, metaState,
                                          mCurrentRawState.buttonState,
                                          mCurrentCookedState.cookedPointerData.pointerProperties,
                                          mCurrentCookedState.cookedPointerData.pointerCoords,
@@ -1964,7 +1964,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchHoverEnterAndMove(nsecs_t when, 
         }
 
         out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                     AMOTION_EVENT_ACTION_HOVER_MOVE, 0, 0, metaState,
+                                     AMOTION_EVENT_ACTION_HOVER_MOVE, 0, {}, metaState,
                                      mCurrentRawState.buttonState,
                                      mCurrentCookedState.cookedPointerData.pointerProperties,
                                      mCurrentCookedState.cookedPointerData.pointerCoords,
@@ -1985,7 +1985,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchButtonRelease(nsecs_t when, nsec
         int32_t actionButton = BitSet32::valueForBit(releasedButtons.clearFirstMarkedBit());
         buttonState &= ~actionButton;
         out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                     AMOTION_EVENT_ACTION_BUTTON_RELEASE, actionButton, 0,
+                                     AMOTION_EVENT_ACTION_BUTTON_RELEASE, actionButton, {},
                                      metaState, buttonState,
                                      mLastCookedState.cookedPointerData.pointerProperties,
                                      mLastCookedState.cookedPointerData.pointerCoords,
@@ -2005,7 +2005,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchButtonPress(nsecs_t when, nsecs_
         int32_t actionButton = BitSet32::valueForBit(pressedButtons.clearFirstMarkedBit());
         buttonState |= actionButton;
         out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                     AMOTION_EVENT_ACTION_BUTTON_PRESS, actionButton, 0, metaState,
+                                     AMOTION_EVENT_ACTION_BUTTON_PRESS, actionButton, {}, metaState,
                                      buttonState,
                                      mCurrentCookedState.cookedPointerData.pointerProperties,
                                      mCurrentCookedState.cookedPointerData.pointerCoords,
@@ -2252,8 +2252,8 @@ void TouchInputMapper::cookPointerData() {
 
 NotifyMotionArgs TouchInputMapper::dispatchMotion(
         nsecs_t when, nsecs_t readTime, uint32_t policyFlags, ui::LogicalDisplayId displayId,
-        int32_t action, int32_t actionButton, int32_t flags, int32_t metaState, int32_t buttonState,
-        const PropertiesArray& properties, const CoordsArray& coords,
+        int32_t action, int32_t actionButton, ftl::Flags<MotionFlag> flags, int32_t metaState,
+        int32_t buttonState, const PropertiesArray& properties, const CoordsArray& coords,
         const IdToIndexArray& idToIndex, BitSet32 idBits, int32_t changedId) const {
     std::vector<PointerCoords> pointerCoords;
     std::vector<PointerProperties> pointerProperties;
@@ -2280,7 +2280,7 @@ NotifyMotionArgs TouchInputMapper::dispatchMotion(
         if (action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
             action = AMOTION_EVENT_ACTION_DOWN;
         } else if (action == AMOTION_EVENT_ACTION_POINTER_UP) {
-            if ((flags & AMOTION_EVENT_FLAG_CANCELED) != 0) {
+            if (flags.test(MotionFlag::CANCELED)) {
                 action = AMOTION_EVENT_ACTION_CANCEL;
             } else {
                 action = AMOTION_EVENT_ACTION_UP;
@@ -2295,11 +2295,11 @@ NotifyMotionArgs TouchInputMapper::dispatchMotion(
         source |= AINPUT_SOURCE_BLUETOOTH_STYLUS;
     }
     if (mOrientedRanges.orientation.has_value()) {
-        flags |= AMOTION_EVENT_PRIVATE_FLAG_SUPPORTS_ORIENTATION;
+        flags |= MotionFlag::SUPPORTS_ORIENTATION;
         if (mOrientedRanges.tilt.has_value()) {
             // In the current implementation, only devices that report a value for tilt supports
             // directional orientation.
-            flags |= AMOTION_EVENT_PRIVATE_FLAG_SUPPORTS_DIRECTIONAL_ORIENTATION;
+            flags |= MotionFlag::SUPPORTS_DIRECTIONAL_ORIENTATION;
         }
     }
 

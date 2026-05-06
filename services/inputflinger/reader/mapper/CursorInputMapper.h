@@ -151,7 +151,7 @@ private:
     NotifyMotionArgs makeMotionArgs(nsecs_t when, nsecs_t readTime, uint32_t policyFlags,
                                     int32_t action, int32_t actionButton, int32_t metaState,
                                     int32_t buttonState, const PointerCoords& pointerCoords,
-                                    nsecs_t downTime, int32_t flags = 0);
+                                    nsecs_t downTime, ftl::Flags<MotionFlag> flags = {});
 
     static Parameters computeParameters(const InputDeviceContext& deviceContext);
 };

@@ -198,9 +198,9 @@ NotifyMotionArgs RelativeModeGestureConverter::makeMotionArgs(nsecs_t when, nsec
                                                               int32_t action, int32_t actionButton,
                                                               int32_t buttonState,
                                                               const PointerCoords* pointerCoords) {
-    int32_t flags = 0;
+    ftl::Flags<MotionFlag> flags = {};
     if (action == AMOTION_EVENT_ACTION_CANCEL) {
-        flags |= AMOTION_EVENT_FLAG_CANCELED;
+        flags |= MotionFlag::CANCELED;
     }
 
     PointerProperties pointerProperties;

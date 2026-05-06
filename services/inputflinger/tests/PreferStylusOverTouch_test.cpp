@@ -67,7 +67,7 @@ static NotifyMotionArgs generateMotionArgs(nsecs_t downTime, nsecs_t eventTime, 
     NotifyMotionArgs args(/*id=*/0, eventTime, /*readTime=*/0, deviceId, source,
                           ui::LogicalDisplayId::DEFAULT, POLICY_FLAG_PASS_TO_USER, action,
                           /* actionButton */ 0,
-                          /*flags=*/0, AMETA_NONE, /*buttonState=*/0, MotionClassification::NONE,
+                          /*flags=*/{}, AMETA_NONE, /*buttonState=*/0, MotionClassification::NONE,
                           pointerCount, pointerProperties, pointerCoords, /*xPrecision=*/0,
                           /*yPrecision=*/0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
                           AMOTION_EVENT_INVALID_CURSOR_POSITION, downTime, /*videoFrames=*/{});
@@ -148,7 +148,7 @@ TEST_F(PreferStylusOverTouchTest, TouchIsCanceledWhenStylusGoesDown) {
     args = generateMotionArgs(/*downTime=*/3, /*eventTime=*/3, DOWN, {{10, 30}}, STYLUS);
     NotifyMotionArgs cancelArgs =
             generateMotionArgs(/*downTime=*/0, /*eventTime=*/1, CANCEL, {{1, 3}}, TOUCHSCREEN);
-    cancelArgs.flags |= AMOTION_EVENT_FLAG_CANCELED;
+    cancelArgs.flags |= MotionFlag::CANCELED;
     assertResponse(args, {cancelArgs, args});
 
     // Both stylus and touch events continue. Stylus should be not blocked, and touch should be
@@ -312,10 +312,10 @@ TEST_F(PreferStylusOverTouchTest, TouchFromTwoDevicesAndStylus) {
             generateMotionArgs(/*downTime=*/3, /*eventTime=*/3, DOWN, {{10, 30}}, STYLUS);
     NotifyMotionArgs cancelArgs1 = touch1Down;
     cancelArgs1.action = CANCEL;
-    cancelArgs1.flags |= AMOTION_EVENT_FLAG_CANCELED;
+    cancelArgs1.flags |= MotionFlag::CANCELED;
     NotifyMotionArgs cancelArgs2 = touch2Down;
     cancelArgs2.action = CANCEL;
-    cancelArgs2.flags |= AMOTION_EVENT_FLAG_CANCELED;
+    cancelArgs2.flags |= MotionFlag::CANCELED;
     assertResponse(stylusDown, {cancelArgs1, cancelArgs2, stylusDown});
 }
 
@@ -336,7 +336,7 @@ TEST_F(PreferStylusOverTouchTest, AllTouchMustLiftAfterCanceledByStylus) {
             generateMotionArgs(/*downTime=*/2, /*eventTime=*/2, DOWN, {{10, 30}}, STYLUS);
     NotifyMotionArgs cancelArgs1 = touch1Down;
     cancelArgs1.action = CANCEL;
-    cancelArgs1.flags |= AMOTION_EVENT_FLAG_CANCELED;
+    cancelArgs1.flags |= MotionFlag::CANCELED;
     assertResponse(stylusDown, {cancelArgs1, stylusDown});
 
     // Stylus goes up
@@ -412,7 +412,7 @@ TEST_F(PreferStylusOverTouchTest, MixedStylusAndTouchDeviceIsCanceledAtFirst) {
             generateMotionArgs(/*downTime=*/2, /*eventTime=*/2, DOWN, {{10, 20}}, STYLUS);
     NotifyMotionArgs cancelTouchArgs = touchDown;
     cancelTouchArgs.action = CANCEL;
-    cancelTouchArgs.flags |= AMOTION_EVENT_FLAG_CANCELED;
+    cancelTouchArgs.flags |= MotionFlag::CANCELED;
     assertResponse(args, {cancelTouchArgs, args});
 
     // Introduce a stylus pointer into the device 1 stream. It should be ignored.

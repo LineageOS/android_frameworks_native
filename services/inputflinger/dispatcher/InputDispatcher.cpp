@@ -4018,7 +4018,7 @@ status_t InputDispatcher::publishMotionEvent(Connection& connection,
             .publishMotionEvent(dispatchEntry.seq, motionEntry.id, motionEntry.deviceId,
                                 motionEntry.source, motionEntry.displayId, std::move(hmac),
                                 motionEntry.action, motionEntry.actionButton,
-                                dispatchEntry.resolvedMotionFlags.get(), motionEntry.metaState,
+                                dispatchEntry.resolvedMotionFlags, motionEntry.metaState,
                                 motionEntry.buttonState, motionEntry.classification,
                                 dispatchEntry.transform, motionEntry.xPrecision,
                                 motionEntry.yPrecision, motionEntry.xCursorPosition,
@@ -4814,13 +4814,13 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
     if (debugInboundEventDetails()) {
         ALOGD("notifyMotion - id=%" PRIx32 " eventTime=%" PRId64 "ns, deviceId=%d, source=%s, "
               "displayId=%s, policyFlags=0x%x, "
-              "action=%s, actionButton=0x%x, flags=0x%x, metaState=0x%x, buttonState=0x%x, "
+              "action=%s, actionButton=0x%x, flags=%s, metaState=0x%x, buttonState=0x%x, "
               "xCursorPosition=%f, yCursorPosition=%f, downTime=%" PRId64 "ns",
               args.id, args.eventTime, args.deviceId, inputEventSourceToString(args.source).c_str(),
               args.displayId.toString().c_str(), args.policyFlags,
-              MotionEvent::actionToString(args.action).c_str(), args.actionButton, args.flags,
-              args.metaState, args.buttonState, args.xCursorPosition, args.yCursorPosition,
-              args.downTime);
+              MotionEvent::actionToString(args.action).c_str(), args.actionButton,
+              args.flags.string().c_str(), args.metaState, args.buttonState, args.xCursorPosition,
+              args.yCursorPosition, args.downTime);
         for (uint32_t i = 0; i < args.getPointerCount(); i++) {
             ALOGD("  Pointer %d: id=%d, toolType=%s, x=%f, y=%f, pressure=%f, size=%f, "
                   "touchMajor=%f, touchMinor=%f, toolMajor=%f, toolMinor=%f, orientation=%f",
@@ -4907,7 +4907,7 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
 
             MotionEvent event;
             event.initialize(args.id, args.deviceId, args.source, args.displayId, INVALID_HMAC,
-                             args.action, args.actionButton, ftl::Flags<MotionFlag>(args.flags),
+                             args.action, args.actionButton, args.flags,
                              AMOTION_EVENT_EDGE_FLAG_NONE, args.metaState, args.buttonState,
                              args.classification, displayTransform, args.xPrecision,
                              args.yPrecision, args.xCursorPosition, args.yCursorPosition,
@@ -5067,7 +5067,7 @@ bool InputDispatcher::shouldRejectInjectedMotionLocked(const MotionEvent& motion
                                      motionEvent.getAction(), motionEvent.getActionButton(),
                                      motionEvent.getPointerCount(),
                                      motionEvent.getPointerProperties(),
-                                     motionEvent.getSamplePointerCoords(), flags.get(),
+                                     motionEvent.getSamplePointerCoords(), flags,
                                      motionEvent.getButtonState(), motionEvent.getDownTime());
     if (!result.has_value()) {
         logDispatchStateLocked(/*delay=*/0ms);

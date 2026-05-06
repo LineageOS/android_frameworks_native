@@ -82,7 +82,7 @@ struct PublishMotionArgs {
     const float xCursorPosition = 1.3;
     const float yCursorPosition = 50.6;
     std::array<uint8_t, 32> hmac;
-    int32_t flags;
+    ftl::Flags<MotionFlag> flags;
     ui::Transform transform;
     ui::Transform rawTransform;
     const nsecs_t eventTime;
@@ -105,11 +105,10 @@ PublishMotionArgs::PublishMotionArgs(int32_t inAction, nsecs_t inDownTime,
     hmac = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
             16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
 
-    flags = AMOTION_EVENT_FLAG_WINDOW_IS_OBSCURED |
-            AMOTION_EVENT_PRIVATE_FLAG_SUPPORTS_ORIENTATION |
-            AMOTION_EVENT_PRIVATE_FLAG_SUPPORTS_DIRECTIONAL_ORIENTATION;
+    flags = {MotionFlag::WINDOW_IS_OBSCURED, MotionFlag::SUPPORTS_ORIENTATION,
+             MotionFlag::SUPPORTS_DIRECTIONAL_ORIENTATION};
     if (action == AMOTION_EVENT_ACTION_CANCEL) {
-        flags |= AMOTION_EVENT_FLAG_CANCELED;
+        flags |= MotionFlag::CANCELED;
     }
     pointerCount = pointers.size();
     for (size_t i = 0; i < pointerCount; i++) {
@@ -145,7 +144,7 @@ void verifyArgsEqualToEvent(const PublishMotionArgs& args, const MotionEvent& mo
     EXPECT_EQ(args.hmac, motionEvent.getHmac());
     EXPECT_EQ(args.action, motionEvent.getAction());
     EXPECT_EQ(args.downTime, motionEvent.getDownTime());
-    EXPECT_EQ(args.flags, static_cast<int32_t>(motionEvent.getFlags().get()));
+    EXPECT_EQ(args.flags, motionEvent.getFlags());
     EXPECT_EQ(args.metaState, motionEvent.getMetaState());
     EXPECT_EQ(args.buttonState, motionEvent.getButtonState());
     EXPECT_EQ(args.classification, motionEvent.getClassification());
@@ -680,8 +679,9 @@ TEST_F(InputPublisherAndConsumerTest, PublishMotionEvent_WhenSequenceNumberIsZer
     ui::Transform identityTransform;
     status =
             mPublisher->publishMotionEvent(0, InputEvent::nextId(), 0, 0,
-                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0, 0, 0,
-                                           0, MotionClassification::NONE, identityTransform, 0, 0,
+                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0,
+                                           /*flags=*/{}, 0, 0, MotionClassification::NONE,
+                                           identityTransform, 0, 0,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION, identityTransform,
                                            0, 0, pointerCount, pointerProperties, pointerCoords);
@@ -697,8 +697,9 @@ TEST_F(InputPublisherAndConsumerTest, PublishMotionEvent_WhenPointerCountLessTha
     ui::Transform identityTransform;
     status =
             mPublisher->publishMotionEvent(1, InputEvent::nextId(), 0, 0,
-                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0, 0, 0,
-                                           0, MotionClassification::NONE, identityTransform, 0, 0,
+                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0,
+                                           /*flags=*/{}, 0, 0, MotionClassification::NONE,
+                                           identityTransform, 0, 0,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION, identityTransform,
                                            0, 0, pointerCount, pointerProperties, pointerCoords);
@@ -719,8 +720,9 @@ TEST_F(InputPublisherAndConsumerTest,
     ui::Transform identityTransform;
     status =
             mPublisher->publishMotionEvent(1, InputEvent::nextId(), 0, 0,
-                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0, 0, 0,
-                                           0, MotionClassification::NONE, identityTransform, 0, 0,
+                                           ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, 0, 0,
+                                           /*flags=*/{}, 0, 0, MotionClassification::NONE,
+                                           identityTransform, 0, 0,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION,
                                            AMOTION_EVENT_INVALID_CURSOR_POSITION, identityTransform,
                                            0, 0, pointerCount, pointerProperties, pointerCoords);
