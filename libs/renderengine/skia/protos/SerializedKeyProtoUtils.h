@@ -27,17 +27,11 @@ namespace skia {
 
 namespace SerializedKeysProtoUtils {
 
-constexpr uint32_t kIdentityHashSize = 32;
-
-bool WriteToFile(const std::string& path,
-                 const std::array<uint8_t, kIdentityHashSize>& identityHash,
-                 uint32_t unprotectedEpochOfSave,
+bool WriteToFile(const std::string& path, uint32_t driverVersion, uint32_t unprotectedEpochOfSave,
                  const std::vector<PipelineCallbackHandler::SerializedKeyInfo>& unprotectedKeys,
                  uint32_t protectedEpochOfSave,
                  const std::vector<PipelineCallbackHandler::SerializedKeyInfo>& protectedKeys);
-bool ReadFromFile(const std::string& path,
-                  const std::array<uint8_t, kIdentityHashSize>& identityHash,
-                  uint32_t* unprotectedEpochOfSave,
+bool ReadFromFile(const std::string& path, uint32_t driverVersion, uint32_t* unprotectedEpochOfSave,
                   std::vector<PipelineCallbackHandler::SerializedKeyInfo>* unprotectedKeys,
                   uint32_t* protectedEpochOfSave,
                   std::vector<PipelineCallbackHandler::SerializedKeyInfo>* protectedKeys);

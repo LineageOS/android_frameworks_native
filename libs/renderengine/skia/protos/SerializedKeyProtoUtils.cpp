@@ -51,12 +51,13 @@ using SerializedKeyInfo = PipelineCallbackHandler::SerializedKeyInfo;
 
 namespace SerializedKeysProtoUtils {
 
-static const char* kMagicId = "sk-ser-pipe-keys";
-static const uint32_t kCurrentVersion = 1;
+constexpr const char* kMagicId = "sk-ser-pipe-keys";
+constexpr uint32_t kCurrentVersion = 1;
+constexpr const char* kBuildIDPropertyName = "ro.build.id";
+constexpr const char* kSOCManufacturerPropertyName = "ro.soc.manufacturer";
+constexpr const char* kSOCModelPropertyName = "ro.soc.model";
 
-bool WriteToFile(const std::string& path,
-                 const std::array<uint8_t, kIdentityHashSize>& identityHash,
-                 uint32_t unprotectedEpochOfSave,
+bool WriteToFile(const std::string& path, uint32_t driverVersion, uint32_t unprotectedEpochOfSave,
                  const std::vector<SerializedKeyInfo>& unprotectedKeys,
                  uint32_t protectedEpochOfSave,
                  const std::vector<SerializedKeyInfo>& protectedKeys) {
@@ -66,10 +67,32 @@ bool WriteToFile(const std::string& path,
     buffer.set_version(kCurrentVersion);
 
     // Currently, the cache is invalidated for each build but this will be relaxed later.
-    std::string buildId = base::GetProperty("ro.build.id", "");
+    std::string buildId = base::GetProperty(kBuildIDPropertyName, /* default_value= */ "");
+    if (buildId.empty()) {
+        ALOGW("SerializedKeysProtoUtils::WriteToFile: Could not retrieve property: %s",
+              kBuildIDPropertyName);
+        return false;
+    }
     buffer.set_build_id(buildId);
 
-    buffer.set_identity_hash(identityHash.data(), identityHash.size());
+    std::string socManufacturer =
+            base::GetProperty(kSOCManufacturerPropertyName, /* default_value= */ "");
+    if (socManufacturer.empty()) {
+        ALOGW("SerializedKeysProtoUtils::WriteToFile: Could not retrieve property: %s",
+              kSOCManufacturerPropertyName);
+        return false;
+    }
+    buffer.set_soc_manufacturer(socManufacturer);
+
+    std::string socModel = base::GetProperty(kSOCModelPropertyName, /* default_value= */ "");
+    if (socModel.empty()) {
+        ALOGW("SerializedKeysProtoUtils::WriteToFile: Could not retrieve property: %s",
+              kSOCModelPropertyName);
+        return false;
+    }
+    buffer.set_soc_model(socModel);
+
+    buffer.set_driver_version(driverVersion);
 
     buffer.set_unprotected_epoch_of_save(unprotectedEpochOfSave);
     buffer.set_protected_epoch_of_save(protectedEpochOfSave);
@@ -94,29 +117,30 @@ bool WriteToFile(const std::string& path,
 
     if (!fd.valid()) {
         int err = errno;
-        ALOGW("Failed to open '%s', errno=%d (%s)", path.c_str(), err, strerror(err));
+        ALOGW("SerializedKeysProtoUtils::WriteToFile: Failed to open '%s', errno=%d (%s)",
+              path.c_str(), err, strerror(err));
         return false;
     }
 
     if (!buffer.SerializeToFileDescriptor(fd)) {
-        ALOGW("Serialization failed '%s'", path.c_str());
+        ALOGW("SerializedKeysProtoUtils::WriteToFile: Serialization failed '%s'", path.c_str());
         return false;
     }
 
     return true;
 }
 
-bool ReadFromFile(const std::string& path,
-                  const std::array<uint8_t, kIdentityHashSize>& identityHash,
-                  uint32_t* unprotectedEpochOfSave, std::vector<SerializedKeyInfo>* unprotectedKeys,
-                  uint32_t* protectedEpochOfSave, std::vector<SerializedKeyInfo>* protectedKeys) {
+bool ReadFromFile(const std::string& path, uint32_t driverVersion, uint32_t* unprotectedEpochOfSave,
+                  std::vector<SerializedKeyInfo>* unprotectedKeys, uint32_t* protectedEpochOfSave,
+                  std::vector<SerializedKeyInfo>* protectedKeys) {
     FileDescriptor fd{open(path.c_str(), O_RDONLY)};
 
     if (!fd.valid()) {
         int err = errno;
         // The file isn't required to exist so only log if we get an unexpected error
         if (err != ENOENT) {
-            ALOGW("Failed to open '%s', errno=%d (%s)", path.c_str(), err, strerror(err));
+            ALOGW("SerializedKeysProtoUtils::ReadFromFile: Failed to open '%s', errno=%d (%s)",
+                  path.c_str(), err, strerror(err));
         }
         return false;
     }
@@ -124,38 +148,55 @@ bool ReadFromFile(const std::string& path,
     SerializedKeysProto buffer;
 
     if (!buffer.ParseFromFileDescriptor(fd)) {
-        ALOGW("Parse failed on '%s' error='%s'", path.c_str(),
-              buffer.InitializationErrorString().c_str());
+        ALOGW("SerializedKeysProtoUtils::ReadFromFile: Parse failed on '%s' error='%s'",
+              path.c_str(), buffer.InitializationErrorString().c_str());
         return false;
     }
 
     if (buffer.magic_id() != kMagicId) {
-        ALOGW("Failed to read '%s', expected %s actual %s", path.c_str(), kMagicId,
-              buffer.magic_id().c_str());
+        ALOGW("SerializedKeysProtoUtils::ReadFromFile: Failed to read '%s', magic ID mismatch "
+              "(expected: %s vs file: %s)",
+              path.c_str(), kMagicId, buffer.magic_id().c_str());
         return false;
     }
 
     if (buffer.version() != kCurrentVersion) {
-        ALOGW("Failed to read '%s', expected %u actual %u", path.c_str(), kCurrentVersion,
-              buffer.version());
+        ALOGW("SerializedKeysProtoUtils::ReadFromFile: Failed to read '%s', version mismatch "
+              "(expected: %u vs file: %u)",
+              path.c_str(), kCurrentVersion, buffer.version());
         return false;
     }
 
-    std::string buildId = base::GetProperty("ro.build.id", "");
+    std::string buildId = base::GetProperty(kBuildIDPropertyName, /* default_value= */ "");
     if (buffer.build_id() != buildId) {
         // This build-id-based cache invalidation will be relaxed later.
-        ALOGW("Failed to read '%s', build ID mismatch", path.c_str());
+        ALOGW("SerializedKeysProtoUtils::ReadFromFile: Failed to read '%s', build ID mismatch (os: "
+              "%s vs file: %s)",
+              path.c_str(), buildId.c_str(), buffer.build_id().c_str());
         return false;
     }
 
-    if (buffer.identity_hash().size() != identityHash.size()) {
-        ALOGW("Failed to read '%s', expected %zu actual %zu", path.c_str(), identityHash.size(),
-              buffer.identity_hash().size());
+    std::string socManufacturer =
+            base::GetProperty(kSOCManufacturerPropertyName, /* default_value= */ "");
+    if (buffer.soc_manufacturer() != socManufacturer) {
+        ALOGW("SerializedKeysProtoUtils::ReadFromFile: Failed to read '%s', SOC manufacturer "
+              "mismatch (os: %s vs file: %s)",
+              path.c_str(), socManufacturer.c_str(), buffer.soc_manufacturer().c_str());
         return false;
     }
 
-    if (memcmp(identityHash.data(), buffer.identity_hash().data(), identityHash.size())) {
-        ALOGW("Failed to read '%s', identity mismatch", path.c_str());
+    std::string socModel = base::GetProperty(kSOCModelPropertyName, /* default_value= */ "");
+    if (buffer.soc_model() != socModel) {
+        ALOGW("SerializedKeysProtoUtils::ReadFromFile: Failed to read '%s', SOC model mismatch "
+              "(os: %s vs file: %s)",
+              path.c_str(), socModel.c_str(), buffer.soc_model().c_str());
+        return false;
+    }
+
+    if (buffer.driver_version() != driverVersion) {
+        ALOGW("SerializedKeysProtoUtils::ReadFromFile: Failed to read '%s', driver version "
+              "mismatch (driver: %u vs file: %u)",
+              path.c_str(), driverVersion, buffer.driver_version());
         return false;
     }
 

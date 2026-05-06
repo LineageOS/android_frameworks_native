@@ -23,27 +23,12 @@
 
 #include <gtest/gtest.h>
 #include <log/log_main.h>
-#include <openssl/sha.h>
 
 using namespace android::renderengine::testutils;
 using namespace android::renderengine::skia;
 using SerializedKeyInfo = android::renderengine::skia::PipelineCallbackHandler::SerializedKeyInfo;
 
-namespace {
-
 static const char* kTestFilename = "/skia_serialized_keys_proto_test";
-
-void get_identity_hash(std::array<uint8_t, SHA256_DIGEST_LENGTH>* hash) {
-    static const char* kIdentity = "driver version";
-
-    SHA256_CTX ctx;
-    SHA256_Init(&ctx);
-
-    SHA256_Update(&ctx, kIdentity, strlen(kIdentity));
-    SHA256_Final(hash->data(), &ctx);
-}
-
-} // anonymous namespace
 
 TEST(SerializedKeyProtoTest, readWrite) {
     AutoTestCleaner cleaner(kTestFilename);
@@ -58,8 +43,7 @@ TEST(SerializedKeyProtoTest, readWrite) {
     uint32_t key4[4] = {6, 7, 8, 9};
     uint32_t key5[5] = {10, 11, 12, 13, 14};
 
-    std::array<uint8_t, SHA256_DIGEST_LENGTH> identityHash;
-    get_identity_hash(&identityHash);
+    static const uint32_t kDriverVersion = 1;
 
     std::vector<SerializedKeyInfo> origUnprotectedKeys;
     origUnprotectedKeys.push_back({1, SkData::MakeWithoutCopy(&key1, sizeof(key1))});
@@ -71,7 +55,7 @@ TEST(SerializedKeyProtoTest, readWrite) {
     origProtectedKeys.push_back({5, SkData::MakeWithoutCopy(key5, sizeof(key5))});
 
     // Write the file
-    ASSERT_TRUE(SerializedKeysProtoUtils::WriteToFile(cleaner.getFullName(), identityHash,
+    ASSERT_TRUE(SerializedKeysProtoUtils::WriteToFile(cleaner.getFullName(), kDriverVersion,
                                                       kUnprotectedEpochOfSave, origUnprotectedKeys,
                                                       kProtectedEpochOfSave, origProtectedKeys));
 
@@ -82,7 +66,7 @@ TEST(SerializedKeyProtoTest, readWrite) {
         uint32_t protectedEpochOfSave = 0;
         std::vector<SerializedKeyInfo> readProtectedKeys;
 
-        ASSERT_TRUE(SerializedKeysProtoUtils::ReadFromFile(cleaner.getFullName(), identityHash,
+        ASSERT_TRUE(SerializedKeysProtoUtils::ReadFromFile(cleaner.getFullName(), kDriverVersion,
                                                            &unprotectedEpochOfSave,
                                                            &readUnprotectedKeys,
                                                            &protectedEpochOfSave,
@@ -114,10 +98,9 @@ TEST(SerializedKeyProtoTest, readWrite) {
         uint32_t protectedEpochOfSave = 0;
         std::vector<SerializedKeyInfo> readProtectedKeys;
 
-        std::array<uint8_t, SHA256_DIGEST_LENGTH> invalidIdentityHash{};
-
+        static const uint32_t kInvalidDriverVersion = 15;
         ASSERT_FALSE(
-                SerializedKeysProtoUtils::ReadFromFile(cleaner.getFullName(), invalidIdentityHash,
+                SerializedKeysProtoUtils::ReadFromFile(cleaner.getFullName(), kInvalidDriverVersion,
                                                        &unprotectedEpochOfSave,
                                                        &readUnprotectedKeys, &protectedEpochOfSave,
                                                        &readProtectedKeys));
