@@ -17,6 +17,7 @@
 #include <TestEventMatchers.h>
 #include <android-base/logging.h>
 #include <android-base/result-gmock.h>
+#include <android-base/result.h>
 #include <attestation/HmacKeyManager.h>
 #include <ftl/enum.h>
 #include <gmock/gmock.h>
@@ -25,6 +26,7 @@
 #include <input/Input.h>
 #include <input/InputConsumerNoResampling.h>
 #include <input/InputTransport.h>
+#include <utils/Errors.h>
 
 using android::base::Result;
 using android::base::testing::Ok;
@@ -369,39 +371,52 @@ private:
     BlockingQueue<std::unique_ptr<TouchModeEvent>> mTouchModeEvents;
 
     // InputConsumerCallbacks interface
-    void onKeyEvent(std::unique_ptr<KeyEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event,
+                                             uint32_t seq) override {
         mKeyEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
+        return {/* OK */};
     }
-    void onMotionEvent(std::unique_ptr<MotionEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event,
+                                                uint32_t seq) override {
         mMotionEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
+        return {/* OK */};
     }
-    void onBatchedInputEventPending(int32_t pendingBatchSource) override {
+    std::expected<void, status_t> onBatchedInputEventPending(int32_t pendingBatchSource) override {
         mBatchedInputPendingNotifications.push(true);
         if (!mAutoConsumeBatches) {
-            return;
+            return {/* OK */};
         }
         if (!mConsumer->probablyHasInput()) {
             ADD_FAILURE() << "should deterministically have input because there is a batch";
         }
         mConsumer->consumeBatchedInputEvents(/*frameTime=*/std::nullopt);
+        return {/* OK */};
     };
-    void onFocusEvent(std::unique_ptr<FocusEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event,
+                                               uint32_t seq) override {
         mFocusEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
+        return {/* OK */};
     };
-    void onCaptureEvent(std::unique_ptr<CaptureEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onCaptureEvent(std::unique_ptr<CaptureEvent> event,
+                                                 uint32_t seq) override {
         mCaptureEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
+        return {/* OK */};
     };
-    void onDragEvent(std::unique_ptr<DragEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event,
+                                              uint32_t seq) override {
         mDragEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
+        return {/* OK */};
     }
-    void onTouchModeEvent(std::unique_ptr<TouchModeEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onTouchModeEvent(std::unique_ptr<TouchModeEvent> event,
+                                                   uint32_t seq) override {
         mTouchModeEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
+        return {/* OK */};
     };
 };
 
