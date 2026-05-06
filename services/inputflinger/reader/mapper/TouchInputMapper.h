@@ -188,7 +188,6 @@ protected:
     struct VirtualKey {
         int32_t keyCode;
         int32_t scanCode;
-        uint32_t flags;
 
         // computed hit box, specified in touch screen coords based on known display size
         int32_t hitLeft;

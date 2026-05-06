@@ -1018,7 +1018,6 @@ void TouchInputMapper::configureVirtualKeys() {
         }
 
         virtualKey.keyCode = mappedKey->keyCode;
-        virtualKey.flags = mappedKey->flags;
 
         // convert the key definition's display coordinates into touch coordinates for a hit box
         int32_t halfWidth = virtualKeyDefinition.width / 2;
