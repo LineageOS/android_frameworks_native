@@ -98,6 +98,9 @@ impl DeviceEventsHandler {
             EventType::Change => {
                 // We don't care about change events for now.
             }
+            EventType::InitDone => {
+                // We don't care about init completion events for now.
+            }
         }
     }
 }
