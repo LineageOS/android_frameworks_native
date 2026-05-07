@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
+use tokio::sync::mpsc::{Receiver, Sender};
 use tokio::sync::Notify;
 use ueventd::device::Device;
 
@@ -41,9 +42,6 @@ pub enum Error {
     /// An I/O error occurred while interacting with the file system.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    /// An error occurred during device authorization.
-    #[error("Authorization error: {0}")]
-    Authorization(#[from] crate::device_info::AuthorizationError),
     /// An error occurred while parsing the USB authorization policy.
     #[error("Policy parsing error: {0}")]
     Parse(#[from] PolicyLoadError),
@@ -94,6 +92,18 @@ const USB_ROOT_HUB_REGEX: &str = r"usb[0-9]+";
 
 // Placeholder for the list of internal devices.
 struct InternalDevices;
+
+/// Actions that do IO and that will need to run in a dedicated thread.
+pub enum IoAction {
+    /// Write the given authorized value to given sysfs path.
+    AuthorizeViaSysfs(PathBuf, bool),
+
+    /// Handle an add device uevent.
+    /// Args:
+    ///     * device: Device - Uevent device object.
+    ///     * retries: u8 - Number of retries attempted.
+    AddUsbDevice(Device, u8),
+}
 
 /// Callback for auth events if any are ready to be sent.
 pub trait AuthEventsCallback: Any + Send {
@@ -195,8 +205,21 @@ impl UsbDeviceAuthManager {
     }
 
     /// Creates a new `UsbDeviceAuthManager` and performs initial setup.
-    pub fn new(use_interactive_policy: bool, debuggable: bool) -> Result<Self, Error> {
-        Self::with_paths("/sys", "/etc", "/proc", use_interactive_policy, debuggable)
+    pub fn new(
+        use_interactive_policy: bool,
+        debuggable: bool,
+        use_async_io: bool,
+        tx: Sender<IoAction>,
+    ) -> Result<Self, Error> {
+        Self::with_paths(
+            "/sys",
+            "/etc",
+            "/proc",
+            use_interactive_policy,
+            debuggable,
+            use_async_io,
+            tx,
+        )
     }
 
     /// Creates a new `UsbDeviceAuthManager` with specified root directories and performs initial setup.
@@ -207,9 +230,11 @@ impl UsbDeviceAuthManager {
         root_proc_dir_path: P,
         use_interactive_policy: bool,
         debuggable: bool,
+        use_async_io: bool,
+        tx: Sender<IoAction>,
     ) -> Result<Self, Error> {
         let mut manager = Self {
-            authorizer: Authorizer::new(),
+            authorizer: Authorizer::new(tx, use_async_io),
             processed_devices: Vec::new(),
             deferred_devices: Vec::new(),
             ask_devices: Vec::new(),
@@ -574,7 +599,7 @@ impl UsbDeviceAuthManager {
         status: UsbAuthorizationStatus,
     ) -> Result<(), Error> {
         let authorized: bool = status == UsbAuthorizationStatus::AUTHORIZED;
-        self.authorizer.authorize_device_via_sysfs(&device_with_state.info.syspath, authorized)?;
+        self.authorizer.authorize_device_via_sysfs(&device_with_state.info.syspath, authorized);
         device_with_state.authorized = authorized;
 
         for cb in &mut self.callbacks {
@@ -786,6 +811,61 @@ impl UsbDeviceAuthManager {
     pub fn unregister_callback(&mut self, callback: Box<dyn AuthEventsCallback>) {
         self.callbacks.retain(|v| !v.equals(callback.as_ref()))
     }
+
+    /// Queue all IO actions in a single receiver in order to avoid blocking binder calls.
+    pub async fn handle_io(
+        mut rx: Receiver<IoAction>,
+        tx: Sender<IoAction>,
+        manager: Arc<Mutex<UsbDeviceAuthManager>>,
+    ) {
+        loop {
+            if let Some(v) = rx.recv().await {
+                match v {
+                    IoAction::AuthorizeViaSysfs(path, value) => {
+                        Authorizer::do_authorize_device_io(path, value)
+                    }
+
+                    IoAction::AddUsbDevice(device, retries) => {
+                        if retries < MAX_RETRY_ATTEMPTS {
+                            debug!("Add USB device: {:?}", device.name());
+
+                            // If syspath doesn't exist, try again later.
+                            if !device.syspath().exists() {
+                                debug!(
+                                    "Device syspath {:?} does not exist, retrying later",
+                                    device.syspath()
+                                );
+                                let txl = tx.clone();
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(PENDING_DEVICE_CHECK_INTERVAL).await;
+                                    let _ =
+                                        txl.send(IoAction::AddUsbDevice(device, retries + 1)).await;
+                                });
+                            } else {
+                                match UsbDeviceInfoWithState::from_device(&device) {
+                                    Ok(device_with_state) => {
+                                        manager
+                                            .lock()
+                                            .unwrap()
+                                            .process_usb_device(device_with_state);
+                                    }
+                                    Err(e) => {
+                                        debug!("Failed to get UsbDeviceInfoWithState: {}", e);
+                                    }
+                                }
+                            }
+                        } else {
+                            debug!(
+                                "Failed to add USB device after {} retries: {:?}",
+                                MAX_RETRY_ATTEMPTS,
+                                device.name()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Loads the list of internal devices from the given file path.
@@ -841,6 +921,7 @@ mod tests {
     use std::collections::HashMap;
     use std::fs;
     use tempfile::tempdir;
+    use tokio::sync::mpsc;
     use ueventd::mock_sysfs::{MockSysfs, SysfsFile};
 
     fn init_logger() {
@@ -976,20 +1057,19 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
         .unwrap()
     }
 
+    fn create_manager(sys: &Path, etc: &Path, proc: &Path) -> UsbDeviceAuthManager {
+        // Arbitrary size channel with unused receiver for testing.
+        let (tx, _) = mpsc::channel::<IoAction>(10);
+        UsbDeviceAuthManager::with_paths(sys, etc, proc, false, false, false, tx).unwrap()
+    }
+
     #[test]
     fn with_paths_sets_deny_and_creates_default_policy() {
         init_logger();
         let mock_sys = create_mock_sysfs_for_init();
         let mock_etc = tempdir().unwrap();
         let mock_proc = tempdir().unwrap();
-        let manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let manager = create_manager(mock_sys.path(), mock_etc.path(), mock_proc.path());
 
         let authorized_default_path = mock_sys.path().join(USBCORE_AUTHORIZED_DEFAULT_PATH);
         assert_eq!(fs::read_to_string(authorized_default_path).unwrap(), "0");
@@ -1014,14 +1094,7 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
         let policy_file = policy_dir.join("policy.conf");
         fs::write(&policy_file, "allow with-interface any-of { 03:*:* }").unwrap();
 
-        let manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let manager = create_manager(mock_sys.path(), mock_etc.path(), mock_proc.path());
 
         assert_eq!(manager.policy.all_rules.len(), 1);
         assert_eq!(manager.policy.all_rules[0].action, Action::Allow);
@@ -1033,14 +1106,7 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
         let mock_sys = create_mock_sysfs_for_init();
         let mock_etc = tempdir().unwrap();
         let mock_proc = tempdir().unwrap();
-        let mut manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let mut manager = create_manager(mock_sys.path(), mock_etc.path(), mock_proc.path());
 
         manager.processed_devices.push(UsbDeviceInfoWithState {
             info: UsbAuthDeviceInfo { syspath: "authorized".to_string(), ..Default::default() },
@@ -1072,14 +1138,7 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
         // Defer everything in BOOTED state
         fs::write(&policy_file, "defer when Booted").unwrap();
 
-        let mut manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let mut manager = create_manager(mock_sys.path(), mock_etc.path(), mock_proc.path());
         assert_eq!(manager.policy.all_rules.len(), 1);
 
         let device = UsbDeviceInfoWithState {
@@ -1104,14 +1163,7 @@ tracefs /sys/kernel/tracing tracefs rw,seclabel,relatime 0 0
         let mock_sys = create_mock_sysfs_for_init();
         let mock_etc = tempdir().unwrap();
         let mock_proc = create_mock_proc_for_init();
-        let mut manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let mut manager = create_manager(mock_sys.path(), mock_etc.path(), mock_proc.path());
 
         let path = manager.protect_boot_disk();
         let device = create_boot_usb_device(mock_sys.path());

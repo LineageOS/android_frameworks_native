@@ -18,17 +18,20 @@ use binder::ProcessState;
 use log::{debug, error};
 use rustutils::android::system_properties;
 use std::sync::{Arc, Mutex};
+use tokio::sync::{mpsc, mpsc::Sender};
 use tokio_stream::{Stream, StreamExt};
 use ueventd::device::Device;
 use ueventd::device_node::watcher::Watcher;
 use ueventd::event::{DeviceEvent, EventType};
 
-use usbauthservice_core::manager::UsbDeviceAuthManager;
+use usbauthservice_core::manager::{IoAction, UsbDeviceAuthManager};
 use usbauthservice_core::service::UsbAuthServiceImpl;
 
 async fn handle_device_events(
     mut event_stream: impl Stream<Item = DeviceEvent> + Unpin,
     device_manager: Arc<Mutex<UsbDeviceAuthManager>>,
+    tx: Sender<IoAction>,
+    use_async_io: bool,
 ) {
     while let Some(event) = event_stream.next().await {
         if !is_device_usb(&event.device) {
@@ -36,7 +39,7 @@ async fn handle_device_events(
         }
         match event.event_type {
             EventType::Add => {
-                handle_add_device(&event.device, device_manager.clone()).await;
+                handle_add_device(&event.device, device_manager.clone(), use_async_io, &tx).await;
             }
             EventType::Remove => {
                 handle_remove_device(&event.device, device_manager.clone()).await;
@@ -52,11 +55,22 @@ async fn handle_device_events(
 }
 
 /// Handles the addition of a new USB device.
-async fn handle_add_device(device: &Device, device_manager: Arc<Mutex<UsbDeviceAuthManager>>) {
+async fn handle_add_device(
+    device: &Device,
+    device_manager: Arc<Mutex<UsbDeviceAuthManager>>,
+    use_async_io: bool,
+    tx: &Sender<IoAction>,
+) {
     debug!("USB device added: {:?}", device.name());
-    let mut manager = device_manager.lock().unwrap();
-    if let Err(e) = manager.add_usb_device(device) {
-        error!("Failed to add device {:?}: {}", device.syspath(), e);
+    if use_async_io {
+        if tx.send(IoAction::AddUsbDevice(device.clone(), 0)).await.is_err() {
+            error!("Failed to add device {}: Receiver dropped", device.syspath().display());
+        }
+    } else {
+        let mut manager = device_manager.lock().unwrap();
+        if let Err(e) = manager.add_usb_device(device) {
+            error!("Failed to add device {}: {}", device.syspath().display(), e);
+        }
     }
 }
 
@@ -65,7 +79,7 @@ async fn handle_remove_device(device: &Device, device_manager: Arc<Mutex<UsbDevi
     debug!("USB device removed: {:?}", device.name());
     let mut manager = device_manager.lock().unwrap();
     if let Err(e) = manager.remove_usb_device(device) {
-        error!("Failed to remove device {:?}: {}", device.syspath(), e);
+        error!("Failed to remove device {}: {}", device.syspath().display(), e);
     }
 }
 
@@ -75,6 +89,9 @@ fn is_device_usb(device: &Device) -> bool {
 
 // Read-only property designating whether the image is debuggable.
 const RO_DEBUGGABLE: &str = "ro.debuggable";
+
+// Size of IoAction receive buffer.
+const IO_EVENT_BUFFER_SIZE: usize = 32;
 
 /// Main function of the usb_auth crate.
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
@@ -86,18 +103,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     debug!("UsbAuth service is starting...");
     let use_interactive_policy = usb_flags_lib_rust::enable_usb_host_authorization();
+    let use_async_io = usb_flags_lib_rust::enable_usbauth_async_io();
     let debuggable = system_properties::read_bool(RO_DEBUGGABLE, false).unwrap_or(false);
-    let device_manager =
-        Arc::new(Mutex::new(UsbDeviceAuthManager::new(use_interactive_policy, debuggable)?));
+    let (tx, rx) = mpsc::channel::<IoAction>(IO_EVENT_BUFFER_SIZE);
+    let device_manager = Arc::new(Mutex::new(UsbDeviceAuthManager::new(
+        use_interactive_policy,
+        debuggable,
+        use_async_io,
+        tx.clone(),
+    )?));
 
     let (mut watcher, event_stream) = Watcher::new().await?;
 
     tokio::spawn(async move {
         watcher.run_event_loop().await;
     });
-    tokio::spawn(handle_device_events(event_stream, device_manager.clone()));
 
-    tokio::spawn(UsbDeviceAuthManager::pending_devices_worker(device_manager.clone()));
+    // Pipe all IO through a single IO worker to avoid blocking other workers (handling binder for
+    // example). In case the USB subsystem has issues and becomes unresponsive, this blocks USB
+    // sysfs activity but does not block the UI from working (i.e. blocked on binder calls).
+    //
+    // If not using async IO, we still need to create the pending devices worker to handle new
+    // devices (which may not be ready when uevent comes through).
+    if use_async_io {
+        tokio::spawn(UsbDeviceAuthManager::handle_io(rx, tx.clone(), device_manager.clone()));
+    } else {
+        tokio::spawn(UsbDeviceAuthManager::pending_devices_worker(device_manager.clone()));
+    }
+
+    // Handle device events only after setting up IO channels.
+    tokio::spawn(handle_device_events(
+        event_stream,
+        device_manager.clone(),
+        tx.clone(),
+        use_async_io,
+    ));
 
     let service =
         UsbAuthServiceImpl::new_binder(device_manager).expect("Failed to create binder service");
@@ -115,7 +155,9 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
     use std::fs;
+    use std::path::Path;
     use tempfile::tempdir;
+    use tokio::sync::mpsc::Receiver;
     use ueventd::device::Device;
     use ueventd::mock_sysfs::{MockSysfs, SysfsFile};
     use usbauthservice_core::manager::UsbDeviceAuthManager;
@@ -209,6 +251,19 @@ mod tests {
         mock
     }
 
+    fn create_manager_and_io_receiver(
+        sys: &Path,
+        etc: &Path,
+        proc: &Path,
+    ) -> (UsbDeviceAuthManager, Sender<IoAction>, Receiver<IoAction>) {
+        let (tx, rx) = mpsc::channel::<IoAction>(IO_EVENT_BUFFER_SIZE);
+        let manager =
+            UsbDeviceAuthManager::with_paths(sys, etc, proc, false, false, true, tx.clone())
+                .unwrap();
+
+        (manager, tx, rx)
+    }
+
     // The tests for UsbDeviceAuthManager::with_paths and test_get_device_authorization_flags are now in manager module tests.
 
     #[tokio::test]
@@ -221,20 +276,15 @@ mod tests {
         let policy_file = policy_dir.join("policy.conf");
         fs::write(&policy_file, "allow with-interface any-of { 03:*:* }").unwrap();
 
-        let manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let (manager, tx, rx) =
+            create_manager_and_io_receiver(mock_sys.path(), mock_etc.path(), mock_proc.path());
         let manager = Arc::new(Mutex::new(manager));
+        tokio::spawn(UsbDeviceAuthManager::handle_io(rx, tx.clone(), manager.clone()));
 
         let device_path = mock_sys.path().join("bus/usb/devices/1-1");
         let device = Device::with_root_and_syspath(mock_sys.path(), &device_path).unwrap();
 
-        handle_add_device(&device, manager.clone()).await;
+        handle_add_device(&device, manager.clone(), true, &tx).await;
 
         let locked_manager = manager.lock().unwrap();
         assert_eq!(locked_manager.processed_devices().len(), 1);
@@ -253,20 +303,15 @@ mod tests {
         let policy_file = policy_dir.join("policy.conf");
         fs::write(&policy_file, "allow with-interface any-of { 03:*:* }").unwrap();
 
-        let manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let (manager, tx, rx) =
+            create_manager_and_io_receiver(mock_sys.path(), mock_etc.path(), mock_proc.path());
         let manager = Arc::new(Mutex::new(manager));
+        tokio::spawn(UsbDeviceAuthManager::handle_io(rx, tx.clone(), manager.clone()));
 
         let device_path = mock_sys.path().join("bus/usb/devices/1-1");
         let device = Device::with_root_and_syspath(mock_sys.path(), &device_path).unwrap();
 
-        handle_add_device(&device, manager.clone()).await;
+        handle_add_device(&device, manager.clone(), true, &tx).await;
 
         let locked_manager = manager.lock().unwrap();
         assert_eq!(locked_manager.processed_devices().len(), 1);
@@ -285,20 +330,15 @@ mod tests {
         let policy_file = policy_dir.join("policy.conf");
         fs::write(&policy_file, "defer with-interface any-of { 08:*:* }").unwrap();
 
-        let manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let (manager, tx, rx) =
+            create_manager_and_io_receiver(mock_sys.path(), mock_etc.path(), mock_proc.path());
         let manager = Arc::new(Mutex::new(manager));
+        tokio::spawn(UsbDeviceAuthManager::handle_io(rx, tx.clone(), manager.clone()));
 
         let device_path = mock_sys.path().join("bus/usb/devices/1-1");
         let device = Device::with_root_and_syspath(mock_sys.path(), &device_path).unwrap();
 
-        handle_add_device(&device, manager.clone()).await;
+        handle_add_device(&device, manager.clone(), true, &tx).await;
 
         let locked_manager = manager.lock().unwrap();
         assert_eq!(locked_manager.processed_devices().len(), 0);
@@ -317,20 +357,15 @@ mod tests {
         let policy_file = policy_dir.join("policy.conf");
         fs::write(&policy_file, "ask with-interface any-of { 08:*:* }").unwrap();
 
-        let manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let (manager, tx, rx) =
+            create_manager_and_io_receiver(mock_sys.path(), mock_etc.path(), mock_proc.path());
         let manager = Arc::new(Mutex::new(manager));
+        tokio::spawn(UsbDeviceAuthManager::handle_io(rx, tx.clone(), manager.clone()));
 
         let device_path = mock_sys.path().join("bus/usb/devices/1-1");
         let device = Device::with_root_and_syspath(mock_sys.path(), &device_path).unwrap();
 
-        handle_add_device(&device, manager.clone()).await;
+        handle_add_device(&device, manager.clone(), true, &tx).await;
 
         let locked_manager = manager.lock().unwrap();
         assert_eq!(locked_manager.processed_devices().len(), 0);
@@ -348,21 +383,16 @@ mod tests {
         let policy_file = policy_dir.join("policy.conf");
         fs::write(&policy_file, "allow with-interface any-of { 03:*:* }").unwrap();
 
-        let manager = UsbDeviceAuthManager::with_paths(
-            mock_sys.path(),
-            mock_etc.path(),
-            mock_proc.path(),
-            false,
-            false,
-        )
-        .unwrap();
+        let (manager, tx, rx) =
+            create_manager_and_io_receiver(mock_sys.path(), mock_etc.path(), mock_proc.path());
         let manager = Arc::new(Mutex::new(manager));
+        tokio::spawn(UsbDeviceAuthManager::handle_io(rx, tx.clone(), manager.clone()));
 
         let device_path = mock_sys.path().join("bus/usb/devices/1-1");
         let device = Device::with_root_and_syspath(mock_sys.path(), &device_path).unwrap();
 
         // Add the device
-        handle_add_device(&device, manager.clone()).await;
+        handle_add_device(&device, manager.clone(), true, &tx).await;
         {
             let locked_manager = manager.lock().unwrap();
             assert_eq!(locked_manager.processed_devices().len(), 1);

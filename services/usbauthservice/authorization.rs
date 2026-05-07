@@ -16,26 +16,33 @@
 //! It evaluates devices against a given policy and system state to determine
 //! the appropriate action, such as allowing, denying, or deferring access.
 
-use crate::device_info::AuthorizationError;
 use crate::device_info::UsbDeviceInfoWithState;
+use crate::manager::IoAction;
 use crate::rules::{Action, DeviceId, InterfaceType, Policy, Rule};
 use android_hardware_usb_auth::aidl::android::hardware::usb::UsbAuthDeviceInfo::UsbAuthDeviceInfo;
 use android_hardware_usb_auth::aidl::android::hardware::usb::UsbAuthorizationSystemState::UsbAuthorizationSystemState;
 use log::{debug, error};
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use tokio::sync::mpsc::Sender;
 
 /// Handles all authorization activity for the system.
 pub struct Authorizer {
     /// List of internal devices to compare against (on top of sysfs).
     internal_devices: HashSet<String>,
+
+    /// Send IO processing to a dedicated handler.
+    tx: Sender<IoAction>,
+
+    /// Flag: Use async IO.
+    flag_async_io: bool,
 }
 
 impl Authorizer {
     /// Construct an |Authorizer| with an empty list of internal devices.
-    pub fn new() -> Self {
-        Self { internal_devices: HashSet::new() }
+    pub fn new(tx: Sender<IoAction>, flag_async_io: bool) -> Self {
+        Self { internal_devices: HashSet::new(), tx, flag_async_io }
     }
 
     /// Add a sysfs path to the set of internal devices.
@@ -43,24 +50,40 @@ impl Authorizer {
         self.internal_devices.insert(sysfs_path);
     }
 
-    /// Authorizes or deauthorizes a device by writing to its 'authorized' sysfs node.
-    pub fn authorize_device_via_sysfs(
-        &self,
-        syspath: &str,
-        authorize: bool,
-    ) -> Result<(), AuthorizationError> {
-        debug!("AuthorizeDeviceViaSysfs called for device {} with level {}", syspath, authorize);
-        let auth_path = Path::new(syspath).join("authorized");
+    /// Queues authorizing/deauthorizing a device by writing to its 'authorized' sysfs node.
+    pub fn authorize_device_via_sysfs(&self, syspath: &str, authorize: bool) {
+        let path = Path::new(syspath).join("authorized");
 
-        if !auth_path.exists() {
-            return Err(AuthorizationError::AuthorizationPathNotFound(
-                auth_path.display().to_string(),
-            ));
+        if self.flag_async_io {
+            debug!("Queue AuthorizeDeviceViaSysfs for device {} with level {}", syspath, authorize);
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                let _ = tx.send(IoAction::AuthorizeViaSysfs(path, authorize)).await;
+            });
+        } else {
+            Self::do_authorize_device_io(path, authorize);
+        }
+    }
+
+    /// Authorizes or deauthorizes a device by writing to its 'authorized' sysfs node.
+    ///
+    /// This needs to be done in a separate IO handler to avoid locking up all processing.
+    pub fn do_authorize_device_io(syspath: PathBuf, authorize: bool) {
+        debug!(
+            "AuthorizeDeviceViaSysfs called for device {} with level {}",
+            syspath.display(),
+            authorize
+        );
+
+        if !syspath.exists() {
+            error!("Authorization path does not exist: {}", syspath.display());
+            return;
         }
 
         let access_level = if authorize { "1" } else { "0" };
-        fs::write(&auth_path, access_level)
-            .map_err(|source| AuthorizationError::Io { syspath: syspath.to_string(), source })
+        if let Err(e) = fs::write(&syspath, access_level) {
+            error!("Failed to set authorization for device {}: {}", syspath.display(), e);
+        }
     }
 
     /// Determines the authorization action for a given device based on the policy and system state.
@@ -88,15 +111,10 @@ impl Authorizer {
                         Action::Allow | Action::Defer | Action::Deny | Action::Remove => {
                             let authorize = rule.action == Action::Allow;
 
-                            if let Err(e) = self.authorize_device_via_sysfs(
+                            self.authorize_device_via_sysfs(
                                 &device_with_state.info.syspath,
                                 authorize,
-                            ) {
-                                error!(
-                                    "Failed to set authorization for device {}: {}",
-                                    device_with_state.info.syspath, e
-                                );
-                            }
+                            );
                         }
 
                         // Do nothing as a client needs to tell us what action to take.
@@ -117,13 +135,8 @@ impl Authorizer {
         };
 
         let authorize = default_action == Action::Allow;
-        if let Err(e) = self.authorize_device_via_sysfs(&device_with_state.info.syspath, authorize)
-        {
-            error!(
-                "Failed to set authorization for device {}: {}",
-                device_with_state.info.syspath, e
-            );
-        }
+        self.authorize_device_via_sysfs(&device_with_state.info.syspath, authorize);
+
         default_action
     }
 
@@ -192,17 +205,12 @@ impl Authorizer {
     }
 }
 
-impl Default for Authorizer {
-    fn default() -> Self {
-        Authorizer::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::rules::{DeviceAttributes, InterfaceAttribute};
     use std::collections::HashMap;
+    use tokio::sync::mpsc;
 
     fn create_test_device(
         class: i8,
@@ -256,7 +264,9 @@ mod tests {
 
     fn create_authorizer() -> Authorizer {
         let internal_device = create_internal_test_device(0, 0, 0, "Fake");
-        let mut authorizer = Authorizer::new();
+        let (tx, _) = mpsc::channel::<IoAction>(10);
+        let flag_async_io = false;
+        let mut authorizer = Authorizer::new(tx, flag_async_io);
         authorizer.add_internal_device(internal_device.syspath);
 
         authorizer
