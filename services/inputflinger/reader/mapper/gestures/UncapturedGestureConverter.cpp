@@ -643,16 +643,16 @@ NotifyMotionArgs UncapturedGestureConverter::makeMotionArgs(nsecs_t when, nsecs_
                                                             int32_t buttonState,
                                                             uint32_t pointerCount,
                                                             const PointerCoords* pointerCoords) {
-    ftl::Flags<MotionFlag> flags = {};
+    int32_t flags = 0;
     if (action == AMOTION_EVENT_ACTION_CANCEL) {
-        flags |= MotionFlag::CANCELED;
+        flags |= AMOTION_EVENT_FLAG_CANCELED;
     }
     if (isGestureNoFocusChange(mCurrentClassification)) {
-        flags |= MotionFlag::NO_FOCUS_CHANGE;
+        flags |= AMOTION_EVENT_FLAG_NO_FOCUS_CHANGE;
     }
     if (mCurrentClassification == MotionClassification::TWO_FINGER_SWIPE) {
         // This helps to make GestureDetector responsive.
-        flags |= MotionFlag::IS_GENERATED_GESTURE;
+        flags |= AMOTION_EVENT_FLAG_IS_GENERATED_GESTURE;
     }
 
     return {mReaderContext.getNextId(),

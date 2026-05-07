@@ -135,7 +135,8 @@ public:
                       << MotionEvent::actionToString(args.action);
             return false;
         }
-        if (args.action == AMOTION_EVENT_ACTION_CANCEL && !args.flags.test(MotionFlag::CANCELED)) {
+        if (args.action == AMOTION_EVENT_ACTION_CANCEL &&
+            (args.flags & AMOTION_EVENT_FLAG_CANCELED) == 0) {
             *listener << "event with CANCEL action is missing FLAG_CANCELED";
             return false;
         }
@@ -305,7 +306,7 @@ public:
     explicit WithMotionFlagsMatcher(ftl::Flags<MotionFlag> flags) : mFlags(flags) {}
 
     bool MatchAndExplain(const NotifyMotionArgs& args, std::ostream*) const {
-        return mFlags == args.flags;
+        return mFlags == ftl::Flags<MotionFlag>(args.flags);
     }
 
     bool MatchAndExplain(const MotionEvent& event, std::ostream*) const {

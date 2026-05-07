@@ -315,13 +315,13 @@ std::vector<NotifyMotionArgs> cancelSuppressedPointers(
             // We are about to remove the last pointer, which means there will be no more gesture
             // remaining. This is identical to canceling all pointers, so just send a single CANCEL
             // event, without any of the preceding POINTER_UP with FLAG_CANCELED events.
-            oldArgs.flags |= MotionFlag::CANCELED;
+            oldArgs.flags |= AMOTION_EVENT_FLAG_CANCELED;
             oldArgs.action = AMOTION_EVENT_ACTION_CANCEL;
             return {oldArgs};
         }
         // Cancel the current pointer
         out.push_back(removedArgs);
-        out.back().flags |= MotionFlag::CANCELED;
+        out.back().flags |= AMOTION_EVENT_FLAG_CANCELED;
         out.back().action = getActionUpForPointerId(out.back(), pointerId);
 
         // Remove the newly canceled pointer from the args

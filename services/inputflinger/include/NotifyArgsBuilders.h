@@ -35,7 +35,7 @@ public:
           : mEventId(eventId) {
         mAction = action;
         if (mAction == AMOTION_EVENT_ACTION_CANCEL) {
-            addFlag(MotionFlag::CANCELED);
+            addFlag(AMOTION_EVENT_FLAG_CANCELED);
         }
         mSource = source;
         mEventTime = systemTime(SYSTEM_TIME_MONOTONIC);
@@ -102,7 +102,7 @@ public:
         return *this;
     }
 
-    MotionArgsBuilder& addFlag(ftl::Flags<MotionFlag> flags) {
+    MotionArgsBuilder& addFlag(uint32_t flags) {
         mFlags |= flags;
         return *this;
     }
@@ -167,7 +167,7 @@ private:
     uint32_t mPolicyFlags = DEFAULT_POLICY_FLAGS;
     int32_t mActionButton{0};
     int32_t mButtonState{0};
-    ftl::Flags<MotionFlag> mFlags{};
+    int32_t mFlags{0};
     int32_t mMetaState{0};
     MotionClassification mClassification{MotionClassification::NONE};
     float mRawXCursorPosition{AMOTION_EVENT_INVALID_CURSOR_POSITION};

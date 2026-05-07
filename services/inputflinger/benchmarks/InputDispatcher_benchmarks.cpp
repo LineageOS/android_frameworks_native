@@ -63,12 +63,13 @@ static MotionEvent generateMotionEvent() {
     MotionEvent event;
     event.initialize(IInputConstants::INVALID_INPUT_EVENT_ID, DEVICE_ID, AINPUT_SOURCE_TOUCHSCREEN,
                      ui::LogicalDisplayId::DEFAULT, INVALID_HMAC, AMOTION_EVENT_ACTION_DOWN,
-                     /*actionButton=*/0, /*flags=*/{},
-                     /*edgeFlags=*/0, AMETA_NONE, /*buttonState=*/0, MotionClassification::NONE,
-                     identityTransform, /*xPrecision=*/0,
-                     /*yPrecision=*/0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
+                     /* actionButton */ 0, /* flags */ {},
+                     /* edgeFlags */ 0, AMETA_NONE, /* buttonState */ 0, MotionClassification::NONE,
+                     identityTransform, /* xPrecision */ 0,
+                     /* yPrecision */ 0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
                      AMOTION_EVENT_INVALID_CURSOR_POSITION, identityTransform, currentTime,
-                     currentTime, /*pointerCount=*/1, pointerProperties, pointerCoords);
+                     currentTime,
+                     /*pointerCount*/ 1, pointerProperties, pointerCoords);
     return event;
 }
 
@@ -89,11 +90,11 @@ static NotifyMotionArgs generateMotionArgs() {
     NotifyMotionArgs args(IInputConstants::INVALID_INPUT_EVENT_ID, currentTime, currentTime,
                           DEVICE_ID, AINPUT_SOURCE_TOUCHSCREEN, ui::LogicalDisplayId::DEFAULT,
                           POLICY_FLAG_PASS_TO_USER, AMOTION_EVENT_ACTION_DOWN,
-                          /*actionButton=*/0, /*flags=*/{}, AMETA_NONE,
-                          /*buttonState=*/0, MotionClassification::NONE, /*pointerCount=*/1,
-                          pointerProperties, pointerCoords, /*xPrecision=*/0, /*yPrecision=*/0,
+                          /* actionButton */ 0, /* flags */ 0, AMETA_NONE, /* buttonState */ 0,
+                          MotionClassification::NONE, 1, pointerProperties, pointerCoords,
+                          /* xPrecision */ 0, /* yPrecision */ 0,
                           AMOTION_EVENT_INVALID_CURSOR_POSITION,
-                          AMOTION_EVENT_INVALID_CURSOR_POSITION, currentTime, /*videoFrames=*/{});
+                          AMOTION_EVENT_INVALID_CURSOR_POSITION, currentTime, /* videoFrames */ {});
 
     return args;
 }

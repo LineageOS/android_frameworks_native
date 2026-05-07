@@ -201,7 +201,7 @@ std::list<NotifyArgs> RotaryEncoderInputMapper::sync(nsecs_t when, nsecs_t readT
 
         out.push_back(
                 NotifyMotionArgs(getContext()->getNextId(), when, readTime, getDeviceId(), mSource,
-                                 mDisplayId, policyFlags, AMOTION_EVENT_ACTION_SCROLL, 0, {},
+                                 mDisplayId, policyFlags, AMOTION_EVENT_ACTION_SCROLL, 0, 0,
                                  metaState, /*buttonState=*/0, MotionClassification::NONE, 1,
                                  &pointerProperties, &pointerCoords, 0, 0,
                                  AMOTION_EVENT_INVALID_CURSOR_POSITION,

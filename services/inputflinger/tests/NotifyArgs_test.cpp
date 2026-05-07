@@ -40,7 +40,7 @@ TEST(NotifyMotionArgsTest, TestCopyAssignmentOperator) {
     uint32_t policyFlags = POLICY_FLAG_GESTURE;
     int32_t action = AMOTION_EVENT_ACTION_HOVER_MOVE;
     int32_t actionButton = AMOTION_EVENT_BUTTON_PRIMARY;
-    ftl::Flags<MotionFlag> flags = MotionFlag::WINDOW_IS_OBSCURED;
+    int32_t flags = AMOTION_EVENT_FLAG_WINDOW_IS_OBSCURED;
     int32_t metaState = AMETA_SCROLL_LOCK_ON;
     uint32_t buttonState = AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_SECONDARY;
     MotionClassification classification = MotionClassification::DEEP_PRESS;
