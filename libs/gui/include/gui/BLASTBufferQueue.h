@@ -103,7 +103,9 @@ public:
     sp<IGraphicBufferProducer> getIGraphicBufferProducer() const {
         return mProducer;
     }
-    sp<Surface> getSurface(bool includeSurfaceControlHandle);
+    sp<Surface> getSurface(
+            bool includeSurfaceControlHandle,
+            std::optional<IGraphicBufferProducer::SurfaceConfig>&& surfaceConfig = std::nullopt);
     bool isSameSurfaceControl(const sp<SurfaceControl>& surfaceControl) const;
 
     void onFrameReplaced(const BufferItem& item) override;
@@ -121,7 +123,8 @@ public:
 
     ReleaseBufferCallback makeReleaseBufferCallbackThunk();
     void releaseBufferCallback(const ReleaseCallbackId& id, const sp<Fence>& releaseFence,
-                               std::optional<uint32_t> currentMaxAcquiredBufferCount);
+                               std::optional<uint32_t> currentMaxAcquiredBufferCount)
+            EXCLUDES(mMutex);
     void releaseBufferCallbackLocked(const ReleaseCallbackId& id, const sp<Fence>& releaseFence,
                                      std::optional<uint32_t> currentMaxAcquiredBufferCount,
                                      bool fakeRelease) REQUIRES(mMutex);
@@ -237,6 +240,8 @@ private:
             REQUIRES(mMutex);
 
     // Helpers for AIDL methods
+    binder::Status updateLocked(const view::SurfaceControl& surfaceControl, int32_t width,
+                                int32_t height, int32_t format) REQUIRES(mMutex);
     bool syncNextTransactionLocked(sp<gui::ITransactionReadyCallback> callback,
                                    bool acquireSingleBuffer) REQUIRES(mMutex);
     void mergeWithNextTransactionLocked(SurfaceComposerClient::Transaction* t, uint64_t frameNumber)
@@ -248,6 +253,24 @@ private:
                                      const std::string& reason);
     void callTransactionReadyCallback(gui::ITransactionReadyCallback& callback,
                                       const SurfaceComposerClient::Transaction& t);
+
+    // Helper method to manage the lock ordering between mMutex and the remote BBQ's mutex. It
+    // ensures that we have mMutex held while calling the local function if there is no remote
+    // set, but that we drop mMutex while forwarding the call to the remote BBQ.
+    template <typename RemoteFunc, typename LocalFunc>
+    binder::Status forwardOrExecute(RemoteFunc&& remoteFunc, LocalFunc&& localFunc)
+            EXCLUDES(mMutex) {
+        sp<gui::IBLASTBufferQueue> remote;
+        {
+            std::lock_guard _lock{mMutex};
+            if (mRemoteBBQ != nullptr) {
+                remote = mRemoteBBQ;
+            } else {
+                return localFunc();
+            }
+        }
+        return remoteFunc(remote);
+    }
 
     gui::BLASTBufferQueueState mState GUARDED_BY(mMutex);
 
@@ -386,7 +409,8 @@ private:
     std::shared_ptr<gui::BufferReleaseChannel::ProducerEndpoint> mBufferReleaseProducer;
 
     void updateBufferReleaseProducer() REQUIRES(mMutex);
-    void drainBufferReleaseConsumer();
+    void drainBufferReleaseConsumer() EXCLUDES(mMutex);
+    void drainBufferReleaseConsumerLocked() REQUIRES(mMutex);
 
     std::shared_ptr<BufferReleaseReader> mBufferReleaseReader;
 

@@ -247,31 +247,26 @@ BLASTBufferQueue::BLASTBufferQueue(const std::string& name, bool updateDestinati
 binder::Status BLASTBufferQueue::syncNextTransaction(
         bool acquireSingleBuffer, const sp<gui::ITransactionReadyCallback>& callback,
         bool* outSuccess) {
-    std::lock_guard _lock{mMutex};
-    if (mRemoteBBQ != nullptr) {
-        return mRemoteBBQ->syncNextTransaction(acquireSingleBuffer, callback, outSuccess);
-    }
-
-    *outSuccess = syncNextTransactionLocked(callback, acquireSingleBuffer);
-    return binder::Status::ok();
+    return forwardOrExecute(
+            [&](const sp<gui::IBLASTBufferQueue>& remote) {
+                return remote->syncNextTransaction(acquireSingleBuffer, callback, outSuccess);
+            },
+            [&]() REQUIRES(mMutex) {
+                *outSuccess = syncNextTransactionLocked(callback, acquireSingleBuffer);
+                return binder::Status::ok();
+            });
 }
 
 binder::Status BLASTBufferQueue::mergeWithNextTransaction(
         SurfaceComposerClient::Transaction* transaction) {
-    std::lock_guard _lock{mMutex};
-    if (mRemoteBBQ != nullptr) {
-        auto status = mRemoteBBQ->mergeWithNextTransaction(transaction);
-        if (!status.isOk()) {
-            BQA_LOGE("Forwarding mergeWithNextTransaction failed: %s", status.toString8().c_str());
-            // Apply the transaction so it's not completely lost
-            transaction->setApplyToken(mState.applyToken);
-            transaction->apply(false /* synchronous */, true /* oneWay */);
-        }
-        return status;
-    }
-
-    mergeWithNextTransactionLocked(transaction, getLastAcquiredFrameNumLocked() + 1);
-    return binder::Status::ok();
+    return forwardOrExecute(
+            [&](const sp<gui::IBLASTBufferQueue>& remote) {
+                return remote->mergeWithNextTransaction(transaction);
+            },
+            [&]() REQUIRES(mMutex) {
+                mergeWithNextTransactionLocked(transaction, getLastAcquiredFrameNumLocked() + 1);
+                return binder::Status::ok();
+            });
 }
 
 binder::Status BLASTBufferQueue::setRemote(const sp<gui::IBLASTBufferQueue>& remoteBBQ,
@@ -284,7 +279,7 @@ binder::Status BLASTBufferQueue::setRemote(const sp<gui::IBLASTBufferQueue>& rem
     }
 
     if (mRemoteBBQ == nullptr) {
-        drainBufferReleaseConsumer();
+        drainBufferReleaseConsumerLocked();
     }
 
     mRemoteBBQ = remoteBBQ;
@@ -344,7 +339,7 @@ status_t BLASTBufferQueue::setAsRemoteFor(const sp<gui::IBLASTBufferQueue>& host
             return INVALID_OPERATION;
         }
 
-        drainBufferReleaseConsumer();
+        drainBufferReleaseConsumerLocked();
 
         auto result = mHostBBQ->clearRemote(mState);
         if (!result.isOk()) {
@@ -417,11 +412,17 @@ binder::Status BLASTBufferQueue::update(const view::SurfaceControl& newSurfaceCo
                                         int32_t width, int32_t height, int32_t format) {
     LOG_ALWAYS_FATAL_IF(!newSurfaceControl, "BLASTBufferQueue: newSurfaceControl must not be NULL");
 
-    std::lock_guard _lock{mMutex};
-    if (mRemoteBBQ != nullptr) {
-        return mRemoteBBQ->update(newSurfaceControl, width, height, format);
-    }
+    return forwardOrExecute(
+            [&](const sp<gui::IBLASTBufferQueue>& remote) {
+                return remote->update(newSurfaceControl, width, height, format);
+            },
+            [&]() REQUIRES(mMutex) {
+                return updateLocked(newSurfaceControl, width, height, format);
+            });
+}
 
+binder::Status BLASTBufferQueue::updateLocked(const view::SurfaceControl& newSurfaceControl,
+                                              int32_t width, int32_t height, int32_t format) {
     if (mState.format != format) {
         mState.format = format;
         mBufferItemConsumer->setDefaultBufferFormat(convertBufferFormat(format));
@@ -1100,23 +1101,33 @@ bool BLASTBufferQueue::syncNextTransactionLocked(sp<gui::ITransactionReadyCallba
 }
 
 binder::Status BLASTBufferQueue::stopContinuousSyncTransaction() {
+    // We need to maintain the local/host lock order (where mMutex is held for local operations
+    // but dropped when forwarding to a remote BBQ), but since the locked local body of this method
+    // would need to drop the mutex to call the transaction ready callback, we cannot use
+    // forwardOrExecute directly since it holds the mutex for the entire time
+
+    sp<gui::IBLASTBufferQueue> remote;
     sp<gui::ITransactionReadyCallback> prevCallback;
     std::optional<SurfaceComposerClient::Transaction> prevTransaction;
     {
         std::lock_guard _lock{mMutex};
         if (mRemoteBBQ != nullptr) {
-            return mRemoteBBQ->stopContinuousSyncTransaction();
+            remote = mRemoteBBQ;
+        } else {
+            if (mState.acquireSingleBuffer || !mState.transactionReadyCallback) {
+                ALOGW("Attempting to stop continuous sync when none are active");
+                return binder::Status::ok();
+            }
+
+            prevCallback = std::move(mState.transactionReadyCallback);
+            prevTransaction = std::move(mState.syncTransaction);
+
+            mState.acquireSingleBuffer = true;
         }
+    }
 
-        if (mState.acquireSingleBuffer || !mState.transactionReadyCallback) {
-            ALOGW("Attempting to stop continuous sync when none are active");
-            return binder::Status::ok();
-        }
-
-        prevCallback = std::move(mState.transactionReadyCallback);
-        prevTransaction = std::move(mState.syncTransaction);
-
-        mState.acquireSingleBuffer = true;
+    if (remote != nullptr) {
+        return remote->stopContinuousSyncTransaction();
     }
 
     if (prevCallback) {
@@ -1163,8 +1174,10 @@ private:
 
 public:
     BBQSurface(const sp<IGraphicBufferProducer>& igbp, bool controlledByApp,
-               const sp<IBinder>& scHandle, const sp<BLASTBufferQueue>& bbq)
-          : Surface(igbp, controlledByApp, scHandle), mBbq(bbq) {}
+               const sp<IBinder>& scHandle,
+               std::optional<IGraphicBufferProducer::SurfaceConfig>&& surfaceConfig,
+               const sp<BLASTBufferQueue>& bbq)
+          : Surface(igbp, controlledByApp, scHandle, std::move(surfaceConfig)), mBbq(bbq) {}
 
     void allocateBuffers() override {
         ATRACE_CALL();
@@ -1294,14 +1307,16 @@ void BLASTBufferQueue::setSidebandStream(const sp<NativeHandle>& stream) {
     t.setSidebandStream(mState.surfaceControl, stream).apply();
 }
 
-sp<Surface> BLASTBufferQueue::getSurface(bool includeSurfaceControlHandle) {
+sp<Surface> BLASTBufferQueue::getSurface(
+        bool includeSurfaceControlHandle,
+        std::optional<IGraphicBufferProducer::SurfaceConfig>&& surfaceConfig) {
     std::lock_guard _lock{mMutex};
     sp<IBinder> scHandle = nullptr;
     if (includeSurfaceControlHandle && mState.surfaceControl) {
         scHandle = mState.surfaceControl->getHandle();
     }
 
-    return sp<BBQSurface>::make(mProducer, true, scHandle,
+    return sp<BBQSurface>::make(mProducer, true, scHandle, std::move(surfaceConfig),
                                 sp<BLASTBufferQueue>::fromExisting(this));
 }
 
@@ -1681,6 +1696,11 @@ void BLASTBufferQueue::updateBufferReleaseProducer() {
 }
 
 void BLASTBufferQueue::drainBufferReleaseConsumer() {
+    std::lock_guard _lock{mMutex};
+    drainBufferReleaseConsumerLocked();
+}
+
+void BLASTBufferQueue::drainBufferReleaseConsumerLocked() {
     ATRACE_CALL();
     while (true) {
         ReleaseCallbackId id;
@@ -1690,7 +1710,7 @@ void BLASTBufferQueue::drainBufferReleaseConsumer() {
         if (status != OK) {
             return;
         }
-        releaseBufferCallback(id, fence, maxAcquiredBufferCount);
+        releaseBufferCallbackLocked(id, fence, maxAcquiredBufferCount, false /* fakeRelease */);
     }
 }
 

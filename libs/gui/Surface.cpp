@@ -124,7 +124,8 @@ void Surface::ProducerDeathListenerProxy::binderDied(const wp<IBinder>&) {
 }
 
 Surface::Surface(const sp<IGraphicBufferProducer>& bufferProducer, bool controlledByApp,
-                 const sp<IBinder>& surfaceControlHandle)
+                 const sp<IBinder>& surfaceControlHandle,
+                 std::optional<IGraphicBufferProducer::SurfaceConfig> surfaceConfig)
       : mGraphicBufferProducer(bufferProducer),
         mSurfaceDeathListener(nullptr),
         mSlots(NUM_BUFFER_SLOTS),
@@ -180,18 +181,25 @@ Surface::Surface(const sp<IGraphicBufferProducer>& bufferProducer, bool controll
     mIsSlotExpansionAllowed = false;
     mSurfaceControlHandle = surfaceControlHandle;
 
-    IGraphicBufferProducer::SurfaceConfig config;
-    status_t status = mGraphicBufferProducer->getConfigForSurface(&config);
-    if (status == OK) {
-        ALOGI("Creating surface for consumer %s with slotExpansion=%d for %zu slots",
-              config.consumerName.c_str(), config.isSlotExpansionAllowed, config.slotCount);
-        mDebugName = config.consumerName;
-        mIsSlotExpansionAllowed = config.isSlotExpansionAllowed;
-        if (config.slotCount > mSlots.size()) {
-            mSlots.resize(config.slotCount);
+    if (!surfaceConfig.has_value()) {
+        surfaceConfig = IGraphicBufferProducer::SurfaceConfig();
+        status_t status = mGraphicBufferProducer->getConfigForSurface(&*surfaceConfig);
+        if (status != OK) {
+            surfaceConfig = std::nullopt;
+            ALOGE("Failed to get surface config from BQ. Error: %d", status);
         }
-    } else {
-        ALOGE("Failed to get surface config from BQ. Error: %d", status);
+    }
+
+    if (surfaceConfig.has_value()) {
+        mUniqueId = surfaceConfig->uniqueId;
+        ALOGI("Creating surface for consumer %s with slotExpansion=%d for %zu slots",
+              surfaceConfig->consumerName.c_str(), surfaceConfig->isSlotExpansionAllowed,
+              surfaceConfig->slotCount);
+        mDebugName = surfaceConfig->consumerName;
+        mIsSlotExpansionAllowed = surfaceConfig->isSlotExpansionAllowed;
+        if (surfaceConfig->slotCount > mSlots.size()) {
+            mSlots.resize(surfaceConfig->slotCount);
+        }
     }
 }
 
@@ -213,8 +221,16 @@ sp<Surface> Surface::create(const sp<IGraphicBufferProducer>& bufferProducer, bo
                 bbqBinder->queryLocalInterface(gui::IBLASTBufferQueue::descriptor);
         // A null localInterface means that the BBQ is in another process, so it will be our host
         if (localInterface == nullptr) {
+            std::optional<IGraphicBufferProducer::SurfaceConfig> surfaceConfig =
+                    IGraphicBufferProducer::SurfaceConfig();
+            status_t status = bufferProducer->getConfigForSurface(&*surfaceConfig);
+            if (status != OK) {
+                surfaceConfig = std::nullopt;
+                ALOGE("Failed to get surface config from BQ. Error: %d", status);
+            }
+
             auto localBBQ = sp<BLASTBufferQueue>::make("<uninitialized local BBQ>", true);
-            auto surface = localBBQ->getSurface(true);
+            auto surface = localBBQ->getSurface(true, std::move(surfaceConfig));
             surface->mLocalBLASTBufferQueue = localBBQ;
             surface->mHostBLASTBufferQueue = blastBufferQueue;
             surface->mHostIGraphicBufferProducer = bufferProducer;
@@ -3197,8 +3213,8 @@ bool Surface::waitForNextFrame(uint64_t lastFrame, nsecs_t timeout) {
 }
 
 status_t Surface::getUniqueId(uint64_t* outId) const {
-    Mutex::Autolock lock(mMutex);
-    return mGraphicBufferProducer->getUniqueId(outId);
+    *outId = mUniqueId;
+    return OK;
 }
 
 int Surface::getConsumerUsage(uint64_t* outUsage) const {

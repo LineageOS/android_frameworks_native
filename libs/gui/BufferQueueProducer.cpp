@@ -112,6 +112,7 @@ status_t BufferQueueProducer::getConfigForSurface(SurfaceConfig* outConfig) {
     }
 
     std::lock_guard<std::mutex> lock(mCore->mMutex);
+    outConfig->uniqueId = mCore->mUniqueId;
     outConfig->consumerName = mCore->mConsumerName;
     outConfig->slotCount = mSlots.size();
     outConfig->isSlotExpansionAllowed = mCore->mAllowExtendedSlotCount;

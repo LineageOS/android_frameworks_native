@@ -197,8 +197,10 @@ public:
      * for surfaces created by the BlastBufferQueue whose IGBP is created on the
      * client and cannot be verified in SF.
      */
-    explicit Surface(const sp<IGraphicBufferProducer>& bufferProducer, bool controlledByApp = false,
-                     const sp<IBinder>& surfaceControlHandle = nullptr);
+    explicit Surface(
+            const sp<IGraphicBufferProducer>& bufferProducer, bool controlledByApp = false,
+            const sp<IBinder>& surfaceControlHandle = nullptr,
+            std::optional<IGraphicBufferProducer::SurfaceConfig> surfaceConfig = std::nullopt);
 
     static sp<Surface> create(const sp<IGraphicBufferProducer>& bufferProducer,
                               bool controlledByApp = false,
@@ -709,6 +711,10 @@ protected:
     // interactions with the server using this interface.
     // TODO: rename to mBufferProducer
     sp<IGraphicBufferProducer> mGraphicBufferProducer;
+
+    // The unique ID of the IGBP, unless we have a local BBQ, in which case this is the unique ID
+    // of the host BBQ
+    uint64_t mUniqueId = 0;
 
     // mSurfaceDeathListener gets registered as mGraphicBufferProducer's
     // DeathRecipient when SurfaceListener::needsDeathNotify returns true and

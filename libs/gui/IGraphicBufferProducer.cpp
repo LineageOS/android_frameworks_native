@@ -1758,6 +1758,7 @@ status_t BnGraphicBufferProducer::onTransact(
 
 #ifndef NO_BINDER
 status_t IGraphicBufferProducer::SurfaceConfig::writeToParcel(android::Parcel* parcel) const {
+    parcel->writeUint64(uniqueId);
     parcel->writeString8(consumerName);
     parcel->writeUint32(slotCount);
     parcel->writeBool(isSlotExpansionAllowed);
@@ -1765,6 +1766,7 @@ status_t IGraphicBufferProducer::SurfaceConfig::writeToParcel(android::Parcel* p
 }
 
 status_t IGraphicBufferProducer::SurfaceConfig::readFromParcel(const android::Parcel* parcel) {
+    uniqueId = parcel->readUint64();
     consumerName = parcel->readString8();
     slotCount = parcel->readUint32();
     isSlotExpansionAllowed = parcel->readBool();
