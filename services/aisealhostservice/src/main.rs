@@ -14,6 +14,7 @@
 
 //! Service for managing VMs for trusted AI compute
 
+mod atom;
 mod config;
 mod instance_data;
 mod memory;
@@ -21,6 +22,7 @@ mod package_manager;
 mod payload;
 mod vsock_selinux;
 
+use crate::atom::record_aiseal_vm_ready;
 use crate::config::{AiSealConfig, ExportedServiceWithOwner};
 use crate::instance_data::{
     InstanceData, invalidate_current_vm, read_boot_history, reset_boot_history, write_boot_history,
@@ -66,7 +68,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use vmclient::{DeathReason, ErrorCode, VmInstance, VmWaitError};
 
 const LOG_TAG: &str = "AiSealHostService";
@@ -146,6 +148,8 @@ fn try_main() -> Result<()> {
     }
 
     wait_for_boot_completed()?;
+
+    let aiseal_ready_timer = Instant::now();
 
     ProcessState::start_thread_pool();
 
@@ -232,6 +236,7 @@ fn try_main() -> Result<()> {
     instance.start(Some(callback)).context("Failed to start VM")?;
 
     let ready = instance.wait_until_ready(AISEAL_VM_START_TIMEOUT);
+    record_aiseal_vm_ready(aiseal_ready_timer.elapsed(), ready.is_ok());
     match ready {
         Ok(()) => {
             info!("VM ready");
