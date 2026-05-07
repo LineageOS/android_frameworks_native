@@ -19,9 +19,7 @@ use android_hardware_hid::aidl::android::hardware::hid::{
     IHidManager::IHidManagerAsyncServer,
 };
 use async_trait::async_trait;
-use binder::{
-    DeathRecipient, IBinder, Interface, Result as BinderResult, SpIBinder, Status, Strong,
-};
+use binder::{DeathRecipient, IBinder, Interface, Result as BinderResult, SpIBinder, Strong};
 use futures::stream::BoxStream;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -165,16 +163,12 @@ impl IHidManagerAsyncServer for HidManager {
 
     async fn open(&self, info: &HidDeviceInfo) -> BinderResult<()> {
         self.permission_checker.check_permission()?;
-        self.native_manager.open_device(info).map_err(|e| {
-            Status::new_service_specific_error_str(-1, Some(format!("Error opening device: {}", e)))
-        })
+        self.native_manager.open_device(info).map_err(Into::into)
     }
 
     async fn close(&self, info: &HidDeviceInfo) -> BinderResult<()> {
         self.permission_checker.check_permission()?;
-        self.native_manager.close_device(info).map_err(|e| {
-            Status::new_service_specific_error_str(-1, Some(format!("Error closing device: {}", e)))
-        })
+        self.native_manager.close_device(info).map_err(Into::into)
     }
 
     async fn sendFeatureReport(
@@ -183,12 +177,7 @@ impl IHidManagerAsyncServer for HidManager {
         report: &HidReport,
     ) -> BinderResult<()> {
         self.permission_checker.check_permission()?;
-        self.native_manager.send_feature_report(info, report).map_err(|e| {
-            Status::new_service_specific_error_str(
-                -1,
-                Some(format!("Error sending feature report: {}", e)),
-            )
-        })
+        self.native_manager.send_feature_report(info, report).map_err(Into::into)
     }
 
     async fn getFeatureReport(
@@ -197,22 +186,12 @@ impl IHidManagerAsyncServer for HidManager {
         report_id: i32,
     ) -> BinderResult<HidReport> {
         self.permission_checker.check_permission()?;
-        self.native_manager.get_feature_report(info, report_id).map_err(|e| {
-            Status::new_service_specific_error_str(
-                -1,
-                Some(format!("Error getting feature report: {}", e)),
-            )
-        })
+        self.native_manager.get_feature_report(info, report_id).map_err(Into::into)
     }
 
     async fn sendOutputReport(&self, info: &HidDeviceInfo, report: &HidReport) -> BinderResult<()> {
         self.permission_checker.check_permission()?;
-        self.native_manager.send_output_report(info, report).map_err(|e| {
-            Status::new_service_specific_error_str(
-                -1,
-                Some(format!("Error sending output report: {}", e)),
-            )
-        })
+        self.native_manager.send_output_report(info, report).map_err(Into::into)
     }
 }
 

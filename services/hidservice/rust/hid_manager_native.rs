@@ -19,6 +19,7 @@ use android_hardware_hid::aidl::android::hardware::hid::{
     HidDeviceInfo::HidDeviceInfo, HidReport::HidReport,
 };
 
+use crate::error::{HidError, HidResult};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -97,84 +98,59 @@ impl HidManagerNative {
         self.listeners.lock().unwrap().len()
     }
 
-    pub fn open_device(&self, info: &HidDeviceInfo) -> anyhow::Result<()> {
+    pub fn open_device(&self, info: &HidDeviceInfo) -> HidResult<()> {
         let mut devices = self.hidraw_devices.lock().unwrap();
         let Some(dev) = devices.get_mut(&info.hidrawPath) else {
-            return Err(anyhow::anyhow!(
-                "Couldn't open device. Device not found: {}",
-                info.hidrawPath
-            ));
+            return Err(HidError::DeviceNotFound(info.hidrawPath.clone()));
         };
 
         if (dev.device_info.vendorId != info.vendorId)
             || (dev.device_info.productId != info.productId)
         {
-            return Err(anyhow::anyhow!(
-                "Device info mismatch for {}: expected {:#x}:{:#x}, found {:#x}:{:#x}",
-                info.hidrawPath,
-                info.vendorId,
-                info.productId,
-                dev.device_info.vendorId,
-                dev.device_info.productId
-            ));
+            return Err(HidError::DeviceMismatch {
+                path: info.hidrawPath.clone(),
+                expected_vendor: info.vendorId,
+                expected_product: info.productId,
+                found_vendor: dev.device_info.vendorId,
+                found_product: dev.device_info.productId,
+            });
         }
         dev.open()
     }
 
-    pub fn close_device(&self, info: &HidDeviceInfo) -> anyhow::Result<()> {
+    pub fn close_device(&self, info: &HidDeviceInfo) -> HidResult<()> {
         let mut devices = self.hidraw_devices.lock().unwrap();
         if let Some(dev) = devices.get_mut(&info.hidrawPath) {
             dev.close()
         } else {
-            Err(anyhow::anyhow!("Couldn't close device. Device not found: {}", info.hidrawPath))
+            Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
         }
     }
 
-    pub fn send_feature_report(
-        &self,
-        info: &HidDeviceInfo,
-        report: &HidReport,
-    ) -> anyhow::Result<()> {
+    pub fn send_feature_report(&self, info: &HidDeviceInfo, report: &HidReport) -> HidResult<()> {
         let devices = self.hidraw_devices.lock().unwrap().clone();
         if let Some(dev) = devices.get(&info.hidrawPath) {
             dev.send_feature_report(report)
         } else {
-            Err(anyhow::anyhow!(
-                "Couldn't send feature report. Device not found: {}",
-                info.hidrawPath
-            ))
+            Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
         }
     }
 
-    pub fn get_feature_report(
-        &self,
-        info: &HidDeviceInfo,
-        report_id: i32,
-    ) -> anyhow::Result<HidReport> {
+    pub fn get_feature_report(&self, info: &HidDeviceInfo, report_id: i32) -> HidResult<HidReport> {
         let devices = self.hidraw_devices.lock().unwrap().clone();
         if let Some(dev) = devices.get(&info.hidrawPath) {
             dev.get_feature_report(report_id)
         } else {
-            Err(anyhow::anyhow!(
-                "Couldn't get feature report. Device not found: {}",
-                info.hidrawPath
-            ))
+            Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
         }
     }
 
-    pub fn send_output_report(
-        &self,
-        info: &HidDeviceInfo,
-        report: &HidReport,
-    ) -> anyhow::Result<()> {
+    pub fn send_output_report(&self, info: &HidDeviceInfo, report: &HidReport) -> HidResult<()> {
         let devices = self.hidraw_devices.lock().unwrap().clone();
         if let Some(dev) = devices.get(&info.hidrawPath) {
             dev.send_output_report(report)
         } else {
-            Err(anyhow::anyhow!(
-                "Couldn't send output report. Device not found: {}",
-                info.hidrawPath
-            ))
+            Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
         }
     }
 }
@@ -419,7 +395,7 @@ mod tests {
 
         let result = manager.open_device(&mismatch_info);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Device info mismatch"));
+        assert!(matches!(result.unwrap_err(), HidError::DeviceMismatch { .. }));
     }
 
     #[test]
@@ -441,8 +417,14 @@ mod tests {
             hidrawPath: "/dev/nonexistent".to_string(),
         };
 
-        assert!(manager.open_device(&device_info).is_err());
-        assert!(manager.close_device(&device_info).is_err());
+        assert!(matches!(
+            manager.open_device(&device_info).unwrap_err(),
+            HidError::DeviceNotFound(_)
+        ));
+        assert!(matches!(
+            manager.close_device(&device_info).unwrap_err(),
+            HidError::DeviceNotFound(_)
+        ));
     }
 
     #[test]
@@ -461,7 +443,7 @@ mod tests {
 
         let result = manager.send_feature_report(&device_info, &report);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Device not found"));
+        assert!(matches!(result.unwrap_err(), HidError::DeviceNotFound(_)));
     }
 
     #[test]
