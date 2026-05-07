@@ -71,7 +71,7 @@ public:
     std::deque<std::unique_ptr<DispatchEntry>> waitQueue;
 
     // Tracks the last touch mode state dispatched to this connection.
-    std::optional<bool> mLastDispatchedInTouchMode;
+    bool mLastDispatchedInTouchMode;
 
     Connection(std::unique_ptr<InputChannel> inputChannel, bool isFocusMonitor,
                const IdGenerator& idGenerator);

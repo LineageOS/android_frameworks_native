@@ -21,6 +21,8 @@
 #include <input/InputTransport.h>
 #include <utils/StrongPointer.h>
 
+#include "InputDispatcher.h"
+
 namespace android::inputdispatcher {
 
 Connection::Connection(std::unique_ptr<InputChannel> inputChannel, bool isFocusMonitor,
@@ -28,7 +30,8 @@ Connection::Connection(std::unique_ptr<InputChannel> inputChannel, bool isFocusM
       : status(Status::NORMAL),
         isFocusMonitor(isFocusMonitor),
         inputPublisher(std::move(inputChannel)),
-        inputState(idGenerator) {}
+        inputState(idGenerator),
+        mLastDispatchedInTouchMode(InputDispatcher::kDefaultInTouchMode) {}
 
 sp<IBinder> Connection::getToken() const {
     return inputPublisher.getChannel().getConnectionToken();
