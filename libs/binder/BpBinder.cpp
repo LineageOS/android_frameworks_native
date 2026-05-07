@@ -65,7 +65,8 @@ std::atomic_bool BpBinder::sCountByUidEnabled(false);
 [[clang::no_destroy]] binder_proxy_warning_callback BpBinder::sWarningCallback;
 bool BpBinder::sBinderProxyThrottleCreate = false;
 
-[[clang::no_destroy]] static StaticString16 kDescriptorUninit(u"");
+[[clang::no_destroy]] static constexpr String16StaticStorage static_kDescriptorUninit(u"");
+[[clang::no_destroy]] static const String16 kDescriptorUninit(static_kDescriptorUninit);
 
 // Arbitrarily high value that probably distinguishes a bad behaving app
 uint32_t BpBinder::sBinderProxyCountHighWatermark = 2500;

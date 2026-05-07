@@ -520,7 +520,7 @@ class BinderLibTestEvent
         pthread_t m_triggeringThread;
 };
 
-[[clang::no_destroy]] static const StaticString16 kBinderLibTestCallbackDescriptor(
+[[clang::no_destroy]] static const String16 kBinderLibTestCallbackDescriptor(
         u"BinderLibTestCallBack");
 class BinderLibTestCallBack : public BBinder, public BinderLibTestEvent
 {
@@ -2632,7 +2632,7 @@ TEST_F(BinderLibRpcTest, BinderObserverIntegrationTest) {
 INSTANTIATE_TEST_SUITE_P(BinderLibTest, BinderLibRpcTestP, testing::Bool(),
                          BinderLibRpcTestP::ParamToString);
 
-[[clang::no_destroy]] static const StaticString16 kBinderLibTestServiceDescriptor(
+[[clang::no_destroy]] static const String16 kBinderLibTestServiceDescriptor(
         u"BinderLibTestService");
 class BinderLibTestService : public BBinder {
 public:
