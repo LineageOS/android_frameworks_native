@@ -16,7 +16,7 @@
 use crate::device_events_handler::DeviceEventCallback;
 use crate::hid_device_native::HidDeviceNative;
 use android_hardware_hid::aidl::android::hardware::hid::{
-    HidDeviceInfo::HidDeviceInfo, HidReport::HidReport,
+    AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo,
 };
 
 use crate::error::{HidError, HidResult};
@@ -200,7 +200,7 @@ impl HidManagerNative {
     pub fn send_feature_report(
         &self,
         info: &HidDeviceInfo,
-        report: &HidReport,
+        report: &AidlReport,
         calling_uid: u32,
     ) -> HidResult<()> {
         let devices = self.hidraw_devices.lock().unwrap().clone();
@@ -216,7 +216,7 @@ impl HidManagerNative {
         info: &HidDeviceInfo,
         report_id: i32,
         calling_uid: u32,
-    ) -> HidResult<HidReport> {
+    ) -> HidResult<AidlReport> {
         let devices = self.hidraw_devices.lock().unwrap().clone();
         if let Some(dev) = devices.get(&info.hidrawPath) {
             dev.get_feature_report(report_id, calling_uid)
@@ -228,7 +228,7 @@ impl HidManagerNative {
     pub fn send_output_report(
         &self,
         info: &HidDeviceInfo,
-        report: &HidReport,
+        report: &AidlReport,
         calling_uid: u32,
     ) -> HidResult<()> {
         let devices = self.hidraw_devices.lock().unwrap().clone();
@@ -459,29 +459,33 @@ mod tests {
             )
             .expect("Failed to open device");
         // Check the device in the manager's map
-        assert!(manager
-            .hidraw_devices
-            .lock()
-            .unwrap()
-            .get(&path_str)
-            .unwrap()
-            .session
-            .lock()
-            .unwrap()
-            .is_some());
+        assert!(
+            manager
+                .hidraw_devices
+                .lock()
+                .unwrap()
+                .get(&path_str)
+                .unwrap()
+                .session
+                .lock()
+                .unwrap()
+                .is_some()
+        );
 
         // Test close_device
         manager.close_device(&device.device_info, 123).expect("Failed to close device");
-        assert!(manager
-            .hidraw_devices
-            .lock()
-            .unwrap()
-            .get(&path_str)
-            .unwrap()
-            .session
-            .lock()
-            .unwrap()
-            .is_none());
+        assert!(
+            manager
+                .hidraw_devices
+                .lock()
+                .unwrap()
+                .get(&path_str)
+                .unwrap()
+                .session
+                .lock()
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -556,7 +560,7 @@ mod tests {
             hidrawPath: "/dev/nonexistent".to_string(),
             ..HidDeviceInfo::default()
         };
-        let report = HidReport::default();
+        let report = AidlReport::default();
 
         let result = manager.send_feature_report(&device_info, &report, 123);
         assert!(result.is_err());
@@ -585,7 +589,7 @@ mod tests {
             hidrawPath: "/dev/nonexistent".to_string(),
             ..HidDeviceInfo::default()
         };
-        let report = HidReport::default();
+        let report = AidlReport::default();
 
         let result = manager.send_output_report(&device_info, &report, 123);
         assert!(result.is_err());
@@ -601,7 +605,7 @@ mod tests {
 
         let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
-        let report = HidReport::default();
+        let report = AidlReport::default();
         let result = manager.send_feature_report(&device.device_info, &report, 123);
         assert!(result.is_err());
         assert!(matches!(result, Err(HidError::InvalidState(_))));
@@ -630,7 +634,7 @@ mod tests {
 
         let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
-        let report = HidReport::default();
+        let report = AidlReport::default();
         let result = manager.send_output_report(&device.device_info, &report, 123);
         assert!(result.is_err());
         assert!(matches!(result, Err(HidError::InvalidState(_))));
@@ -664,7 +668,7 @@ mod tests {
             )
             .expect("Failed to open");
 
-        let report = HidReport::default();
+        let report = AidlReport::default();
         let result = manager.send_feature_report(&device.device_info, &report, 123);
         // It should be an error because we are calling ioctl on a regular file,
         // but it shouldn't be "Device not found" or "Device is not open".
@@ -735,7 +739,7 @@ mod tests {
             )
             .expect("Failed to open");
 
-        let report = HidReport::default();
+        let report = AidlReport::default();
         let result = manager.send_output_report(&device.device_info, &report, 123);
         assert!(result.is_err());
         assert!(!matches!(result, Err(HidError::DeviceNotFound(_))));

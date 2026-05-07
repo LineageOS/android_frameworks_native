@@ -17,7 +17,7 @@
 //! Representation of a connected human interface device (HID).
 use crate::raw_hid;
 use android_hardware_hid::aidl::android::hardware::hid::{
-    HidDeviceInfo::HidDeviceInfo, HidReport::HidReport, HidTransport::HidTransport,
+    AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo, HidTransport::HidTransport,
 };
 use binder::binder_impl::IBinderInternal;
 use binder::{DeathRecipient, IBinder, SpIBinder};
@@ -303,7 +303,7 @@ impl HidDeviceNative {
         }
     }
 
-    pub fn send_feature_report(&self, report: &HidReport, calling_uid: u32) -> HidResult<()> {
+    pub fn send_feature_report(&self, report: &AidlReport, calling_uid: u32) -> HidResult<()> {
         let report_id: u8 = report.reportId.try_into().map_err(|_| {
             HidError::InvalidArgument(format!(
                 "Report ID {} is out of bounds (0-255)",
@@ -328,7 +328,7 @@ impl HidDeviceNative {
         })
     }
 
-    pub fn get_feature_report(&self, report_id: i32, calling_uid: u32) -> HidResult<HidReport> {
+    pub fn get_feature_report(&self, report_id: i32, calling_uid: u32) -> HidResult<AidlReport> {
         let report_id: u8 = report_id.try_into().map_err(|_| {
             HidError::InvalidArgument(format!("Report ID {} is out of bounds (0-255)", report_id))
         })?;
@@ -370,7 +370,7 @@ impl HidDeviceNative {
                 );
             }
 
-            Ok(HidReport {
+            Ok(AidlReport {
                 reportId: report_buffer[0] as i32,
                 data: if bytes_read > 1 {
                     report_buffer[1..bytes_read].to_vec()
@@ -381,7 +381,7 @@ impl HidDeviceNative {
         })
     }
 
-    pub fn send_output_report(&self, report: &HidReport, calling_uid: u32) -> HidResult<()> {
+    pub fn send_output_report(&self, report: &AidlReport, calling_uid: u32) -> HidResult<()> {
         let report_id: u8 = report.reportId.try_into().map_err(|_| {
             HidError::InvalidArgument(format!(
                 "Report ID {} is out of bounds (0-255)",
@@ -586,7 +586,7 @@ mod tests {
             .open(123, "com.example.app".to_string(), token, mock_recipient)
             .expect("Failed to open");
 
-        let report = HidReport { reportId: 1, data: vec![0x01] };
+        let report = AidlReport { reportId: 1, data: vec![0x01] };
         let result = device.send_feature_report(&report, 456); // Wrong UID
         assert!(result.is_err());
         assert!(matches!(result, Err(HidError::InvalidState(_))));
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     fn test_send_feature_report_not_open() {
         let device = create_fake_device("test", "/dev/hidraw0");
-        let report = HidReport { reportId: 1, data: vec![0x01, 0x02] };
+        let report = AidlReport { reportId: 1, data: vec![0x01, 0x02] };
         let result = device.send_feature_report(&report, 123);
         assert!(result.is_err());
         assert!(matches!(result, Err(HidError::InvalidState(_))));
@@ -615,7 +615,7 @@ mod tests {
     #[test]
     fn test_send_feature_report_out_of_bounds() {
         let device = create_fake_device("test", "/dev/hidraw0");
-        let report = HidReport { reportId: 256, data: vec![0x01] };
+        let report = AidlReport { reportId: 256, data: vec![0x01] };
         let result = device.send_feature_report(&report, 123);
         assert!(result.is_err());
         assert!(matches!(result, Err(HidError::InvalidArgument(_))));
@@ -640,7 +640,7 @@ mod tests {
     #[test]
     fn test_send_output_report_not_open() {
         let device = create_fake_device("test", "/dev/hidraw0");
-        let report = HidReport { reportId: 1, data: vec![0x01] };
+        let report = AidlReport { reportId: 1, data: vec![0x01] };
         let result = device.send_output_report(&report, 123);
         assert!(result.is_err());
         assert!(matches!(result, Err(HidError::InvalidState(_))));
@@ -649,7 +649,7 @@ mod tests {
     #[test]
     fn test_send_output_report_out_of_bounds() {
         let device = create_fake_device("test", "/dev/hidraw0");
-        let report = HidReport { reportId: -5, data: vec![0x01] };
+        let report = AidlReport { reportId: -5, data: vec![0x01] };
         let result = device.send_output_report(&report, 123);
         assert!(result.is_err());
         assert!(matches!(result, Err(HidError::InvalidArgument(_))));
@@ -690,7 +690,7 @@ mod tests {
         );
 
         // App A tries to perform operation -> should fail (no longer owner)
-        let report = HidReport { reportId: 1, data: vec![0x01] };
+        let report = AidlReport { reportId: 1, data: vec![0x01] };
         let result = device.send_feature_report(&report, 123);
         assert!(result.is_err());
         assert!(matches!(result, Err(HidError::InvalidState(_))));

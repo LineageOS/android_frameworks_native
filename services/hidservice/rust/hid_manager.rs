@@ -15,7 +15,7 @@
  */
 
 use android_hardware_hid::aidl::android::hardware::hid::{
-    HidDeviceInfo::HidDeviceInfo, HidReport::HidReport, IHidDeviceListener::IHidDeviceListener,
+    AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo, IHidDeviceListener::IHidDeviceListener,
     IHidManager::IHidManagerAsyncServer,
 };
 use async_trait::async_trait;
@@ -232,7 +232,7 @@ impl IHidManagerAsyncServer for HidManager {
     async fn sendFeatureReport(
         &self,
         info: &HidDeviceInfo,
-        report: &HidReport,
+        report: &AidlReport,
     ) -> BinderResult<()> {
         let package_name = self.native_manager.get_device_owner_package(info);
         self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
@@ -244,14 +244,18 @@ impl IHidManagerAsyncServer for HidManager {
         &self,
         info: &HidDeviceInfo,
         report_id: i32,
-    ) -> BinderResult<HidReport> {
+    ) -> BinderResult<AidlReport> {
         let package_name = self.native_manager.get_device_owner_package(info);
         self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager.get_feature_report(info, report_id, calling_uid).map_err(Into::into)
     }
 
-    async fn sendOutputReport(&self, info: &HidDeviceInfo, report: &HidReport) -> BinderResult<()> {
+    async fn sendOutputReport(
+        &self,
+        info: &HidDeviceInfo,
+        report: &AidlReport,
+    ) -> BinderResult<()> {
         let package_name = self.native_manager.get_device_owner_package(info);
         self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
@@ -504,7 +508,7 @@ mod tests {
         let mock_checker = Arc::new(MockPermissionChecker::new(false));
         let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
         let info = HidDeviceInfo::default();
-        let report = HidReport::default();
+        let report = AidlReport::default();
         let result = manager.sendFeatureReport(&info, &report).await;
         assert!(result.is_err());
         let status = result.unwrap_err();
@@ -516,7 +520,7 @@ mod tests {
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
         let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
         let info = HidDeviceInfo::default();
-        let report = HidReport::default();
+        let report = AidlReport::default();
         let result = manager.sendFeatureReport(&info, &report).await;
         if let Err(e) = result {
             assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
@@ -550,7 +554,7 @@ mod tests {
         let mock_checker = Arc::new(MockPermissionChecker::new(false));
         let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
         let info = HidDeviceInfo::default();
-        let report = HidReport::default();
+        let report = AidlReport::default();
         let result = manager.sendOutputReport(&info, &report).await;
         assert!(result.is_err());
         let status = result.unwrap_err();
@@ -562,7 +566,7 @@ mod tests {
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
         let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
         let info = HidDeviceInfo::default();
-        let report = HidReport::default();
+        let report = AidlReport::default();
         let result = manager.sendOutputReport(&info, &report).await;
         if let Err(e) = result {
             assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
@@ -676,7 +680,7 @@ mod tests {
         mock_checker.set_should_succeed(false);
 
         // 3. Call sendFeatureReport (should fail with SECURITY error)
-        let report = HidReport::default();
+        let report = AidlReport::default();
         let result = manager.sendFeatureReport(&device_info, &report).await;
         assert!(result.is_err());
         let status = result.unwrap_err();
