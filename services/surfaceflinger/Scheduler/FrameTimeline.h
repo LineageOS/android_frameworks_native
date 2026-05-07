@@ -513,6 +513,9 @@ public:
      */
     class DisplayFrame {
     public:
+        // Friend class for testing
+        friend class android::scheduler::FrameTimelineTest;
+
         DisplayFrame(std::shared_ptr<TimeStats> timeStats, JankClassificationThresholds thresholds,
                      TraceCookieCounter* traceCookieCounter);
         virtual ~DisplayFrame() = default;
@@ -548,6 +551,7 @@ public:
         // BaseTime is the smallest timestamp in a DisplayFrame.
         // Used for dumping all timestamps relative to the oldest, making it easy to read.
         nsecs_t getBaseTime() const;
+        float getJankScore() const { return mJankScore; }
 
         // Functions to be used only in testing.
         TimelineItem getActuals() const { return mSurfaceFlingerActuals; };

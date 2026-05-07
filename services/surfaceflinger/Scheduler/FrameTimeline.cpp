@@ -2129,6 +2129,7 @@ void FrameTimeline::flushPendingPresentFences() {
         mPreviousPredictionPresentTime =
                 displayFrame->trace(mSurfaceFlingerPid, mUseBootTimeClock,
                                     mPreviousPredictionPresentTime, mFilterFramesBeforeTraceStarts);
+        mPreviousActualPresentTime = displayFrame->getActuals().presentTime;
         mPendingPresentFences.erase(mPendingPresentFences.begin());
     }
 
@@ -2149,7 +2150,7 @@ void FrameTimeline::flushPendingPresentFences() {
         mPreviousPredictionPresentTime =
                 displayFrame->trace(mSurfaceFlingerPid, mUseBootTimeClock,
                                     mPreviousPredictionPresentTime, mFilterFramesBeforeTraceStarts);
-        mPreviousActualPresentTime = signalTime;
+        mPreviousActualPresentTime = displayFrame->getActuals().presentTime;
 
         mPendingPresentFences.erase(mPendingPresentFences.begin() + static_cast<int>(i));
         --i;

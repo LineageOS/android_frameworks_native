@@ -28,6 +28,7 @@
 #include <gtest/gtest.h>
 #include <log/log.h>
 #include <perfetto/trace/trace.pb.h>
+#include <unistd.h>
 #include <cinttypes>
 
 #include "com_android_graphics_surfaceflinger_flags.h"
@@ -158,10 +159,10 @@ public:
         mFrameTimeline->addSurfaceFrame(std::move(surfaceFrame));
     }
 
-    void addEmptyDisplayFrame() {
+    void addEmptyDisplayFrame(nsecs_t endTime = 2500) {
         auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
         // Trigger a flushPresentFence by calling setSfPresent for the next frame
-        mFrameTimeline->setSfPresent(2500, presentFence1);
+        mFrameTimeline->setSfPresent(endTime, presentFence1);
     }
 
     void flushTokens() {
@@ -4643,7 +4644,7 @@ TEST_F(FrameTimelineTest,
     // Fences haven't been flushed yet, so it should be 0
     EXPECT_EQ(displayFrame->getActuals().presentTime, 0);
 
-    addEmptyDisplayFrame();
+    addEmptyDisplayFrame(53);
     displayFrame = getDisplayFrame(0);
 
     // Fences have flushed, so the present timestamps should be updated
@@ -4662,7 +4663,7 @@ TEST_F(FrameTimelineTest,
     // Fences for the frame haven't been flushed yet, so it should be 0
     EXPECT_EQ(displayFrame2->getActuals().presentTime, 0);
 
-    addEmptyDisplayFrame();
+    addEmptyDisplayFrame(91);
 
     // Fences have flushed, so the present timestamps should be updated
     EXPECT_EQ(displayFrame2->getActuals().presentTime, 90);
@@ -4694,7 +4695,7 @@ TEST_F(FrameTimelineTest,
     // Fences haven't been flushed yet, so it should be 0
     EXPECT_EQ(displayFrame->getActuals().presentTime, 0);
 
-    addEmptyDisplayFrame();
+    addEmptyDisplayFrame(53);
     displayFrame = getDisplayFrame(1);
 
     // Fences have flushed, so the present timestamps should be updated
@@ -4713,7 +4714,7 @@ TEST_F(FrameTimelineTest,
     // Fences for the frame haven't been flushed yet, so it should be 0
     EXPECT_EQ(displayFrame2->getActuals().presentTime, 0);
 
-    addEmptyDisplayFrame();
+    addEmptyDisplayFrame(91);
 
     // Fences have flushed, so the present timestamps should be updated
     EXPECT_EQ(displayFrame2->getActuals().presentTime, 90);
@@ -5241,6 +5242,63 @@ TEST_F(FrameTimelineTest, latchUnsignaledMetrics) {
     EXPECT_EQ(displayFrame->getLatchedUnsignaledCount(), 0u);
     // surfaceFrame3: LatchedUnsignaled (Yes)
     EXPECT_EQ(displayFrame->getAddressableUnsignaledLatchCount(), 0u);
+}
+
+TEST_F(FrameTimelineTest, jankScoreIsCorrectAfterInvalidPresentTime) {
+    auto presentFence1 = std::make_shared<FenceTime>(sp<Fence>::make(dup(0)));
+    int64_t surfaceFrameToken1 = mTokenManager->generateTokenForPredictions({10, 20, 30});
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions({22, 26, 30});
+
+    mFrameTimeline->setSfWakeUp(sfToken1, 22, 120_Hz, 120_Hz);
+    FrameTimelineInfo ftInfo1;
+    ftInfo1.vsyncId = surfaceFrameToken1;
+    ftInfo1.inputEventId = 0;
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, 10, 0, 1, "layer1", "layer1", true,
+                                                       GameMode::Unsupported, 0,
+                                                       LatchedFenceState::Unset);
+    surfaceFrame1->setActualQueueTime(15);
+    surfaceFrame1->setAcquireFenceTime(20);
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+
+    // Signal with -1 (invalid)
+    presentFence1->signalForTest(-1);
+    mFrameTimeline->setSfPresent(26, presentFence1);
+
+    // Frame 2: Late present
+    auto presentFence2 = std::make_shared<FenceTime>(sp<Fence>::make(dup(0)));
+    int64_t surfaceFrameToken2 = mTokenManager->generateTokenForPredictions({40, 50, 60});
+    int64_t sfToken2 = mTokenManager->generateTokenForPredictions({52, 56, 60});
+
+    mFrameTimeline->setSfWakeUp(sfToken2, 52, 120_Hz, 120_Hz);
+    FrameTimelineInfo ftInfo2;
+    ftInfo2.vsyncId = surfaceFrameToken2;
+    ftInfo2.inputEventId = 0;
+    auto surfaceFrame2 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, 10, 0, 1, "layer1", "layer1", true,
+                                                       GameMode::Unsupported, 0,
+                                                       LatchedFenceState::Unset);
+    surfaceFrame2->setActualQueueTime(45);
+    surfaceFrame2->setAcquireFenceTime(50);
+    surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame2);
+
+    // Signal with 75 (late by 15ms)
+    presentFence2->signalForTest(75);
+    mFrameTimeline->setSfPresent(56, presentFence2);
+
+    addEmptyDisplayFrame();
+
+    auto displayFrame1 = getDisplayFrame(1);
+    // If the bug was present, actualPresentDelta would be 75 - (-1) = 76.
+    // expectedPresentDelta is 60 - 30 = 30.
+    // absDelay = 46. ratio = (46+8.33)/8.33 \approx 6.5. score \approx 2.7.
+
+    // With the fix, actualPresentDelta is 75 - 26 = 49.
+    // absDelay = 19. ratio = (19+8.33)/8.33 \approx 3.28. score \approx 1.7.
+
+    EXPECT_LT(displayFrame1->getJankScore(), 2.0f);
 }
 
 } // namespace android::scheduler
