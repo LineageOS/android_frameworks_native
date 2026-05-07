@@ -9113,7 +9113,9 @@ status_t SurfaceFlinger::applyRefreshRateSelectorPolicy(
 
 namespace {
 FpsRange translate(const gui::DisplayModeSpecs::RefreshRateRanges::RefreshRateRange& aidlRange) {
-    return FpsRange{Fps::fromValue(aidlRange.min), Fps::fromValue(aidlRange.max)};
+    // For comparison sake, we convert inf to internal default max value (float::max).
+    const float rangeMax = std::min(std::numeric_limits<float>::max(), aidlRange.max);
+    return FpsRange{Fps::fromValue(aidlRange.min), Fps::fromValue(rangeMax)};
 }
 
 FpsRanges translate(const gui::DisplayModeSpecs::RefreshRateRanges& aidlRanges) {
