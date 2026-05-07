@@ -20,7 +20,10 @@ cc_defaults {
         "-Werror",
     ],
     srcs: [
+        "PullCallbackRegistry.cpp",
         "PullResultReceiver.cpp",
+        "StatsAidl.cpp",
+        "Utils.cpp",
     ],
     shared_libs: [
         "android.frameworks.stats-V3-ndk",
@@ -45,9 +48,6 @@ cc_defaults {
 cc_library_shared {
     name: "libstatshidl",
     defaults: ["statsaidl_defaults"],
-    srcs: [
-        "StatsAidl.cpp",
-    ],
     export_include_dirs: [
         "include/",
     ],
@@ -68,8 +68,5 @@ cc_test {
     static_libs: [
         "libgmock",
         "libgtest",
-    ],
-    cflags: [
-        "-Wno-error=deprecated-declarations",
     ],
 }

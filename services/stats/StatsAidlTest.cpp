@@ -17,14 +17,15 @@
 #include <aidl/android/frameworks/stats/BnVendorPullAtomCallback.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <stats_pull_atom_callback.h>
 
 #include <chrono>
 #include <memory>
 #include <thread>
 #include <vector>
 
-// Include the implementation to test static functions
-#include "StatsAidl.cpp"
+#include "PullCallbackImpl.h"
+#include "PullCallbackRegistry.h"
 #include "Utils.h"
 
 namespace aidl {
@@ -84,11 +85,11 @@ public:
 class PullAtomCallbackTest : public Test {
 protected:
     void SetUp() override {
-        CallbackMapStorage::getInstance().removeCallback(kTestPullAtomId, kTestUid);
+        PullCallbackRegistry::getInstance().removeCallback(kTestPullAtomId, kTestUid);
     }
 
     void TearDown() override {
-        CallbackMapStorage::getInstance().removeCallback(kTestPullAtomId, kTestUid);
+        PullCallbackRegistry::getInstance().removeCallback(kTestPullAtomId, kTestUid);
     }
 
     constexpr static int32_t kTestPullAtomId = 199999;  // valid pulled vendor atom ID
@@ -106,7 +107,8 @@ TEST_F(PullAtomCallbackTest, CallbackNotFound) {
 TEST_F(PullAtomCallbackTest, SuccessfulPullEmpty) {
     auto mockCallback = ndk::SharedRefBase::make<MockVendorPullAtomCallback>();
 
-    CallbackMapStorage::getInstance().setCallback(kTestPullAtomId, mockCallback, nullopt, kTestUid);
+    PullCallbackRegistry::getInstance().setCallback(kTestPullAtomId, mockCallback, nullopt,
+                                                    kTestUid);
 
     EXPECT_CALL(*mockCallback, onPullAtomImpl(kTestPullAtomId, _))
             .WillOnce([](int32_t tag,
@@ -137,8 +139,8 @@ TEST_F(PullAtomCallbackTest, Timeout) {
                 return ndk::ScopedAStatus::ok();
             });
 
-    CallbackMapStorage::getInstance().setCallback(kTestPullAtomId, mockCallback, metadata,
-                                                  kTestUid);
+    PullCallbackRegistry::getInstance().setCallback(kTestPullAtomId, mockCallback, metadata,
+                                                    kTestUid);
     TimeInMillis callbackStartTime = getTimeInMillis();
     AStatsManager_PullAtomCallbackReturn result =
             pullAtomCallback(kTestPullAtomId, nullptr, nullptr);
@@ -157,13 +159,14 @@ TEST_F(PullAtomCallbackTest, DefaultTimeout) {
             .WillOnce([](int32_t tag,
                          const std::shared_ptr<IVendorPullAtomResultReceiver>& receiver) {
                 std::this_thread::sleep_for(
-                        std::chrono::milliseconds(DEFAULT_TIMEOUT_MILLIS + 1000));
+                        std::chrono::milliseconds(kDefaultTimeoutMillis + 1000));
                 std::vector<VendorAtom> atoms;
                 receiver->pullFinished(tag, VendorPullAtomReturnCode::PULL_SUCCESS, atoms);
                 return ndk::ScopedAStatus::ok();
             });
 
-    CallbackMapStorage::getInstance().setCallback(kTestPullAtomId, mockCallback, nullopt, kTestUid);
+    PullCallbackRegistry::getInstance().setCallback(kTestPullAtomId, mockCallback, nullopt,
+                                                    kTestUid);
     TimeInMillis callbackStartTime = getTimeInMillis();
     AStatsManager_PullAtomCallbackReturn result =
             pullAtomCallback(kTestPullAtomId, nullptr, nullptr);
@@ -171,26 +174,26 @@ TEST_F(PullAtomCallbackTest, DefaultTimeout) {
 
     // ensure test finishes with timeout and verify that result is timeout.
     // allow 5% time bound for scheduling delays
-    EXPECT_NEAR(callbackDuration, DEFAULT_TIMEOUT_MILLIS, (int)(DEFAULT_TIMEOUT_MILLIS * 0.05));
+    EXPECT_NEAR(callbackDuration, kDefaultTimeoutMillis, (int)(kDefaultTimeoutMillis * 0.05));
     EXPECT_EQ(result, AStatsManager_PULL_SKIP);
 }
 
 TEST_F(PullAtomCallbackTest, MaxTimeout) {
     auto mockCallback = ndk::SharedRefBase::make<MockVendorPullAtomCallback>();
     VendorPullAtomMetadata metadata{.coolDownMillis = 1000,
-                                    .timeoutMillis = MAX_TIMEOUT_MILLIS + 1000};
+                                    .timeoutMillis = kMaxTimeoutMillis + 1000};
 
     EXPECT_CALL(*mockCallback, onPullAtomImpl(kTestPullAtomId, _))
             .WillOnce([](int32_t tag,
                          const std::shared_ptr<IVendorPullAtomResultReceiver>& receiver) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(MAX_TIMEOUT_MILLIS + 1000));
+                std::this_thread::sleep_for(std::chrono::milliseconds(kMaxTimeoutMillis + 1000));
                 std::vector<VendorAtom> atoms;
                 receiver->pullFinished(tag, VendorPullAtomReturnCode::PULL_SUCCESS, atoms);
                 return ndk::ScopedAStatus::ok();
             });
 
-    CallbackMapStorage::getInstance().setCallback(kTestPullAtomId, mockCallback, metadata,
-                                                  kTestUid);
+    PullCallbackRegistry::getInstance().setCallback(kTestPullAtomId, mockCallback, metadata,
+                                                    kTestUid);
     TimeInMillis callbackStartTime = getTimeInMillis();
     AStatsManager_PullAtomCallbackReturn result =
             pullAtomCallback(kTestPullAtomId, nullptr, nullptr);
@@ -198,7 +201,7 @@ TEST_F(PullAtomCallbackTest, MaxTimeout) {
 
     // ensure test finishes with timeout and verify that result is timeout.
     // allow 5% time bound for scheduling delays
-    EXPECT_NEAR(callbackDuration, MAX_TIMEOUT_MILLIS, (int)(MAX_TIMEOUT_MILLIS * 0.05));
+    EXPECT_NEAR(callbackDuration, kMaxTimeoutMillis, (int)(kMaxTimeoutMillis * 0.05));
     EXPECT_EQ(result, AStatsManager_PULL_SKIP);
 }
 
@@ -216,7 +219,8 @@ TEST_F(PullAtomCallbackTest, BuggyPullerMultipleCallbacks) {
                 return ndk::ScopedAStatus::ok();
             });
 
-    CallbackMapStorage::getInstance().setCallback(kTestPullAtomId, mockCallback, nullopt, kTestUid);
+    PullCallbackRegistry::getInstance().setCallback(kTestPullAtomId, mockCallback, nullopt,
+                                                    kTestUid);
 
     AStatsManager_PullAtomCallbackReturn result =
             pullAtomCallback(kTestPullAtomId, nullptr, nullptr);
@@ -228,8 +232,8 @@ TEST_F(PullAtomCallbackTest, BinderDeath) {
     auto mockCallback = ndk::SharedRefBase::make<MockVendorPullAtomCallback>();
     VendorPullAtomMetadata metadata{.coolDownMillis = 1000, .timeoutMillis = 1500};
 
-    CallbackMapStorage::getInstance().setCallback(kTestPullAtomId, mockCallback, metadata,
-                                                  kTestUid);
+    PullCallbackRegistry::getInstance().setCallback(kTestPullAtomId, mockCallback, metadata,
+                                                    kTestUid);
 
     EXPECT_CALL(*mockCallback, onPullAtomImpl(kTestPullAtomId, _))
             .WillOnce([](int32_t /*tag*/,
@@ -247,10 +251,10 @@ TEST_F(PullAtomCallbackTest, ClearCallbackFailsPull) {
     auto mockCallback = ndk::SharedRefBase::make<MockVendorPullAtomCallback>();
     VendorPullAtomMetadata metadata{.coolDownMillis = 1000, .timeoutMillis = 1500};
 
-    CallbackMapStorage::getInstance().setCallback(kTestPullAtomId, mockCallback, metadata,
-                                                  kTestUid);
+    PullCallbackRegistry::getInstance().setCallback(kTestPullAtomId, mockCallback, metadata,
+                                                    kTestUid);
 
-    CallbackMapStorage::getInstance().removeCallback(kTestPullAtomId, kTestUid);
+    PullCallbackRegistry::getInstance().removeCallback(kTestPullAtomId, kTestUid);
 
     AStatsManager_PullAtomCallbackReturn result =
             pullAtomCallback(kTestPullAtomId, nullptr, nullptr);
@@ -261,26 +265,27 @@ TEST_F(PullAtomCallbackTest, HijackCallbackFails) {
     auto mockCallback = ndk::SharedRefBase::make<MockVendorPullAtomCallback>();
     VendorPullAtomMetadata metadata{.coolDownMillis = 1000, .timeoutMillis = 1500};
 
-    EXPECT_TRUE(CallbackMapStorage::getInstance().setCallback(kTestPullAtomId, mockCallback,
-                                                              metadata, kTestUid));
+    EXPECT_TRUE(PullCallbackRegistry::getInstance().setCallback(kTestPullAtomId, mockCallback,
+                                                                metadata, kTestUid));
 
     const int32_t kDifferentUid = 1001;
     auto mockCallback2 = ndk::SharedRefBase::make<MockVendorPullAtomCallback>();
-    EXPECT_FALSE(CallbackMapStorage::getInstance().setCallback(kTestPullAtomId, mockCallback2,
-                                                               metadata, kDifferentUid));
+    EXPECT_FALSE(PullCallbackRegistry::getInstance().setCallback(kTestPullAtomId, mockCallback2,
+                                                                 metadata, kDifferentUid));
 }
 
 TEST_F(PullAtomCallbackTest, RemoveCallbackWrongUidFails) {
     auto mockCallback = ndk::SharedRefBase::make<MockVendorPullAtomCallback>();
     VendorPullAtomMetadata metadata{.coolDownMillis = 1000, .timeoutMillis = 1500};
 
-    EXPECT_TRUE(CallbackMapStorage::getInstance().setCallback(kTestPullAtomId, mockCallback,
-                                                              metadata, kTestUid));
+    EXPECT_TRUE(PullCallbackRegistry::getInstance().setCallback(kTestPullAtomId, mockCallback,
+                                                                metadata, kTestUid));
 
     const int32_t kDifferentUid = 1001;
-    EXPECT_FALSE(CallbackMapStorage::getInstance().removeCallback(kTestPullAtomId, kDifferentUid));
+    EXPECT_FALSE(
+            PullCallbackRegistry::getInstance().removeCallback(kTestPullAtomId, kDifferentUid));
 
-    auto callback = CallbackMapStorage::getInstance().getCallback(kTestPullAtomId);
+    auto callback = PullCallbackRegistry::getInstance().getCallback(kTestPullAtomId);
     EXPECT_TRUE(callback.has_value());
 }
 
