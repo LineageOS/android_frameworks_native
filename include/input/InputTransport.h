@@ -373,7 +373,7 @@ public:
      */
     status_t publishMotionEvent(uint32_t seq, int32_t eventId, DeviceId deviceId, int32_t source,
                                 ui::LogicalDisplayId displayId, std::array<uint8_t, 32> hmac,
-                                int32_t action, int32_t actionButton, ftl::Flags<MotionFlag> flags,
+                                int32_t action, int32_t actionButton, int32_t flags,
                                 int32_t metaState, int32_t buttonState,
                                 MotionClassification classification, const ui::Transform& transform,
                                 float xPrecision, float yPrecision, float xCursorPosition,

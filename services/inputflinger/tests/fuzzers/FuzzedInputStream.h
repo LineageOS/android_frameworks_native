@@ -90,24 +90,24 @@ int getFuzzedButtonState(FuzzedDataProvider& fdp) {
     });
 }
 
-ftl::Flags<MotionFlag> getFuzzedFlags(FuzzedDataProvider& fdp, int32_t action) {
-    constexpr std::array<MotionFlag, 4> FLAGS{
-            MotionFlag::WINDOW_IS_OBSCURED,
-            MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED,
-            MotionFlag::IS_ACCESSIBILITY_EVENT,
-            MotionFlag::NO_FOCUS_CHANGE,
+int32_t getFuzzedFlags(FuzzedDataProvider& fdp, int32_t action) {
+    constexpr std::array<int32_t, 4> FLAGS{
+            AMOTION_EVENT_FLAG_WINDOW_IS_OBSCURED,
+            AMOTION_EVENT_FLAG_WINDOW_IS_PARTIALLY_OBSCURED,
+            AMOTION_EVENT_FLAG_IS_ACCESSIBILITY_EVENT,
+            AMOTION_EVENT_FLAG_NO_FOCUS_CHANGE,
     };
 
-    ftl::Flags<MotionFlag> flags;
+    int32_t flags = 0;
     for (size_t i = 0; i < fdp.ConsumeIntegralInRange(size_t(0), FLAGS.size()); i++) {
-        flags |= fdp.PickValueInArray<MotionFlag>(FLAGS);
+        flags |= fdp.PickValueInArray<int32_t>(FLAGS);
     }
     if (action == AMOTION_EVENT_ACTION_CANCEL) {
-        flags |= MotionFlag::CANCELED;
+        flags |= AMOTION_EVENT_FLAG_CANCELED;
     }
     if (MotionEvent::getActionMasked(action) == AMOTION_EVENT_ACTION_POINTER_UP) {
         if (fdp.ConsumeBool()) {
-            flags |= MotionFlag::CANCELED;
+            flags |= AMOTION_EVENT_FLAG_CANCELED;
         }
     }
     return flags;
@@ -201,8 +201,8 @@ NotifyMotionArgs generateFuzzedMotionArgs(IdGenerator& idGenerator, FuzzedDataPr
                             POLICY_FLAG_PASS_TO_USER, action, actionButton,
                             getFuzzedFlags(fdp, action), AMETA_NONE, getFuzzedButtonState(fdp),
                             MotionClassification::NONE, pointerCount, pointerProperties.data(),
-                            pointerCoords.data(), /*xPrecision=*/0,
-                            /*yPrecision=*/0, cursorX, cursorY, downTime, /*videoFrames=*/{});
+                            pointerCoords.data(), /*xPrecision=*/0, /*yPrecision=*/0, cursorX,
+                            cursorY, downTime, /*videoFrames=*/{});
 }
 
 } // namespace android

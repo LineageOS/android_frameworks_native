@@ -580,7 +580,7 @@ std::list<NotifyArgs> JoystickInputMapper::sync(nsecs_t when, nsecs_t readTime, 
 
     out.push_back(NotifyMotionArgs(getContext()->getNextId(), when, readTime, getDeviceId(),
                                    AINPUT_SOURCE_JOYSTICK, displayId, policyFlags,
-                                   AMOTION_EVENT_ACTION_MOVE, 0, {}, metaState, buttonState,
+                                   AMOTION_EVENT_ACTION_MOVE, 0, 0, metaState, buttonState,
                                    MotionClassification::NONE, 1, &pointerProperties,
                                    &pointerCoords, 0, 0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
                                    AMOTION_EVENT_INVALID_CURSOR_POSITION, 0, /*videoFrames=*/{}));

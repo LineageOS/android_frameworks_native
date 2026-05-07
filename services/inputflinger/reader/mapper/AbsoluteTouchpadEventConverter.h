@@ -54,8 +54,7 @@ private:
     [[nodiscard]] NotifyMotionArgs makeMotionArgs(nsecs_t when, nsecs_t readTime, int32_t action,
                                                   const std::vector<PointerCoords>& coords,
                                                   const std::vector<PointerProperties>& properties,
-                                                  int32_t actionButton = 0,
-                                                  ftl::Flags<MotionFlag> flags = {});
+                                                  int32_t actionButton = 0, int32_t flags = 0);
     PointerCoords makePointerCoordsForSlot(size_t slotNumber);
     int32_t allocatePointerIdToSlot(size_t slotNumber);
     void freePointerIdForSlot(size_t slotNumber);

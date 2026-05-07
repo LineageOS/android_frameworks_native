@@ -51,8 +51,7 @@ TEST(InputVerifierTest, ProcessSourceClassPointer) {
             verifier.processMovement(/*deviceId=*/0, /*eventTime=*/0, AINPUT_SOURCE_CLASS_POINTER,
                                      AMOTION_EVENT_ACTION_DOWN, /*actionButton=*/0,
                                      /*pointerCount=*/properties.size(), properties.data(),
-                                     coords.data(), /*flags=*/{}, /*buttonState=*/0,
-                                     /*downTime=*/0);
+                                     coords.data(), /*flags=*/0, /*buttonState=*/0, /*downTime=*/0);
     ASSERT_RESULT_OK(result);
     // The verifier is currently tracking a gesture, so it is not empty.
     ASSERT_FALSE(*result);

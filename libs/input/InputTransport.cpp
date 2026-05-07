@@ -590,7 +590,7 @@ status_t InputPublisher::publishKeyEvent(uint32_t seq, int32_t eventId, DeviceId
 status_t InputPublisher::publishMotionEvent(
         uint32_t seq, int32_t eventId, DeviceId deviceId, int32_t source,
         ui::LogicalDisplayId displayId, std::array<uint8_t, 32> hmac, int32_t action,
-        int32_t actionButton, ftl::Flags<MotionFlag> flags, int32_t metaState, int32_t buttonState,
+        int32_t actionButton, int32_t flags, int32_t metaState, int32_t buttonState,
         MotionClassification classification, const ui::Transform& transform, float xPrecision,
         float yPrecision, float xCursorPosition, float yCursorPosition,
         const ui::Transform& rawTransform, nsecs_t downTime, nsecs_t eventTime,
@@ -605,15 +605,15 @@ status_t InputPublisher::publishMotionEvent(
         transform.dump(transformString, "transform", "        ");
         ALOGD("channel '%s' publisher ~ %s: seq=%u, id=%d, deviceId=%d, source=%s, "
               "displayId=%s, "
-              "action=%s, actionButton=0x%08x, flags=%s, "
+              "action=%s, actionButton=0x%08x, flags=0x%x, "
               "metaState=0x%x, buttonState=0x%x, classification=%s, "
               "xPrecision=%f, yPrecision=%f, downTime=%" PRId64 "ns, eventTime=%" PRId64 "ns, "
               "pointerCount=%" PRIu32 "\n%s",
               mChannel->getName().c_str(), __func__, seq, eventId, deviceId,
               inputEventSourceToString(source).c_str(), displayId.toString().c_str(),
-              MotionEvent::actionToString(action).c_str(), actionButton, flags.string().c_str(),
-              metaState, buttonState, motionClassificationToString(classification), xPrecision,
-              yPrecision, downTime, eventTime, pointerCount, transformString.c_str());
+              MotionEvent::actionToString(action).c_str(), actionButton, flags, metaState,
+              buttonState, motionClassificationToString(classification), xPrecision, yPrecision,
+              downTime, eventTime, pointerCount, transformString.c_str());
     }
 
     if (!seq) {
@@ -637,7 +637,7 @@ status_t InputPublisher::publishMotionEvent(
     msg.body.motion.hmac = std::move(hmac);
     msg.body.motion.action = action;
     msg.body.motion.actionButton = actionButton;
-    msg.body.motion.flags = flags.get();
+    msg.body.motion.flags = flags;
     msg.body.motion.edgeFlags = AMOTION_EVENT_EDGE_FLAG_NONE;
     msg.body.motion.metaState = metaState;
     msg.body.motion.buttonState = buttonState;
