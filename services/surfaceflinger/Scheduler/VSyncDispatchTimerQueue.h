@@ -65,7 +65,7 @@ public:
 
     // This moves the state from armed->running.
     // Store the timestamp that this was intended for as the last called timestamp.
-    nsecs_t executing();
+    nsecs_t executing(nsecs_t actualVsyncTime);
 
     // Adds a pending upload of the earliestVSync and workDuration that will be applied on the next
     // call to update()

@@ -35,6 +35,9 @@ using base::StringAppendF;
 
 namespace {
 
+// Only log/trace VSync corrections larger than 0.5ms to filter out minor jitter.
+static constexpr nsecs_t kVSyncCorrectionThreshold = 500'000;
+
 void traceEntry(const VSyncDispatchTimerQueueEntry& entry, nsecs_t now) {
     if (!SFTRACE_ENABLED() || !entry.wakeupTime().has_value() || !entry.targetVsync().has_value()) {
         return;
@@ -207,8 +210,8 @@ void VSyncDispatchTimerQueueEntry::disarm() {
     mArmedInfo.reset();
 }
 
-nsecs_t VSyncDispatchTimerQueueEntry::executing() {
-    mLastDispatchTime = mArmedInfo->mActualVsyncTime;
+nsecs_t VSyncDispatchTimerQueueEntry::executing(nsecs_t actualVsyncTime) {
+    mLastDispatchTime = actualVsyncTime;
     disarm();
     return *mLastDispatchTime;
 }
@@ -360,9 +363,37 @@ void VSyncDispatchTimerQueue::timerCallback() {
             auto const readyTime = callback->readyTime();
             auto const lagAllowance = std::max(now - mIntendedWakeupTime, static_cast<nsecs_t>(0));
             if (*wakeupTime < mIntendedWakeupTime + mTimerSlack + lagAllowance) {
-                callback->executing();
-                invocations.emplace_back(Invocation{callback, *callback->lastExecutedVsyncTarget(),
-                                                    *wakeupTime, *readyTime});
+                // Presence of wakeupTime (checked above) guarantees these have values.
+                const nsecs_t oldVsync = *callback->targetVsync();
+                const nsecs_t oldDeadline = *readyTime;
+
+                nsecs_t vsyncTimestamp = oldVsync;
+                nsecs_t deadlineTimestamp = oldDeadline;
+
+                if (FlagManager::getInstance().recompute_vsync_before_dispatch()) {
+                    const nsecs_t readyDuration = oldVsync - oldDeadline;
+                    // Recompute the VSync time using the hardware model. Searching from half a
+                    // period back finds the closest pulse. Using the previous frame's time
+                    // as a reference ensures a steady rhythm between frames.
+                    vsyncTimestamp = mTracker->nextAnticipatedVSyncTimeFrom(
+                            oldVsync - mTracker->currentPeriod() / 2,
+                            callback->lastExecutedVsyncTarget().value_or(0));
+                    // Adjust the deadline by the same delta as the VSync time to preserve the
+                    // original ready duration (the work window for the application).
+                    deadlineTimestamp = vsyncTimestamp - readyDuration;
+
+                    if (std::abs(vsyncTimestamp - oldVsync) >= kVSyncCorrectionThreshold) {
+                        const nsecs_t diff = vsyncTimestamp - oldVsync;
+                        SFTRACE_FORMAT("VsyncCorrection %.*s %" PRId64 "->%" PRId64 " (%" PRId64
+                                       ")",
+                                       static_cast<int>(callback->name().size()),
+                                       callback->name().data(), oldVsync, vsyncTimestamp, diff);
+                    }
+                }
+
+                callback->executing(vsyncTimestamp);
+                invocations.emplace_back(
+                        Invocation{callback, vsyncTimestamp, *wakeupTime, deadlineTimestamp});
             }
         }
 
