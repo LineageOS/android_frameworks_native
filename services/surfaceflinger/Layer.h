@@ -182,14 +182,13 @@ public:
                    const BufferData& /* bufferData */, nsecs_t /* postTime */,
                    nsecs_t /*desiredPresentTime*/, bool /*isAutoTimestamp*/,
                    const FrameTimelineInfo& /*info*/, gui::GameMode gameMode,
-                   int32_t systemContentPriority, LatchedFenceState, int originPid, int originUid);
-
+                   int32_t systemContentPriority, LatchedFenceState);
     bool setRenderCommandBufferFrameId(uint64_t frameId,
                                        nsecs_t renderCommandBufferFrameIdQueueTime,
                                        nsecs_t postTime, nsecs_t desiredPresentTime,
                                        bool isAutoTimestamp, const FrameTimelineInfo& info,
                                        gui::GameMode gameMode, int32_t systemContentPriority,
-                                       LatchedFenceState, int originPid, int originUid);
+                                       LatchedFenceState);
     void setDesiredPresentTime(nsecs_t /*desiredPresentTime*/, bool /*isAutoTimestamp*/);
     bool setDataspace(ui::Dataspace /*dataspace*/);
     bool setExtendedRangeBrightness(float currentBufferRatio, float desiredRatio);
@@ -198,8 +197,8 @@ public:
     void setUseLuts(bool useLuts) { mDrawingState.useLuts = useLuts; }
     bool setSidebandStream(const sp<NativeHandle>& /*sidebandStream*/,
                            const FrameTimelineInfo& /* info*/, nsecs_t /* postTime */,
-                           gui::GameMode gameMode, int32_t systemContentPriority, LatchedFenceState,
-                           int originPid, int originUid);
+                           gui::GameMode gameMode, int32_t systemContentPriority,
+                           LatchedFenceState);
     bool setTransactionCompletedListeners(std::vector<CallbackHandle> /*handles*/,
                                           bool willPresent);
 
@@ -338,13 +337,12 @@ public:
 
     void setFrameTimelineVsyncForBufferTransaction(const FrameTimelineInfo& info, nsecs_t postTime,
                                                    gui::GameMode gameMode,
-                                                   int32_t systemContentPriority, LatchedFenceState,
-                                                   int originPid, int originUid);
+                                                   int32_t systemContentPriority,
+                                                   LatchedFenceState);
     void setFrameTimelineVsyncForBufferlessTransaction(const FrameTimelineInfo& info,
                                                        nsecs_t postTime, gui::GameMode gameMode,
                                                        int32_t systemContentPriority,
-                                                       LatchedFenceState, int originPid,
-                                                       int originUid);
+                                                       LatchedFenceState);
 
     void addSurfaceFrameDroppedForBuffer(std::shared_ptr<scheduler::SurfaceFrame>& surfaceFrame,
                                          nsecs_t dropTime);
@@ -354,16 +352,14 @@ public:
 
     std::shared_ptr<scheduler::SurfaceFrame> createSurfaceFrameForTransaction(
             const FrameTimelineInfo& info, nsecs_t postTime, gui::GameMode gameMode,
-            int32_t systemContentPriority, LatchedFenceState, int originPid, int originUid);
+            int32_t systemContentPriority, LatchedFenceState);
     std::shared_ptr<scheduler::SurfaceFrame> createSurfaceFrameForBuffer(
             const FrameTimelineInfo& info, nsecs_t queueTime, std::string debugName,
-            gui::GameMode gameMode, int32_t systemContentPriority, LatchedFenceState, int originPid,
-            int originUid);
+            gui::GameMode gameMode, int32_t systemContentPriority, LatchedFenceState);
     void setFrameTimelineVsyncForSkippedFrames(const FrameTimelineInfo& info, nsecs_t postTime,
                                                std::string debugName, gui::GameMode gameMode,
                                                int32_t systemContentPriority,
-                                               LatchedFenceState latchedFenceState, int originPid,
-                                               int originUid);
+                                               LatchedFenceState latchedFenceState);
 
     bool setTrustedPresentationInfo(TrustedPresentationThresholds const& thresholds,
                                     TrustedPresentationListener const& listener);

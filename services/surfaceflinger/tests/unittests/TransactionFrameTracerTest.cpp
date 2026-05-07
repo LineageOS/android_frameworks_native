@@ -95,8 +95,7 @@ public:
                                                          0ULL /*usage*/);
         layer->setBuffer(externalTexture, bufferData, postTime, /*desiredPresentTime*/ 30, false,
                          FrameTimelineInfo{}, gui::GameMode::Unsupported,
-                         gui::ISystemContentPriorityConstants::Unset, LatchedFenceState::Unset, -1,
-                         -1);
+                         gui::ISystemContentPriorityConstants::Unset, LatchedFenceState::Unset);
 
         commitTransaction(layer.get());
         nsecs_t latchTime = 25;
