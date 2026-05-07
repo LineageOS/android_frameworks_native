@@ -764,8 +764,8 @@ private:
     status_t unregisterDeviceFromEpollLocked(Device& device) REQUIRES(mLock);
     void unregisterVideoDeviceFromEpollLocked(const TouchVideoDevice& videoDevice) REQUIRES(mLock);
 
-    status_t scanDirLocked(const std::string& dirname) REQUIRES(mLock);
-    status_t scanVideoDirLocked(const std::string& dirname) REQUIRES(mLock);
+    void scanDirLocked(const std::string& dirname) REQUIRES(mLock);
+    void scanVideoDirLocked(const std::string& dirname) REQUIRES(mLock);
     void scanDevicesLocked() REQUIRES(mLock);
     base::Result<void> readNotifyLocked() REQUIRES(mLock);
     void handleNotifyEventLocked(const inotify_event&) REQUIRES(mLock);
