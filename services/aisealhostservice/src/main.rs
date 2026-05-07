@@ -484,6 +484,11 @@ impl IAiSealInternalService for AiSealInternalService {
         info!("Internal request to trim memory of AiSeal VM");
         self.get_guest_agent()?.trimAsync()
     }
+
+    fn pruneUsers(&self, users: &[i32]) -> binder::Result<()> {
+        info!("pruneUsers");
+        self.get_guest_agent()?.pruneUsers(users)
+    }
 }
 
 struct CEStoreKEK {
