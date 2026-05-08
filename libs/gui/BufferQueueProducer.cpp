@@ -996,9 +996,10 @@ status_t BufferQueueProducer::queueBuffer(int slot,
     uint32_t stickyTransform;
     sp<Fence> acquireFence;
     bool getFrameTimestamps = false;
-    input.deflate(&requestedPresentTimestamp, &isAutoTimestamp, &dataSpace,
-            &crop, &scalingMode, &transform, &acquireFence, &stickyTransform,
-            &getFrameTimestamps);
+    bool isDroppableFromInput = false;
+    input.deflate(&requestedPresentTimestamp, &isAutoTimestamp, &dataSpace, &crop, &scalingMode,
+                  &transform, &acquireFence, &stickyTransform, &getFrameTimestamps, nullptr,
+                  &isDroppableFromInput);
     const Region& surfaceDamage = input.getSurfaceDamage();
     const HdrMetadata& hdrMetadata = input.getHdrMetadata();
     const std::optional<PictureProfileHandle>& pictureProfileHandle =
@@ -1131,6 +1132,9 @@ status_t BufferQueueProducer::queueBuffer(int slot,
             BQ_LOGV("queueBuffer: slot %d is droppable (mSharedBufferMode && mSharedBufferSlot == "
                     "slot)",
                     slot);
+        } else if (isDroppableFromInput) {
+            item.mIsDroppable = true;
+            BQ_LOGV("queueBuffer: slot %d is droppable (isDroppableFromInput == true)", slot);
         } else {
             item.mIsDroppable = false;
         }

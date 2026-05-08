@@ -22,7 +22,7 @@ namespace android {
 constexpr size_t IGraphicBufferProducer::QueueBufferInput::minFlattenedSize() {
     return sizeof(timestamp) + sizeof(isAutoTimestamp) + sizeof(dataSpace) + sizeof(crop) +
             sizeof(scalingMode) + sizeof(transform) + sizeof(stickyTransform) +
-            sizeof(getFrameTimestamps) + sizeof(slot) +
+            sizeof(getFrameTimestamps) + sizeof(isDroppable) + sizeof(slot) +
 #if COM_ANDROID_GRAPHICS_LIBUI_FLAGS_APPLY_PICTURE_PROFILES
             sizeof(decltype(pictureProfileHandle.has_value())) +
             sizeof(decltype(pictureProfileHandle.getId()));
@@ -55,6 +55,7 @@ status_t IGraphicBufferProducer::QueueBufferInput::flatten(
     FlattenableUtils::write(buffer, size, transform);
     FlattenableUtils::write(buffer, size, stickyTransform);
     FlattenableUtils::write(buffer, size, getFrameTimestamps);
+    FlattenableUtils::write(buffer, size, isDroppable);
 #if COM_ANDROID_GRAPHICS_LIBUI_FLAGS_APPLY_PICTURE_PROFILES
     FlattenableUtils::write(buffer, size, pictureProfileHandle.has_value());
     FlattenableUtils::write(buffer, size,
@@ -95,6 +96,7 @@ status_t IGraphicBufferProducer::QueueBufferInput::unflatten(
     FlattenableUtils::read(buffer, size, transform);
     FlattenableUtils::read(buffer, size, stickyTransform);
     FlattenableUtils::read(buffer, size, getFrameTimestamps);
+    FlattenableUtils::read(buffer, size, isDroppable);
 #if COM_ANDROID_GRAPHICS_LIBUI_FLAGS_APPLY_PICTURE_PROFILES
     bool hasPictureProfileHandle;
     FlattenableUtils::read(buffer, size, hasPictureProfileHandle);

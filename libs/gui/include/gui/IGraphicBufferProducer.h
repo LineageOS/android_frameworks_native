@@ -393,12 +393,11 @@ public:
         QueueBufferInput() = default;
 
         inline void deflate(int64_t* outTimestamp, bool* outIsAutoTimestamp,
-                android_dataspace* outDataSpace,
-                Rect* outCrop, int* outScalingMode,
-                uint32_t* outTransform, sp<Fence>* outFence,
-                uint32_t* outStickyTransform = nullptr,
-                bool* outGetFrameTimestamps = nullptr,
-                int* outSlot = nullptr) const {
+                            android_dataspace* outDataSpace, Rect* outCrop, int* outScalingMode,
+                            uint32_t* outTransform, sp<Fence>* outFence,
+                            uint32_t* outStickyTransform = nullptr,
+                            bool* outGetFrameTimestamps = nullptr, int* outSlot = nullptr,
+                            bool* outIsDroppable = nullptr) const {
             *outTimestamp = timestamp;
             *outIsAutoTimestamp = bool(isAutoTimestamp);
             *outDataSpace = dataSpace;
@@ -414,6 +413,9 @@ public:
             }
             if (outSlot) {
                 *outSlot = slot;
+            }
+            if (outIsDroppable) {
+                *outIsDroppable = isDroppable;
             }
         }
 
@@ -448,6 +450,7 @@ public:
         sp<Fence> fence;
         Region surfaceDamage;
         bool getFrameTimestamps{false};
+        bool isDroppable{false};
         int slot{-1};
         HdrMetadata hdrMetadata;
         std::optional<PictureProfileHandle> pictureProfileHandle;
