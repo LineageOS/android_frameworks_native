@@ -5291,13 +5291,6 @@ TEST_F(FrameTimelineTest, jankScoreIsCorrectAfterInvalidPresentTime) {
     addEmptyDisplayFrame();
 
     auto displayFrame1 = getDisplayFrame(1);
-    // If the bug was present, actualPresentDelta would be 75 - (-1) = 76.
-    // expectedPresentDelta is 60 - 30 = 30.
-    // absDelay = 46. ratio = (46+8.33)/8.33 \approx 6.5. score \approx 2.7.
-
-    // With the fix, actualPresentDelta is 75 - 26 = 49.
-    // absDelay = 19. ratio = (19+8.33)/8.33 \approx 3.28. score \approx 1.7.
-
     EXPECT_LT(displayFrame1->getJankScore(), 2.0f);
 }
 
