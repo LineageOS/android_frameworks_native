@@ -27,3 +27,10 @@ flag {
   bug: "502329778"
   is_fixed_read_only: true
 }
+
+flag {
+  name: "egl_loader_cache_loaded_driver_suffix"
+  namespace: "gpu"
+  description: "This flag controls if we are caching the loaded driver suffix"
+  bug: "507917362"
+}
