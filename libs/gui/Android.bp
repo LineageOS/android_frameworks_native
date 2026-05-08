@@ -321,7 +321,6 @@ filegroup {
         ":framework_native_aidl_gui",
         ":inputconstants_aidl",
         ":libgui_bufferqueue_sources",
-        ":rendercommandbuffer_sources",
         "AsyncWorker.cpp",
         "BitTube.cpp",
         "BLASTBufferQueue.cpp",
@@ -359,21 +358,13 @@ filegroup {
         "view/Surface.cpp",
         "view/SurfaceControl.cpp",
         "WindowInfosListenerReporter.cpp",
+        "OoprQueue.cpp",
         "bufferqueue/1.0/B2HProducerListener.cpp",
         "bufferqueue/1.0/H2BGraphicBufferProducer.cpp",
         "bufferqueue/2.0/B2HProducerListener.cpp",
         "bufferqueue/2.0/H2BGraphicBufferProducer.cpp",
         "bufferqueue/2.0/Surface2HGraphicBufferProducer.cpp",
         "bufferqueue/1.0/Surface2HGraphicBufferProducer.cpp",
-    ],
-}
-
-filegroup {
-    name: "rendercommandbuffer_sources",
-    srcs: [
-        "RenderCommandBuffer.cpp",
-        "RenderCommandBufferProducer.cpp",
-        "RenderCommandBufferConsumer.cpp",
     ],
 }
 

@@ -21,7 +21,6 @@ cc_library_static {
         "src/RenderBufferOps.cpp",
         "src/OoprClient.cpp",
         "src/OoprServer.cpp",
-        ":rendercommandbuffer_sources",
     ],
 }
 

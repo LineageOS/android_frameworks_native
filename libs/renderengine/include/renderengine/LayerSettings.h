@@ -23,7 +23,7 @@
 #include <ftl/enum.h>
 #include <gui/CornerRadii.h>
 #include <gui/DisplayLuts.h>
-#include <gui/RenderCommandBufferConsumer.h>
+#include <gui/OoprQueue.h>
 #include <math/mat4.h>
 #include <math/vec3.h>
 #include <renderengine/ExternalTexture.h>
@@ -54,7 +54,6 @@
 
 namespace android {
 struct OoprServerCache;
-class RenderCommandBuffer;
 
 namespace renderengine {
 

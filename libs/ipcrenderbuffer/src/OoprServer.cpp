@@ -50,6 +50,9 @@ void OoprServer::queueRegisterGraphicBuffers(const gui::GraphicBuffersRegisterIn
 
         for (const auto& buffer : info.buffers) {
             ATRACE_FORMAT("OOPR_register_buffer %" PRIu64, buffer->getId());
+
+            ALOGI("OOPR_register_buffer %" PRIu64, buffer->getId());
+
             cache->graphicBuffers[buffer->getId()] = buffer;
         }
     });

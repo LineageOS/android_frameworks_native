@@ -2786,7 +2786,8 @@ void drainOOPRBuffers(renderengine::RenderEngine& renderEngine,
                       frontend::LayerSnapshotBuilder& snapshotBuilder) {
     std::vector<OoprLayer> ooprLayers;
     for (const auto& snapshot : snapshotBuilder.getSnapshots()) {
-        if (snapshot && snapshot->renderCommandBufferFrameId > 0) {
+        if (snapshot && snapshot->renderCommandBufferFrameId > 0 &&
+            snapshot->renderCommandBufferConsumer) {
             ooprLayers.push_back({snapshot->ooprCache, snapshot->renderCommandBufferConsumer,
                                   snapshot->renderCommandBufferFrameId});
         }
