@@ -197,7 +197,7 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     layerSettings.luts = mSnapshot->luts ? mSnapshot->luts : targetSettings.luts;
 
     layerSettings.renderCommandBufferConsumer = mSnapshot->renderCommandBufferConsumer;
-    layerSettings.renderResourceCache = mSnapshot->renderResourceCache;
+    layerSettings.ooprCache = mSnapshot->ooprCache;
     layerSettings.renderCommandBufferFrameId = mSnapshot->renderCommandBufferFrameId;
 
     if (fillsColor() && !hasBufferOrSidebandStream()) {

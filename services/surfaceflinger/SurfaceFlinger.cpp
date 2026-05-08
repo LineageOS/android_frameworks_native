@@ -34,6 +34,7 @@
 #include <android/configuration.h>
 #include <android/gui/IDisplayEventConnection.h>
 #include <android/gui/StaticDisplayInfo.h>
+#include <android/ipcrenderbuffer/OoprServer.h>
 #include <android/native_window.h>
 #include <android/os/IInputFlinger.h>
 #include <binder/IPCThreadState.h>
@@ -161,7 +162,6 @@
 #include "PowerAdvisor/PowerAdvisor.h"
 #include "PowerAdvisor/Workload.h"
 #include "RegionSamplingThread.h"
-#include "RenderResourceCache.h"
 #include "Scheduler/EventThread.h"
 #include "Scheduler/FrameTimeline.h"
 #include "Scheduler/LayerHistory.h"
@@ -2784,11 +2784,10 @@ void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
 namespace {
 void drainOOPRBuffers(renderengine::RenderEngine& renderEngine,
                       frontend::LayerSnapshotBuilder& snapshotBuilder) {
-    std::vector<renderengine::RenderEngine::OOPRLayer> ooprLayers;
+    std::vector<OoprLayer> ooprLayers;
     for (const auto& snapshot : snapshotBuilder.getSnapshots()) {
         if (snapshot && snapshot->renderCommandBufferFrameId > 0) {
-            ooprLayers.push_back({snapshot->renderResourceCache,
-                                  snapshot->renderCommandBufferConsumer,
+            ooprLayers.push_back({snapshot->ooprCache, snapshot->renderCommandBufferConsumer,
                                   snapshot->renderCommandBufferFrameId});
         }
     }
@@ -2889,7 +2888,7 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
                  .mergeableHierarchyManager = FlagManager::getInstance().frontend_caching_v0()
                          ? &mMergeableHierarchyManager
                          : nullptr,
-                 .renderResourceCache = mIpcCache.get(),
+                 .ooprServer = mOoprServer.get(),
                  .shaderRegistry = mShaderRegistry.get()};
 
     if (FlagManager::getInstance().frontend_caching_v0()) {
@@ -3145,7 +3144,7 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
 
     // Must update resource caches before snapshots will try to resolve
     // render resource tokens.
-    mIpcCache->processPendingOperations();
+    mOoprServer->processPendingOperations();
 
     // Composite if transactions were committed, or if requested by HWC.
     bool mustComposite = mMustComposite.exchange(false);
@@ -5774,7 +5773,7 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
 }
 
 status_t SurfaceFlinger::registerGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info) {
-    mIpcCache->queueRegisterGraphicBuffers(info);
+    mOoprServer->queueRegisterGraphicBuffers(info);
     return NO_ERROR;
 }
 
@@ -9776,7 +9775,7 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
                             .genericLayerMetadataKeyMap = getGenericLayerMetadataKeyMap(),
                             .skipRoundCornersWhenProtected =
                                     !getRenderEngine().supportsProtectedContent(),
-                            .renderResourceCache = mIpcCache.get(),
+                            .ooprServer = mOoprServer.get(),
                             .shaderRegistry = mShaderRegistry.get()};
 
         frontend::LayerSnapshotBuilder::Args builderArgs = defaultArgs;

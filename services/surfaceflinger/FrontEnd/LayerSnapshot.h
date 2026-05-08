@@ -168,7 +168,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     std::shared_ptr<RenderCommandBufferConsumer> renderCommandBufferConsumer;
     sp<IBinder> renderResourceToken;
     // Populated when renderResourceToken changes.
-    std::shared_ptr<IPCServerResourceCache> renderResourceCache;
+    std::shared_ptr<OoprServerCache> ooprCache;
 
     sp<IBinder> postProcessShader;
     std::shared_ptr<std::vector<uint8_t>> postProcessUniforms;

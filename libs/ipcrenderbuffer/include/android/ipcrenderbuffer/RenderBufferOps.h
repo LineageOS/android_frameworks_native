@@ -16,26 +16,26 @@
 
 #pragma once
 
-#include <SkRect.h>
 #include <gui/RenderCommandBuffer.h>
 #include <gui/RenderCommandBufferConsumer.h>
+#include <gui/RenderCommandBufferProducer.h>
 #include <ui/GraphicBuffer.h>
 
-#include <SkAndroidFrameworkUtils.h>
-#include <SkCanvas.h>
-/*
-#include <SkCanvasPriv.h>
-*/
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
-#include <SkCanvasVirtualEnforcer.h>
-#pragma clang diagnostic pop
-#include <SkColor.h>
-#include <SkDrawable.h>
-#include <SkSurface.h>
-#include "src/core/SkDrawShadowInfo.h"
-// #include <SkGainmapInfo.h>
+#include <SkAndroidFrameworkUtils.h>
 #include <SkBitmap.h>
+#include <SkCanvas.h>
+#include <SkCanvasVirtualEnforcer.h>
+#include <SkColor.h>
+#include <SkColorSpace.h>
+#include <SkData.h>
+#include <SkDrawable.h>
+#include <SkFontArguments.h>
+#include <SkFontMgr.h>
+#include <SkFontMgr_android.h>
+#include <SkFontMgr_android_ndk.h>
+#include <SkFontMgr_empty.h>
 #include <SkImage.h>
 #include <SkImageAndroid.h>
 #include <SkNoDrawCanvas.h>
@@ -47,529 +47,291 @@
 #include <SkRegion.h>
 #include <SkRuntimeEffect.h>
 #include <SkSerialProcs.h>
+#include <SkStream.h>
+#include <SkSurface.h>
 #include <SkTextBlob.h>
 #include <SkVertices.h>
-#include <unordered_set>
+#include "src/core/SkDrawShadowInfo.h"
+#pragma clang diagnostic pop
 
-#include <SkStream.h>
 #include <sys/stat.h>
-// #include <ports/SkFontMgr_android.h>
-#include <SkColorSpace.h>
-#include <SkData.h>
-#include <SkFontArguments.h>
-#include <SkFontMgr.h>
-#include <SkFontMgr_android.h>
-#include <SkFontMgr_android_ndk.h>
-#include <SkFontMgr_empty.h>
-
-#include <functional>
-#include <map>
-#include <mutex>
-
-#include <android/ipcrenderbuffer/RenderBufferDebugUtils.h>
-#include <android/ipcrenderbuffer/RenderBufferOpTypes.h>
-
-#define IPCRENDERBUFFER_UNIMPLEMENTED_IS_FATAL 0
-#ifdef IPCRENDERRBUFFER_UNIMPLEMENTED_IS_FATAL
-#define IPCRENDERBUFFER_UNIMPLEMENTED \
-    LOG_ALWAYS_FATAL("Not implemented %s at %s:%d", __PRETTY_FUNCTION__, __FILE__, __LINE__)
+#if __cplusplus >= 202302L && __has_include(<flat_map>) && __has_include(<flat_set>)
+#include <flat_map>
+#include <flat_set>
+template <typename K, typename V>
+using oopr_map = std::flat_map<K, V>;
+template <typename T>
+using oopr_set = std::flat_set<T>;
 #else
-#define IPCRENDERBUFFER_UNIMPLEMENTED \
-    ALOGE("Not implemented %s at %s:%d", __PRETTY_FUNCTION__, __FILE__, __LINE__)
+#include <map>
+#include <set>
+template <typename K, typename V>
+using oopr_map = std::map<K, V>;
+template <typename T>
+using oopr_set = std::set<T>;
 #endif
+#include <utils/Mutex.h>
+#include <utils/ThreadDefs.h>
+#include <functional>
+#include <mutex>
+#include <optional>
 
 namespace android {
 
-struct IPCClientBitmap {
-    // The key that the server uses to identify this resource.
-    uint64_t remoteId = 0;
+// clang-format off
 
-    // If and only if this image is backed by a graphic buffer then this will be set.
-    sp<GraphicBuffer> buffer;
+#define OOPR_OP_TYPES\
+    X(SaveOp)\
+    X(RestoreOp)\
+    X(SaveLayerOp)\
+    X(SaveBehindOp)\
+    X(ConcatOp)\
+    X(SetMatrixOp)\
+    X(ScaleOp)\
+    X(TranslateOp)\
+    X(ClipPathOp)\
+    X(ClipRectOp)\
+    X(ClipRRectOp)\
+    X(ClipRegionOp)\
+    X(ClipShaderOp)\
+    X(ResetClipOp)\
+    X(DrawPaintOp)\
+    X(DrawBehindOp)\
+    X(DrawPathOp)\
+    X(DrawRectOp)\
+    X(DrawRegionOp)\
+    X(DrawOvalOp)\
+    X(DrawArcOp)\
+    X(DrawRRectOp)\
+    X(DrawAnnotationOp)\
+    X(DrawDrawableOp)\
+    X(DrawPictureOp)\
+    X(DrawImageOp)\
+    X(DrawImageRectOp)\
+    X(DrawTextBlobOp)\
+    X(DrawPatchOp)\
+    X(DrawPointsOp)\
+    X(DrawVerticesOp)\
+    X(DrawAtlasOp)\
+    X(DrawShadowRecOp)\
+    X(DrawSkMeshOp)\
+    X(DrawProxySurfaceControlOp)\
+    X(BeginRenderTargetOp)\
+    X(EndRenderTargetOp)\
+    X(UploadTypefaceOp)\
+    X(CreateNodeOp)\
+    X(SetNodeHeapBitmapOp)\
+    X(SetNodeGraphicBufferOp)\
+    X(SetNodeSurfaceOp)\
+    X(SetNodeSurfaceFilterOp)\
+    X(DestroyNodeOp)
 
-    // If and only if this image is backed by a heap bitmap then this will be set.
-    SkBitmap bitmap;
+enum OoprOpType {
+#define X(ty) kOoprOpType_##ty,
+    OOPR_OP_TYPES
+#undef X
 };
 
-struct IPCClientResourceCache {
-    std::unordered_set<uint32_t> typefaces;
+// clang-format on
 
-    // Maps SkImage::uniqueID() to a remote key.
-    // For heap based bitmaps we use SkImage::uniqueID() as the remote key.
-    // For GraphicBuffers we use GraphicBuffer::getId() as the remote key.
-    std::map<uint64_t, IPCClientBitmap> bitmaps;
+enum OoprNodeKind : uint32_t {
+    kOoprNodeKind_RenderNode,
+    kOoprNodeKind_HwuiBitmap,
 };
 
-struct IPCServerBitmap {
+// This handle has the same value on the client and server
+struct OoprNodeHandle {
+    uint64_t id = 0;
+    OoprNodeKind kind = kOoprNodeKind_HwuiBitmap;
+
+    bool isValid() { return id != 0; }
+
+    bool operator<(const OoprNodeHandle& other) const {
+        if (id != other.id) return id < other.id;
+        return kind < other.kind;
+    }
+    bool operator==(const OoprNodeHandle& other) const {
+        return id == other.id && kind == other.kind;
+    }
+};
+
+enum OoprNodeImageIndex : uint32_t {
+    kOoprNodeImageIndex_Raw,
+    kOoprNodeImageIndex_Filter,
+    kOoprNodeImageIndex_Count
+};
+
+// This is used to bind an SkImage on the client
+// to a particular node's image on the server
+struct OoprNodeImage {
+    OoprNodeHandle handle;
+    OoprNodeImageIndex index;
+
+    bool operator==(const OoprNodeImage& other) const {
+        return handle == other.handle && index == other.index;
+    }
+};
+
+// This is the client side representation of an OoprNode
+struct OoprNodeProxy {
+    uint32_t boundImages[kOoprNodeImageIndex_Count] = {};
+
+    // These 3 fields are mutually exclusive for a node
+    SkBitmap mHeapBitmap;
+    sk_sp<SkSurface> mSurface;
+    sp<GraphicBuffer> mBuffer;
+
+    // Surface Filter
+    SkIRect subset;
+    SkIRect clipBounds;
+    SkPaint paint;
+
+    enum {
+        eHeapBitmapDirty = 1 << 0,
+        eSurfaceDirty = 1 << 1,
+        eBufferDirty = 1 << 2,
+        eSurfaceFilterDirty = 1 << 3,
+        eShouldCreate = 1 << 4,
+        eShouldErase = 1 << 5,
+    };
+
+    uint32_t flags;
+};
+
+class IPCRecordingCanvas;
+
+struct OoprClientCache {
+    void setNodeHeapBitmap(OoprNodeHandle handle, const SkBitmap& bitmap);
+    void setNodeGraphicBuffer(OoprNodeHandle handle, const sp<GraphicBuffer>& buffer);
+    sk_sp<SkSurface> setNodeSurface(OoprNodeHandle handle, int32_t width, int32_t height);
+    void setNodeSurfaceFilter(OoprNodeHandle handle, const SkIRect& subset,
+                              const SkIRect& clipBounds, const SkPaint& paint);
+    void createNode(OoprNodeHandle handle);
+    void destroyNode(OoprNodeHandle handle);
+    void bindSkImage(sk_sp<SkImage> from, OoprNodeImage to);
+    std::vector<sp<GraphicBuffer>> flushToCanvas(IPCRecordingCanvas* canvas);
+    void eraseNodeMappings(const OoprNodeProxy& proxy) REQUIRES(mLock);
+
+    // Maps SkImage::uniqueID() to OoprNodeImage
+    std::mutex mLock;
+    oopr_map<uint32_t, OoprNodeImage> mappings GUARDED_BY(mLock);
+    oopr_set<uint32_t> typefaces GUARDED_BY(mLock);
+    oopr_map<OoprNodeHandle, OoprNodeProxy> proxies GUARDED_BY(mLock);
+};
+
+// This is the server side representation of an OOPR node.
+struct OoprNode {
     sp<GraphicBuffer> buffer;
-    sk_sp<SkImage> image;
+    sk_sp<SkImage> images[kOoprNodeImageIndex_Count];
     sk_sp<SkSurface> surface;
     std::shared_ptr<void> textureRef;
+    SkIRect filterSubset = SkIRect::MakeEmpty(); // Keep for offset tracking
+    SkIPoint filterOffset = SkIPoint::Make(0, 0);
 };
 
-struct IPCServerResourceCache {
-    std::map<uint64_t, IPCServerBitmap> bitmaps;
-    std::map<uint32_t, sk_sp<SkTypeface>> typefaces;
+struct OoprServerCache {
+    oopr_map<OoprNodeHandle, OoprNode> nodes;
+    oopr_map<uint64_t, sp<GraphicBuffer>> graphicBuffers; // Dedicated GraphicBuffer pool
+    oopr_map<uint32_t, sk_sp<SkTypeface>> typefaces;
+
+    typedef std::function<sk_sp<SkSurface>(int32_t width, int32_t height)>
+            CreateHardwareSurfaceCallback;
+    CreateHardwareSurfaceCallback createHardwareSurface;
 };
 
-struct ShmemPaint {
-    RSpan<uint8_t> data;
-};
-
-// Derived from RecordingCanvas.cpp
-struct SaveOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_SAVE;
-
-    static SaveOp* Create(RenderCommandBuffer& region);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct RestoreOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_RESTORE;
-
-    static RestoreOp* Create(RenderCommandBuffer& region);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct SaveLayerOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_SAVELAYER;
-    SkRect bounds;
-    ShmemPaint paint;
-    bool hasBounds;
-    bool hasPaint;
-
-    static SaveLayerOp* Create(RenderCommandBuffer& region, const SkRect* bounds,
-                               const SkPaint* paint, IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct SaveBehindOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_SAVEBEHIND;
-    SkRect subset;
-
-    static SaveBehindOp* Create(RenderCommandBuffer& region, const SkRect& subset);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct ConcatOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_CONCAT;
-    SkM44 matrix;
-
-    static ConcatOp* Create(RenderCommandBuffer& region, const SkM44& matrix);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct SetMatrixOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_SETMATRIX;
-    SkM44 matrix;
-
-    static SetMatrixOp* Create(RenderCommandBuffer& region, const SkM44& matrix);
-    void draw(SkCanvas* c, const SkMatrix& original, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct ScaleOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_SCALE;
-    SkScalar sx, sy;
-
-    static ScaleOp* Create(RenderCommandBuffer& region, SkScalar sx, SkScalar sy);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct TranslateOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_TRANSLATE;
-    SkScalar dx, dy;
-
-    static TranslateOp* Create(RenderCommandBuffer& region, SkScalar dx, SkScalar dy);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct ClipPathOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_CLIPPATH;
-    SkClipOp op;
-    bool aa;
-    RSpan<uint8_t> pathData;
-
-    static ClipPathOp* Create(RenderCommandBuffer& region, const SkPath& path, SkClipOp op,
-                              bool aa);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct ClipRectOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_CLIPRECT;
-    SkRect rect;
-    SkClipOp op;
-    bool aa;
-
-    static ClipRectOp* Create(RenderCommandBuffer& region, const SkRect& rect, SkClipOp op,
-                              bool aa);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct ClipRRectOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_CLIPRRECT;
-    SkRRect rrect;
-    SkClipOp op;
-    bool aa;
-
-    static ClipRRectOp* Create(RenderCommandBuffer& region, const SkRRect& rrect, SkClipOp op,
-                               bool aa);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct ClipRegionOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_CLIPREGION;
-    SkClipOp op;
-    RSpan<uint8_t> regionData;
-
-    static ClipRegionOp* Create(RenderCommandBuffer& region, const SkRegion& r, SkClipOp op);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct ClipShaderOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_CLIPSHADER;
-
-    static ClipShaderOp* Create(RenderCommandBuffer& region, const sk_sp<SkShader>& /*shader*/,
-                                SkClipOp op);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    SkClipOp op;
-    std::string toString() const;
-};
-
-struct ResetClipOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_RESETCLIP;
-
-    static ResetClipOp* Create(RenderCommandBuffer& region);
-    void draw(SkCanvas* c, const SkMatrix&, const SkRect& initialClip,
-              IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawPaintOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWPAINT;
-    ShmemPaint paint;
-
-    static DrawPaintOp* Create(RenderCommandBuffer& region, const SkPaint& p,
-                               IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawBehindOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWBEHIND;
-    ShmemPaint paint;
-
-    static DrawBehindOp* Create(RenderCommandBuffer& region, const SkPaint& p,
-                                IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawShadowRecOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWSHADOWREC;
-    RSpan<uint8_t> pathData;
-    SkDrawShadowRec rec;
-
-    static DrawShadowRecOp* Create(RenderCommandBuffer& region, const SkPath& path,
-                                   const SkDrawShadowRec& rec);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawPathOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWPATH;
-    ShmemPaint paint;
-    RSpan<uint8_t> pathData;
-
-    static DrawPathOp* Create(RenderCommandBuffer& region, const SkPath& path, const SkPaint& p,
-                              IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawRectOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWRECT;
-    SkRect rect;
-    ShmemPaint paint;
-
-    static DrawRectOp* Create(RenderCommandBuffer& region, const SkRect& r, const SkPaint& p,
-                              IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawRegionOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWREGION;
-    RSpan<uint8_t> regionData;
-    ShmemPaint paint;
-
-    static DrawRegionOp* Create(RenderCommandBuffer& region, const SkRegion& r, const SkPaint& p,
-                                IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawOvalOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWOVAL;
-    SkRect oval;
-    ShmemPaint paint;
-
-    static DrawOvalOp* Create(RenderCommandBuffer& region, const SkRect& o, const SkPaint& p,
-                              IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawArcOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWARC;
-    SkRect oval;
-    SkScalar startAngle;
-    SkScalar sweepAngle;
-    bool useCenter;
-    ShmemPaint paint;
-
-    static DrawArcOp* Create(RenderCommandBuffer& region, const SkRect& oval, SkScalar startAngle,
-                             SkScalar sweepAngle, bool useCenter, const SkPaint& paint,
-                             IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawRRectOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWRRECT;
-    SkRRect rrect;
-    ShmemPaint paint;
-
-    static DrawRRectOp* Create(RenderCommandBuffer& region, const SkRRect& rr, const SkPaint& p,
-                               IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawAnnotationOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWANNOTATION;
-
-    static DrawAnnotationOp* Create(RenderCommandBuffer& region, const SkRect& rect,
-                                    const char* text, SkData* data);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawDrawableOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWDRAWABLE;
-
-    static DrawDrawableOp* Create(RenderCommandBuffer& region, SkDrawable* drawable,
-                                  const SkMatrix* matrix);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawPictureOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWPICTURE;
-
-    static DrawPictureOp* Create(RenderCommandBuffer& region, const SkPicture* picture,
-                                 const SkMatrix* matrix, const SkPaint* paint);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawImageOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWIMAGE;
-    uint64_t bitmapId;
-    SkScalar x;
-    SkScalar y;
-    SkSamplingOptions sampling;
-    ShmemPaint paint;
-    bool hasPaint;
-
-    static DrawImageOp* Create(RenderCommandBuffer& region, uint64_t bitmapId, SkScalar x,
-                               SkScalar y, const SkSamplingOptions& sampling, const SkPaint* paint,
-                               IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-// TODO(b/448196792): Implement hardware bitmap support
-struct DrawImageRectOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWIMAGERECT;
-    uint64_t bitmapId;
-    SkRect src;
-    SkRect dst;
-    SkSamplingOptions sampling;
-    ShmemPaint paint;
-    bool hasPaint;
-    SkCanvas::SrcRectConstraint constraint;
-
-    static DrawImageRectOp* Create(RenderCommandBuffer& region, uint64_t bitmapId,
-                                   const SkRect& src, const SkRect& dst,
-                                   const SkSamplingOptions& sampling, const SkPaint* paint,
-                                   SkCanvas::SrcRectConstraint constraint);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct ShmemTypeface {
-    RSpan<char> name;
-    int weight;
-    int width;
-    SkFontStyle::Slant slant;
-};
-struct DrawTextBlobOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWTEXTBLOB;
-    ShmemPaint paint;
-    SkScalar x;
-    SkScalar y;
-    RSpan<uint8_t> blobData;
-
-    static DrawTextBlobOp* Create(RenderCommandBuffer& region, const SkTextBlob* blob,
-                                  SkScalar x_in, SkScalar y_in, const SkPaint& p,
-                                  IPCClientResourceCache* cache);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawPatchOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWPATCH;
-    RSpan<SkPoint> points;
-    RSpan<SkColor> colors;
-    RSpan<SkPoint> texCoords;
-    SkBlendMode mode;
-    ShmemPaint paint;
-
-    static DrawPatchOp* Create(RenderCommandBuffer& region, const SkPoint inPoints[12],
-                               const SkColor inColors[4], const SkPoint inTexCoords[4],
-                               SkBlendMode inMode, const SkPaint& inPaint,
-                               IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawPointsOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWPOINTS;
-    SkCanvas::PointMode mode;
-    RSpan<SkPoint> points;
-    ShmemPaint paint;
-
-    static DrawPointsOp* Create(RenderCommandBuffer& region, SkCanvas::PointMode mode, size_t count,
-                                const SkPoint* points, const SkPaint& paint,
-                                IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawVerticesOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWVERTICES;
-    SkBlendMode mode;
-    ShmemPaint paint;
-    RSpan<uint8_t> verticesData;
-
-    static DrawVerticesOp* Create(RenderCommandBuffer& region, const SkVertices* vertices,
-                                  SkBlendMode mode, const SkPaint& paint,
-                                  IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-/*struct DrawMeshOp final : IPCRenderBufferOp {
-  static const auto kType = TYPE_DRAWMESH;
-  DrawMeshOp(const Mesh& mesh, const SkPaint& paint) {
-    ALOGE("Not implemented %s", __FUNCTION__);
-  }
-};*/
-
-struct DrawSkMeshOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWMESH;
-
-    static DrawSkMeshOp* Create(RenderCommandBuffer& region, const SkMesh& mesh,
-                                sk_sp<SkBlender> blender, const SkPaint& paint,
-                                IPCClientResourceCache* clientCache = nullptr);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawAtlasOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWATLAS;
-
-    static DrawAtlasOp* Create(RenderCommandBuffer& region, const SkImage* atlas,
-                               const SkRSXform* xform, const SkRect* tex, const SkColor* colors,
-                               int count, SkBlendMode mode, const SkSamplingOptions& sampling,
-                               const SkRect* cull, const SkPaint* paint);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct DrawProxySurfaceControlOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_DRAWPROXYSURFACECONTROL;
-    int proxyId;
-
-    static DrawProxySurfaceControlOp* Create(RenderCommandBuffer& region, int id);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct BeginRenderTargetOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_BEGINRENDERTARGET;
-    uint64_t bufferId;
-
-    static BeginRenderTargetOp* Create(RenderCommandBuffer& region, uint64_t bufferId);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-struct EndRenderTargetOp final : IPCRenderBufferOp {
-    static const auto kType = TYPE_ENDRENDERTARGET;
-
-    static EndRenderTargetOp* Create(RenderCommandBuffer& region);
-    void draw(SkCanvas* c, const SkMatrix&, IPCServerResourceCache* serverCache);
-    std::string toString() const;
-};
-
-// These structs are direct entries into MagicRingBuffer
-
-struct UploadBitmap final : IPCRenderBufferOp {
-    static const auto kType = TYPE_UPLOADBITMAP;
-    uint64_t imageId;
-    int32_t width;
-    int32_t height;
-    int32_t colorType;
-    int32_t alphaType;
-    size_t rowBytes;
-    RSpan<uint8_t> pixels;
-
-    static UploadBitmap* Create(RenderCommandBuffer& region, uint64_t imageId,
-                                const SkBitmap& bitmap);
-    void execute(IPCServerResourceCache& resourceCache);
-    std::string toString() const;
-};
-
-struct FreeBitmap final : IPCRenderBufferOp {
-    static const auto kType = TYPE_FREEBITMAP;
-    uint64_t imageId;
-
-    static FreeBitmap* Create(RenderCommandBuffer& region, uint64_t imageId);
-    void execute(IPCServerResourceCache& resourceCache);
-    std::string toString() const;
-};
-
-struct UploadTypeface final : IPCRenderBufferOp {
-    static const auto kType = TYPE_UPLOADTYPEFACE;
-    uint32_t fontId;
-    RSpan<uint8_t> data;
-
-    static UploadTypeface* Create(RenderCommandBuffer& region, uint32_t fontId, const SkData* data);
-    void execute(IPCServerResourceCache& resourceCache);
-    std::string toString() const;
+void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsumer* consumer,
+                              uint64_t targetFrameId);
+bool renderCommandBufferToCanvas(OoprServerCache* cache, RenderCommandBufferConsumer* consumer,
+                                 SkCanvas* canvas,
+                                 const std::function<void(int)>& renderProxyCallback,
+                                 uint64_t targetFrameId);
+
+class IPCRecordingCanvas : public SkCanvasVirtualEnforcer<SkNoDrawCanvas> {
+public:
+    explicit IPCRecordingCanvas(OoprClientCache& resourceCache);
+
+    bool startRecording(int width, int height);
+    void endRecording();
+
+    sk_sp<SkSurface> onNewSurface(const SkImageInfo&, const SkSurfaceProps&) override;
+    void willSave() override;
+    SaveLayerStrategy getSaveLayerStrategy(const SaveLayerRec&) override;
+    void willRestore() override;
+    bool onDoSaveBehind(const SkRect*) override;
+
+    void didConcat44(const SkM44&) override;
+    void didSetM44(const SkM44&) override;
+    void didScale(SkScalar, SkScalar) override;
+    void didTranslate(SkScalar, SkScalar) override;
+
+    void onClipRect(const SkRect&, SkClipOp, ClipEdgeStyle) override;
+    void onClipRRect(const SkRRect&, SkClipOp, ClipEdgeStyle) override;
+    void onClipPath(const SkPath&, SkClipOp, ClipEdgeStyle) override;
+    void onClipShader(sk_sp<SkShader>, SkClipOp) override;
+    void onClipRegion(const SkRegion&, SkClipOp) override;
+    void onResetClip() override;
+
+    void onDrawPaint(const SkPaint&) override;
+    void onDrawBehind(const SkPaint&) override;
+    void onDrawPath(const SkPath&, const SkPaint&) override;
+    void onDrawRect(const SkRect&, const SkPaint&) override;
+    void onDrawRegion(const SkRegion&, const SkPaint&) override;
+    void onDrawOval(const SkRect&, const SkPaint&) override;
+    void onDrawArc(const SkRect&, SkScalar, SkScalar, bool, const SkPaint&) override;
+    void onDrawRRect(const SkRRect&, const SkPaint&) override;
+    void onDrawDRRect(const SkRRect&, const SkRRect&, const SkPaint&) override;
+
+    void onDrawDrawable(SkDrawable*, const SkMatrix*) override;
+    void onDrawPicture(const SkPicture*, const SkMatrix*, const SkPaint*) override;
+    void onDrawAnnotation(const SkRect&, const char[], SkData*) override;
+
+    void onDrawTextBlob(const SkTextBlob*, SkScalar, SkScalar, const SkPaint&) override;
+
+    void onDrawImage2(const SkImage*, SkScalar, SkScalar, const SkSamplingOptions&,
+                      const SkPaint*) override;
+    void onDrawImageLattice2(const SkImage*, const Lattice&, const SkRect&, SkFilterMode,
+                             const SkPaint*) override;
+    void onDrawImageRect2(const SkImage*, const SkRect&, const SkRect&, const SkSamplingOptions&,
+                          const SkPaint*, SrcRectConstraint) override;
+
+    void onDrawPatch(const SkPoint[12], const SkColor[4], const SkPoint[4], SkBlendMode,
+                     const SkPaint&) override;
+    void onDrawPoints(PointMode, size_t count, const SkPoint pts[], const SkPaint&) override;
+    void onDrawVerticesObject(const SkVertices*, SkBlendMode, const SkPaint&) override;
+    void onDrawMesh(const SkMesh&, sk_sp<SkBlender>, const SkPaint&) override;
+    void onDrawAtlas2(const SkImage*, const SkRSXform[], const SkRect[], const SkColor[], int,
+                      SkBlendMode, const SkSamplingOptions&, const SkRect*,
+                      const SkPaint*) override;
+    void onDrawShadowRec(const SkPath&, const SkDrawShadowRec&) override;
+
+    //    void onDrawProxySurfaceControl(int id) override;
+
+    void beginRenderTarget(OoprNodeHandle handle);
+    void endRenderTarget();
+
+    void createNode(OoprNodeHandle handle);
+
+    void setNodeSurfaceFilter(OoprNodeHandle handle, const SkIRect& subset,
+                              const SkIRect& clipBounds, const SkPaint& paint);
+
+    void setNodeHeapBitmap(OoprNodeHandle handle, const SkBitmap& bitmap);
+    void setNodeGraphicBuffer(OoprNodeHandle handle, uint64_t graphicBufferId);
+    void setNodeSurface(OoprNodeHandle handle, int32_t width, int32_t height);
+
+    void destroyNode(OoprNodeHandle handle);
+
+    std::shared_ptr<RenderCommandBufferProducer> getRenderCommandBufferProducer() {
+        return mRenderCommandBufferProducer;
+    }
+
+private:
+    RenderCommandBuffer& getCmdBuffer() {
+        return mRenderCommandBufferProducer->getRenderRegion()->mCmds;
+    }
+    typedef SkCanvasVirtualEnforcer<SkNoDrawCanvas> INHERITED;
+    std::shared_ptr<RenderCommandBufferProducer> mRenderCommandBufferProducer;
+    OoprClientCache& mResourceCache;
+    bool mIsRecording = false;
 };
 
 } // namespace android

@@ -52,7 +52,7 @@
 #include <SkSurface.h>
 #include <SkTileMode.h>
 #include <android-base/stringprintf.h>
-#include <android/ipcrenderbuffer/RenderBufferHelpers.h>
+#include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <common/FlagManager.h>
 #include <common/Panopticon.h>
 #include <common/ThreadStateCrashLogger.h>
@@ -1650,9 +1650,15 @@ void SkiaRenderEngine::drawLayersInternal(
             canvas->clipRRect(roundRectClip, enableAntiAlias);
         }
 
-        if (layer.renderCommandBufferFrameId && layer.renderResourceCache &&
+        if (layer.renderCommandBufferFrameId && layer.ooprCache &&
             layer.renderCommandBufferConsumer) {
             SFTRACE_NAME("RenderCommandBuffer");
+
+            layer.ooprCache->createHardwareSurface = [&](int32_t width,
+                                                         int32_t height) -> sk_sp<SkSurface> {
+                return getActiveContext()->createRenderTarget(
+                        SkImageInfo::MakeN32Premul(width, height));
+            };
 
             if (!bounds.isEmpty()) {
                 // Clip rect could be converted to bounds by getBoundsAndClip.
@@ -1663,8 +1669,8 @@ void SkiaRenderEngine::drawLayersInternal(
                 canvas->saveLayerAlphaf(nullptr, layer.alpha);
             }
             renderCommandBufferToCanvas(
-                    layer.renderResourceCache.get(), layer.renderCommandBufferConsumer.get(),
-                    canvas, [&](int) {}, layer.renderCommandBufferFrameId);
+                    layer.ooprCache.get(), layer.renderCommandBufferConsumer.get(), canvas,
+                    [&](int) {}, layer.renderCommandBufferFrameId);
             if (layer.alpha != 1.0f) {
                 canvas->restore();
             }
@@ -1952,42 +1958,23 @@ void SkiaRenderEngine::dump(std::string& result) {
     StringAppendF(&result, "\n");
 }
 
-void SkiaRenderEngine::drainOOPRBuffers(const std::vector<OOPRLayer>& layers) {
+void SkiaRenderEngine::drainOOPRBuffers(const std::vector<OoprLayer>& layers) {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
 
-    for (const auto& layer : layers) {
-        if (layer.cache) {
-            for (auto& [id, bitmap] : layer.cache->bitmaps) {
-                if (!bitmap.buffer) {
-                    // This could be a heap based bitmap which is uploaded by
-                    // renderCommandBufferToCanvas
-                    continue;
-                }
-
-                bool isRenderTarget = bitmap.buffer->getUsage() & GraphicBuffer::USAGE_HW_RENDER;
-
-                std::shared_ptr<AutoBackendTexture::LocalRef> imageTextureRef;
-                if (bitmap.textureRef) {
-                    imageTextureRef = std::static_pointer_cast<AutoBackendTexture::LocalRef>(
-                            bitmap.textureRef);
-                } else {
-                    imageTextureRef = getOrCreateBackendTexture(bitmap.buffer, isRenderTarget);
-                    bitmap.textureRef = imageTextureRef;
-                }
-
-                if (!bitmap.image) {
-                    bitmap.image =
-                            imageTextureRef->makeImage(ui::Dataspace::SRGB, kPremul_SkAlphaType);
-                }
-
-                if (isRenderTarget && !bitmap.surface) {
-                    bitmap.surface = imageTextureRef->getOrCreateSurface(ui::Dataspace::SRGB);
-                }
-            }
+    // We lock mRenderingMutex for getOrCreateBackendTexture
+    // but we need NO_THREAD_SAFETY_ANALYSIS because the compiler
+    // doesn't know when the lambda will be called
+    drainOoprLayers(layers, [&](OoprNode& node) NO_THREAD_SAFETY_ANALYSIS {
+        std::shared_ptr<AutoBackendTexture::LocalRef> ref =
+                getOrCreateBackendTexture(node.buffer, /*isRenderTarget=*/false);
+        if (!ref) {
+            return false;
         }
-
-        drainRenderCommandBuffer(layer.cache.get(), layer.consumer.get(), layer.targetFrameId);
-    }
+        node.textureRef = ref;
+        node.images[kOoprNodeImageIndex_Raw] =
+                ref->makeImage(ui::Dataspace::SRGB, kPremul_SkAlphaType);
+        return true;
+    });
 }
 
 } // namespace skia

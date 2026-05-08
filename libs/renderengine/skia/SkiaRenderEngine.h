@@ -21,8 +21,7 @@
 #include <ui/HdrRenderTypeUtils.h>
 
 #include <android-base/thread_annotations.h>
-#include <android/ipcrenderbuffer/IPCRecordingCanvas.h>
-#include <android/ipcrenderbuffer/RenderBufferHelpers.h>
+#include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <gui/RenderCommandBuffer.h>
 #include <gui/RenderCommandBufferConsumer.h>
 #include <include/core/SkImageInfo.h>
@@ -59,8 +58,6 @@ class SkData;
 struct SkPoint3;
 
 namespace android {
-struct IPCServerResourceCache;
-class RenderCommandBufferConsumer;
 
 namespace uirenderer::skiapipeline {
 class ShaderCache;
@@ -214,7 +211,7 @@ private:
     void initCanvas(SkCanvas* canvas, const DisplaySettings& display);
     void drawShadow(SkCanvas* canvas, const SkRRect& casterRRect,
                     const ShadowSettings& shadowSettings);
-    void drainOOPRBuffers(const std::vector<OOPRLayer>& layers) override;
+    void drainOOPRBuffers(const std::vector<OoprLayer>& layers) override;
     void drawLayersInternal(const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
                             const DisplaySettings& display,
                             const std::vector<LayerSettings>& layers,

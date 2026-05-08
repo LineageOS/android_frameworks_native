@@ -24,7 +24,6 @@
 #include <SkPngEncoder.h>
 #include <SkSurface.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
-#include <android/ipcrenderbuffer/RenderBufferHelpers.h>
 
 #include <getopt.h>
 #include <gui/RenderCommandBuffer.h>
@@ -106,7 +105,7 @@ int main(int argc, char** argv) {
     canvas->clear(SK_ColorWHITE); // Example background
 
     // Replay the render commands
-    IPCServerResourceCache cache;
+    OoprServerCache cache;
 
     // renderCommandBufferToCanvas(...);
 

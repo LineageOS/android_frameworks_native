@@ -902,7 +902,7 @@ public:
          *
          * When a RenderCommandBuffer is drawn, it may contain commands that reference these
          * resources by their unique IDs. SurfaceFlinger uses the provided token to look up the
-         * corresponding RenderResourceCache, which contains the actual resource data (e.g.,
+         * corresponding OoprServerCache, which contains the actual resource data (e.g.,
          * the GraphicBuffer). This allows for efficient, cross-process rendering without needing
          * to serialize the entire resource with each command.
          *
@@ -911,7 +911,7 @@ public:
          * the associated resource cache.
          *
          * @param sc The SurfaceControl for the layer to which the token will be applied.
-         * @param token A binder token that uniquely identifies the client's RenderResourceCache.
+         * @param token A binder token that uniquely identifies the client's OoprServerCache.
          * @return A reference to the Transaction object for chaining calls.
          *
          * @see registerGraphicBuffers

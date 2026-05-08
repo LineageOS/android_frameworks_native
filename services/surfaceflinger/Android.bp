@@ -34,7 +34,7 @@ cc_aconfig_library {
 cc_defaults {
     name: "surfaceflinger_defaults",
     defaults: [
-       // The zuma tonemap prebuilts are missing BTI.
+        // The zuma tonemap prebuilts are missing BTI.
         "no_bti",
     ],
     tidy: true,
@@ -291,7 +291,6 @@ filegroup {
         "FrontEnd/Caching/TexturePool.cpp",
         "HdrLayerInfoReporter.cpp",
         "HdrSdrRatioOverlay.cpp",
-        "RenderResourceCache.cpp",
         "Jank/JankTracker.cpp",
         "Layer.cpp",
         "LayerFE.cpp",

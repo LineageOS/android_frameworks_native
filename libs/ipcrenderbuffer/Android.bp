@@ -19,8 +19,8 @@ cc_library_static {
     shared_libs: ["libgui"],
     srcs: [
         "src/RenderBufferOps.cpp",
-        "src/RenderBufferDebugUtils.cpp",
-        "src/IPCRecordingCanvas.cpp",
+        "src/OoprClient.cpp",
+        "src/OoprServer.cpp",
         ":rendercommandbuffer_sources",
     ],
 }

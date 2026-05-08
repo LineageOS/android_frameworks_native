@@ -16,37 +16,43 @@
 
 #pragma once
 
+#include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <binder/IBinder.h>
 #include <gui/LocklessQueue.h>
 #include <map>
 
 namespace android {
-struct IPCServerResourceCache;
 
 namespace gui {
 struct GraphicBuffersRegisterInfo;
 } // namespace gui
-} // namespace android
 
-namespace android::surfaceflinger {
-
-class RenderResourceCache : public IBinder::DeathRecipient {
+class OoprServer : public IBinder::DeathRecipient {
 public:
-    RenderResourceCache();
-    ~RenderResourceCache() override;
+    OoprServer();
+    ~OoprServer() override;
 
     void queueRegisterGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info);
 
     void processPendingOperations();
 
-    std::shared_ptr<IPCServerResourceCache> getCache(const sp<IBinder>& token);
+    std::shared_ptr<OoprServerCache> getCache(const sp<IBinder>& token);
 
 private:
-    std::shared_ptr<IPCServerResourceCache> createCache(const sp<IBinder>& token);
+    std::shared_ptr<OoprServerCache> createCache(const sp<IBinder>& token);
     void binderDied(const wp<IBinder>& binder) override;
 
-    std::map<wp<IBinder>, std::shared_ptr<IPCServerResourceCache>> mCaches;
+    std::map<wp<IBinder>, std::shared_ptr<OoprServerCache>> mCaches;
     LocklessQueue<std::function<void()>> mPendingOps;
 };
 
-} // namespace android::surfaceflinger
+struct OoprLayer {
+    std::shared_ptr<OoprServerCache> cache;
+    std::shared_ptr<RenderCommandBufferConsumer> consumer;
+    uint64_t targetFrameId;
+};
+
+void drainOoprLayers(const std::vector<OoprLayer>& layers,
+                     std::function<bool(OoprNode& node)> setNodeBufferTexture);
+
+} // namespace android
