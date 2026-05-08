@@ -147,7 +147,7 @@ std::vector<NotifyMotionArgs> PreferStylusOverTouchBlocker::processMotion(
                 }
                 // Not yet canceled. Cancel it.
                 lastTouchEvent.action = AMOTION_EVENT_ACTION_CANCEL;
-                lastTouchEvent.flags |= AMOTION_EVENT_FLAG_CANCELED;
+                lastTouchEvent.flags |= MotionFlag::CANCELED;
                 lastTouchEvent.eventTime = systemTime(SYSTEM_TIME_MONOTONIC);
                 result.push_back(lastTouchEvent);
                 mCanceledDevices.insert(deviceId);

@@ -40,7 +40,7 @@ static NotifyMotionArgs generateBasicMotionArgs() {
     NotifyMotionArgs motionArgs(/*sequenceNum=*/1, /*eventTime=*/downTime, /*readTime=*/2,
                                 /*deviceId=*/3, AINPUT_SOURCE_ANY, ui::LogicalDisplayId::DEFAULT,
                                 /*policyFlags=*/4, AMOTION_EVENT_ACTION_DOWN, /*actionButton=*/0,
-                                /*flags=*/0, AMETA_NONE, /*buttonState=*/0,
+                                /*flags=*/{}, AMETA_NONE, /*buttonState=*/0,
                                 MotionClassification::NONE, /*pointerCount=*/1, &properties,
                                 &coords, /*xPrecision=*/0, /*yPrecision=*/0,
                                 AMOTION_EVENT_INVALID_CURSOR_POSITION,
