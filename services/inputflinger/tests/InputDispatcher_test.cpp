@@ -14328,7 +14328,7 @@ protected:
     void SetUp() override {
         InputDispatcherTest::SetUp();
 
-        // Create 2 visible windows and ensure they both receive the initial touch mode event
+        // Create 2 visible and focusable windows
         mApp = std::make_shared<FakeApplicationHandle>();
         mWindow = sp<FakeWindowHandle>::make(mApp, mDispatcher, "TestWindow",
                                              ui::LogicalDisplayId::DEFAULT);
@@ -14342,9 +14342,6 @@ protected:
 
         mDispatcher->onWindowInfosChanged(
                 {{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
-
-        mWindow->consumeTouchModeEvent(InputDispatcher::kDefaultInTouchMode);
-        mSecondWindow->consumeTouchModeEvent(InputDispatcher::kDefaultInTouchMode);
 
         mWindow->consumeFocusEvent(true);
     }
