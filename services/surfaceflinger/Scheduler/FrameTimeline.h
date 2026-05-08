@@ -513,9 +513,6 @@ public:
      */
     class DisplayFrame {
     public:
-        // Friend class for testing
-        friend class android::scheduler::FrameTimelineTest;
-
         DisplayFrame(std::shared_ptr<TimeStats> timeStats, JankClassificationThresholds thresholds,
                      TraceCookieCounter* traceCookieCounter);
         virtual ~DisplayFrame() = default;
