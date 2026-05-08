@@ -180,7 +180,7 @@ std::list<NotifyArgs> AbsoluteTouchpadEventConverter::reset(nsecs_t when) {
         }
 
         out.push_back(makeMotionArgs(when, /*readTime=*/when, AMOTION_EVENT_ACTION_CANCEL, coords,
-                                     properties, /*actionButton=*/0, AMOTION_EVENT_FLAG_CANCELED));
+                                     properties, /*actionButton=*/0, MotionFlag::CANCELED));
     }
     mCursorButtonAccumulator.reset(mDeviceContext);
     mDownTime = 0;
@@ -278,8 +278,9 @@ std::list<NotifyArgs> AbsoluteTouchpadEventConverter::sync(nsecs_t when, nsecs_t
         } else {
             action = actionWithIndex(AMOTION_EVENT_ACTION_POINTER_UP, indexToRemove);
         }
-        out.push_back(makeMotionArgs(when, readTime, action, coords, properties, /*actionButton=*/0,
-                                     /*flags=*/cancel ? AMOTION_EVENT_FLAG_CANCELED : 0));
+        out.push_back(
+                makeMotionArgs(when, readTime, action, coords, properties, /*actionButton=*/0,
+                               /*flags=*/cancel ? MotionFlag::CANCELED : ftl::Flags<MotionFlag>{}));
 
         freePointerIdForSlot(slotNumber);
         mPreviousCoordsForSlotNumber.erase(slotNumber);
@@ -322,7 +323,8 @@ std::list<NotifyArgs> AbsoluteTouchpadEventConverter::sync(nsecs_t when, nsecs_t
 
 NotifyMotionArgs AbsoluteTouchpadEventConverter::makeMotionArgs(
         nsecs_t when, nsecs_t readTime, int32_t action, const std::vector<PointerCoords>& coords,
-        const std::vector<PointerProperties>& properties, int32_t actionButton, int32_t flags) {
+        const std::vector<PointerProperties>& properties, int32_t actionButton,
+        ftl::Flags<MotionFlag> flags) {
     LOG_ALWAYS_FATAL_IF(coords.size() != properties.size(),
                         "Mismatched coords and properties arrays.");
     return NotifyMotionArgs(mReaderContext.getNextId(), when, readTime, mDeviceId, SOURCE,
