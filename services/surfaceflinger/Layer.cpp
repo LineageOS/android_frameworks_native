@@ -391,8 +391,7 @@ bool Layer::isLayerFocusedBasedOnPriority(int32_t priority) {
 void Layer::setFrameTimelineVsyncForBufferTransaction(const FrameTimelineInfo& info,
                                                       nsecs_t postTime, gui::GameMode gameMode,
                                                       int32_t systemContentPriority,
-                                                      LatchedFenceState latchedFenceState,
-                                                      int originPid, int originUid)
+                                                      LatchedFenceState latchedFenceState)
         REQUIRES(mFlinger->mStateLock) {
     mDrawingState.postTime = postTime;
 
@@ -410,20 +409,17 @@ void Layer::setFrameTimelineVsyncForBufferTransaction(const FrameTimelineInfo& i
     } else {
         mDrawingState.bufferSurfaceFrameTX =
                 createSurfaceFrameForBuffer(info, postTime, mTransactionName, gameMode,
-                                            systemContentPriority, latchedFenceState, originPid,
-                                            originUid);
+                                            systemContentPriority, latchedFenceState);
     }
 
     setFrameTimelineVsyncForSkippedFrames(info, postTime, mTransactionName, gameMode,
-                                          systemContentPriority, latchedFenceState, originPid,
-                                          originUid);
+                                          systemContentPriority, latchedFenceState);
 }
 
 void Layer::setFrameTimelineVsyncForBufferlessTransaction(const FrameTimelineInfo& info,
                                                           nsecs_t postTime, gui::GameMode gameMode,
                                                           int32_t systemContentPriority,
-                                                          LatchedFenceState latchedFenceState,
-                                                          int originPid, int originUid) {
+                                                          LatchedFenceState latchedFenceState) {
     mDrawingState.frameTimelineInfo = info;
     mDrawingState.postTime = postTime;
     setTransactionFlags(eTransactionNeeded);
@@ -443,21 +439,19 @@ void Layer::setFrameTimelineVsyncForBufferlessTransaction(const FrameTimelineInf
     if (it == mDrawingState.bufferlessSurfaceFramesTX.end()) {
         auto surfaceFrame =
                 createSurfaceFrameForTransaction(info, postTime, gameMode, systemContentPriority,
-                                                 latchedFenceState, originPid, originUid);
+                                                 latchedFenceState);
         mDrawingState.bufferlessSurfaceFramesTX[info.vsyncId] = surfaceFrame;
     } else {
         if (it->second->getPresentState() == PresentState::Presented) {
             // If the SurfaceFrame was already presented, its safe to overwrite it since it must
             // have been from previous vsync.
             it->second = createSurfaceFrameForTransaction(info, postTime, gameMode,
-                                                          systemContentPriority, latchedFenceState,
-                                                          originPid, originUid);
+                                                          systemContentPriority, latchedFenceState);
         }
     }
 
     setFrameTimelineVsyncForSkippedFrames(info, postTime, mTransactionName, gameMode,
-                                          systemContentPriority, latchedFenceState, originPid,
-                                          originUid);
+                                          systemContentPriority, latchedFenceState);
 }
 
 void Layer::addSurfaceFrameDroppedForBuffer(std::shared_ptr<scheduler::SurfaceFrame>& surfaceFrame,
@@ -479,16 +473,15 @@ void Layer::addSurfaceFramePresentedForBuffer(
 
 std::shared_ptr<scheduler::SurfaceFrame> Layer::createSurfaceFrameForTransaction(
         const FrameTimelineInfo& info, nsecs_t postTime, gui::GameMode gameMode,
-        int32_t systemContentPriority, LatchedFenceState latchedFenceState, int originPid,
-        int originUid) REQUIRES(mFlinger->mStateLock) {
+        int32_t systemContentPriority, LatchedFenceState latchedFenceState)
+        REQUIRES(mFlinger->mStateLock) {
     auto surfaceFrame =
             mFlinger->mFrameTimeline->createSurfaceFrameForToken(info, mOwnerPid, mOwnerUid,
                                                                  getSequence(), mName,
                                                                  mTransactionName,
                                                                  /*isBuffer*/ false, gameMode,
                                                                  systemContentPriority,
-                                                                 latchedFenceState, originPid,
-                                                                 originUid);
+                                                                 latchedFenceState);
     // Buffer hasn't yet been latched, so use mDrawingState
     surfaceFrame->setDesiredPresentTime(mDrawingState.desiredPresentTime);
 
@@ -505,15 +498,14 @@ std::shared_ptr<scheduler::SurfaceFrame> Layer::createSurfaceFrameForTransaction
 
 std::shared_ptr<scheduler::SurfaceFrame> Layer::createSurfaceFrameForBuffer(
         const FrameTimelineInfo& info, nsecs_t queueTime, std::string debugName,
-        gui::GameMode gameMode, int32_t systemContentPriority, LatchedFenceState latchedFenceState,
-        int originPid, int originUid) REQUIRES(mFlinger->mStateLock) {
+        gui::GameMode gameMode, int32_t systemContentPriority, LatchedFenceState latchedFenceState)
+        REQUIRES(mFlinger->mStateLock) {
     auto surfaceFrame =
             mFlinger->mFrameTimeline->createSurfaceFrameForToken(info, mOwnerPid, mOwnerUid,
                                                                  getSequence(), mName, debugName,
                                                                  /*isBuffer*/ true, gameMode,
                                                                  systemContentPriority,
-                                                                 latchedFenceState, originPid,
-                                                                 originUid);
+                                                                 latchedFenceState);
     // Buffer hasn't yet been latched, so use mDrawingState
     surfaceFrame->setDesiredPresentTime(mDrawingState.desiredPresentTime);
     surfaceFrame->setActualStartTime(info.startTimeNanos);
@@ -529,8 +521,7 @@ std::shared_ptr<scheduler::SurfaceFrame> Layer::createSurfaceFrameForBuffer(
 void Layer::setFrameTimelineVsyncForSkippedFrames(const FrameTimelineInfo& info, nsecs_t postTime,
                                                   std::string debugName, gui::GameMode gameMode,
                                                   int32_t systemContentPriority,
-                                                  LatchedFenceState latchedFenceState,
-                                                  int originPid, int originUid)
+                                                  LatchedFenceState latchedFenceState)
         REQUIRES(mFlinger->mStateLock) {
     if (info.skippedFrameVsyncId == FrameTimelineInfo::INVALID_VSYNC_ID) {
         return;
@@ -545,8 +536,7 @@ void Layer::setFrameTimelineVsyncForSkippedFrames(const FrameTimelineInfo& info,
                                                                  getSequence(), mName, debugName,
                                                                  /*isBuffer*/ false, gameMode,
                                                                  systemContentPriority,
-                                                                 latchedFenceState, originPid,
-                                                                 originUid);
+                                                                 latchedFenceState);
     // Buffer hasn't yet been latched, so use mDrawingState
     surfaceFrame->setDesiredPresentTime(mDrawingState.desiredPresentTime);
     surfaceFrame->setActualStartTime(skippedFrameTimelineInfo.skippedFrameStartTimeNanos);
@@ -918,8 +908,8 @@ bool Layer::setRenderCommandBufferFrameId(uint64_t frameId,
                                           nsecs_t postTime, nsecs_t desiredPresentTime,
                                           bool isAutoTimestamp, const FrameTimelineInfo& info,
                                           gui::GameMode gameMode, int32_t systemContentPriority,
-                                          LatchedFenceState latchedFenceState, int originPid,
-                                          int originUid) REQUIRES(mFlinger->mStateLock) {
+                                          LatchedFenceState latchedFenceState)
+    REQUIRES(mFlinger->mStateLock) {
     // If these two frameIds don't match it means whatever we last set as the
     // drawing state frameId was never "latched", aka it was dropped.
     if (mDrawingState.renderCommandBufferFrameId != mBufferInfo.mFrameNumber) {
@@ -939,7 +929,7 @@ bool Layer::setRenderCommandBufferFrameId(uint64_t frameId,
     mFlinger->mTimeStats->setPostTime(layerId, mDrawingState.frameNumber, getName().c_str(), mOwnerUid, postTime, gameMode);
 
     setFrameTimelineVsyncForBufferTransaction(info, postTime, gameMode, systemContentPriority,
-                                              latchedFenceState, originPid, originUid);
+                                              latchedFenceState);
 
     // TODO (b/485971052): We may need to do something similar to
     // the "dequeueTime > 0" block in setBuffer
@@ -949,8 +939,8 @@ bool Layer::setRenderCommandBufferFrameId(uint64_t frameId,
 bool Layer::setBuffer(std::shared_ptr<renderengine::ExternalTexture>& buffer,
                       const BufferData& bufferData, nsecs_t postTime, nsecs_t desiredPresentTime,
                       bool isAutoTimestamp, const FrameTimelineInfo& info, gui::GameMode gameMode,
-                      int32_t systemContentPriority, LatchedFenceState latchedFenceState,
-                      int originPid, int originUid) REQUIRES(mFlinger->mStateLock) {
+                      int32_t systemContentPriority, LatchedFenceState latchedFenceState)
+        REQUIRES(mFlinger->mStateLock) {
     SFTRACE_FORMAT("setBuffer %s - hasBuffer=%s", getDebugName(), (buffer ? "true" : "false"));
 
     if (mDrawingState.buffer) {
@@ -970,14 +960,13 @@ bool Layer::setBuffer(std::shared_ptr<renderengine::ExternalTexture>& buffer,
         setTransactionFlags(eTransactionNeeded);
         mDrawingState.bufferSurfaceFrameTX = nullptr;
         setFrameTimelineVsyncForBufferlessTransaction(info, postTime, gameMode,
-                                                      systemContentPriority, latchedFenceState,
-                                                      originPid, originUid);
+                                                      systemContentPriority, latchedFenceState);
         return true;
     } else {
         // release sideband stream if it exists and a non null buffer is being set
         if (mDrawingState.sidebandStream != nullptr) {
             setSidebandStream(nullptr, info, postTime, gameMode, systemContentPriority,
-                              latchedFenceState, originPid, originUid);
+                              latchedFenceState);
         }
     }
 
@@ -1007,7 +996,7 @@ bool Layer::setBuffer(std::shared_ptr<renderengine::ExternalTexture>& buffer,
                                       mOwnerUid, postTime, gameMode);
 
     setFrameTimelineVsyncForBufferTransaction(info, postTime, gameMode, systemContentPriority,
-                                              latchedFenceState, originPid, originUid);
+                                              latchedFenceState);
 
     if (bufferData.dequeueTime > 0) {
         const uint64_t bufferId = mDrawingState.buffer->getId();
@@ -1135,8 +1124,8 @@ bool Layer::setDesiredMaxHdrHeadroom(float maxDesiredHdrSdrRatio) {
 
 bool Layer::setSidebandStream(const sp<NativeHandle>& sidebandStream, const FrameTimelineInfo& info,
                               nsecs_t postTime, gui::GameMode gameMode,
-                              int32_t systemContentPriority, LatchedFenceState latchedFenceState,
-                              int originPid, int originUid) REQUIRES(mFlinger->mStateLock) {
+                              int32_t systemContentPriority, LatchedFenceState latchedFenceState)
+        REQUIRES(mFlinger->mStateLock) {
     if (mDrawingState.sidebandStream == sidebandStream) return false;
 
     if (mDrawingState.sidebandStream != nullptr && sidebandStream == nullptr) {
@@ -1151,8 +1140,7 @@ bool Layer::setSidebandStream(const sp<NativeHandle>& sidebandStream, const Fram
         resetDrawingStateBufferInfo();
         mDrawingState.bufferSurfaceFrameTX = nullptr;
         setFrameTimelineVsyncForBufferlessTransaction(info, postTime, gameMode,
-                                                      systemContentPriority, latchedFenceState,
-                                                      originPid, originUid);
+                                                      systemContentPriority, latchedFenceState);
     }
     setTransactionFlags(eTransactionNeeded);
     if (!mSidebandStreamChanged.exchange(true)) {

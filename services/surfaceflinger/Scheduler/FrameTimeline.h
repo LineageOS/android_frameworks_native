@@ -206,8 +206,7 @@ public:
                  PredictionState predictionState, TimelineItem&& predictions,
                  std::shared_ptr<TimeStats> timeStats, JankClassificationThresholds thresholds,
                  TraceCookieCounter* traceCookieCounter, bool isBuffer, GameMode,
-                 int32_t systemContentPriority, LatchedFenceState latchedFenceState,
-                 pid_t originPid, uid_t originUid);
+                 int32_t systemContentPriority, LatchedFenceState latchedFenceState);
     ~SurfaceFrame() = default;
 
     bool isSelfJanky() const;
@@ -331,10 +330,6 @@ private:
                           bool filterFramesBeforeTraceStarts) const;
     void traceActuals(int64_t displayFrameToken, bool useBootTimeClock,
                       bool filterFramesBeforeTraceStarts) const;
-    void tracePredictions(pid_t pid, int64_t displayFrameToken, bool useBootTimeClock,
-                          bool filterFramesBeforeTraceStarts) const;
-    void traceActuals(pid_t pid, int64_t displayFrameToken, bool useBootTimeClock,
-                      bool filterFramesBeforeTraceStarts) const;
     void classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                             int32_t displayFrameJankTypeExperimental, const Fps& refreshRate,
                             Fps displayFrameRenderRate, nsecs_t* outDeadlineDelta,
@@ -349,8 +344,6 @@ private:
     const nsecs_t mDequeueBufferDuration;
     const pid_t mOwnerPid;
     const uid_t mOwnerUid;
-    const pid_t mOriginPid;
-    const uid_t mOriginUid;
     const std::string mLayerName;
     const std::string mDebugName;
     const int32_t mLayerId;
@@ -430,8 +423,7 @@ public:
     virtual std::shared_ptr<SurfaceFrame> createSurfaceFrameForToken(
             const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid, uid_t ownerUid,
             int32_t layerId, std::string layerName, std::string debugName, bool isBuffer, GameMode,
-            int32_t systemContentPriority, LatchedFenceState latchedFenceState, pid_t originPid,
-            uid_t originUid) = 0;
+            int32_t systemContentPriority, LatchedFenceState latchedFenceState) = 0;
 
     // Adds a new SurfaceFrame to the current DisplayFrame. Frames from multiple layers can be
     // composited into one display frame.
@@ -521,6 +513,9 @@ public:
      */
     class DisplayFrame {
     public:
+        // Friend class for testing
+        friend class android::scheduler::FrameTimelineTest;
+
         DisplayFrame(std::shared_ptr<TimeStats> timeStats, JankClassificationThresholds thresholds,
                      TraceCookieCounter* traceCookieCounter);
         virtual ~DisplayFrame() = default;
@@ -556,6 +551,7 @@ public:
         // BaseTime is the smallest timestamp in a DisplayFrame.
         // Used for dumping all timestamps relative to the oldest, making it easy to read.
         nsecs_t getBaseTime() const;
+        float getJankScore() const { return mJankScore; }
 
         // Functions to be used only in testing.
         TimelineItem getActuals() const { return mSurfaceFlingerActuals; };
@@ -651,8 +647,7 @@ public:
     std::shared_ptr<SurfaceFrame> createSurfaceFrameForToken(
             const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid, uid_t ownerUid,
             int32_t layerId, std::string layerName, std::string debugName, bool isBuffer, GameMode,
-            int32_t systemContentPriority, LatchedFenceState latchedFenceState, pid_t originPid,
-            uid_t originUid) override;
+            int32_t systemContentPriority, LatchedFenceState latchedFenceState) override;
     void addSurfaceFrame(std::shared_ptr<scheduler::SurfaceFrame> surfaceFrame) override;
     void setSfWakeUp(int64_t token, nsecs_t wakeupTime, Fps refreshRate, Fps renderRate,
                      FrameTimelineDisplayState displayState = {}) override;

@@ -856,7 +856,7 @@ private:
     uint32_t updateLayerCallbacksAndStats(const FrameTimelineInfo&, ResolvedComposerState&,
                                           int64_t desiredPresentTime, bool isAutoTimestamp,
                                           int64_t postTime, uint64_t transactionId,
-                                          LatchedFenceState, int originPid, int originUid)
+                                          LatchedFenceState)
             REQUIRES(mStateLock, kMainThreadContext);
     uint32_t getTransactionFlags() const;
 
