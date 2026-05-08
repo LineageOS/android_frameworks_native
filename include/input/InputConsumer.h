@@ -53,7 +53,7 @@ public:
     /* Contains both the result of the consumption and any unfinished input messages,
      * which must both be handled by the caller. */
     struct ConsumeResult {
-        android::base::Result<void> result;
+        std::expected<void, status_t> result;
         std::vector<InputMessage> unfinishedInputMessages;
     };
 

@@ -48,10 +48,10 @@ std::pair<std::optional<uint32_t>, std::unique_ptr<InputEvent>> FakeInputReceive
         auto [result, unfinishedInputMessages] =
                 mConsumer.consume(&mEventFactory, /*consumeBatches=*/true, -1, &consumeSeq,
                                   &rawEventPtr);
-        if (result.ok()) {
+        if (result.has_value()) {
             status = OK;
         } else {
-            status = result.error().code();
+            status = result.error();
         }
 
         event = std::unique_ptr<InputEvent>(rawEventPtr);

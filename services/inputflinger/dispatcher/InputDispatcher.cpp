@@ -4297,10 +4297,10 @@ int InputDispatcher::handleReceiveCallback(int events, sp<IBinder> connectionTok
         bool gotOne = false;
         status_t status = OK;
         for (;;) {
-            Result<InputPublisher::ConsumerResponse> result =
+            std::expected<InputPublisher::ConsumerResponse, status_t> result =
                     connection->inputPublisher.receiveConsumerResponse();
             if (!result.has_value()) {
-                status = result.error().code();
+                status = result.error();
                 break;
             }
 
