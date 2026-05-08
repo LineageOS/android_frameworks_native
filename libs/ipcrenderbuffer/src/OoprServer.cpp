@@ -37,12 +37,16 @@ void OoprServer::queueRegisterGraphicBuffers(const gui::GraphicBuffersRegisterIn
     }
 
     sp<IBinder> token = info.renderResourceToken;
-    sp<DeathRecipient> recipient = sp<DeathRecipient>::fromExisting(this);
-    status_t status = token->linkToDeath(recipient);
-    if (status != NO_ERROR) {
-        ALOGE("%s: Remote render client unexpectedly exited, error: %d", __func__, status);
-        // Client is likely already dead, do not queue.
-        return;
+
+    if (!token->localBinder()) // <-- This check is just for testing
+    {
+        sp<DeathRecipient> recipient = sp<DeathRecipient>::fromExisting(this);
+        status_t status = token->linkToDeath(recipient);
+        if (status != NO_ERROR) {
+            ALOGE("%s: Remote render client unexpectedly exited, error: %d", __func__, status);
+            // Client is likely already dead, do not queue.
+            return;
+        }
     }
 
     mPendingOps.push([this, info]() {
@@ -51,9 +55,7 @@ void OoprServer::queueRegisterGraphicBuffers(const gui::GraphicBuffersRegisterIn
         for (const auto& buffer : info.buffers) {
             ATRACE_FORMAT("OOPR_register_buffer %" PRIu64, buffer->getId());
 
-            ALOGI("OOPR_register_buffer %" PRIu64, buffer->getId());
-
-            cache->graphicBuffers[buffer->getId()] = buffer;
+            cache->registerBuffer(buffer);
         }
     });
 }
@@ -92,29 +94,14 @@ void OoprServer::binderDied(const wp<IBinder>& binder) {
     mPendingOps.push([this, binder]() { mCaches.erase(binder); });
 }
 
-void drainOoprLayers(const std::vector<OoprLayer>& layers,
-                     std::function<bool(OoprNode& node)> setNodeBufferTexture) {
+void drainOoprLayers(const std::vector<OoprLayer>& layers, OoprRenderFuncs funcs) {
     for (const auto& layer : layers) {
         if (!layer.cache) {
             ALOGE("Layer is missing OOPR cache!");
             continue;
         }
-
-        // Make sure nodes backed by GraphicBuffer have SkImage
-        for (auto&& [handle, node] : layer.cache->nodes) {
-            if (!node.buffer) {
-                continue;
-            }
-            if (node.textureRef) {
-                continue;
-            }
-
-            if (!setNodeBufferTexture(node)) {
-                ALOGE("setNodeBufferTexture failed");
-            }
-        }
-
-        drainRenderCommandBuffer(layer.cache.get(), layer.consumer.get(), layer.targetFrameId);
+        drainRenderCommandBuffer(layer.cache.get(), layer.consumer.get(), layer.targetFrameId,
+                                 funcs);
     }
 }
 

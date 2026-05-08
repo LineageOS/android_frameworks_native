@@ -22,6 +22,8 @@ cc_test {
     shared_libs: [
         "libbase",
         "libcutils",
+        "libui",
+        "libnativewindow",
         "libutils",
         "libgui",
         "liblog",

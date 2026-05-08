@@ -17,6 +17,8 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
 
+#include <android/ipcrenderbuffer/OoprServer.h>
+#include <gui/GraphicBuffersRegisterInfo.h>
 #include <gui/OoprQueue.h>
 
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
@@ -169,9 +171,8 @@ public:
         mIPCRecordingCanvas.startRecording(512, 512);
         doDraw(&mIPCRecordingCanvas);
         mIPCRecordingCanvas.endRecording();
-        renderCommandBufferToCanvas(
-                &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {},
-                frameId);
+        renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
+                                    mIPCCanvasBackend.canvas, frameId);
     }
 
     bool compareRendering(const std::function<void(SkCanvas*)>& doDraw, const char* testName) {
@@ -462,9 +463,10 @@ TEST_F(IPCRecordingCanvasTest, RenderTarget) {
     mIPCRecordingCanvas.endRecording();
 
     // Replay
-    renderCommandBufferToCanvas(
-            &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {},
-            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId());
+    renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
+                                mIPCCanvasBackend.canvas,
+                                mIPCRecordingCanvas.getRenderCommandBufferProducer()
+                                        ->getProducerFrameId());
 
     // Verify
     sk_sp<SkSurface> expectedSurface =
@@ -588,9 +590,10 @@ TEST_F(IPCRecordingCanvasTest, CreateAndRenderToSurface) {
     mIPCRecordingCanvas.endRecording();
 
     // Replay
-    renderCommandBufferToCanvas(
-            &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {},
-            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId());
+    renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
+                                mIPCCanvasBackend.canvas,
+                                mIPCRecordingCanvas.getRenderCommandBufferProducer()
+                                        ->getProducerFrameId());
 
     // Verify
     auto it = mServerCache.nodes.find(nodeHandle);
@@ -652,8 +655,8 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
     // Skip 1st frame and render frame id 2
     drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, 2);
 
-    renderCommandBufferToCanvas(
-            &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {}, 2);
+    renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
+                                mIPCCanvasBackend.canvas, 2);
 
     // If skipping works correctly, the canvas should be entirely BLUE (Frame 2),
     // and Frame 1's main render target should have been dropped.
@@ -727,9 +730,8 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) {
                                       nullptr, SkCanvas::kStrict_SrcRectConstraint);
     mIPCRecordingCanvas.endRecording();
 
-
-    renderCommandBufferToCanvas(
-            &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {}, 1);
+    renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
+                                mIPCCanvasBackend.canvas, 1);
 
     // Verify
     SoftwareSurfaceAndCanvas expectedCanvas(512, 512);
@@ -795,11 +797,106 @@ TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) {
 
     mIPCRecordingCanvas.endRecording();
 
-    renderCommandBufferToCanvas(
-            &mServerCache, &mRenderCommandBufferConsumer, mIPCCanvasBackend.canvas, [&](int) {},
-            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId());
+    renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
+                                mIPCCanvasBackend.canvas,
+                                mIPCRecordingCanvas.getRenderCommandBufferProducer()
+                                        ->getProducerFrameId());
 
     // The surface should now have an image updated with the filtered snapshot
     ASSERT_NE(mServerCache.nodes[nodeHandle].images[kOoprNodeImageIndex_Filter].get(), nullptr);
+}
+
+TEST_F(IPCRecordingCanvasTest, SharedGraphicBuffer) NO_THREAD_SAFETY_ANALYSIS {
+    // Create a shared GraphicBuffer
+    sp<GraphicBuffer> sharedBuffer =
+            sp<GraphicBuffer>::make(100u, 100u, PIXEL_FORMAT_RGBA_8888, 1u,
+                                    (uint64_t)(GraphicBuffer::USAGE_HW_TEXTURE |
+                                               GraphicBuffer::USAGE_SW_READ_OFTEN |
+                                               GraphicBuffer::USAGE_SW_WRITE_OFTEN),
+                                    std::string("SharedGraphicBufferTest"));
+    ASSERT_NE(sharedBuffer, nullptr);
+    uint64_t bufferId = sharedBuffer->getId();
+
+    // Assign the same buffer to two different nodes in the client cache
+    OoprNodeHandle handle1{.id = 1, .kind = kOoprNodeKind_HwuiBitmap};
+    OoprNodeHandle handle2{.id = 2, .kind = kOoprNodeKind_HwuiBitmap};
+
+    mClientCache.createNode(handle1);
+    mClientCache.createNode(handle2);
+
+    mClientCache.setNodeGraphicBuffer(handle1, sharedBuffer);
+    mClientCache.setNodeGraphicBuffer(handle2, sharedBuffer);
+
+    // Verify client-side refcount
+    ASSERT_EQ(mClientCache.textures[bufferId].refCount, 2u);
+    ASSERT_FALSE(mClientCache.textures[bufferId].sent);
+
+    // Flush to canvas
+    mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    std::vector<sp<GraphicBuffer>> buffersToRegister =
+            mClientCache.flushToCanvas(&mIPCRecordingCanvas);
+    mIPCRecordingCanvas.endRecording();
+
+    // Verify only one buffer is in the registration list
+    ASSERT_EQ(buffersToRegister.size(), 1u);
+    ASSERT_EQ(buffersToRegister[0]->getId(), bufferId);
+    ASSERT_TRUE(mClientCache.textures[bufferId].sent);
+
+    // Register buffer with OoprServer
+    sp<OoprServer> ooprServer = sp<OoprServer>::make();
+    gui::GraphicBuffersRegisterInfo info;
+    info.buffers = buffersToRegister;
+    info.renderResourceToken = new BBinder();
+    ooprServer->queueRegisterGraphicBuffers(info);
+    ooprServer->processPendingOperations();
+
+    std::shared_ptr<OoprServerCache> serverCache = ooprServer->getCache(info.renderResourceToken);
+
+    // Replay on server
+    uint64_t targetFrameId =
+            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId();
+    drainRenderCommandBuffer(serverCache.get(), &mRenderCommandBufferConsumer, targetFrameId + 1);
+
+    // Verify server-side state
+    // Both nodes should have the same buffer
+    auto it1 = serverCache->nodes.find(handle1);
+    auto it2 = serverCache->nodes.find(handle2);
+    ASSERT_NE(it1, serverCache->nodes.end()) << "handle1 not found in server cache";
+    ASSERT_NE(it2, serverCache->nodes.end()) << "handle2 not found in server cache";
+    ASSERT_EQ(it1->second.graphicBufferId, bufferId);
+    ASSERT_EQ(it2->second.graphicBufferId, bufferId);
+
+    // Server-side refcount should be 2 (one for each node)
+    ASSERT_NE(serverCache->textures.find(bufferId), serverCache->textures.end());
+    ASSERT_EQ(serverCache->textures[bufferId].refCount, 2u);
+
+    // Destroy one node and verify refcount
+    mClientCache.destroyNode(handle1);
+    mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    mClientCache.flushToCanvas(&mIPCRecordingCanvas);
+    mIPCRecordingCanvas.endRecording();
+
+    drainRenderCommandBuffer(serverCache.get(), &mRenderCommandBufferConsumer,
+                             mIPCRecordingCanvas.getRenderCommandBufferProducer()
+                                             ->getProducerFrameId() +
+                                     1);
+
+    ASSERT_EQ(serverCache->nodes.count(handle1), 0u);
+    ASSERT_NE(serverCache->textures.find(bufferId), serverCache->textures.end());
+    ASSERT_EQ(serverCache->textures[bufferId].refCount, 1u);
+
+    // Destroy the second node and verify buffer is removed from cache
+    mClientCache.destroyNode(handle2);
+    mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    mClientCache.flushToCanvas(&mIPCRecordingCanvas);
+    mIPCRecordingCanvas.endRecording();
+
+    drainRenderCommandBuffer(serverCache.get(), &mRenderCommandBufferConsumer,
+                             mIPCRecordingCanvas.getRenderCommandBufferProducer()
+                                             ->getProducerFrameId() +
+                                     1);
+
+    ASSERT_EQ(serverCache->nodes.count(handle2), 0u);
+    ASSERT_EQ(serverCache->textures.count(bufferId), 0u);
 }
 } // namespace android

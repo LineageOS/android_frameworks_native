@@ -514,6 +514,29 @@ void SkiaRenderEngine::ensureContextsCreated() {
     }
 
     std::tie(mContext, mProtectedContext) = createContexts();
+
+    mOoprFuncs =
+            OoprRenderFuncs{.createHardwareSurface = [&](int32_t width,
+                                                         int32_t height) -> sk_sp<SkSurface> {
+                                return getActiveContext()->createRenderTarget(
+                                        SkImageInfo::MakeN32Premul(width, height));
+                            },
+
+                            .getOrCreateBackendTexture =
+                                    [&](sp<GraphicBuffer> buffer)
+                                            NO_THREAD_SAFETY_ANALYSIS -> sk_sp<SkImage> {
+                                std::shared_ptr<AutoBackendTexture::LocalRef> ref =
+                                        getOrCreateBackendTexture(buffer, /*isRenderTarget=*/false);
+                                if (!ref) {
+                                    return nullptr;
+                                }
+                                return ref->makeImage(ui::Dataspace::SRGB, kPremul_SkAlphaType);
+                            },
+
+                            .unmapExternalTexture =
+                                    [&](sp<GraphicBuffer> buffer) NO_THREAD_SAFETY_ANALYSIS {
+                                        unmapExternalTextureBufferLocked(std::move(buffer));
+                                    }};
 }
 
 void SkiaRenderEngine::mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer,
@@ -559,9 +582,7 @@ void SkiaRenderEngine::mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer,
     }
 }
 
-void SkiaRenderEngine::unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) {
-    SFTRACE_CALL();
-    std::lock_guard<std::mutex> lock(mRenderingMutex);
+void SkiaRenderEngine::unmapExternalTextureBufferLocked(sp<GraphicBuffer>&& buffer) {
     if (const auto& iter = mGraphicBufferExternalRefs.find(buffer->getId());
         iter != mGraphicBufferExternalRefs.end()) {
         if (iter->second == 0) {
@@ -595,6 +616,12 @@ void SkiaRenderEngine::unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) {
             useProtectedContext(inProtected);
         }
     }
+}
+
+void SkiaRenderEngine::unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) {
+    SFTRACE_CALL();
+    std::lock_guard<std::mutex> lock(mRenderingMutex);
+    unmapExternalTextureBufferLocked(std::move(buffer));
 }
 
 std::shared_ptr<AutoBackendTexture::LocalRef> SkiaRenderEngine::getOrCreateBackendTexture(
@@ -1654,12 +1681,6 @@ void SkiaRenderEngine::drawLayersInternal(
             layer.renderCommandBufferConsumer) {
             SFTRACE_NAME("RenderCommandBuffer");
 
-            layer.ooprCache->createHardwareSurface = [&](int32_t width,
-                                                         int32_t height) -> sk_sp<SkSurface> {
-                return getActiveContext()->createRenderTarget(
-                        SkImageInfo::MakeN32Premul(width, height));
-            };
-
             if (!bounds.isEmpty()) {
                 // Clip rect could be converted to bounds by getBoundsAndClip.
                 canvas->clipRRect(bounds);
@@ -1668,9 +1689,9 @@ void SkiaRenderEngine::drawLayersInternal(
             if (layer.alpha != 1.0f) {
                 canvas->saveLayerAlphaf(nullptr, layer.alpha);
             }
-            renderCommandBufferToCanvas(
-                    layer.ooprCache.get(), layer.renderCommandBufferConsumer.get(), canvas,
-                    [&](int) {}, layer.renderCommandBufferFrameId);
+            renderCommandBufferToCanvas(layer.ooprCache.get(),
+                                        layer.renderCommandBufferConsumer.get(), canvas,
+                                        layer.renderCommandBufferFrameId, mOoprFuncs);
             if (layer.alpha != 1.0f) {
                 canvas->restore();
             }
@@ -1960,21 +1981,7 @@ void SkiaRenderEngine::dump(std::string& result) {
 
 void SkiaRenderEngine::drainOOPRBuffers(const std::vector<OoprLayer>& layers) {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
-
-    // We lock mRenderingMutex for getOrCreateBackendTexture
-    // but we need NO_THREAD_SAFETY_ANALYSIS because the compiler
-    // doesn't know when the lambda will be called
-    drainOoprLayers(layers, [&](OoprNode& node) NO_THREAD_SAFETY_ANALYSIS {
-        std::shared_ptr<AutoBackendTexture::LocalRef> ref =
-                getOrCreateBackendTexture(node.buffer, /*isRenderTarget=*/false);
-        if (!ref) {
-            return false;
-        }
-        node.textureRef = ref;
-        node.images[kOoprNodeImageIndex_Raw] =
-                ref->makeImage(ui::Dataspace::SRGB, kPremul_SkAlphaType);
-        return true;
-    });
+    drainOoprLayers(layers, mOoprFuncs);
 }
 
 } // namespace skia

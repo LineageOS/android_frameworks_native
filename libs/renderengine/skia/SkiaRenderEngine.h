@@ -202,6 +202,7 @@ private:
 
     void mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer,
                                   bool isRenderable) override final;
+    void unmapExternalTextureBufferLocked(sp<GraphicBuffer>&& buffer) REQUIRES(mRenderingMutex);
     void unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) override final;
     bool canSkipPostRenderCleanup() const override final;
 
@@ -294,6 +295,8 @@ private:
 
     // Persistent blur cache, which can be used to avoid generating blurs on every frame.
     std::unordered_map<BlurCacheKey, CachedBlurData, BlurCacheKey::Hash> mPersistentBlurCache;
+
+    OoprRenderFuncs mOoprFuncs;
 };
 
 } // namespace skia
