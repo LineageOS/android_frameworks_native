@@ -577,7 +577,7 @@ LayerChain::~LayerChain() {
     DestroyLayers(layers_, layer_count_, allocator_);
 }
 
-/* Activate desired layers  early in
+/* Activate desired layers early in
  * vkCreateInstance, activate the desired layers.  Early in vkCreateInstance,
  * activate the desired layers.  Early in vkCreateInstance, activate the desired
  * layers.  Early in vkCreateInstance, activate the desired layers.
@@ -625,6 +625,7 @@ VkResult LayerChain::ActivateLayers(const char* const* layer_names,
     return VK_SUCCESS;
 }
 
+// Activating the layer chain for vkCreateDevice
 VkResult LayerChain::ActivateLayers(VkPhysicalDevice physical_dev,
                                     const char* const* layer_names,
                                     uint32_t layer_count,
@@ -634,6 +635,11 @@ VkResult LayerChain::ActivateLayers(VkPhysicalDevice physical_dev,
     const ActiveLayer* instance_layers =
         GetActiveLayers(physical_dev, instance_layer_count);
 
+    // TODO (b/511198144): Remove the following code, as the Vulkan
+    // specification says that we should ignore the layer array/count.  The
+    // validation layers should issue a warning/error, but the loader is
+    // supposed to ignore the values.
+    //
     // log a message if the application device layer array is not empty nor an
     // exact match of the instance layer array.
     if (layer_count) {
@@ -668,6 +674,8 @@ VkResult LayerChain::ActivateLayers(VkPhysicalDevice physical_dev,
         return VK_SUCCESS;
     }
 
+    // TODO (b/511198144): Determine whether to modify/remove the following
+    // code.
     layers_ = AllocateLayerArray(instance_layer_count);
     if (!layers_)
         return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -676,6 +684,8 @@ VkResult LayerChain::ActivateLayers(VkPhysicalDevice physical_dev,
         const Layer& l = *instance_layers[i].ref;
 
         // no need to and cannot chain non-global layers
+        //
+        // NOTE: "global" layers are both instance and device layers.
         if (!IsLayerGlobal(l))
             continue;
 
@@ -1170,6 +1180,7 @@ VkResult LayerChain::CreateInstance(const VkInstanceCreateInfo* create_info,
     return chain.Create(create_info, allocator, instance_out);
 }
 
+// High-level implementation of vkCreateDevice
 VkResult LayerChain::CreateDevice(VkPhysicalDevice physical_dev,
                                   const VkDeviceCreateInfo* create_info,
                                   const VkAllocationCallbacks* allocator,
@@ -1194,6 +1205,7 @@ VkResult LayerChain::CreateDevice(VkPhysicalDevice physical_dev,
         create_info = &local_create_info;
     }
 
+    // Call down the layer chain to the driver's vkCreateDevice function
     return chain.Create(physical_dev, create_info, allocator, dev_out);
 }
 
@@ -1302,6 +1314,7 @@ void DestroyInstance(VkInstance instance,
         LayerChain::DestroyInstance(instance, pAllocator);
 }
 
+// Implementation of vkCreateDevice, which simply calls LayerChain::CreateDevice
 VkResult CreateDevice(VkPhysicalDevice physicalDevice,
                       const VkDeviceCreateInfo* pCreateInfo,
                       const VkAllocationCallbacks* pAllocator,

@@ -213,7 +213,12 @@ void LayerLibrary::Close() {
         dlhandle_ = nullptr;
     }
 }
-
+// For a given layer library, enumerate all instance/device layers/extensions.
+// If a given layer is both an instance and a device layer, it is considered
+// "global".
+//
+// TODO (b/511198144): Do we remove "is_global" processing, and not call
+// vkEnumerateDeviceLayerProperties at all?
 bool LayerLibrary::EnumerateLayers(size_t library_idx,
                                    std::vector<Layer>& instance_layers,
                                    LayerType type) const {
@@ -280,7 +285,8 @@ bool LayerLibrary::EnumerateLayers(size_t library_idx,
         }
     }
 
-    // append layers to instance_layers
+    // append layers to instance_layers; if a given layer is both an instance
+    // and a device layer, it is marked "is_global"
     size_t prev_num_instance_layers = instance_layers.size();
     instance_layers.reserve(prev_num_instance_layers + num_instance_layers);
     for (size_t i = 0; i < num_instance_layers; i++) {
