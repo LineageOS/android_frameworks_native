@@ -27,6 +27,8 @@ use crate::instance_data::{
 use crate::package_manager::PackageManager;
 use crate::payload::VmPayload;
 use crate::vsock_selinux::connect_with_cid_port_context;
+use android_aiseal_flags::aiseal_enable_ramdump;
+
 use aiseal_internal_service_aidl::aidl::com::android::internal::aiseal::IAiSealInternalService::{
     BnAiSealInternalService, IAiSealInternalService,
 };
@@ -173,6 +175,8 @@ fn try_main() -> Result<()> {
         "Starting VM: debuggable={}, protected_vm={}",
         aiseal_config.debuggable, aiseal_config.protected_vm
     );
+    // Check the flag to determine if ramdump should be enabled
+    let ramdump = aiseal_enable_ramdump() && aiseal_config.debuggable;
 
     let config = VirtualMachineConfig::AppConfig(VirtualMachineAppConfig {
         name: String::from("AiSeal"),
@@ -190,6 +194,7 @@ fn try_main() -> Result<()> {
         memoryMib: aiseal_config.memory_mib,
         cpuOptions: CpuOptions { cpuTopology: CpuTopology::CpuCount(1) },
         customConfig: custom_config,
+        ramdump,
         ..Default::default()
     });
 
