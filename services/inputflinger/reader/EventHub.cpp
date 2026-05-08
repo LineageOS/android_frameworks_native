@@ -310,9 +310,15 @@ static std::vector<std::filesystem::path> allFilesInPath(const std::filesystem::
     std::vector<std::filesystem::path> nodes;
     std::error_code errorCode;
     auto iter = std::filesystem::directory_iterator(path, errorCode);
-    while (!errorCode && iter != std::filesystem::directory_iterator()) {
+    if (errorCode) {
+        ALOGE("Could not open directory %s: %s", path.c_str(), errorCode.message().c_str());
+        return nodes;
+    }
+    while (iter != std::filesystem::directory_iterator()) {
         nodes.push_back(iter->path());
-        iter++;
+        iter.increment(errorCode);
+        LOG_ALWAYS_FATAL_IF(errorCode.value() != 0, "Error iterating directory %s: %s",
+                            path.c_str(), errorCode.message().c_str());
     }
     return nodes;
 }
@@ -2342,14 +2348,10 @@ void EventHub::wake() {
 }
 
 void EventHub::scanDevicesLocked() {
-    status_t result;
     std::error_code errorCode;
 
     if (std::filesystem::exists(DEVICE_INPUT_PATH, errorCode)) {
-        result = scanDirLocked(DEVICE_INPUT_PATH);
-        if (result < 0) {
-            ALOGE("scan dir failed for %s", DEVICE_INPUT_PATH);
-        }
+        scanDirLocked(DEVICE_INPUT_PATH);
     } else {
         if (errorCode) {
             ALOGW("Could not run filesystem::exists() due to error %d : %s.", errorCode.value(),
@@ -2357,10 +2359,7 @@ void EventHub::scanDevicesLocked() {
         }
     }
     if (isV4lScanningEnabled()) {
-        result = scanVideoDirLocked(DEVICE_PATH);
-        if (result != OK) {
-            ALOGE("scan video dir failed for %s", DEVICE_PATH);
-        }
+        scanVideoDirLocked(DEVICE_PATH);
     }
     if (mDevices.find(ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID) == mDevices.end()) {
         createVirtualKeyboardLocked();
@@ -3132,24 +3131,36 @@ void EventHub::handleNotifyEventLocked(const inotify_event& event) {
     }
 }
 
-status_t EventHub::scanDirLocked(const std::string& dirname) {
-    for (const auto& entry : std::filesystem::directory_iterator(dirname)) {
-        openDeviceLocked(entry.path());
+void EventHub::scanDirLocked(const std::string& dirname) {
+    std::error_code errorCode;
+    auto iter = std::filesystem::directory_iterator(dirname, errorCode);
+    LOG_ALWAYS_FATAL_IF(errorCode.value() != 0, "Could not open directory %s: %s", dirname.c_str(),
+                        errorCode.message().c_str());
+    while (iter != std::filesystem::directory_iterator()) {
+        openDeviceLocked(iter->path());
+        iter.increment(errorCode);
+        LOG_ALWAYS_FATAL_IF(errorCode.value() != 0, "Error iterating directory %s: %s",
+                            dirname.c_str(), errorCode.message().c_str());
     }
-    return 0;
 }
 
 /**
  * Look for all dirname/v4l-touch* devices, and open them.
  */
-status_t EventHub::scanVideoDirLocked(const std::string& dirname) {
-    for (const auto& entry : std::filesystem::directory_iterator(dirname)) {
-        if (isV4lTouchNode(entry.path())) {
-            ALOGI("Found touch video device %s", entry.path().c_str());
-            openVideoDeviceLocked(entry.path());
+void EventHub::scanVideoDirLocked(const std::string& dirname) {
+    std::error_code errorCode;
+    auto iter = std::filesystem::directory_iterator(dirname, errorCode);
+    LOG_ALWAYS_FATAL_IF(errorCode.value() != 0, "Could not open video directory %s: %s",
+                        dirname.c_str(), errorCode.message().c_str());
+    while (iter != std::filesystem::directory_iterator()) {
+        if (isV4lTouchNode(iter->path())) {
+            ALOGI("Found touch video device %s", iter->path().c_str());
+            openVideoDeviceLocked(iter->path());
         }
+        iter.increment(errorCode);
+        LOG_ALWAYS_FATAL_IF(errorCode.value() != 0, "Error iterating directory %s: %s",
+                            dirname.c_str(), errorCode.message().c_str());
     }
-    return OK;
 }
 
 bool EventHub::setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) {
