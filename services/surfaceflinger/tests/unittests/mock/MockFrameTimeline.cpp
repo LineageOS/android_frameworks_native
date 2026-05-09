@@ -19,7 +19,7 @@
 namespace android::mock {
 
 // Explicit default instantiation is recommended.
-FrameTimeline::FrameTimeline(std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid)
+FrameTimeline::FrameTimeline(std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid)
       : android::scheduler::impl::FrameTimeline(timeStats, surfaceFlingerPid) {}
 FrameTimeline::~FrameTimeline() = default;
 

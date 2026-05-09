@@ -472,7 +472,7 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory, SkipInitializationTag)
         mPid(getpid()),
         mTimeStats(std::make_shared<impl::TimeStats>()),
         mFrameTracer(mFactory.createFrameTracer()),
-        mFrameTimeline(mFactory.createFrameTimeline(mTimeStats, mPid)),
+        mFrameTimeline(mFactory.createFrameTimeline(mTimeStats, gui::Pid(mPid))),
         mCompositionEngine(mFactory.createCompositionEngine()),
         mOffloadedCompositionEngine(mFactory.createCompositionEngine()),
         mHwcServiceName(base::GetProperty("debug.sf.hwc_service_name"s, "default"s)),
@@ -5535,8 +5535,8 @@ bool SurfaceFlinger::applyTransactionsLocked(std::vector<QueuedTransactionState>
                                       transaction.desiredPresentTime, transaction.isAutoTimestamp,
                                       std::move(transaction.uncacheBufferIds), transaction.postTime,
                                       transaction.hasListenerCallbacks,
-                                      transaction.listenerCallbacks, transaction.originPid,
-                                      transaction.originUid, transaction.id,
+                                      transaction.listenerCallbacks,
+                                      transaction.callingPidForFrameTimeline, transaction.id,
                                       transaction.latchedFenceState);
     }
     return needsTraversal;
@@ -5710,6 +5710,8 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
         }
     }
 
+    const gui::Pid callingPidForFrameTimeline =
+            originPid > 0 ? gui::Pid(originPid) : transactionState.mOriginPidForFrameTimeline;
     QueuedTransactionState state{transactionState.mFrameTimelineInfo,
                                  std::move(resolvedStates),
                                  std::move(transactionState.mDisplayStates),
@@ -5724,6 +5726,7 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
                                  transactionState.mCallbacks.mFlattenedListenerCallbacks,
                                  originPid,
                                  originUid,
+                                 callingPidForFrameTimeline,
                                  transactionState.getId(),
                                  transactionState.mMergedTransactionIds,
                                  transactionState.mEarlyWakeupInfos,
@@ -5784,8 +5787,8 @@ bool SurfaceFlinger::applyTransactionState(
         const InputWindowCommands& inputWindowCommands, const int64_t desiredPresentTime,
         bool isAutoTimestamp, const std::vector<uint64_t>& uncacheBufferIds, const int64_t postTime,
         bool hasListenerCallbacks, const std::vector<ListenerCallbacks>& listenerCallbacks,
-        int originPid, int originUid, uint64_t transactionId, LatchedFenceState latchedFenceState)
-        REQUIRES(mStateLock) {
+        gui::Pid callingPidForFrameTimeline, uint64_t transactionId,
+        LatchedFenceState latchedFenceState) REQUIRES(mStateLock) {
     uint32_t transactionFlags = 0;
 
     // start and end registration for listeners w/ no surface so they can get their callback.  Note
@@ -5799,7 +5802,7 @@ bool SurfaceFlinger::applyTransactionState(
         clientStateFlags |=
                 updateLayerCallbacksAndStats(frameTimelineInfo, resolvedState, desiredPresentTime,
                                              isAutoTimestamp, postTime, transactionId,
-                                             latchedFenceState);
+                                             latchedFenceState, callingPidForFrameTimeline);
     }
 
     transactionFlags |= clientStateFlags;
@@ -5947,7 +5950,8 @@ bool SurfaceFlinger::callingThreadHasUnscopedSurfaceFlingerAccess(bool usePermis
 uint32_t SurfaceFlinger::updateLayerCallbacksAndStats(
         const FrameTimelineInfo& frameTimelineInfo, ResolvedComposerState& composerState,
         int64_t desiredPresentTime, bool isAutoTimestamp, int64_t postTime, uint64_t transactionId,
-        LatchedFenceState latchedFenceState) REQUIRES(mStateLock) {
+        LatchedFenceState latchedFenceState, gui::Pid callingPidForFrameTimeline)
+        REQUIRES(mStateLock) {
     layer_state_t& s = composerState.state;
 
     std::vector<ListenerCallbacks> filteredListeners;
@@ -6024,7 +6028,8 @@ uint32_t SurfaceFlinger::updateLayerCallbacksAndStats(
     }
     if (what & layer_state_t::eSidebandStreamChanged) {
         if (layer->setSidebandStream(s.sidebandStream, frameTimelineInfo, postTime, gameMode,
-                                     systemContentPriority, latchedFenceState))
+                                     systemContentPriority, latchedFenceState,
+                                     callingPidForFrameTimeline))
             flags |= eTraversalNeeded;
     }
     if (what & layer_state_t::eDataspaceChanged) {
@@ -6058,7 +6063,8 @@ uint32_t SurfaceFlinger::updateLayerCallbacksAndStats(
         layer->setRenderCommandBufferFrameId(s.renderCommandBufferFrameId,
                                              s.renderCommandBufferFrameIdQueueTime, postTime,
                                              desiredPresentTime, isAutoTimestamp, frameTimelineInfo,
-                                             gameMode, systemContentPriority, latchedFenceState);
+                                             gameMode, systemContentPriority, latchedFenceState,
+                                             callingPidForFrameTimeline);
     }
     if (what & layer_state_t::eBufferChanged) {
         std::optional<ui::Transform::RotationFlags> transformHint = std::nullopt;
@@ -6074,14 +6080,16 @@ uint32_t SurfaceFlinger::updateLayerCallbacksAndStats(
         layer->setCornerRadii(cornerRadii);
         if (layer->setBuffer(composerState.externalTexture, *s.bufferData, postTime,
                              desiredPresentTime, isAutoTimestamp, frameTimelineInfo, gameMode,
-                             systemContentPriority, latchedFenceState)) {
+                             systemContentPriority, latchedFenceState,
+                             callingPidForFrameTimeline)) {
             flags |= eTraversalNeeded;
         }
         mLayersWithQueuedFrames.emplace(layer, gameMode);
     } else if (frameTimelineInfo.vsyncId != FrameTimelineInfo::INVALID_VSYNC_ID) {
         layer->setFrameTimelineVsyncForBufferlessTransaction(frameTimelineInfo, postTime, gameMode,
                                                              systemContentPriority,
-                                                             latchedFenceState);
+                                                             latchedFenceState,
+                                                             callingPidForFrameTimeline);
     }
 
     if (!(what & layer_state_t::eBufferChanged) && !(what & layer_state_t::eRenderCommandBufferFrameIdChanged)) {

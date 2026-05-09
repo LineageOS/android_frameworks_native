@@ -836,7 +836,7 @@ void removeDeadBufferCallback(void* /*context*/, uint64_t graphicBufferId) {
 
 // ---------------------------------------------------------------------------
 
-SurfaceComposerClient::Transaction::Transaction() {
+SurfaceComposerClient::Transaction::Transaction() : mState(gui::Pid(getpid())) {
     mState.mId = generateId();
     mTransactionCompletedListener = TransactionCompletedListener::getInstance();
 }
@@ -1058,7 +1058,8 @@ std::vector<uint64_t> SurfaceComposerClient::Transaction::getMergedTransactionId
 void SurfaceComposerClient::doUncacheBufferTransaction(uint64_t cacheId) {
     sp<ISurfaceComposer> sf(ComposerService::getComposerService());
 
-    TransactionState state(generateId(), ISurfaceComposer::eOneWay, systemTime(), true);
+    TransactionState state(generateId(), ISurfaceComposer::eOneWay, systemTime(), true,
+                           gui::Pid(getpid()));
     client_cache_t uncacheBuffer;
     uncacheBuffer.token = BufferCache::getInstance().getToken();
     uncacheBuffer.id = cacheId;

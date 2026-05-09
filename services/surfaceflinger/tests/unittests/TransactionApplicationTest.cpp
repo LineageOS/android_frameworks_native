@@ -464,7 +464,7 @@ public:
                                      transaction.transactionState.mDesiredPresentTime,
                                      transaction.transactionState.mIsAutoTimestamp, {},
                                      systemTime(), mHasListenerCallbacks, mCallbacks, getpid(),
-                                     static_cast<int>(getuid()),
+                                     static_cast<int>(getuid()), gui::Pid(getpid()),
                                      transaction.transactionState.getId(),
                                      transaction.transactionState.mMergedTransactionIds,
                                      transaction.transactionState.mEarlyWakeupInfos,

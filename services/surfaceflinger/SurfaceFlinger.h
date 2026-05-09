@@ -831,7 +831,7 @@ private:
                                const std::vector<uint64_t>& uncacheBufferIds,
                                const int64_t postTime, bool hasListenerCallbacks,
                                const std::vector<ListenerCallbacks>& listenerCallbacks,
-                               int originPid, int originUid, uint64_t transactionId,
+                               gui::Pid callingPidForFrameTimeline, uint64_t transactionId,
                                LatchedFenceState latchedFenceState)
             REQUIRES(mStateLock, kMainThreadContext);
     // Flush pending transactions that were presented after desiredPresentTime.
@@ -856,7 +856,7 @@ private:
     uint32_t updateLayerCallbacksAndStats(const FrameTimelineInfo&, ResolvedComposerState&,
                                           int64_t desiredPresentTime, bool isAutoTimestamp,
                                           int64_t postTime, uint64_t transactionId,
-                                          LatchedFenceState)
+                                          LatchedFenceState, gui::Pid callingPidForFrameTimeline)
             REQUIRES(mStateLock, kMainThreadContext);
     uint32_t getTransactionFlags() const;
 
