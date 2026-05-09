@@ -36,8 +36,8 @@ using CallbackToken = scheduler::VSyncDispatch::CallbackToken;
 
 struct NoOpCompositor final : ICompositor {
     void configure() override {}
-    bool commit(PhysicalDisplayId, const scheduler::FrameTargets&) override { return false; }
-    CompositeResultsPerDisplay composite(PhysicalDisplayId,
+    bool commit(DisplayIdVariant, const scheduler::FrameTargets&) override { return false; }
+    CompositeResultsPerDisplay composite(DisplayIdVariant,
                                          const scheduler::FrameTargeters&) override {
         return {};
     }

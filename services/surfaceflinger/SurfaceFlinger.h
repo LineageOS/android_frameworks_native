@@ -687,9 +687,9 @@ private:
 
     // ICompositor overrides:
     void configure() override REQUIRES(kMainThreadContext);
-    bool commit(PhysicalDisplayId pacesetterId, const scheduler::FrameTargets&) override
+    bool commit(DisplayIdVariant pacesetterId, const scheduler::FrameTargets&) override
             REQUIRES(kMainThreadContext);
-    CompositeResultsPerDisplay composite(PhysicalDisplayId pacesetterId,
+    CompositeResultsPerDisplay composite(DisplayIdVariant pacesetterId,
                                          const scheduler::FrameTargeters&) override
             REQUIRES(kMainThreadContext);
 
@@ -707,7 +707,7 @@ private:
     void onCommitNotComposited() override
             REQUIRES(kMainThreadContext);
     void vrrDisplayIdle(PhysicalDisplayId displayId, bool idle) override;
-    void enableLayerCachingTexturePool(PhysicalDisplayId, bool enable) override
+    void enableLayerCachingTexturePool(DisplayIdVariant, bool enable) override
             REQUIRES(kMainThreadContext);
 
     // ICEPowerCallback overrides:
@@ -786,11 +786,12 @@ private:
 
     // TODO(b/241285191): Look up RefreshRateSelector on Scheduler to remove redundant parameter.
     std::pair<status_t, DesiredDisplayModeResult> applyRefreshRateSelectorPolicy(
-            PhysicalDisplayId, const scheduler::RefreshRateSelector&,
+            DisplayIdVariant, const scheduler::RefreshRateSelector&,
             sp<IBinder> displaySyncToken = nullptr)
             REQUIRES(mStateLock, mModeTransitionMutex, kMainThreadContext);
 
-    void updateWorkDuration(PhysicalDisplayId, const gui::DisplayModeSpecs::WorkDuration&);
+    void updateWorkDuration(DisplayIdVariant, const scheduler::RefreshRateSelector&,
+                            const gui::DisplayModeSpecs::WorkDuration&);
 
     void commitTransactions() REQUIRES(kMainThreadContext, mStateLock);
     void commitTransactionsLocked(uint32_t transactionFlags)
@@ -1079,21 +1080,13 @@ private:
                 .value();
     }
 
-    sp<const DisplayDevice> getDisplayDeviceLocked(PhysicalDisplayId id) const
-            REQUIRES(mStateLock) {
-        return const_cast<SurfaceFlinger*>(this)->getDisplayDeviceLocked(id);
-    }
-
-    sp<DisplayDevice> getDisplayDeviceLocked(PhysicalDisplayId id) REQUIRES(mStateLock) {
-        if (const auto token = getPhysicalDisplayTokenLocked(id)) {
-            return getDisplayDeviceLocked(token);
-        }
-        return nullptr;
+    sp<DisplayDevice> getDisplayDeviceLocked(DisplayId id) REQUIRES(mStateLock) {
+        // TODO(b/182939859): Replace tokens with IDs for display lookup.
+        return findDisplay([id](const auto& display) { return display.getId() == id; });
     }
 
     sp<const DisplayDevice> getDisplayDeviceLocked(DisplayId id) const REQUIRES(mStateLock) {
-        // TODO(b/182939859): Replace tokens with IDs for display lookup.
-        return findDisplay([id](const auto& display) { return display.getId() == id; });
+        return const_cast<SurfaceFlinger*>(this)->getDisplayDeviceLocked(id);
     }
 
     std::shared_ptr<compositionengine::Display> getCompositionDisplayLocked(DisplayId id) const
@@ -1109,7 +1102,7 @@ private:
     }
 
     sp<DisplayDevice> getPacesetterDisplayLocked() REQUIRES(mStateLock) {
-        return getDisplayDeviceLocked(mScheduler->getPacesetterDisplayId());
+        return getDisplayDeviceLocked(asDisplayId(mScheduler->getPacesetterDisplayId()));
     }
 
     sp<const DisplayDevice> getPacesetterDisplay() const EXCLUDES(mStateLock) {
@@ -1196,7 +1189,7 @@ private:
     /*
      * Compositing
      */
-    void onCompositionPresented(PhysicalDisplayId pacesetterId, const scheduler::FrameTargeters&,
+    void onCompositionPresented(DisplayIdVariant pacesetterId, const scheduler::FrameTargeters&,
                                 nsecs_t presentStartTime) REQUIRES(kMainThreadContext);
 
     /*
@@ -1226,7 +1219,7 @@ private:
             std::shared_ptr<compositionengine::Display> compositionDisplay,
             const DisplayDeviceState& state,
             const sp<compositionengine::DisplaySurface>& displaySurface,
-            const sp<Surface>& compositionSurface) REQUIRES(mStateLock);
+            const sp<Surface>& compositionSurface) REQUIRES(mStateLock, kMainThreadContext);
     void processDisplayChangesLocked()
             REQUIRES(mStateLock, mModeTransitionMutex, kMainThreadContext);
     void processDisplayAdded(const wp<IBinder>& displayToken, const DisplayDeviceState&)
@@ -1773,12 +1766,12 @@ private:
     void sfdo_scheduleComposite();
     void sfdo_scheduleCommit();
     void sfdo_forceClientComposition(bool enabled);
-    status_t sfdo_forcePacesetter(PhysicalDisplayId displayId);
+    status_t sfdo_forcePacesetter(DisplayId displayId);
     void sfdo_resetForcedPacesetter();
 
     // Partition displays: physical for main thread, virtual for offloaded.
     std::optional<compositionengine::CompositionRefreshArgs> addOutputsToRefreshArgs(
-            PhysicalDisplayId pacesetterId, compositionengine::CompositionRefreshArgs& refreshArgs,
+            DisplayIdVariant pacesetterId, compositionengine::CompositionRefreshArgs& refreshArgs,
             const scheduler::FrameTargeters& frameTargeters);
     std::future<void> offloadGpuCompositedDisplays(
             compositionengine::CompositionRefreshArgs offloadedRefreshArgs);

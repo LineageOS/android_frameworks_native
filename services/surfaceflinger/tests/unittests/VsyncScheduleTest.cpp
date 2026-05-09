@@ -270,4 +270,5 @@ TEST_F(VsyncScheduleTest, StillAllowedAfterDisable) {
 }
 
 } // namespace
+
 } // namespace android

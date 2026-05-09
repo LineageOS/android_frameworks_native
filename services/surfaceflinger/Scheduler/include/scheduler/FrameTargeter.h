@@ -124,7 +124,7 @@ private:
 // Computes a display's per-frame metrics about past/upcoming targeting of present deadlines.
 class FrameTargeter final : private FrameTarget {
 public:
-    FrameTargeter(PhysicalDisplayId displayId, FeatureFlags flags)
+    FrameTargeter(DisplayIdVariant displayId, FeatureFlags flags)
           : FrameTarget(to_string(displayId)),
             mBackpressureGpuComposition(flags.test(Feature::kBackpressureGpuComposition)),
             mSupportsExpectedPresentTime(flags.test(Feature::kExpectedPresentTime)) {}

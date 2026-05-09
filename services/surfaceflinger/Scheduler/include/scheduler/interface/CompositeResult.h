@@ -27,6 +27,6 @@ struct CompositeResult {
     CompositionCoverageFlags compositionCoverage;
 };
 
-using CompositeResultsPerDisplay = ui::PhysicalDisplayMap<PhysicalDisplayId, CompositeResult>;
+using CompositeResultsPerDisplay = ui::DisplayMap<DisplayIdVariant, CompositeResult>;
 
 } // namespace android

@@ -35,11 +35,13 @@ struct FoldableTest : DualDisplayTransactionTest<hal::PowerMode::OFF, hal::Power
 
 TEST_F(FoldableTest, promotesPacesetterOnBoot) {
     // When the device boots, the inner display should be the pacesetter.
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getInnerDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getInnerDisplayId()));
 
     // ...and should still be after powering on.
     mFlinger.setPhysicalDisplayPowerMode(mInnerDisplay, PowerMode::ON);
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getInnerDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getInnerDisplayId()));
 }
 
 TEST_F(FoldableTest, promotesPacesetterOnFoldUnfold) {
@@ -48,12 +50,14 @@ TEST_F(FoldableTest, promotesPacesetterOnFoldUnfold) {
     // The outer display should become the pacesetter after folding.
     mFlinger.setPhysicalDisplayPowerMode(mInnerDisplay, PowerMode::OFF);
     mFlinger.setPhysicalDisplayPowerMode(mOuterDisplay, PowerMode::ON);
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getOuterDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getOuterDisplayId()));
 
     // The inner display should become the pacesetter after unfolding.
     mFlinger.setPhysicalDisplayPowerMode(mOuterDisplay, PowerMode::OFF);
     mFlinger.setPhysicalDisplayPowerMode(mInnerDisplay, PowerMode::ON);
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getInnerDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getInnerDisplayId()));
 }
 
 TEST_F(FoldableTest, promotesPacesetterOnConcurrentPowerOn) {
@@ -62,7 +66,8 @@ TEST_F(FoldableTest, promotesPacesetterOnConcurrentPowerOn) {
     // The inner display should stay the pacesetter if both are powered on.
     // TODO(b/255635821): The pacesetter should depend on the displays' refresh rates.
     mFlinger.setPhysicalDisplayPowerMode(mOuterDisplay, PowerMode::ON);
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getInnerDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getInnerDisplayId()));
 }
 
 TEST_F(FoldableTest, promotesPacesetterOnConcurrentPowerOff) {
@@ -71,16 +76,19 @@ TEST_F(FoldableTest, promotesPacesetterOnConcurrentPowerOff) {
 
     // The outer display should become the pacesetter if the inner display powers off.
     mFlinger.setPhysicalDisplayPowerMode(mInnerDisplay, PowerMode::OFF);
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getOuterDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getOuterDisplayId()));
 
     // The outer display should stay the pacesetter if both are powered on.
     // TODO(b/255635821): The pacesetter should depend on the displays' refresh rates.
     mFlinger.setPhysicalDisplayPowerMode(mInnerDisplay, PowerMode::ON);
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getOuterDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getOuterDisplayId()));
 
     // The inner display should become the pacesetter if the outer display powers off.
     mFlinger.setPhysicalDisplayPowerMode(mOuterDisplay, PowerMode::OFF);
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getInnerDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getInnerDisplayId()));
 }
 
 TEST_F(FoldableTest, doesNotRequestHardwareVsyncIfPoweredOff) {
@@ -171,7 +179,8 @@ TEST_F(FoldableTest, requestVsyncOnPowerOn) {
 TEST_F(FoldableTest, disableVsyncOnPowerOffPacesetter) {
     SET_FLAG_FOR_TEST(flags::multithreaded_present, true);
     // When the device boots, the inner display should be the pacesetter.
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getInnerDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getInnerDisplayId()));
 
     testing::InSequence seq;
     EXPECT_CALL(mFlinger.scheduler()->mockRequestHardwareVsync, Call(getInnerDisplayId(), true))
@@ -189,16 +198,18 @@ TEST_F(FoldableTest, disableVsyncOnPowerOffPacesetter) {
     mFlinger.setPhysicalDisplayPowerMode(mInnerDisplay, PowerMode::OFF);
 
     // Other display is now the pacesetter.
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getOuterDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getOuterDisplayId()));
 }
 
 TEST_F(FoldableTest, layerCachingTexturePoolOnFrontInternal) {
     ON_CALL(mFlinger.mockSchedulerCallback(), enableLayerCachingTexturePool)
-            .WillByDefault([&](PhysicalDisplayId displayId, bool enable) {
+            .WillByDefault([&](DisplayIdVariant displayId, bool enable) {
                 mFlinger.enableLayerCachingTexturePool(displayId, enable);
             });
 
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getInnerDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getInnerDisplayId()));
 
     // In order for TexturePool to be enabled, layer caching needs to be enabled.
     mInnerDisplay->getCompositionDisplay()->setLayerCachingEnabled(true);
@@ -212,7 +223,8 @@ TEST_F(FoldableTest, layerCachingTexturePoolOnFrontInternal) {
     mFlinger.setPhysicalDisplayPowerMode(mOuterDisplay, PowerMode::ON);
     mFlinger.setPhysicalDisplayPowerMode(mInnerDisplay, PowerMode::OFF);
 
-    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), getOuterDisplayId());
+    ASSERT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(getOuterDisplayId()));
 
     EXPECT_FALSE(mInnerDisplay->getCompositionDisplay()->plannerTexturePoolEnabled());
     EXPECT_TRUE(mOuterDisplay->getCompositionDisplay()->plannerTexturePoolEnabled());
