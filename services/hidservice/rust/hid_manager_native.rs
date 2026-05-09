@@ -98,7 +98,19 @@ impl HidManagerNative {
         self.listeners.lock().unwrap().len()
     }
 
-    pub fn open_device(&self, info: &HidDeviceInfo) -> HidResult<()> {
+    pub fn get_device_owner_package(&self, info: &HidDeviceInfo) -> Option<String> {
+        let devices = self.hidraw_devices.lock().unwrap();
+        devices.get(&info.hidrawPath).and_then(|dev| {
+            dev.session.lock().unwrap().as_ref().map(|s| s.owner.package_name.clone())
+        })
+    }
+
+    pub fn open_device(
+        &self,
+        info: &HidDeviceInfo,
+        calling_uid: u32,
+        calling_package: String,
+    ) -> HidResult<()> {
         let mut devices = self.hidraw_devices.lock().unwrap();
         let Some(dev) = devices.get_mut(&info.hidrawPath) else {
             return Err(HidError::DeviceNotFound(info.hidrawPath.clone()));
@@ -115,40 +127,55 @@ impl HidManagerNative {
                 found_product: dev.device_info.productId,
             });
         }
-        dev.open()
+        dev.open(calling_uid, calling_package)
     }
 
-    pub fn close_device(&self, info: &HidDeviceInfo) -> HidResult<()> {
+    pub fn close_device(&self, info: &HidDeviceInfo, calling_uid: u32) -> HidResult<()> {
         let mut devices = self.hidraw_devices.lock().unwrap();
         if let Some(dev) = devices.get_mut(&info.hidrawPath) {
-            dev.close()
+            dev.close(calling_uid)
         } else {
             Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
         }
     }
 
-    pub fn send_feature_report(&self, info: &HidDeviceInfo, report: &HidReport) -> HidResult<()> {
+    pub fn send_feature_report(
+        &self,
+        info: &HidDeviceInfo,
+        report: &HidReport,
+        calling_uid: u32,
+    ) -> HidResult<()> {
         let devices = self.hidraw_devices.lock().unwrap().clone();
         if let Some(dev) = devices.get(&info.hidrawPath) {
-            dev.send_feature_report(report)
+            dev.send_feature_report(report, calling_uid)
         } else {
             Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
         }
     }
 
-    pub fn get_feature_report(&self, info: &HidDeviceInfo, report_id: i32) -> HidResult<HidReport> {
+    pub fn get_feature_report(
+        &self,
+        info: &HidDeviceInfo,
+        report_id: i32,
+        calling_uid: u32,
+    ) -> HidResult<HidReport> {
         let devices = self.hidraw_devices.lock().unwrap().clone();
         if let Some(dev) = devices.get(&info.hidrawPath) {
-            dev.get_feature_report(report_id)
+            dev.get_feature_report(report_id, calling_uid)
         } else {
             Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
         }
     }
 
-    pub fn send_output_report(&self, info: &HidDeviceInfo, report: &HidReport) -> HidResult<()> {
+    pub fn send_output_report(
+        &self,
+        info: &HidDeviceInfo,
+        report: &HidReport,
+        calling_uid: u32,
+    ) -> HidResult<()> {
         let devices = self.hidraw_devices.lock().unwrap().clone();
         if let Some(dev) = devices.get(&info.hidrawPath) {
-            dev.send_output_report(report)
+            dev.send_output_report(report, calling_uid)
         } else {
             Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
         }
@@ -204,7 +231,7 @@ mod tests {
                 name: name.to_string(),
                 hidrawPath: path.to_string(),
             },
-            open_fd: Arc::new(Mutex::new(None)),
+            session: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -350,7 +377,9 @@ mod tests {
         };
 
         // Test open_device
-        manager.open_device(&device.device_info).expect("Failed to open device");
+        manager
+            .open_device(&device.device_info, 123, "com.example.app".to_string())
+            .expect("Failed to open device");
         // Check the device in the manager's map
         assert!(manager
             .hidraw_devices
@@ -358,20 +387,20 @@ mod tests {
             .unwrap()
             .get(&path_str)
             .unwrap()
-            .open_fd
+            .session
             .lock()
             .unwrap()
             .is_some());
 
         // Test close_device
-        manager.close_device(&device.device_info).expect("Failed to close device");
+        manager.close_device(&device.device_info, 123).expect("Failed to close device");
         assert!(manager
             .hidraw_devices
             .lock()
             .unwrap()
             .get(&path_str)
             .unwrap()
-            .open_fd
+            .session
             .lock()
             .unwrap()
             .is_none());
@@ -393,7 +422,7 @@ mod tests {
         let mut mismatch_info = device.device_info.clone();
         mismatch_info.vendorId = 0x9999; // Different vendorId
 
-        let result = manager.open_device(&mismatch_info);
+        let result = manager.open_device(&mismatch_info, 123, "com.example.app".to_string());
         assert!(result.is_err());
         assert!(matches!(result.unwrap_err(), HidError::DeviceMismatch { .. }));
     }
@@ -418,11 +447,11 @@ mod tests {
         };
 
         assert!(matches!(
-            manager.open_device(&device_info).unwrap_err(),
+            manager.open_device(&device_info, 123, "com.example.app".to_string()).unwrap_err(),
             HidError::DeviceNotFound(_)
         ));
         assert!(matches!(
-            manager.close_device(&device_info).unwrap_err(),
+            manager.close_device(&device_info, 123).unwrap_err(),
             HidError::DeviceNotFound(_)
         ));
     }
@@ -441,7 +470,7 @@ mod tests {
         };
         let report = HidReport::default();
 
-        let result = manager.send_feature_report(&device_info, &report);
+        let result = manager.send_feature_report(&device_info, &report, 123);
         assert!(result.is_err());
         assert!(matches!(result.unwrap_err(), HidError::DeviceNotFound(_)));
     }
@@ -459,9 +488,9 @@ mod tests {
             ..HidDeviceInfo::default()
         };
 
-        let result = manager.get_feature_report(&device_info, 1);
+        let result = manager.get_feature_report(&device_info, 1, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Device not found"));
+        assert!(matches!(result, Err(HidError::DeviceNotFound(_))));
     }
 
     #[test]
@@ -478,9 +507,9 @@ mod tests {
         };
         let report = HidReport::default();
 
-        let result = manager.send_output_report(&device_info, &report);
+        let result = manager.send_output_report(&device_info, &report, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Device not found"));
+        assert!(matches!(result, Err(HidError::DeviceNotFound(_))));
     }
 
     #[test]
@@ -497,9 +526,9 @@ mod tests {
         };
 
         let report = HidReport::default();
-        let result = manager.send_feature_report(&device.device_info, &report);
+        let result = manager.send_feature_report(&device.device_info, &report, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
     }
 
     #[test]
@@ -515,9 +544,9 @@ mod tests {
             listeners: Arc::new(Mutex::new(Vec::new())),
         };
 
-        let result = manager.get_feature_report(&device.device_info, 1);
+        let result = manager.get_feature_report(&device.device_info, 1, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
     }
 
     #[test]
@@ -534,9 +563,9 @@ mod tests {
         };
 
         let report = HidReport::default();
-        let result = manager.send_output_report(&device.device_info, &report);
+        let result = manager.send_output_report(&device.device_info, &report, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
     }
 
     #[test]
@@ -557,16 +586,17 @@ mod tests {
             listeners: Arc::new(Mutex::new(Vec::new())),
         };
 
-        manager.open_device(&device.device_info).expect("Failed to open");
+        manager
+            .open_device(&device.device_info, 123, "com.example.app".to_string())
+            .expect("Failed to open");
 
         let report = HidReport::default();
-        let result = manager.send_feature_report(&device.device_info, &report);
+        let result = manager.send_feature_report(&device.device_info, &report, 123);
         // It should be an error because we are calling ioctl on a regular file,
         // but it shouldn't be "Device not found" or "Device is not open".
         assert!(result.is_err());
-        let err_str = result.unwrap_err().to_string();
-        assert!(!err_str.contains("Device not found"));
-        assert!(!err_str.contains("Device is not open"));
+        assert!(!matches!(result, Err(HidError::DeviceNotFound(_))));
+        assert!(!matches!(result, Err(HidError::InvalidState(_))));
     }
 
     #[test]
@@ -587,13 +617,14 @@ mod tests {
             listeners: Arc::new(Mutex::new(Vec::new())),
         };
 
-        manager.open_device(&device.device_info).expect("Failed to open");
+        manager
+            .open_device(&device.device_info, 123, "com.example.app".to_string())
+            .expect("Failed to open");
 
-        let result = manager.get_feature_report(&device.device_info, 1);
+        let result = manager.get_feature_report(&device.device_info, 1, 123);
         assert!(result.is_err());
-        let err_str = result.unwrap_err().to_string();
-        assert!(!err_str.contains("Device not found"));
-        assert!(!err_str.contains("Device is not open"));
+        assert!(!matches!(result, Err(HidError::DeviceNotFound(_))));
+        assert!(!matches!(result, Err(HidError::InvalidState(_))));
     }
 
     #[test]
@@ -614,14 +645,15 @@ mod tests {
             listeners: Arc::new(Mutex::new(Vec::new())),
         };
 
-        manager.open_device(&device.device_info).expect("Failed to open");
+        manager
+            .open_device(&device.device_info, 123, "com.example.app".to_string())
+            .expect("Failed to open");
 
         let report = HidReport::default();
-        let result = manager.send_output_report(&device.device_info, &report);
+        let result = manager.send_output_report(&device.device_info, &report, 123);
         assert!(result.is_err());
-        let err_str = result.unwrap_err().to_string();
-        assert!(!err_str.contains("Device not found"));
-        assert!(!err_str.contains("Device is not open"));
+        assert!(!matches!(result, Err(HidError::DeviceNotFound(_))));
+        assert!(!matches!(result, Err(HidError::InvalidState(_))));
     }
 
     #[tokio::test]

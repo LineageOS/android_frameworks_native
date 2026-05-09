@@ -119,10 +119,21 @@ impl HidrawDataReader for IoctlHidrawReader {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct HidDeviceOwner {
+    pub uid: u32,
+    pub package_name: String,
+}
+
+pub struct HidActiveSession {
+    pub fd: OwnedFd,
+    pub owner: HidDeviceOwner,
+}
+
 #[derive(Clone)]
 pub struct HidDeviceNative {
     pub device_info: HidDeviceInfo,
-    pub open_fd: Arc<Mutex<Option<OwnedFd>>>,
+    pub session: Arc<Mutex<Option<HidActiveSession>>>,
 }
 
 impl HidDeviceNative {
@@ -139,7 +150,7 @@ impl HidDeviceNative {
                 let borrowed_fd = unsafe { BorrowedFd::borrow_raw(file.as_raw_fd()) };
                 let raw_data = reader.read_raw_data(borrowed_fd)?;
                 let device_info = Self::process_raw_data(raw_data, path);
-                Ok(HidDeviceNative { device_info, open_fd: Arc::new(Mutex::new(None)) })
+                Ok(HidDeviceNative { device_info, session: Arc::new(Mutex::new(None)) })
             }
             Err(e) => {
                 log::error!("Unable to open the file {}, found error {}", path, e);
@@ -170,9 +181,9 @@ impl HidDeviceNative {
         }
     }
 
-    pub fn open(&mut self) -> HidResult<()> {
-        let mut open_fd = self.open_fd.lock().unwrap();
-        if open_fd.is_some() {
+    pub fn open(&mut self, calling_uid: u32, calling_package: String) -> HidResult<()> {
+        let mut session = self.session.lock().unwrap();
+        if session.is_some() {
             return Err(HidError::InvalidState(
                 "Attempted to open a device that was already open.".to_string(),
             ));
@@ -184,7 +195,8 @@ impl HidDeviceNative {
             .open(&self.device_info.hidrawPath)
         {
             Ok(file) => {
-                *open_fd = Some(OwnedFd::from(file));
+                let owner = HidDeviceOwner { uid: calling_uid, package_name: calling_package };
+                *session = Some(HidActiveSession { fd: OwnedFd::from(file), owner });
                 Ok(())
             }
             Err(e) => {
@@ -198,36 +210,46 @@ impl HidDeviceNative {
         }
     }
 
-    pub fn close(&mut self) -> HidResult<()> {
-        let mut open_fd = self.open_fd.lock().unwrap();
-        if open_fd.is_none() {
+    pub fn close(&mut self, calling_uid: u32) -> HidResult<()> {
+        let mut session = self.session.lock().unwrap();
+        let active_session = session.as_ref().ok_or_else(|| {
+            HidError::InvalidState("Attempted to close a device that was not open.".to_string())
+        })?;
+        if active_session.owner.uid != calling_uid {
             return Err(HidError::InvalidState(
-                "Attempted to close a device that was not open.".to_string(),
+                "Caller is not the owner of the device.".to_string(),
             ));
         }
-        *open_fd = None;
+        *session = None;
         Ok(())
     }
 
-    fn with_locked_fd<F, R>(&self, f: F) -> HidResult<R>
+    pub fn with_active_session<F, R>(&self, calling_uid: u32, f: F) -> HidResult<R>
     where
         F: FnOnce(RawFd) -> HidResult<R>,
     {
-        let guard = self.open_fd.lock().unwrap();
-        let owned_fd = guard.as_ref().ok_or_else(|| {
-            HidError::InvalidState(format!("Device is not open: {}", self.device_info.hidrawPath))
-        })?;
-        f(owned_fd.as_raw_fd())
+        let guard = self.session.lock().unwrap();
+        if let Some(session) = &*guard {
+            if session.owner.uid != calling_uid {
+                return Err(HidError::InvalidState("Caller is not the owner".to_string()));
+            }
+            f(session.fd.as_raw_fd())
+        } else {
+            Err(HidError::InvalidState(format!(
+                "Device is not open: {}",
+                self.device_info.hidrawPath
+            )))
+        }
     }
 
-    pub fn send_feature_report(&self, report: &HidReport) -> HidResult<()> {
+    pub fn send_feature_report(&self, report: &HidReport, calling_uid: u32) -> HidResult<()> {
         let report_id: u8 = report.reportId.try_into().map_err(|_| {
             HidError::InvalidArgument(format!(
                 "Report ID {} is out of bounds (0-255)",
                 report.reportId
             ))
         })?;
-        self.with_locked_fd(|raw_fd| {
+        self.with_active_session(calling_uid, |raw_fd| {
             let mut report_buffer = Vec::with_capacity(report.data.len() + 1);
             // first byte should be report id
             report_buffer.push(report_id);
@@ -235,7 +257,7 @@ impl HidDeviceNative {
             report_buffer.extend_from_slice(&report.data);
 
             // SAFETY:
-            // `raw_fd` is derived from `open_fd` which is guaranteed to be a valid file
+            // `raw_fd` is derived from `session` which is guaranteed to be a valid file
             // descriptor as long as the device is open and the lock is held.
             unsafe { raw_hid::write_feature_report(raw_fd, &report_buffer) }.map_err(|e| {
                 log::error!("Error writing a feature report, received error: {}", e);
@@ -245,11 +267,11 @@ impl HidDeviceNative {
         })
     }
 
-    pub fn get_feature_report(&self, report_id: i32) -> HidResult<HidReport> {
+    pub fn get_feature_report(&self, report_id: i32, calling_uid: u32) -> HidResult<HidReport> {
         let report_id: u8 = report_id.try_into().map_err(|_| {
             HidError::InvalidArgument(format!("Report ID {} is out of bounds (0-255)", report_id))
         })?;
-        self.with_locked_fd(|raw_fd| {
+        self.with_active_session(calling_uid, |raw_fd| {
             // TODO: b/502947755 - allocate buffer size dynamically via report descriptor
             // buffer length is 256 + 1 byte for report id.
             let mut report_buffer = vec![0u8; 257];
@@ -257,7 +279,7 @@ impl HidDeviceNative {
             report_buffer[0] = report_id;
 
             // SAFETY:
-            // `raw_fd` is derived from `open_fd` which is guaranteed to be a valid file
+            // `raw_fd` is derived from `session` which is guaranteed to be a valid file
             // descriptor as long as the device is open and the lock is held.
             let bytes_read = unsafe { raw_hid::read_feature_report(raw_fd, &mut report_buffer) }
                 .map_err(|e| {
@@ -298,14 +320,14 @@ impl HidDeviceNative {
         })
     }
 
-    pub fn send_output_report(&self, report: &HidReport) -> HidResult<()> {
+    pub fn send_output_report(&self, report: &HidReport, calling_uid: u32) -> HidResult<()> {
         let report_id: u8 = report.reportId.try_into().map_err(|_| {
             HidError::InvalidArgument(format!(
                 "Report ID {} is out of bounds (0-255)",
                 report.reportId
             ))
         })?;
-        self.with_locked_fd(|raw_fd| {
+        self.with_active_session(calling_uid, |raw_fd| {
             let mut report_buffer = Vec::with_capacity(report.data.len() + 1);
             // first byte should be report id
             report_buffer.push(report_id);
@@ -313,7 +335,7 @@ impl HidDeviceNative {
             report_buffer.extend_from_slice(&report.data);
 
             // SAFETY:
-            // `raw_fd` is derived from `open_fd` which is guaranteed to be a valid file
+            // `raw_fd` is derived from `session` which is guaranteed to be a valid file
             // descriptor as long as the device is open and the lock is held.
             unsafe { raw_hid::write_output_report(raw_fd, &report_buffer) }.map_err(|e| {
                 log::error!("Error writing an output report, received error: {}", e);
@@ -342,7 +364,7 @@ mod tests {
                 name: name.to_string(),
                 hidrawPath: path.to_string(),
             },
-            open_fd: Arc::new(Mutex::new(None)),
+            session: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -379,7 +401,7 @@ mod tests {
         assert_eq!(device.device_info.transport, HidTransport::USB);
         assert_eq!(device.device_info.reportDescriptor, vec![0x1, 0x2, 0x3]);
         assert_eq!(device.device_info.hidrawPath, file_path.to_str().unwrap());
-        assert!(device.open_fd.lock().unwrap().is_none());
+        assert!(device.session.lock().unwrap().is_none());
     }
 
     #[test]
@@ -429,21 +451,57 @@ mod tests {
 
         let mut device = create_fake_device("test", file_path.to_str().unwrap());
 
-        assert!(device.open_fd.lock().unwrap().is_none());
+        assert!(device.session.lock().unwrap().is_none());
 
         // Test open
-        device.open().expect("Failed to open device");
-        assert!(device.open_fd.lock().unwrap().is_some());
+        device.open(123, "com.example.app".to_string()).expect("Failed to open device");
+        assert!(device.session.lock().unwrap().is_some());
 
         // Test close
-        device.close().expect("Failed to close device");
-        assert!(device.open_fd.lock().unwrap().is_none());
+        device.close(123).expect("Failed to close device");
+        assert!(device.session.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn test_close_wrong_uid_fails() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+
+        let mut device = create_fake_device("test", file_path.to_str().unwrap());
+
+        device.open(123, "com.example.app".to_string()).expect("Failed to open device");
+
+        let result = device.close(456); // Wrong UID
+        assert!(result.is_err());
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
+
+        assert!(device.session.lock().unwrap().is_some());
+        assert_eq!(
+            device.session.lock().unwrap().as_ref().map(|s| &s.owner),
+            Some(&HidDeviceOwner { uid: 123, package_name: "com.example.app".to_string() })
+        );
+    }
+
+    #[test]
+    fn test_send_feature_report_wrong_uid_fails() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+
+        let mut device = create_fake_device("test", file_path.to_str().unwrap());
+        device.open(123, "com.example.app".to_string()).expect("Failed to open");
+
+        let report = HidReport { reportId: 1, data: vec![0x01] };
+        let result = device.send_feature_report(&report, 456); // Wrong UID
+        assert!(result.is_err());
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
     }
 
     #[test]
     fn test_open_failure() {
         let mut device = create_fake_device("test", "/non/existent/path");
-        let result = device.open();
+        let result = device.open(123, "com.example.app".to_string());
         assert!(result.is_err());
     }
 
@@ -451,51 +509,51 @@ mod tests {
     fn test_send_feature_report_not_open() {
         let device = create_fake_device("test", "/dev/hidraw0");
         let report = HidReport { reportId: 1, data: vec![0x01, 0x02] };
-        let result = device.send_feature_report(&report);
+        let result = device.send_feature_report(&report, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
     }
 
     #[test]
     fn test_send_feature_report_out_of_bounds() {
         let device = create_fake_device("test", "/dev/hidraw0");
         let report = HidReport { reportId: 256, data: vec![0x01] };
-        let result = device.send_feature_report(&report);
+        let result = device.send_feature_report(&report, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("out of bounds"));
+        assert!(matches!(result, Err(HidError::InvalidArgument(_))));
     }
 
     #[test]
     fn test_get_feature_report_not_open() {
         let device = create_fake_device("test", "/dev/hidraw0");
-        let result = device.get_feature_report(1);
+        let result = device.get_feature_report(1, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
     }
 
     #[test]
     fn test_get_feature_report_out_of_bounds() {
         let device = create_fake_device("test", "/dev/hidraw0");
-        let result = device.get_feature_report(-1);
+        let result = device.get_feature_report(-1, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("out of bounds"));
+        assert!(matches!(result, Err(HidError::InvalidArgument(_))));
     }
 
     #[test]
     fn test_send_output_report_not_open() {
         let device = create_fake_device("test", "/dev/hidraw0");
         let report = HidReport { reportId: 1, data: vec![0x01] };
-        let result = device.send_output_report(&report);
+        let result = device.send_output_report(&report, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Device is not open"));
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
     }
 
     #[test]
     fn test_send_output_report_out_of_bounds() {
         let device = create_fake_device("test", "/dev/hidraw0");
         let report = HidReport { reportId: -5, data: vec![0x01] };
-        let result = device.send_output_report(&report);
+        let result = device.send_output_report(&report, 123);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("out of bounds"));
+        assert!(matches!(result, Err(HidError::InvalidArgument(_))));
     }
 }
