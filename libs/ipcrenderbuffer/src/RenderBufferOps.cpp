@@ -25,6 +25,10 @@
 #include <SkSurface.h>
 #include <gui/TraceUtils.h>
 #include <include/gpu/ganesh/SkImageGanesh.h>
+#if defined(SK_GRAPHITE)
+#include <include/gpu/graphite/Image.h>
+#include <include/gpu/graphite/Recorder.h>
+#endif
 #include <src/image/SkSurface_Raster.h>
 
 #include "SkFontScanner_FreeType.h"
@@ -1514,12 +1518,21 @@ struct SetNodeSurfaceFilterOp : IPCRenderBufferOp {
             return;
         }
 
-        GrRecordingContext* context = node.surface->recordingContext();
-        if (context) {
+        if (GrRecordingContext* context = node.surface->recordingContext(); context) {
+            // Ganesh
             node.images[kOoprNodeImageIndex_Filter] =
                     SkImages::MakeWithFilter(context, snapshot, p.getImageFilter(), subset,
                                              clipBounds, &node.filterSubset, &node.filterOffset);
-        } else {
+        }
+#if defined(SK_GRAPHITE)
+        else if (skgpu::graphite::Recorder* recorder = node.surface->recorder(); recorder) {
+            // Graphite
+            node.images[kOoprNodeImageIndex_Filter] =
+                    SkImages::MakeWithFilter(recorder, snapshot, p.getImageFilter(), subset,
+                                             clipBounds, &node.filterSubset, &node.filterOffset);
+        }
+#endif
+        else {
             node.images[kOoprNodeImageIndex_Filter] =
                     SkImages::MakeWithFilter(snapshot, p.getImageFilter(), subset, clipBounds,
                                              &node.filterSubset, &node.filterOffset);
