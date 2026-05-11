@@ -1339,11 +1339,6 @@ void Output::finishFrame(GpuCompositionResult&& result) {
     if (!optReadyFence) {
         return;
     }
-    if (isPowerHintSessionEnabled() && !isPowerHintSessionGpuReportingEnabled()) {
-        // get fence end time to know when gpu is complete in display
-        setHintSessionGpuFence(
-                std::make_unique<FenceTime>(sp<Fence>::make(dup(optReadyFence->get()))));
-    }
     // swap buffers (presentation)
     mRenderSurface->queueBuffer(std::move(*optReadyFence), getHdrSdrRatio(buffer));
 }
@@ -1482,13 +1477,11 @@ std::optional<base::unique_fd> Output::composeSurfaces(
         if (fence != Fence::NO_FENCE && fence->isValid() &&
             !outputCompositionState.reusedClientComposition) {
             setHintSessionRequiresRenderEngine(true);
-            if (isPowerHintSessionGpuReportingEnabled()) {
-                // the order of the two calls here matters as we should check if the previously
-                // tracked fence has signaled first and archive the previous start time
-                setHintSessionGpuStart(TimePoint::now());
-                setHintSessionGpuFence(
-                        std::make_unique<FenceTime>(sp<Fence>::make(dup(fence->get()))));
-            }
+
+            // the order of the two calls here matters as we should check if the previously
+            // tracked fence has signaled first and archive the previous start time
+            setHintSessionGpuStart(TimePoint::now());
+            setHintSessionGpuFence(std::make_unique<FenceTime>(sp<Fence>::make(dup(fence->get()))));
         }
     }
 
@@ -1707,10 +1700,6 @@ void Output::setHintSessionRequiresRenderEngine(bool) {
 }
 
 bool Output::isPowerHintSessionEnabled() {
-    return false;
-}
-
-bool Output::isPowerHintSessionGpuReportingEnabled() {
     return false;
 }
 

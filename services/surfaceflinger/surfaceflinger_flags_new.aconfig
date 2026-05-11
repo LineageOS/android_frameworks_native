@@ -4,13 +4,6 @@ package: "com.android.graphics.surfaceflinger.flags"
 container: "system"
 
 flag {
-  name: "adpf_gpu_sf"
-  namespace: "game"
-  description: "Guards use of the sending ADPF GPU duration hint and load hints from SurfaceFlinger to Power HAL"
-  bug: "284324521"
-} # adpf_gpu_sf
-
-flag {
   name: "align_adpf_with_sf_opt_policy"
   namespace: "window_surfaces"
   description: "Align ADPF with SF optimization policy"

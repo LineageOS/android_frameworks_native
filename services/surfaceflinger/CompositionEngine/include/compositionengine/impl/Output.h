@@ -157,7 +157,6 @@ protected:
     void setHintSessionGpuFence(std::unique_ptr<FenceTime>&& gpuFence) override;
     void setHintSessionRequiresRenderEngine(bool requiresRenderEngine) override;
     bool isPowerHintSessionEnabled() override;
-    bool isPowerHintSessionGpuReportingEnabled() override;
     bool hasPictureProcessing() const override;
     int32_t getMaxLayerPictureProfiles() const override;
     void applyPictureProfile() override;

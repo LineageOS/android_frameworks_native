@@ -60,7 +60,6 @@ public:
     int64_t toNanos(Duration d);
 
     struct GpuTestConfig {
-        bool adpfGpuFlagOn;
         Duration frame1GpuFenceDuration;
         Duration frame2GpuFenceDuration;
         Duration vsyncPeriod;
@@ -189,8 +188,6 @@ void PowerAdvisorTest::allowReportActualToAcquireMutex() {
 }
 
 void PowerAdvisorTest::testGpuScenario(GpuTestConfig& config, WorkDuration& ret) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::adpf_gpu_sf,
-                      config.adpfGpuFlagOn);
     mPowerAdvisor->onBootFinished();
     bool expectsFmqSuccess = config.usesSharedFmqFlag && !config.fmqFull;
     if (config.usesFmq) {
@@ -245,9 +242,7 @@ void PowerAdvisorTest::testGpuScenario(GpuTestConfig& config, WorkDuration& ret)
 
     // report GPU
     mPowerAdvisor->setRequiresRenderEngine(display1, config.frame1RequiresRenderEngine);
-    if (config.adpfGpuFlagOn) {
-        mPowerAdvisor->setGpuStartTime(display1, startTime);
-    }
+    mPowerAdvisor->setGpuStartTime(display1, startTime);
     if (config.frame1GpuFenceDuration.count() == Fence::SIGNAL_TIME_PENDING) {
         mPowerAdvisor->setGpuFenceTime(display1,
                                        std::make_unique<FenceTime>(Fence::SIGNAL_TIME_PENDING));
@@ -268,9 +263,7 @@ void PowerAdvisorTest::testGpuScenario(GpuTestConfig& config, WorkDuration& ret)
 
     // report GPU
     mPowerAdvisor->setRequiresRenderEngine(display1, config.frame2RequiresRenderEngine);
-    if (config.adpfGpuFlagOn) {
-        mPowerAdvisor->setGpuStartTime(display1, startTime);
-    }
+    mPowerAdvisor->setGpuStartTime(display1, startTime);
     if (config.frame2GpuFenceDuration.count() == Fence::SIGNAL_TIME_PENDING) {
         mPowerAdvisor->setGpuFenceTime(display1,
                                        std::make_unique<FenceTime>(Fence::SIGNAL_TIME_PENDING));
@@ -613,27 +606,7 @@ TEST_F(PowerAdvisorTest, legacyHintSessionCreationStillWorks) {
 
 TEST_F(PowerAdvisorTest, setGpuFenceTime_cpuThenGpuFrames) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = false,
             // faked buffer fence time for testing
-            .frame1GpuFenceDuration = 41ms,
-            .frame2GpuFenceDuration = 31ms,
-            .vsyncPeriod = 10ms,
-            .presentDuration = 2ms,
-            .postCompDuration = 8ms,
-            .frame1RequiresRenderEngine = false,
-            .frame2RequiresRenderEngine = true,
-    };
-    WorkDuration res;
-    testGpuScenario(config, res);
-    EXPECT_EQ(res.gpuDurationNanos, 0L);
-    EXPECT_EQ(res.cpuDurationNanos, 0L);
-    EXPECT_GE(res.durationNanos, toNanos(30ms + getErrorMargin()));
-    EXPECT_LE(res.durationNanos, toNanos(31ms + getErrorMargin()));
-}
-
-TEST_F(PowerAdvisorTest, setGpuFenceTime_cpuThenGpuFrames_flagOn) {
-    GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 40ms,
             .frame2GpuFenceDuration = 30ms,
             .vsyncPeriod = 10ms,
@@ -651,26 +624,6 @@ TEST_F(PowerAdvisorTest, setGpuFenceTime_cpuThenGpuFrames_flagOn) {
 
 TEST_F(PowerAdvisorTest, setGpuFenceTime_gpuThenCpuFrames) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = false,
-            // faked fence time for testing
-            .frame1GpuFenceDuration = 41ms,
-            .frame2GpuFenceDuration = 31ms,
-            .vsyncPeriod = 10ms,
-            .presentDuration = 2ms,
-            .postCompDuration = 8ms,
-            .frame1RequiresRenderEngine = true,
-            .frame2RequiresRenderEngine = false,
-    };
-    WorkDuration res;
-    testGpuScenario(config, res);
-    EXPECT_EQ(res.gpuDurationNanos, 0L);
-    EXPECT_EQ(res.cpuDurationNanos, 0L);
-    EXPECT_EQ(res.durationNanos, toNanos(10ms + getErrorMargin()));
-}
-
-TEST_F(PowerAdvisorTest, setGpuFenceTime_gpuThenCpuFrames_flagOn) {
-    GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 40ms,
             .frame2GpuFenceDuration = 30ms,
             .vsyncPeriod = 10ms,
@@ -688,28 +641,6 @@ TEST_F(PowerAdvisorTest, setGpuFenceTime_gpuThenCpuFrames_flagOn) {
 
 TEST_F(PowerAdvisorTest, setGpuFenceTime_twoSignaledGpuFrames) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = false,
-            // added a margin as a workaround since we set GPU start time at the time of fence set
-            // call
-            .frame1GpuFenceDuration = 31ms,
-            .frame2GpuFenceDuration = 51ms,
-            .vsyncPeriod = 10ms,
-            .presentDuration = 2ms,
-            .postCompDuration = 8ms,
-            .frame1RequiresRenderEngine = true,
-            .frame2RequiresRenderEngine = true,
-    };
-    WorkDuration res;
-    testGpuScenario(config, res);
-    EXPECT_EQ(res.gpuDurationNanos, 0L);
-    EXPECT_EQ(res.cpuDurationNanos, 0L);
-    EXPECT_GE(res.durationNanos, toNanos(50ms + getErrorMargin()));
-    EXPECT_LE(res.durationNanos, toNanos(51ms + getErrorMargin()));
-}
-
-TEST_F(PowerAdvisorTest, setGpuFenceTime_twoSignaledGpuFenceFrames_flagOn) {
-    GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 30ms,
             .frame2GpuFenceDuration = 50ms,
             .vsyncPeriod = 10ms,
@@ -727,26 +658,6 @@ TEST_F(PowerAdvisorTest, setGpuFenceTime_twoSignaledGpuFenceFrames_flagOn) {
 
 TEST_F(PowerAdvisorTest, setGpuFenceTime_UnsingaledGpuFenceFrameUsingPreviousFrame) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = false,
-            .frame1GpuFenceDuration = 31ms,
-            .frame2GpuFenceDuration = Duration::fromNs(Fence::SIGNAL_TIME_PENDING),
-            .vsyncPeriod = 10ms,
-            .presentDuration = 2ms,
-            .postCompDuration = 8ms,
-            .frame1RequiresRenderEngine = true,
-            .frame2RequiresRenderEngine = true,
-    };
-    WorkDuration res;
-    testGpuScenario(config, res);
-    EXPECT_EQ(res.gpuDurationNanos, 0L);
-    EXPECT_EQ(res.cpuDurationNanos, 0L);
-    EXPECT_GE(res.durationNanos, toNanos(29ms + getErrorMargin()));
-    EXPECT_LE(res.durationNanos, toNanos(31ms + getErrorMargin()));
-}
-
-TEST_F(PowerAdvisorTest, setGpuFenceTime_UnsingaledGpuFenceFrameUsingPreviousFrame_flagOn) {
-    GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 30ms,
             .frame2GpuFenceDuration = Duration::fromNs(Fence::SIGNAL_TIME_PENDING),
             .vsyncPeriod = 10ms,
@@ -764,7 +675,6 @@ TEST_F(PowerAdvisorTest, setGpuFenceTime_UnsingaledGpuFenceFrameUsingPreviousFra
 
 TEST_F(PowerAdvisorTest, fmq_sendTargetAndActualDuration) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 30ms,
             .frame2GpuFenceDuration = Duration::fromNs(Fence::SIGNAL_TIME_PENDING),
             .vsyncPeriod = 10ms,
@@ -784,7 +694,6 @@ TEST_F(PowerAdvisorTest, fmq_sendTargetAndActualDuration) {
 
 TEST_F(PowerAdvisorTest, fmq_sendTargetAndActualDuration_noSharedFlag) {
     GpuTestConfig config{
-            .adpfGpuFlagOn = true,
             .frame1GpuFenceDuration = 30ms,
             .frame2GpuFenceDuration = Duration::fromNs(Fence::SIGNAL_TIME_PENDING),
             .vsyncPeriod = 10ms,
@@ -803,8 +712,7 @@ TEST_F(PowerAdvisorTest, fmq_sendTargetAndActualDuration_noSharedFlag) {
 }
 
 TEST_F(PowerAdvisorTest, fmq_sendTargetAndActualDuration_queueFull) {
-    GpuTestConfig config{.adpfGpuFlagOn = true,
-                         .frame1GpuFenceDuration = 30ms,
+    GpuTestConfig config{.frame1GpuFenceDuration = 30ms,
                          .frame2GpuFenceDuration = Duration::fromNs(Fence::SIGNAL_TIME_PENDING),
                          .vsyncPeriod = 10ms,
                          .presentDuration = 22ms,

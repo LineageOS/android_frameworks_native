@@ -124,7 +124,6 @@ void FlagManager::dump(std::string& result) const {
 
     /// Trunk stable server (R/W) flags ///
     /// IMPORTANT - please keep alphabetize to reduce merge conflicts
-    DUMP_ACONFIG_FLAG(adpf_gpu_sf);
     DUMP_ACONFIG_FLAG(align_adpf_with_sf_opt_policy);
     DUMP_ACONFIG_FLAG(bugfix_clear_content_requirements);
     DUMP_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off);
@@ -317,7 +316,6 @@ FLAG_MANAGER_ACONFIG_FLAG(window_blur_kawase2_preallocate_buffers, "");
 
 /// Trunk stable server (R/W) flags ///
 /// IMPORTANT - please keep alphabetized to reduce merge conflicts
-FLAG_MANAGER_ACONFIG_FLAG(adpf_gpu_sf, "")
 FLAG_MANAGER_ACONFIG_FLAG(align_adpf_with_sf_opt_policy, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_content_requirements, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off, "");

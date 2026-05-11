@@ -321,10 +321,8 @@ void PowerAdvisor::reportActualWorkDuration() {
     }
     actualDuration->durationNanos += sTargetSafetyMargin.ns();
     SFTRACE_INT64("Reported Work Duration", actualDuration->durationNanos);
-    if (supportsGpuReporting()) {
-        SFTRACE_INT64("Reported cpu duration", actualDuration->cpuDurationNanos);
-        SFTRACE_INT64("Reported gpu duration", actualDuration->gpuDurationNanos);
-    }
+    SFTRACE_INT64("Reported cpu duration", actualDuration->cpuDurationNanos);
+    SFTRACE_INT64("Reported gpu duration", actualDuration->gpuDurationNanos);
 
     if (sTraceHintSessionData) {
         SFTRACE_INT64("Measured duration", actualDuration->durationNanos);
@@ -438,10 +436,6 @@ bool PowerAdvisor::startPowerHintSession(std::vector<int32_t>&& threadIds) {
     }
 }
 
-bool PowerAdvisor::supportsGpuReporting() {
-    return mBootFinished && FlagManager::getInstance().adpf_gpu_sf();
-}
-
 void PowerAdvisor::setGpuStartTime(DisplayId displayId, TimePoint startTime) {
     std::scoped_lock lock{mDisplayTimingMutex};
     DisplayTimingData& displayData = mDisplayTimingData[displayId];
@@ -469,29 +463,7 @@ void PowerAdvisor::setGpuStartTime(DisplayId displayId, TimePoint startTime) {
 void PowerAdvisor::setGpuFenceTime(DisplayId displayId, std::unique_ptr<FenceTime>&& fenceTime) {
     std::scoped_lock lock{mDisplayTimingMutex};
     DisplayTimingData& displayData = mDisplayTimingData[displayId];
-    if (displayData.gpuEndFenceTime && !supportsGpuReporting()) {
-        nsecs_t signalTime = displayData.gpuEndFenceTime->getSignalTime();
-        if (signalTime != Fence::SIGNAL_TIME_INVALID && signalTime != Fence::SIGNAL_TIME_PENDING) {
-            displayData.lastValidGpuStartTime = displayData.gpuStartTime;
-            displayData.lastValidGpuEndTime = TimePoint::fromNs(signalTime);
-            for (auto&& [_, otherDisplayData] : mDisplayTimingData) {
-                // If the previous display started before us but ended after we should have
-                // started, then it likely delayed our start time and we must compensate for that.
-                // Displays finishing earlier should have already made their way through this call
-                // and swapped their timing into "lastValid" from "latest", so we check that here.
-                if (!otherDisplayData.lastValidGpuStartTime.has_value()) continue;
-                if ((*otherDisplayData.lastValidGpuStartTime < *displayData.gpuStartTime) &&
-                    (*otherDisplayData.lastValidGpuEndTime > *displayData.gpuStartTime)) {
-                    displayData.lastValidGpuStartTime = *otherDisplayData.lastValidGpuEndTime;
-                    break;
-                }
-            }
-        }
-    }
     displayData.gpuEndFenceTime = std::move(fenceTime);
-    if (!supportsGpuReporting()) {
-        displayData.gpuStartTime = TimePoint::now();
-    }
 }
 
 void PowerAdvisor::setHwcValidateTiming(DisplayId displayId, TimePoint validateStartTime,
@@ -682,8 +654,8 @@ std::optional<hal::WorkDuration> PowerAdvisor::estimateWorkDuration() {
             .timeStampNanos = TimePoint::now().ns(),
             .durationNanos = combinedDuration.ns(),
             .workPeriodStartTimestampNanos = mCommitStartTimes.back().ns(),
-            .cpuDurationNanos = supportsGpuReporting() ? cpuDuration.ns() : 0,
-            .gpuDurationNanos = supportsGpuReporting() ? estimatedGpuDuration.ns() : 0,
+            .cpuDurationNanos = cpuDuration.ns(),
+            .gpuDurationNanos = estimatedGpuDuration.ns(),
     };
     if (sTraceHintSessionData) {
         SFTRACE_INT64("Idle duration", idleDuration.ns());
