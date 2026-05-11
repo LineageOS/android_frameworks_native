@@ -52,6 +52,8 @@ pub trait HidDeviceNativeListener: Any + Send + Sync + 'static {
     fn equals(&self, other: &dyn HidDeviceNativeListener) -> bool;
 }
 
+use binder::{DeathRecipient, SpIBinder};
+
 #[derive(Clone)]
 pub struct HidManagerNative {
     hidraw_devices: Arc<Mutex<HashMap<String, HidDeviceNative>>>,
@@ -139,6 +141,8 @@ impl HidManagerNative {
         info: &HidDeviceInfo,
         calling_uid: u32,
         calling_package: String,
+        token: &SpIBinder,
+        death_recipient: DeathRecipient,
     ) -> HidResult<()> {
         let mut devices = self.hidraw_devices.lock().unwrap();
         let Some(dev) = devices.get_mut(&info.hidrawPath) else {
@@ -156,15 +160,40 @@ impl HidManagerNative {
                 found_product: dev.device_info.productId,
             });
         }
-        dev.open(calling_uid, calling_package)
+
+        dev.open(calling_uid, calling_package, token.clone(), death_recipient)
     }
 
     pub fn close_device(&self, info: &HidDeviceInfo, calling_uid: u32) -> HidResult<()> {
         let mut devices = self.hidraw_devices.lock().unwrap();
-        if let Some(dev) = devices.get_mut(&info.hidrawPath) {
-            dev.close(calling_uid)
-        } else {
-            Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
+        let Some(dev) = devices.get_mut(&info.hidrawPath) else {
+            return Err(HidError::DeviceNotFound(info.hidrawPath.clone()));
+        };
+        dev.close(calling_uid)
+    }
+
+    pub fn force_close_device(&self, info: &HidDeviceInfo) -> HidResult<()> {
+        let mut devices = self.hidraw_devices.lock().unwrap();
+        let Some(dev) = devices.get_mut(&info.hidrawPath) else {
+            return Err(HidError::DeviceNotFound(info.hidrawPath.clone()));
+        };
+        let mut session = dev.session.lock().unwrap();
+        *session = None;
+        Ok(())
+    }
+
+    pub fn handle_owner_death(&self, path: &str, dead_token: &SpIBinder, _uid: u32) {
+        log::info!("Owner of device {} died, cleaning up.", path);
+
+        let mut devices = self.hidraw_devices.lock().unwrap();
+        let Some(dev) = devices.get_mut(path) else {
+            log::error!("Device not found on owner death: {}", path);
+            return;
+        };
+
+        let mut session = dev.session.lock().unwrap();
+        if session.as_ref().is_some_and(|s| s.token == *dead_token) {
+            *session = None;
         }
     }
 
@@ -252,7 +281,22 @@ impl DeviceEventCallback for HidManagerNative {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
+    use android_hardware_hid::aidl::android::hardware::hid::{
+        HidTransport::HidTransport, IHidDeviceListener::BnHidDeviceListener,
+        IHidDeviceListener::IHidDeviceListener,
+    };
+    use binder::{self, Interface, Result as BinderResult};
+
+    struct MockListener;
+    impl Interface for MockListener {}
+    impl IHidDeviceListener for MockListener {
+        fn onHidDeviceAdded(&self, _info: &HidDeviceInfo) -> BinderResult<()> {
+            Ok(())
+        }
+        fn onHidDeviceRemoved(&self, _info: &HidDeviceInfo) -> BinderResult<()> {
+            Ok(())
+        }
+    }
 
     fn create_fake_device(name: &str, path: &str) -> HidDeviceNative {
         HidDeviceNative {
@@ -401,8 +445,18 @@ mod tests {
         let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
         // Test open_device
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+        let mock_recipient = DeathRecipient::new(move || {});
         manager
-            .open_device(&device.device_info, 123, "com.example.app".to_string())
+            .open_device(
+                &device.device_info,
+                123,
+                "com.example.app".to_string(),
+                &token,
+                mock_recipient,
+            )
             .expect("Failed to open device");
         // Check the device in the manager's map
         assert!(manager
@@ -442,7 +496,17 @@ mod tests {
         let mut mismatch_info = device.device_info.clone();
         mismatch_info.vendorId = 0x9999; // Different vendorId
 
-        let result = manager.open_device(&mismatch_info, 123, "com.example.app".to_string());
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+        let mock_recipient = DeathRecipient::new(move || {});
+        let result = manager.open_device(
+            &mismatch_info,
+            123,
+            "com.example.app".to_string(),
+            &token,
+            mock_recipient,
+        );
         assert!(result.is_err());
         assert!(matches!(result.unwrap_err(), HidError::DeviceMismatch { .. }));
     }
@@ -462,8 +526,20 @@ mod tests {
             hidrawPath: "/dev/nonexistent".to_string(),
         };
 
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+        let mock_recipient = DeathRecipient::new(move || {});
         assert!(matches!(
-            manager.open_device(&device_info, 123, "com.example.app".to_string()).unwrap_err(),
+            manager
+                .open_device(
+                    &device_info,
+                    123,
+                    "com.example.app".to_string(),
+                    &token,
+                    mock_recipient
+                )
+                .unwrap_err(),
             HidError::DeviceNotFound(_)
         ));
         assert!(matches!(
@@ -574,8 +650,18 @@ mod tests {
 
         let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+        let mock_recipient = DeathRecipient::new(move || {});
         manager
-            .open_device(&device.device_info, 123, "com.example.app".to_string())
+            .open_device(
+                &device.device_info,
+                123,
+                "com.example.app".to_string(),
+                &token,
+                mock_recipient,
+            )
             .expect("Failed to open");
 
         let report = HidReport::default();
@@ -601,8 +687,18 @@ mod tests {
 
         let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+        let mock_recipient = DeathRecipient::new(move || {});
         manager
-            .open_device(&device.device_info, 123, "com.example.app".to_string())
+            .open_device(
+                &device.device_info,
+                123,
+                "com.example.app".to_string(),
+                &token,
+                mock_recipient,
+            )
             .expect("Failed to open");
 
         let result = manager.get_feature_report(&device.device_info, 1, 123);
@@ -625,8 +721,18 @@ mod tests {
 
         let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
 
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+        let mock_recipient = DeathRecipient::new(move || {});
         manager
-            .open_device(&device.device_info, 123, "com.example.app".to_string())
+            .open_device(
+                &device.device_info,
+                123,
+                "com.example.app".to_string(),
+                &token,
+                mock_recipient,
+            )
             .expect("Failed to open");
 
         let report = HidReport::default();
