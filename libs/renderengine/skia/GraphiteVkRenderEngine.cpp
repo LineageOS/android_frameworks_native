@@ -46,8 +46,6 @@
 namespace android::renderengine::skia {
 
 using base::StringAppendF;
-using uirenderer::skiapipeline::SerializedPipelineKeyCache;
-using uirenderer::skiapipeline::ShaderCache;
 
 bool GraphiteVkRenderEngine::mForceOnStoreSerializedKeys = false;
 
@@ -176,13 +174,12 @@ static void unref_semaphore_with_stats(void* semaphore, skgpu::CallbackResult re
 
 std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(
         VulkanInterface& vulkanInterface) {
-    auto driverVersion = vulkanInterface.driverVersion();
+    uint32_t driverVersion = vulkanInterface.driverVersion();
     graphite::PersistentPipelineStorage* persistentStorage =
             graphitePersistentPipelineStorage(&driverVersion, sizeof(driverVersion),
                                               vulkanInterface.isProtected());
     PipelineCallbackHandler* pipelineCallbackHandler =
-            graphiteSerializedPipelineKeyCache(&driverVersion, sizeof(driverVersion),
-                                               vulkanInterface.isProtected());
+            graphiteSerializedPipelineKeyCache(driverVersion, vulkanInterface.isProtected());
     // In theory, the same PipelineCallbackHandler could be passed to different
     // Contexts. The hash values used by the CallbackHandler are specific to a
     // given Context so we must clear out any left over from a prior usage.
@@ -384,12 +381,12 @@ GraphiteVkRenderEngine::graphitePersistentPipelineStorage(const void* identity, 
 }
 
 PipelineCallbackHandler* GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCache(
-        const void* identity, ssize_t size, bool isProtected) {
+        uint32_t driverVersion, bool isProtected) {
     if (!mInitializedGraphiteSerializedPipelineKeyCache) {
         const bool storeSerializedKeys = mForceOnStoreSerializedKeys ||
                 /* FlagManager::getInstance().shader_disk_cache(); */ false;
 
-        SerializedPipelineKeyCache::Init(identity, size);
+        SerializedPipelineKeyCache::SetDriverVersion(driverVersion);
 
         mUnprotectedPipelineCallbackHandler =
                 std::make_unique<PipelineCallbackHandler>(/* isProtected= */ false,

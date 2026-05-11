@@ -62,10 +62,6 @@ namespace android {
 struct IPCServerResourceCache;
 class RenderCommandBufferConsumer;
 
-namespace uirenderer::skiapipeline {
-class ShaderCache;
-}
-
 namespace renderengine {
 
 class Mesh;

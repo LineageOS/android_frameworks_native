@@ -29,9 +29,7 @@
 #include <mutex>
 #include <thread>
 
-namespace android {
-namespace uirenderer {
-namespace skiapipeline {
+namespace android::renderengine::skia {
 
 SharedSkiaDiskCache::SharedSkiaDiskCache(const char* filename, size_t maxKeySize,
                                          size_t maxValueSize, size_t maxTotalSize,
@@ -49,16 +47,11 @@ void SharedSkiaDiskCache::enable() {
     mEnabled = true;
 }
 
-bool SharedSkiaDiskCache::validateCache(const void* identity, ssize_t size) {
+bool SharedSkiaDiskCache::validateCache() {
     ATRACE_NAME("SharedSkiaDiskCache::validateCache");
-    if (nullptr == identity && size == 0) {
-        return true;
-    }
 
-    if (nullptr == identity || size < 0) {
-        mBlobCache->clear();
-        return false;
-    }
+    const void* identity = &mDriverVersion;
+    ssize_t size = sizeof(mDriverVersion);
 
     SHA256_CTX ctx;
     SHA256_Init(&ctx);
@@ -79,17 +72,18 @@ bool SharedSkiaDiskCache::validateCache(const void* identity, ssize_t size) {
     return false;
 }
 
-bool SharedSkiaDiskCache::init(const void* identity, ssize_t size) {
-    ATRACE_NAME("SharedSkiaDiskCache::init");
+bool SharedSkiaDiskCache::setDriverVersion(uint32_t driverVersion) {
+    ATRACE_NAME("SharedSkiaDiskCache::setDriverVersion");
     std::lock_guard lock(mMutex);
 
     bool validationSucceeded = false;
 
     if (mEnabled && mFilename.length() > 0) {
+        mDriverVersion = driverVersion;
         mBlobCache.reset(new FileBlobCache(mMaxKeySize, mMaxValueSize, mMaxTotalSize, mFilename));
-        validationSucceeded = this->validateCache(identity, size);
+        validationSucceeded = this->validateCache();
         mInitialized = true;
-        if (identity != nullptr && size > 0 && mIDHash.size()) {
+        if (mIDHash.size()) {
             set(&sIDKey, sizeof(sIDKey), mIDHash.data(), mIDHash.size());
         }
     }
@@ -207,6 +201,4 @@ bool SharedSkiaDiskCache::store(const SkData& key, const SkData& data) {
     return true;
 }
 
-} /* namespace skiapipeline */
-} /* namespace uirenderer */
-} /* namespace android */
+} /* namespace android::renderengine::skia */

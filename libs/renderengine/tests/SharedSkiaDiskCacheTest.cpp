@@ -21,13 +21,16 @@
 
 #include <gtest/gtest.h>
 #include <openssl/sha.h>
+#include <chrono>
+#include <thread>
 
-using namespace android::uirenderer::skiapipeline;
+static const uint32_t kDriverVersion = 1;
+
+using namespace std::chrono_literals;
+using namespace android::renderengine::skia;
 using namespace android::renderengine::testutils;
 
-namespace android {
-namespace uirenderer {
-namespace skiapipeline {
+namespace android::renderengine::skia {
 
 class SharedSkiaDiskCacheUtils {
 public:
@@ -63,9 +66,7 @@ public:
     static uint32_t IdentityKey() { return SharedSkiaDiskCache::sIDKey; }
 };
 
-} /* namespace skiapipeline */
-} /* namespace uirenderer */
-} /* namespace android */
+} /* namespace android::renderengine::skia */
 
 namespace {
 
@@ -136,8 +137,7 @@ TEST(SharedSkiaDiskCacheTest, testNoEnable) {
 
     // cache.enable() would normally be called here
 
-    uint32_t identity = 1024;
-    bool validationResult = cache.init(&identity, sizeof(identity));
+    bool validationResult = cache.setDriverVersion(kDriverVersion);
     ASSERT_FALSE(validationResult); // No prior identity
 
     check_identity_exists(&cache, /* expectedResult= */ false);
@@ -164,8 +164,7 @@ TEST(SharedSkiaDiskCacheTest, testNoFilename) {
 
     cache.enable();
 
-    uint32_t identity = 1024;
-    bool validationResult = cache.init(&identity, sizeof(identity));
+    bool validationResult = cache.setDriverVersion(kDriverVersion);
     ASSERT_FALSE(validationResult); // No prior identity
 
     check_identity_exists(&cache, /* expectedResult= */ false);
@@ -176,8 +175,8 @@ TEST(SharedSkiaDiskCacheTest, testNoFilename) {
     read_from_cache(&cache, kKey, kValue, /* expectedResult= */ false);
 }
 
-// Try using store and load after setting the filename but not calling init - both calls should fail
-TEST(SharedSkiaDiskCacheTest, testNoInit) {
+// Try using store and load with out calling setDriverVersion - both calls should fail
+TEST(SharedSkiaDiskCacheTest, testNoSetDriverVersion) {
     AutoTestCleaner cleaner(kTestFilename);
 
     ASSERT_TRUE(cleaner.cleanUpTestDir());
@@ -190,6 +189,8 @@ TEST(SharedSkiaDiskCacheTest, testNoInit) {
                                            /* saveDelayMS= */ 0); // disables saves
 
     cache.enable();
+
+    // cache.setDriverVersion() would normally be called here
 
     check_identity_exists(&cache, /* expectedResult= */ false);
 
@@ -214,8 +215,7 @@ TEST(SharedSkiaDiskCacheTest, testNonexistentFile) {
 
     cache.enable();
 
-    uint32_t identity = 1024;
-    bool validationResult = cache.init(&identity, sizeof(identity));
+    bool validationResult = cache.setDriverVersion(kDriverVersion);
     ASSERT_FALSE(validationResult); // No prior identity
 
     check_identity_exists(&cache, /* expectedResult= */ true);
@@ -240,8 +240,7 @@ TEST(SharedSkiaDiskCacheTest, testStoreLoad) {
 
     cache.enable();
 
-    uint32_t identity = 1024;
-    bool validationResult = cache.init(&identity, sizeof(identity));
+    bool validationResult = cache.setDriverVersion(kDriverVersion);
     ASSERT_FALSE(validationResult); // No prior identity
 
     check_identity_exists(&cache, /* expectedResult= */ true);
@@ -259,8 +258,6 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
 
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
-    uint32_t identity = 1024;
-
     constexpr uint32_t kKey = 77;
     constexpr uint32_t kValue1 = 777;
     constexpr uint32_t kValue2 = 111;
@@ -277,7 +274,7 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
                                                /* saveDelayMS= */ 1u);
         cache1.enable();
 
-        bool validationResult = cache1.init(&identity, sizeof(identity));
+        bool validationResult = cache1.setDriverVersion(kDriverVersion);
         ASSERT_FALSE(validationResult); // No prior identity
 
         check_identity_exists(&cache1, /* expectedResult= */ true);
@@ -298,7 +295,7 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
                                                /* saveDelayMS= */ 1u);
         cache2.enable();
 
-        bool validationResult = cache2.init(&identity, sizeof(identity));
+        bool validationResult = cache2.setDriverVersion(kDriverVersion);
         ASSERT_TRUE(validationResult);
 
         check_identity_exists(&cache2, /* expectedResult= */ true);
@@ -317,7 +314,7 @@ TEST(SharedSkiaDiskCacheTest, testSaveReadBack) {
                                                /* saveDelayMS= */ 1u);
         cache3.enable();
 
-        bool validationResult = cache3.init(&identity, sizeof(identity));
+        bool validationResult = cache3.setDriverVersion(kDriverVersion);
         ASSERT_TRUE(validationResult);
 
         check_identity_exists(&cache3, /* expectedResult= */ true);
@@ -341,8 +338,7 @@ TEST(SharedSkiaDiskCacheTest, testCacheLimits) {
 
     cache.enable();
 
-    uint32_t identity = 1024;
-    bool validationResult = cache.init(&identity, sizeof(identity));
+    bool validationResult = cache.setDriverVersion(kDriverVersion);
     ASSERT_FALSE(validationResult); // No prior identity
 
     check_identity_exists(&cache, /* expectedResult= */ true);
@@ -377,9 +373,6 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
     constexpr uint32_t kKey = 77;
     constexpr uint32_t kValue = 777;
 
-    const uint32_t kCorrectIdentity = 1024;
-    const uint32_t kWrongIdentity = 2048;
-
     size_t flattenedSize;
 
     // Create the cache with the correct identity and save it to disk
@@ -393,7 +386,7 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
 
         cache1.enable();
 
-        bool validationResult = cache1.init(&kCorrectIdentity, sizeof(kCorrectIdentity));
+        bool validationResult = cache1.setDriverVersion(kDriverVersion);
         ASSERT_FALSE(validationResult); // No prior identity
 
         check_identity_exists(&cache1, /* expectedResult= */ true);
@@ -415,7 +408,9 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
 
         cache2.enable();
 
-        bool validationResult = cache2.init(&kWrongIdentity, sizeof(kWrongIdentity));
+        const uint32_t kInvalidDriverVersion = 2048;
+
+        bool validationResult = cache2.setDriverVersion(kInvalidDriverVersion);
         ASSERT_FALSE(validationResult); // Identity mismatch
 
         check_identity_exists(&cache2, /* expectedResult= */ true);
@@ -434,7 +429,7 @@ TEST(SharedSkiaDiskCacheTest, testValidation) {
 
         cache3.enable();
 
-        bool validationResult = cache3.init(&kCorrectIdentity, sizeof(kCorrectIdentity));
+        bool validationResult = cache3.setDriverVersion(kDriverVersion);
         ASSERT_TRUE(validationResult); // Identity match
 
         check_identity_exists(&cache3, /* expectedResult= */ true);

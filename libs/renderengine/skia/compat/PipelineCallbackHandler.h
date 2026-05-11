@@ -33,6 +33,12 @@ namespace android::renderengine::skia {
 
 class PipelineCallbackHandler {
 public:
+    struct SerializedKeyInfo {
+        uint32_t mLastUsageEpoch;
+        sk_sp<SkData> mSerializedKey;
+    };
+
+    // This callback is passed to Skia and used to log Pipeline usages to this class
     static void Callback(void* context, skgpu::graphite::ContextOptions::PipelineCacheOp op,
                          const std::string& label, uint32_t uniqueKeyHash, bool fromPrecompile,
                          sk_sp<SkData> androidStyleKey) {
@@ -60,11 +66,6 @@ public:
 
     void reset() EXCLUDES(mMutex);
     void prepopulate(std::unique_ptr<skgpu::graphite::PrecompileContext>);
-
-    struct SerializedKeyInfo {
-        uint32_t mLastUsageEpoch;
-        sk_sp<SkData> mSerializedKey;
-    };
 
     // The serialized keys are set in 'initFromDisk' and then never altered.
     // Given this class' usage in GraphiteVkRenderEngine this makes them constant
@@ -137,7 +138,6 @@ protected:
     static std::vector<SerializedKeyInfo> Gather(const PipelineMap&, uint32_t currentEpoch,
                                                  uint32_t* epochOfSave);
 
-    std::chrono::time_point<std::chrono::steady_clock> mStartTime;
     PipelineMap mMap GUARDED_BY(mMutex);
     bool mInWarmup GUARDED_BY(mMutex) = false;
     const bool mIsProtected;
@@ -160,6 +160,7 @@ protected:
     // This is filled in only once ever when RenderEngine is being initialized (in initFromDisk)
     // and then never changed. For that reason it isn't guarded by the mutex.
     std::vector<SerializedKeyInfo> mKeysFromFile;
+    std::chrono::time_point<std::chrono::steady_clock> mStartTime;
 
     // Even when 'mPipelineAddedSinceLastSave' is true the next constant will be used to space out
     // saves to reduce disk thrashing.

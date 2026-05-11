@@ -1094,8 +1094,7 @@ void Cache::initializeGaneshDiskCache() {
     if (!sGaneshInitialized) {
         if (isCacheDirAvailable()) {
             egl_set_cache_filename(kEglShaderCachePath);
-            auto& cache = uirenderer::skiapipeline::ShaderCache::get(
-                    renderengine::RenderEngine::SkiaBackend::Ganesh);
+            auto& cache = ShaderCache::get(renderengine::RenderEngine::SkiaBackend::Ganesh);
             cache.setFilename(kSkiaShaderCachePath);
         }
         sGaneshInitialized = true;
@@ -1107,11 +1106,10 @@ void Cache::initializeGraphiteDiskCaches() {
 
     if (!sGraphiteInitialized) {
         if (isCacheDirAvailable()) {
-            auto& cache = uirenderer::skiapipeline::ShaderCache::get(
-                    renderengine::RenderEngine::SkiaBackend::Graphite);
+            auto& cache = ShaderCache::get(renderengine::RenderEngine::SkiaBackend::Graphite);
             cache.setFilename(kSkiaPersistentPipelinesPath);
 
-            uirenderer::skiapipeline::SerializedPipelineKeyCache::Enable();
+            SerializedPipelineKeyCache::Enable();
         }
         sGraphiteInitialized = true;
     }

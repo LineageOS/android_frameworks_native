@@ -55,7 +55,7 @@ private:
 
     skgpu::graphite::PersistentPipelineStorage* graphitePersistentPipelineStorage(
             const void* identity, ssize_t size, bool isProtected);
-    PipelineCallbackHandler* graphiteSerializedPipelineKeyCache(const void* identity, ssize_t size,
+    PipelineCallbackHandler* graphiteSerializedPipelineKeyCache(uint32_t driverVersion,
                                                                 bool isProtected);
 
     std::thread mPrecompilePipelinesTask;

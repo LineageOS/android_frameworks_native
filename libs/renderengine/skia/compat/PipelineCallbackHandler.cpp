@@ -29,8 +29,6 @@
     _Pragma("clang diagnostic push") _Pragma("clang diagnostic error \"-Wpadded\"")
 #define RE_END_REQUIRE_DENSE _Pragma("clang diagnostic pop")
 
-using android::uirenderer::skiapipeline::SerializedPipelineKeyCache;
-
 namespace android::renderengine::skia {
 
 // This is the creation time the prepopulate method sets in the PipelineData.
@@ -57,12 +55,11 @@ void traceSerializedKey(sk_sp<SkData> data) {
 } // anonymous namespace
 
 PipelineCallbackHandler::PipelineCallbackHandler(bool isProtected, bool storeSerializedKeys)
-      : mIsProtected(isProtected), mStoreSerializedKeys(storeSerializedKeys) {
-    // When the serialized key cache is enabled these four are (re)initialized in initFromDisk
+      : mIsProtected(isProtected),
+        mStoreSerializedKeys(storeSerializedKeys),
+        mStartTime(std::chrono::steady_clock::now()) {
     mCurrentEpoch = 0;
     mEpochOfLastSave = 0;
-
-    mStartTime = std::chrono::steady_clock::now();
     mLastEpochUpdateTime = mStartTime;
 
     // The Handler's saving delays should be larger than the SerializedPipelineKeyCache' I/O delay.

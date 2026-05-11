@@ -18,9 +18,7 @@
 
 #include <SkData.h>
 
-namespace android {
-namespace uirenderer {
-namespace skiapipeline {
+namespace android::renderengine::skia {
 
 static const char* kDefaultGraphiteSerializedKeyCacheFilename =
         "/data/misc/surfaceflinger/skia_graphite_serialized_keys";
@@ -49,6 +47,16 @@ void SerializedPipelineKeyCache::OverrideSaveDelay(uint32_t delayMS) {
     sGraphiteSerializedPipelineKeyCache.mDeferredSaveDelayMs = delayMS;
 }
 
+void SerializedPipelineKeyCache::DisableSaves() {
+    std::lock_guard lock(sGraphiteSerializedPipelineKeyCache.mMutex);
+    sGraphiteSerializedPipelineKeyCache.mDeferredSaveDelayMs = 0;
+}
+
+void SerializedPipelineKeyCache::EnableSaves() {
+    std::lock_guard lock(sGraphiteSerializedPipelineKeyCache.mMutex);
+    sGraphiteSerializedPipelineKeyCache.mDeferredSaveDelayMs = 1;
+}
+
 uint32_t SerializedPipelineKeyCache::NumSaves() {
     std::lock_guard lock(sGraphiteSerializedPipelineKeyCache.mMutex);
     return sGraphiteSerializedPipelineKeyCache.mNumSaves;
@@ -59,15 +67,15 @@ void SerializedPipelineKeyCache::ResetNumSaves() {
     sGraphiteSerializedPipelineKeyCache.mNumSaves = 0;
 }
 
-void SerializedPipelineKeyCache::DetachFileBlobCache() {
+void SerializedPipelineKeyCache::Reset() {
     std::lock_guard lock(sGraphiteSerializedPipelineKeyCache.mMutex);
 
     sGraphiteSerializedPipelineKeyCache.mInitialized = false;
     sGraphiteSerializedPipelineKeyCache.mBlobCache.reset();
 }
 
-bool SerializedPipelineKeyCache::Init(const void* identity, ssize_t size) {
-    return sGraphiteSerializedPipelineKeyCache.init(identity, size);
+void SerializedPipelineKeyCache::SetDriverVersion(uint32_t driverVersion) {
+    sGraphiteSerializedPipelineKeyCache.setDriverVersion(driverVersion);
 }
 
 sk_sp<SkData> SerializedPipelineKeyCache::Load(bool isProtected) {
@@ -86,6 +94,4 @@ bool SerializedPipelineKeyCache::Store(bool isProtected, const SkData& data) {
     return sGraphiteSerializedPipelineKeyCache.store(*keyData, data);
 }
 
-} /* namespace skiapipeline */
-} /* namespace uirenderer */
-} /* namespace android */
+} /* namespace android::renderengine::skia */

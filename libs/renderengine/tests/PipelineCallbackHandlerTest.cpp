@@ -19,19 +19,17 @@
 #include "../skia/SerializedPipelineKeyCache.h"
 #include "../skia/compat/PipelineCallbackHandler.h"
 
-namespace android::uirenderer::skiapipeline {
+namespace android::renderengine::skia {
 
 class SerializedPipelineKeyCacheTestUtils {
 public:
-    static void OverrideSaveDelay(uint32_t delayMS) {
-        SerializedPipelineKeyCache::OverrideSaveDelay(delayMS);
-    }
+    static void DisableSaves() { SerializedPipelineKeyCache::DisableSaves(); }
 };
 
-} // namespace android::uirenderer::skiapipeline
+} // namespace android::renderengine::skia
 
-using android::uirenderer::skiapipeline::SerializedPipelineKeyCache;
-using android::uirenderer::skiapipeline::SerializedPipelineKeyCacheTestUtils;
+using android::renderengine::skia::SerializedPipelineKeyCache;
+using android::renderengine::skia::SerializedPipelineKeyCacheTestUtils;
 
 namespace android::renderengine {
 
@@ -270,11 +268,11 @@ private:
 void run_test(SkSpan<const Action> actions) {
     std::string log;
 
-    SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(0); // disable writes
+    SerializedPipelineKeyCacheTestUtils::DisableSaves();
     SerializedPipelineKeyCache::Enable();
 
-    uint32_t identity = 1024;
-    SerializedPipelineKeyCache::Init(&identity, sizeof(identity));
+    constexpr uint32_t kDriverVersion = 1;
+    SerializedPipelineKeyCache::SetDriverVersion(kDriverVersion);
 
     PipelineCallbackHandlerTest handler;
 

@@ -66,8 +66,9 @@ public:
 
     float getMaxCrossFadeRadius() const;
 
-    virtual void preallocateBuffers(SkiaGpuContext* context, ui::Size size) {}
-    virtual bool areBuffersPreallocated(const SkiaGpuContext* context, ui::Size displaySize) const {
+    virtual void preallocateBuffers(SkiaGpuContext* /* context */, ui::Size /* size */) {}
+    virtual bool areBuffersPreallocated(const SkiaGpuContext* /* context */,
+                                        ui::Size /* displaySize */) const {
         return true;
     }
 

@@ -18,9 +18,7 @@
 
 #include "SharedSkiaDiskCache.h"
 
-namespace android {
-namespace uirenderer {
-namespace skiapipeline {
+namespace android::renderengine::skia {
 
 // This is just a thin wrapper around a SharedSkiaDiskCache.
 //    Enable is called from Cache::initializeGraphiteDiskCaches during RE creation
@@ -41,7 +39,7 @@ class SerializedPipelineKeyCache {
 public:
     static void Enable();
 
-    static bool Init(const void* identity, ssize_t size);
+    static void SetDriverVersion(uint32_t driverVersion);
 
     static sk_sp<SkData> Load(bool isProtected);
 
@@ -62,9 +60,11 @@ private:
     friend class SerializedPipelineKeyCacheTestUtils;
     static void OverrideFilename(const std::string& filename); // for testing only
     static void OverrideSaveDelay(uint32_t delayMS);           // for testing only
+    static void DisableSaves();                                // for testing only
+    static void EnableSaves();                                 // for testing only
     static uint32_t NumSaves();                                // for testing only
     static void ResetNumSaves();                               // for testing only
-    static void DetachFileBlobCache();                         // for testing only
+    static void Reset();                                       // for testing only
 
     static constexpr uint32_t kGraphiteSerializedPipelineKeyCacheKeyProtected = 123456789;
     static constexpr uint32_t kGraphiteSerializedPipelineKeyCacheKeyUnprotected = 987654321;
@@ -81,6 +81,4 @@ private:
     static_assert(kMaxKeySize + kMaxValueSize < kMaxTotalSize);
 };
 
-} /* namespace skiapipeline */
-} /* namespace uirenderer */
-} /* namespace android */
+} /* namespace android::renderengine::skia */

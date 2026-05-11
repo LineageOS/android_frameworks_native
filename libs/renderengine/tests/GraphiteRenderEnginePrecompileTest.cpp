@@ -17,7 +17,6 @@
 // TODO(b/129481165): remove the #pragma below and fix conversion issues
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wconversion"
-#pragma clang diagnostic ignored "-Wextra"
 
 #include <gtest/gtest.h>
 
@@ -31,13 +30,13 @@
 
 #include <log/log_main.h>
 
-using namespace android::uirenderer::skiapipeline;
+using namespace android::renderengine;
+using namespace android::renderengine::skia;
 using namespace android::renderengine::testutils;
 
-static const char* kTestFilename = "/skia_graphite_serialized_keys_test";
+constexpr const char* kTestFilename = "/skia_graphite_serialized_keys_test";
 
-namespace android {
-namespace renderengine {
+namespace android::renderengine::testutils {
 
 class RETestHelper {
 public:
@@ -69,10 +68,9 @@ public:
     std::unique_ptr<renderengine::RenderEngine> mRE;
 };
 
-} // namespace renderengine
-} // namespace android
+} // namespace android::renderengine::testutils
 
-namespace android::uirenderer::skiapipeline {
+namespace android::renderengine::skia {
 
 class SerializedPipelineKeyCacheTestUtils {
 public:
@@ -86,12 +84,6 @@ public:
 
     static uint32_t NumSaves() { return SerializedPipelineKeyCache::NumSaves(); }
 };
-
-} // namespace android::uirenderer::skiapipeline
-
-namespace android::renderengine {
-
-namespace skia {
 
 struct CallbackHandlerStats {
     void dump(const char* label) const {
@@ -206,7 +198,7 @@ public:
     }
 };
 
-} // namespace skia
+} // namespace android::renderengine::skia
 
 TEST(GraphiteRenderEnginePrecompileTest, serializedKeys) {
     if (!RenderEngine::canSupport(RenderEngine::GraphicsApi::Vk)) {
@@ -327,7 +319,5 @@ TEST(GraphiteRenderEnginePrecompileTest, serializedKeys) {
     }
 }
 
-} // namespace android::renderengine
-
 // TODO(b/129481165): remove the #pragma below and fix conversion issues
-#pragma clang diagnostic pop // ignored "-Wconversion -Wextra"
+#pragma clang diagnostic pop // ignored "-Wconversion"

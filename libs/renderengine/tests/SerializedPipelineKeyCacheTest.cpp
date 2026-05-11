@@ -29,7 +29,7 @@
 using namespace std::chrono_literals;
 using namespace android::renderengine::testutils;
 
-namespace android::uirenderer::skiapipeline {
+namespace android::renderengine::skia {
 
 class SerializedPipelineKeyCacheTestUtils {
 public:
@@ -45,15 +45,11 @@ public:
 
     static void ResetNumSaves() { SerializedPipelineKeyCache::ResetNumSaves(); }
 
-    static void DetachFileBlobCache() { SerializedPipelineKeyCache::DetachFileBlobCache(); }
+    static void Reset() { SerializedPipelineKeyCache::Reset(); }
+
+    static void DisableSaves() { SerializedPipelineKeyCache::DisableSaves(); }
+    static void EnableSaves() { SerializedPipelineKeyCache::EnableSaves(); }
 };
-
-} // namespace android::uirenderer::skiapipeline
-
-using android::uirenderer::skiapipeline::SerializedPipelineKeyCache;
-using android::uirenderer::skiapipeline::SerializedPipelineKeyCacheTestUtils;
-
-namespace android::renderengine::skia {
 
 class PipelineCallbackHandlerTestUtils {
 public:
@@ -127,6 +123,8 @@ public:
 
 using android::renderengine::skia::PipelineCallbackHandler;
 using android::renderengine::skia::PipelineCallbackHandlerTestUtils;
+using android::renderengine::skia::SerializedPipelineKeyCache;
+using android::renderengine::skia::SerializedPipelineKeyCacheTestUtils;
 
 namespace {
 
@@ -135,13 +133,6 @@ static const char* kTestFilename = "/skia_graphite_serialized_keys_test";
 void add(PipelineCallbackHandler* handler, uint32_t id) {
     using skgpu::graphite::ContextOptions::PipelineCacheOp::kAddingPipeline;
     PipelineCallbackHandler::Callback(handler, kAddingPipeline, std::to_string(id), id,
-                                      /* fromPrecompile= */ false,
-                                      SkData::MakeWithCopy(&id, sizeof(id)));
-}
-
-[[maybe_unused]] void use(PipelineCallbackHandler* handler, uint32_t id) {
-    using skgpu::graphite::ContextOptions::PipelineCacheOp::kPipelineFound;
-    PipelineCallbackHandler::Callback(handler, kPipelineFound, std::to_string(id), id,
                                       /* fromPrecompile= */ false,
                                       SkData::MakeWithCopy(&id, sizeof(id)));
 }
@@ -198,15 +189,15 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     SerializedPipelineKeyCacheTestUtils::OverrideFilename(cleaner.getFullName());
-    SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(100u /* ms */);
+    SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(1u /* ms */);
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
     SerializedPipelineKeyCache::Enable();
 
-    uint32_t identity = 1024;
+    static const uint32_t kDriverVersion = 1;
 
     // Save out a file
     {
-        SerializedPipelineKeyCache::Init(&identity, sizeof(identity));
+        SerializedPipelineKeyCache::SetDriverVersion(kDriverVersion);
 
         PipelineCallbackHandler handler1(/* isProtected= */ false, /* storeSerializedKeys= */ true);
         PipelineCallbackHandler handler2(/* isProtected= */ true, /* storeSerializedKeys= */ true);
@@ -225,13 +216,13 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
         check_epochs(handler2, /* expectedEpoch= */ kAddWait, /* expectedEpochOfLastSave= */ 0);
         check_saves(/* expectedNumSaves= */ 0);
 
-        // This addition should trigger the save but, because of the save delay,
-        // the other add should also be included.
+        SerializedPipelineKeyCacheTestUtils::DisableSaves();
         add(&handler1, 2);
+        SerializedPipelineKeyCacheTestUtils::EnableSaves();
         add(&handler2, 4);
 
-        // We've shortened the save delay to 100ms so this should be plenty of time.
-        std::this_thread::sleep_for(200ms);
+        // We've shortened the save delay to 1ms so this should be plenty of time.
+        std::this_thread::sleep_for(100ms);
 
         check_epochs(handler1, /* expectedEpoch= */ kAddWait,
                      /* expectedEpochOfLastSave= */ kAddWait);
@@ -239,12 +230,12 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
                      /* expectedEpochOfLastSave= */ kAddWait);
         check_saves(/* expectedNumSaves= */ 1);
 
-        SerializedPipelineKeyCacheTestUtils::DetachFileBlobCache();
+        SerializedPipelineKeyCacheTestUtils::Reset();
     }
 
     // read it back in
     {
-        SerializedPipelineKeyCache::Init(&identity, sizeof(identity));
+        SerializedPipelineKeyCache::SetDriverVersion(kDriverVersion);
 
         PipelineCallbackHandler handler1(/* isProtected= */ false, /* storeSerializedKeys= */ true);
         PipelineCallbackHandler handler2(/* isProtected= */ true, /* storeSerializedKeys= */ true);
@@ -279,11 +270,11 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
     SerializedPipelineKeyCache::Enable();
 
-    uint32_t identity = 1024;
+    static const uint32_t kDriverVersion = 1;
 
     // Save out a file
     {
-        SerializedPipelineKeyCache::Init(&identity, sizeof(identity));
+        SerializedPipelineKeyCache::SetDriverVersion(kDriverVersion);
 
         PipelineCallbackHandler handler(/* isProtected= */ false, /* storeSerializedKeys= */ true);
 
@@ -304,12 +295,12 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
 
         check_keys(handler, {{1, kAddWait}});
 
-        SerializedPipelineKeyCacheTestUtils::DetachFileBlobCache();
+        SerializedPipelineKeyCacheTestUtils::Reset();
     }
 
     // read it back in
     {
-        SerializedPipelineKeyCache::Init(&identity, sizeof(identity));
+        SerializedPipelineKeyCache::SetDriverVersion(kDriverVersion);
 
         PipelineCallbackHandler handler(/* isProtected= */ false, /* storeSerializedKeys= */ true);
 
