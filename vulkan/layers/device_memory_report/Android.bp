@@ -30,6 +30,9 @@ cc_library_shared {
         // Prevent leaking internal symbols.
         "-fvisibility=hidden",
     ],
+    static_libs: [
+        "libperfetto_client_experimental", // Perfetto SDK library
+    ],
     header_libs: [
         "vulkan_headers",
     ],
@@ -42,17 +45,14 @@ cc_library_shared {
             required: ["VkLayer_devmemreport_json"],
         },
     },
-    sdk_version: "current",
     stl: "c++_static",
 }
 
 android_app {
     name: "VkLayerDevMemReport",
     manifest: "AndroidManifest.xml",
-    sdk_version: "system_current",
-    target_sdk_version: "35",
-    min_sdk_version: "28",
     jni_libs: ["libVkLayer_DevMemReport"],
+    platform_apis: true,
     compile_multilib: "both",
     use_embedded_native_libs: true,
     owner: "google",

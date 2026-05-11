@@ -26,6 +26,8 @@
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.hpp>
 
+#include "perfetto/tracing.h"
+
 #define LAYER_NAME "VK_LAYER_ANDROID_device_memory_report"
 #define LAYER_DESCRIPTION "Android Vulkan Device Memory Report Layer"
 
@@ -56,6 +58,11 @@
     if (!std::strcmp(pName, "vk" #func)) \
         return (PFN_vkVoidFunction) & VkDevMemReportLayer_##func;
 
+PERFETTO_DEFINE_CATEGORIES(
+    perfetto::Category("vulkan").SetDescription("Vulkan Memory Events"));
+
+PERFETTO_TRACK_EVENT_STATIC_STORAGE();
+
 struct InstanceData {
     PFN_vkGetInstanceProcAddr getInstanceProcAddr;
     PFN_vkDestroyInstance destroyInstance;
@@ -72,6 +79,7 @@ static std::mutex g_lock;
 static std::unordered_map<void*, InstanceData> g_instance_data;
 static std::unordered_map<void*, DeviceData> g_device_data;
 static std::unordered_map<void*, void*> g_phys_device_to_instance;
+static std::unordered_map<vk::ObjectType, int64_t> g_type_memory_usage;
 
 // Helper to get the dispatch key from a Vulkan object
 template <typename T>
@@ -83,15 +91,25 @@ void* GetKey(T object) {
 static void VKAPI_PTR DeviceMemoryReportCallback(
     const VkDeviceMemoryReportCallbackDataEXT* pCallbackData,
     void* /*pUserData*/) {
+    int64_t sizeDelta = 0;
+
     auto reportType =
         static_cast<vk::DeviceMemoryReportEventTypeEXT>(pCallbackData->type);
     auto objectType = static_cast<vk::ObjectType>(pCallbackData->objectType);
 
     switch (reportType) {
         case vk::DeviceMemoryReportEventTypeEXT::eAllocate:
+            sizeDelta = static_cast<int64_t>(pCallbackData->size);
+            break;
         case vk::DeviceMemoryReportEventTypeEXT::eFree:
+            sizeDelta = -static_cast<int64_t>(pCallbackData->size);
+            break;
         case vk::DeviceMemoryReportEventTypeEXT::eImport:
+            sizeDelta = static_cast<int64_t>(pCallbackData->size);
+            break;
         case vk::DeviceMemoryReportEventTypeEXT::eUnimport:
+            sizeDelta = -static_cast<int64_t>(pCallbackData->size);
+            break;
         case vk::DeviceMemoryReportEventTypeEXT::eAllocationFailed:
             break;
         default:
@@ -107,6 +125,21 @@ static void VKAPI_PTR DeviceMemoryReportCallback(
          static_cast<unsigned long long>(pCallbackData->size),
          objectTypeName.c_str(),
          static_cast<unsigned long long>(pCallbackData->memoryObjectId));
+
+    // Update and emit counter for memory usage per object type
+    if (sizeDelta != 0) {
+        {
+            std::scoped_lock lock(g_lock);
+            int64_t currentUsage =
+                (g_type_memory_usage[objectType] += sizeDelta);
+
+            // Counter name example: "Vulkan Mem: Image"
+            std::string counterName =
+                std::string("Vulkan Mem: ") + objectTypeName;
+            TRACE_COUNTER("vulkan", perfetto::DynamicString(counterName),
+                          currentUsage);
+        }
+    }
 }
 
 bool supportsRequiredExtensions(VkPhysicalDevice physicalDevice,
@@ -381,6 +414,15 @@ vkCreateInstance(const VkInstanceCreateInfo* pCreateInfo,
     VkResult result = createInstance(pCreateInfo, pAllocator, pInstance);
 
     if (result == VK_SUCCESS) {
+        LOGI("Establishing Perfetto connection");
+        static std::once_flag g_perfetto_init_flag;
+        std::call_once(g_perfetto_init_flag, []() {
+            perfetto::TracingInitArgs args;
+            args.backends |= perfetto::kSystemBackend;
+            perfetto::Tracing::Initialize(args);
+            perfetto::TrackEvent::Register();
+        });
+
         InstanceData data{};
         data.getInstanceProcAddr = gipa;
         data.destroyInstance = reinterpret_cast<PFN_vkDestroyInstance>(
