@@ -41,18 +41,21 @@ message SerializedKeysProto {
     // each build but this will be relaxed later.
     optional string build_id = 3;
 
-    // Stores a SHA256_DIGEST_LENGTH sized buffer which captures
-    // the driver in use when this file was generated. Currently,
-    // the cache is invalidated for new drivers but this will be
-    // relaxed later.
-    optional bytes identity_hash = 4;
+    // The next three fields make up the device fingerprint of the
+    // pipeline cache. The first two are intended to make server-side
+    // creation of cache files more robust and will invalidate
+    // the cache on mismatch. The driverVersion will currently do
+    // the same but this will be relaxed later.
+    optional string soc_manufacturer = 4;
+    optional string soc_model = 5;
+    optional uint32 driver_version = 6;
 
     // The relative epoch at which the unprotected keys were serialized. All
     // the 'last_use_epoch' values in 'unprot_keys' should be less than this value.
-    optional uint32 unprotected_epoch_of_save = 5;
-    repeated KeyDataProto unprotected_keys = 6;
+    optional uint32 unprotected_epoch_of_save = 7;
+    repeated KeyDataProto unprotected_keys = 8;
 
     // As above but for the protected keys.
-    optional uint32 protected_epoch_of_save = 7;
-    repeated KeyDataProto protected_keys = 8;
+    optional uint32 protected_epoch_of_save = 9;
+    repeated KeyDataProto protected_keys = 10;
 }
