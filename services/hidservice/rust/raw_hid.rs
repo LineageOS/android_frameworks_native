@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-use nix::{ioctl_read, ioctl_read_buf, ioctl_write_buf};
+use nix::{ioctl_read, ioctl_readwrite_buf, ioctl_write_buf};
 use std::ffi::CStr;
 
 /// ioctls, data types and constants are defined in kernel source include/linux/hidraw.h
@@ -43,7 +43,7 @@ ioctl_read!(read_device_name, b'H', 0x04, [u8; 256]);
 ioctl_read!(read_device_physical_address, b'H', 0x05, [u8; 256]);
 ioctl_read!(read_device_uniq_id, b'H', 0x08, [u8; 256]);
 ioctl_write_buf!(write_feature_report, b'H', 0x06, u8);
-ioctl_read_buf!(read_feature_report, b'H', 0x07, u8);
+ioctl_readwrite_buf!(read_feature_report, b'H', 0x07, u8);
 ioctl_write_buf!(write_output_report, b'H', 0x0B, u8);
 
 /// Helper to convert C byte buffer to rust String
