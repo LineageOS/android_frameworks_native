@@ -104,6 +104,7 @@ impl Interface for HidManager {}
 impl IHidManagerAsyncServer for HidManager {
     async fn getDevices(&self) -> BinderResult<Vec<HidDeviceInfo>> {
         self.permission_checker.check_permission(None)?;
+        self.native_manager.wait_until_initialized().await;
         Ok(self.native_manager.get_devices())
     }
 
@@ -512,6 +513,62 @@ mod tests {
         let result = manager.sendOutputReport(&info, &report).await;
         if let Err(e) = result {
             assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_get_devices_blocks_until_initialized() {
+        use tokio::sync::mpsc;
+        use tokio_stream::wrappers::UnboundedReceiverStream;
+        use ueventd::device::Device;
+        use ueventd::event::{DeviceEvent, DeviceType, EventType};
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        let stream = UnboundedReceiverStream::new(rx).boxed();
+
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = Arc::new(HidManager::new(mock_checker, stream).await);
+
+        let manager_clone = manager.clone();
+        let (result_tx, mut result_rx) = mpsc::unbounded_channel();
+
+        // Spawn a task to call getDevices
+        tokio::spawn(async move {
+            let res = manager_clone.getDevices().await;
+            let _ = result_tx.send(res);
+        });
+
+        // Wait a bit and check that getDevices hasn't resolved yet (it should be blocked)
+        tokio::select! {
+            _ = tokio::time::sleep(tokio::time::Duration::from_millis(100)) => {
+                // Expected: timeout occurs because getDevices is blocked
+            }
+            _ = result_rx.recv() => {
+                panic!("getDevices resolved before initialization was complete!");
+            }
+        }
+
+        // Send InitDone event to unblock it
+        let device = Device::default();
+        tx.send(DeviceEvent {
+            event_type: EventType::InitDone,
+            device_type: DeviceType::Raw,
+            device,
+            extra_data: None,
+        })
+        .unwrap();
+
+        // Now it should resolve
+        tokio::select! {
+            res = result_rx.recv() => {
+                let res = res.unwrap();
+                assert!(res.is_ok());
+                let devices = res.unwrap();
+                assert!(devices.is_empty());
+            }
+            _ = tokio::time::sleep(tokio::time::Duration::from_millis(500)) => {
+                panic!("Timed out waiting for getDevices to resolve after InitDone!");
+            }
         }
     }
 }
