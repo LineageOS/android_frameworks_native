@@ -17,6 +17,7 @@
 #include <input/InputConsumerNoResampling.h>
 
 #include <chrono>
+#include <expected>
 #include <memory>
 #include <optional>
 
@@ -126,6 +127,7 @@ protected:
 
     // Whether or not to automatically call "finish" whenever a motion event is received.
     bool mShouldFinishMotions{true};
+    bool mShouldFailCallbacks{false};
 
 private:
     uint32_t mLastSeq{0};
@@ -134,12 +136,18 @@ private:
     // InputConsumerCallbacks interface
     std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event,
                                              uint32_t seq) override {
+        if (mShouldFailCallbacks) {
+            return std::unexpected(UNKNOWN_ERROR);
+        }
         mKeyEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
         return {/* OK */};
     }
     std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event,
                                                 uint32_t seq) override {
+        if (mShouldFailCallbacks) {
+            return std::unexpected(UNKNOWN_ERROR);
+        }
         mMotionEvents.push(std::move(event));
         if (mShouldFinishMotions) {
             mConsumer->finishInputEvent(seq, /*handled=*/true);
@@ -547,10 +555,46 @@ TEST_F(InputConsumerTest, VSyncSchedulingForFutureEventsInBatch) {
 
     assertOnBatchedInputEventPendingWasCalled();
 
-    bool produced = mConsumer->consumeBatchedInputEvents(14'000'000 /*ns*/);
-    EXPECT_FALSE(produced);
+    auto produced = mConsumer->consumeBatchedInputEvents(14'000'000 /*ns*/);
+    ASSERT_TRUE(produced.has_value());
+    EXPECT_FALSE(*produced);
 
     assertOnBatchedInputEventPendingWasCalled();
+}
+
+TEST_F(InputConsumerTest, EarlyReturnOnError) {
+    // Enqueue two messages
+    mClientTestChannel->enqueueMessage(InputMessageBuilder{InputMessage::Type::KEY, /*seq=*/10}
+                                               .deviceId(0)
+                                               .source(AINPUT_SOURCE_KEYBOARD)
+                                               .action(AKEY_EVENT_ACTION_DOWN)
+                                               .keyCode(AKEYCODE_A)
+                                               .build());
+    mClientTestChannel->enqueueMessage(InputMessageBuilder{InputMessage::Type::KEY, /*seq=*/11}
+                                               .deviceId(0)
+                                               .source(AINPUT_SOURCE_KEYBOARD)
+                                               .action(AKEY_EVENT_ACTION_DOWN)
+                                               .keyCode(AKEYCODE_B)
+                                               .build());
+
+    // Make callbacks fail
+    mShouldFailCallbacks = true;
+
+    // Trigger callback (this calls consumeMessages)
+    ASSERT_TRUE(invokeLooperCallback());
+
+    // Verify that no key events were queued in test fixture (because callback failed)
+    EXPECT_TRUE(mKeyEvents.empty());
+
+    // Now turn off failure
+    mShouldFailCallbacks = false;
+
+    // Trigger callback again to read the remaining message
+    ASSERT_TRUE(invokeLooperCallback());
+
+    // Now we should have received the second message
+    ASSERT_EQ(mKeyEvents.size(), 1UL);
+    EXPECT_EQ(mKeyEvents.front()->getKeyCode(), AKEYCODE_B);
 }
 
 } // namespace android

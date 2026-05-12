@@ -112,9 +112,12 @@ public:
      * triple) buffering, you may want to not consume all events currently available, because you
      * could be still working on an older frame, but there could already have been events that
      * arrived that are more recent.
-     * @return whether any events were actually consumed
+     * @return std::expected<bool, status_t> where the boolean indicates whether any events were
+     * actually consumed, and the result is unexpected when an error has occurred during event
+     * consumption.
      */
-    bool consumeBatchedInputEvents(std::optional<nsecs_t> requestedFrameTime);
+    std::expected<bool, status_t> consumeBatchedInputEvents(
+            std::optional<nsecs_t> requestedFrameTime);
 
     /**
      * Returns true when there is *likely* a pending batch or a pending event in the channel.
@@ -268,9 +271,12 @@ private:
     nsecs_t popConsumeTime(uint32_t seq);
 
     /**
-     * Consume a single message from the channel.
+     * Consume a single message from the input channel.
+     *
+     * @param msg The message to consume.
+     * @return {} on success, or an unexpected error code if dispatching to the callback fails.
      */
-    void consumeMessage(const InputMessage& msg);
+    std::expected<void, status_t> consumeMessage(const InputMessage& msg);
 
     /**
      * Reads and processes all currently available messages from the input channel.
@@ -289,8 +295,9 @@ private:
     /**
      * Send InputMessage to the corresponding InputConsumerCallbacks function.
      * @param msg
+     * @return {} on success, or an unexpected error code if dispatching to the callback fails.
      */
-    void handleMessage(const InputMessage& msg) const;
+    std::expected<void, status_t> handleMessage(const InputMessage& msg) const;
     /**
      * Batched InputMessages, per deviceId.
      * For each device, we are storing a queue of batched messages. These will all be collapsed into
@@ -318,10 +325,12 @@ private:
      * from any device id.
      * @param requestedFrameTime The time up to which consume the events. If std::nullopt, consumes
      * input events with any timestamp.
-     * @return Whether or not any events were consumed.
+     * @return std::expected<bool, status_t> where the boolean indicates whether any events were
+     * actually consumed, and the result is unexpected when an error has occurred during event
+     * consumption.
      */
-    bool consumeBatchedInputEvents(std::optional<DeviceId> deviceId,
-                                   std::optional<nsecs_t> requestedFrameTime);
+    std::expected<bool, status_t> consumeBatchedInputEvents(
+            std::optional<DeviceId> deviceId, std::optional<nsecs_t> requestedFrameTime);
     /**
      * A map from a single sequence number to several sequence numbers. This is needed because of
      * batching. When batching is enabled, a single MotionEvent will contain several samples. Each
