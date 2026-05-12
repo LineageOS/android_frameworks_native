@@ -21,10 +21,13 @@
 #include <log/log.h>
 #include <renderengine/ExternalTexture.h>
 #include <utils/String16.h>
+#include <utils/Timers.h>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "FrontEnd/LayerCreationArgs.h"
 #include "FrontEnd/RequestedLayerState.h"
@@ -33,6 +36,7 @@
 #include "Tracing/LayerTracing.h"
 #include "cutils/properties.h"
 
+#include <perfetto/trace/trace.pb.h>
 #include "LayerTraceGenerator.h"
 
 namespace android {
@@ -46,9 +50,9 @@ public:
 };
 } // namespace
 
-bool LayerTraceGenerator::generate(const perfetto::protos::TransactionTraceFile& traceFile,
-                                   std::uint32_t traceFlags, LayerTracing& layerTracing,
-                                   bool onlyLastEntry) {
+bool LayerTraceGenerator::generateLayersFromTransactionProto(
+        const perfetto::protos::TransactionTraceFile& traceFile, std::uint32_t traceFlags,
+        std::function<void(perfetto::protos::LayersSnapshotProto&&)> callback, bool onlyLastEntry) {
     // We are generating the layers trace by replaying back a set of transactions. If the
     // transactions have unexpected states, we may generate a transaction trace to debug
     // the unexpected state. This is silly. So we disable it by poking the
@@ -175,12 +179,119 @@ bool LayerTraceGenerator::generate(const perfetto::protos::TransactionTraceFile&
             }
             *snapshotProto.mutable_displays() = std::move(displayProtos);
 
-            layerTracing.addProtoSnapshotToOstream(std::move(snapshotProto),
-                                                   LayerTracing::Mode::MODE_GENERATED);
+            callback(std::move(snapshotProto));
         }
     }
+
+    int framesGenerated = onlyLastEntry ? 1 : traceFile.entry_size();
+    std::chrono::nanoseconds oldest(traceFile.entry(0).elapsed_realtime_nanos());
+    std::chrono::nanoseconds newest(
+            traceFile.entry(traceFile.entry_size() - 1).elapsed_realtime_nanos());
+    auto elapsed = newest - oldest;
+    auto elapsedSeconds = std::chrono::duration_cast<std::chrono::duration<double>>(elapsed);
+
+    ALOGD("Generated %d frames. Elapsed time between oldest and newest entry:%3.3f s",
+          framesGenerated, elapsedSeconds.count());
+
     ALOGD("End of generating trace file");
     return true;
+}
+
+bool LayerTraceGenerator::parseTransactionTraceFromFile(
+        std::string_view tracePath, perfetto::protos::TransactionTraceFile& traceFile) {
+    const std::string pathStr(tracePath);
+    std::fstream input(pathStr, std::ios::in | std::ios::binary);
+    if (!input) {
+        ALOGE("Could not open %s", pathStr.c_str());
+        return false;
+    }
+
+    // Try to parse as legacy TransactionTraceFile
+    char magic[9];
+    input.read(magic, 9);
+    if (input.gcount() == 9 && std::string(magic, 9) == "\x09TNXTRACE") {
+        ALOGD("Detected legacy TransactionTraceFile magic number");
+        input.seekg(0, std::ios::beg);
+        if (traceFile.ParseFromIstream(&input)) {
+            ALOGD("Parsed as legacy TransactionTraceFile");
+            return true;
+        }
+    }
+
+    // Try to parse as Perfetto trace if not already parsed
+    input.clear();
+    input.seekg(0, std::ios::beg);
+    perfetto::protos::Trace trace;
+    if (trace.ParseFromIstream(&input)) {
+        ALOGD("Parsed as Perfetto trace");
+        for (const auto& packet : trace.packet()) {
+            if (packet.has_surfaceflinger_transactions()) {
+                for (const auto& packet : trace.packet()) {
+                    if (packet.has_surfaceflinger_transactions()) {
+                        *traceFile.add_entry() = packet.surfaceflinger_transactions();
+                    }
+                }
+                return true;
+            }
+        }
+    }
+
+    ALOGE("Failed to parse %s in any supported format", pathStr.c_str());
+    return false;
+}
+
+bool LayerTraceGenerator::generateFromFile(std::string_view tracePath, std::uint32_t traceFlags,
+                                           bool onlyLastEntry, std::ostream& outStream) {
+    perfetto::protos::TransactionTraceFile traceFile;
+    if (!parseTransactionTraceFromFile(tracePath, traceFile)) {
+        return false;
+    }
+
+    if (traceFile.entry_size() == 0) {
+        ALOGD("Trace file is empty");
+        return false;
+    }
+
+    // Write clock packet
+    perfetto::protos::Trace initialTrace;
+    auto* clockPacket = initialTrace.add_packet();
+    auto* clockSnapshot = clockPacket->mutable_clock_snapshot();
+    clockSnapshot->set_primary_trace_clock(perfetto::protos::BUILTIN_CLOCK_MONOTONIC);
+
+    uint64_t firstTimestamp = static_cast<uint64_t>(traceFile.entry(0).elapsed_realtime_nanos());
+
+    auto* clockMonotonic = clockSnapshot->add_clocks();
+    clockMonotonic->set_clock_id(3); // MONOTONIC
+    clockMonotonic->set_timestamp(firstTimestamp);
+
+    auto* clockRealtime = clockSnapshot->add_clocks();
+    clockRealtime->set_clock_id(1); // REALTIME
+    // Recover the accurate device recording offset from the file proto header
+    uint64_t offset = traceFile.real_to_elapsed_time_offset_nanos();
+    if (offset == 0) {
+        ALOGW("real_to_elapsed_time_offset_nanos is missing/zero in trace header.");
+        offset = static_cast<uint64_t>(systemTime(SYSTEM_TIME_REALTIME) -
+                                       systemTime(SYSTEM_TIME_MONOTONIC));
+    }
+    clockRealtime->set_timestamp(firstTimestamp + offset);
+
+    initialTrace.SerializeToOstream(&outStream);
+
+    // Pass a callback that serializes to outStream
+    auto fileCallback = [&](perfetto::protos::LayersSnapshotProto&& snapshot) {
+        ALOGD("fileCallback called for snapshot vsync_id=%" PRId64, snapshot.vsync_id());
+        perfetto::protos::Trace tempTrace;
+        auto* packet = tempTrace.add_packet();
+        packet->set_timestamp(static_cast<uint64_t>(snapshot.elapsed_realtime_nanos()));
+        packet->set_timestamp_clock_id(3); // MONOTONIC
+        packet->set_trusted_packet_sequence_id(1);
+        *packet->mutable_surfaceflinger_layers_snapshot() = std::move(snapshot);
+        tempTrace.SerializeToOstream(&outStream);
+    };
+
+    ALOGD("generateFromFile: traceFile.entry_size()=%d onlyLastEntry=%d", traceFile.entry_size(),
+          onlyLastEntry);
+    return generateLayersFromTransactionProto(traceFile, traceFlags, fileCallback, onlyLastEntry);
 }
 
 } // namespace android
