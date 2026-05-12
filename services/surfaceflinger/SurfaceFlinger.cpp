@@ -1416,7 +1416,8 @@ status_t SurfaceFlinger::getDisplayStats(const sp<IBinder>& displayToken,
     return NO_ERROR;
 }
 
-void SurfaceFlinger::setDesiredMode(display::DisplayModeRequest desiredMode) {
+SurfaceFlinger::DesiredDisplayModeResult SurfaceFlinger::setDesiredMode(
+        display::DisplayModeRequest desiredMode) {
     const auto mode = desiredMode.mode;
     const auto displayId = mode.modePtr->getPhysicalDisplayId();
 
@@ -1453,11 +1454,12 @@ void SurfaceFlinger::setDesiredMode(display::DisplayModeRequest desiredMode) {
                     }
                 }
             }
-            break;
+            return DesiredDisplayModeResult::SUCCESS_MODE_CHANGED;
         }
         case DesiredModeAction::MergeDisplayModeSwitch:
             mScheduler->resyncToMode(mode, ResyncToModeOpts::PeakRenderRate);
-            break;
+            return DesiredDisplayModeResult::SUCCESS_NO_OP;
+
         case DesiredModeAction::InitiateRenderRateSwitch:
             mScheduler->setRenderRate(displayId, mode.fps, /*applyImmediately*/ false);
             mScheduler->updatePhaseConfiguration(displayId, mode.fps);
@@ -1466,9 +1468,9 @@ void SurfaceFlinger::setDesiredMode(display::DisplayModeRequest desiredMode) {
                 mScheduler->onDisplayModeChanged(displayId, mode,
                                                  /*clearContentRequirements*/ false);
             }
-            break;
+            return DesiredDisplayModeResult::SUCCESS_MODE_CHANGED;
         case DesiredModeAction::None:
-            break;
+            return DesiredDisplayModeResult::SUCCESS_NO_OP;
     }
 }
 
@@ -1517,7 +1519,7 @@ status_t SurfaceFlinger::setActiveModeFromBackdoor(const sp<display::DisplayToke
         const scheduler::RefreshRateSelector::DisplayManagerPolicy policy{modeId, ranges, ranges,
                                                                           allowGroupSwitching};
 
-        return setDesiredDisplayModeSpecsInternal(display, policy);
+        return setDesiredDisplayModeSpecsInternal(display, policy).first;
     });
 
     return future.get();
@@ -7787,7 +7789,8 @@ status_t SurfaceFlinger::onTransact(uint32_t code, const Parcel& data, Parcel* r
                                                                      .getDisplayManagerPolicy()
                                                                      .defaultMode;
                                 overridePolicy.allowGroupSwitching = true;
-                                return setDesiredDisplayModeSpecsInternal(display, overridePolicy);
+                                return setDesiredDisplayModeSpecsInternal(display, overridePolicy)
+                                        .first;
                             })
                             .get();
                 } else { // turn off
@@ -7796,8 +7799,9 @@ status_t SurfaceFlinger::onTransact(uint32_t code, const Parcel& data, Parcel* r
                                 const auto display =
                                         FTL_FAKE_GUARD(mStateLock, getPacesetterDisplayLocked());
                                 return setDesiredDisplayModeSpecsInternal(
-                                        display,
-                                        scheduler::RefreshRateSelector::NoOverridePolicy{});
+                                               display,
+                                               scheduler::RefreshRateSelector::NoOverridePolicy{})
+                                        .first;
                             })
                             .get();
                 }
@@ -9025,7 +9029,8 @@ ftl::Optional<scheduler::FrameRateMode> SurfaceFlinger::getPreferredDisplayMode(
             });
 }
 
-status_t SurfaceFlinger::setDesiredDisplayModeSpecsInternal(
+std::pair<status_t, SurfaceFlinger::DesiredDisplayModeResult>
+SurfaceFlinger::setDesiredDisplayModeSpecsInternal(
         const sp<DisplayDevice>& display,
         const scheduler::RefreshRateSelector::PolicyVariant& policy, sp<IBinder> displaySyncToken) {
     const auto displayId = display->getPhysicalId();
@@ -9035,7 +9040,7 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecsInternal(
 
     if (mDebugDisplayModeSetByBackdoor) {
         // ignore this request as mode is overridden by backdoor
-        return NO_ERROR;
+        return {NO_ERROR, DesiredDisplayModeResult::SUCCESS_NO_OP};
     }
 
     auto& selector = display->refreshRateSelector();
@@ -9043,9 +9048,9 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecsInternal(
 
     switch (selector.setPolicy(policy)) {
         case SetPolicyResult::Invalid:
-            return BAD_VALUE;
+            return {BAD_VALUE, DesiredDisplayModeResult::FAILURE};
         case SetPolicyResult::Unchanged:
-            return NO_ERROR;
+            return {NO_ERROR, DesiredDisplayModeResult::SUCCESS_NO_OP};
         case SetPolicyResult::Changed:
             break;
     }
@@ -9053,9 +9058,10 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecsInternal(
     return applyRefreshRateSelectorPolicy(displayId, selector, displaySyncToken);
 }
 
-status_t SurfaceFlinger::applyRefreshRateSelectorPolicy(
-        PhysicalDisplayId displayId, const scheduler::RefreshRateSelector& selector,
-        sp<IBinder> displaySyncToken) {
+std::pair<status_t, SurfaceFlinger::DesiredDisplayModeResult>
+SurfaceFlinger::applyRefreshRateSelectorPolicy(PhysicalDisplayId displayId,
+                                               const scheduler::RefreshRateSelector& selector,
+                                               sp<IBinder> displaySyncToken) {
     const scheduler::RefreshRateSelector::Policy currentPolicy = selector.getCurrentPolicy();
     ALOGV("Setting desired display mode specs: %s", currentPolicy.toString().c_str());
 
@@ -9077,7 +9083,7 @@ status_t SurfaceFlinger::applyRefreshRateSelectorPolicy(
     auto preferredModeOpt = getPreferredDisplayMode(displayId, currentPolicy.defaultMode);
     if (!preferredModeOpt) {
         ALOGE("%s: Preferred mode is unknown", __func__);
-        return NAME_NOT_FOUND;
+        return {NAME_NOT_FOUND, DesiredDisplayModeResult::FAILURE};
     }
 
     auto preferredMode = std::move(*preferredModeOpt);
@@ -9089,23 +9095,24 @@ status_t SurfaceFlinger::applyRefreshRateSelectorPolicy(
 
     if (!selector.isModeAllowed(preferredMode)) {
         ALOGE("%s: Preferred mode %d is disallowed", __func__, ftl::to_underlying(preferredModeId));
-        return INVALID_OPERATION;
+        return {INVALID_OPERATION, DesiredDisplayModeResult::FAILURE};
     }
 
-    if (mScheduler->updateFrameRateOverrides(scheduler::GlobalSignals{}, preferredFps)) {
+    if (!displaySyncToken &&
+        mScheduler->updateFrameRateOverrides(scheduler::GlobalSignals{}, preferredFps)) {
         setDesiredMode({preferredMode, .emitEvent = false, .seamless = true});
         // Update the frameRateOverride and display mode change.
         mScheduler->onDisplayModeAndFrameRateOverridesChanged(displayId, preferredMode,
                                                               /*clearContentRequirements*/ false);
-        return NO_ERROR;
+        return {NO_ERROR, DesiredDisplayModeResult::SUCCESS_NO_OP};
     }
 
-    setDesiredMode(
+    const DesiredDisplayModeResult result = setDesiredMode(
             {preferredMode, .emitEvent = true, .displaySynchronizationToken = displaySyncToken});
 
     // Update the frameRateOverride list as the display render rate might have changed
     mScheduler->updateFrameRateOverrides(scheduler::GlobalSignals{}, preferredFps);
-    return NO_ERROR;
+    return {NO_ERROR, result};
 }
 
 namespace {
@@ -9191,6 +9198,7 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
             *result = gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged;
             return NO_ERROR;
         }
+        allUnchanged = true;
         for (const auto& specs : perDisplaySpecs) {
             const auto display =
                     FTL_FAKE_GUARD(mStateLock, getDisplayDeviceLocked(specs.displayToken));
@@ -9210,11 +9218,16 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
                                 translate(specs.appRequestRanges), specs.allowGroupSwitching,
                                 specs.idleScreenRefreshRateConfig, specs.workDuration};
 
-            status = setDesiredDisplayModeSpecsInternal(display, policy, applyToken);
-            if (status != NO_ERROR) {
+            const auto statusResultPair =
+                    setDesiredDisplayModeSpecsInternal(display, policy, applyToken);
+            if (statusResultPair.first != NO_ERROR) {
+                status = statusResultPair.first;
                 ALOGW("Attempt to set desired display modes failed for display: %s",
                       to_string(display->getId()).c_str());
                 break;
+            }
+            if (statusResultPair.second == DesiredDisplayModeResult::SUCCESS_MODE_CHANGED) {
+                allUnchanged = false;
             }
         }
 
@@ -9229,9 +9242,14 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
             }
         }
 
-        *result = status == NO_ERROR
-                ? gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged
-                : gui::BnSurfaceComposer::ModeSpecsUpdateResult::failure;
+        if (status != NO_ERROR) {
+            *result = gui::BnSurfaceComposer::ModeSpecsUpdateResult::failure;
+
+        } else {
+            *result = allUnchanged
+                    ? gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged
+                    : gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged;
+        }
         return status;
     });
 

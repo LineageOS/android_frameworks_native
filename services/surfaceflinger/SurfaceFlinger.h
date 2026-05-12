@@ -728,7 +728,10 @@ private:
     // Show hdr sdr ratio overlay
     bool mHdrSdrRatioOverlay = false;
 
-    void setDesiredMode(display::DisplayModeRequest) REQUIRES(mStateLock);
+    enum class DesiredDisplayModeResult { FAILURE, SUCCESS_NO_OP, SUCCESS_MODE_CHANGED };
+
+    // Sets the desired mode if needed, returns whether it results in an actual mode change.
+    DesiredDisplayModeResult setDesiredMode(display::DisplayModeRequest) REQUIRES(mStateLock);
 
     status_t setActiveModeFromBackdoor(const sp<display::DisplayToken>&, DisplayModeId, Fps minFps,
                                        Fps maxFps);
@@ -773,7 +776,7 @@ private:
     ftl::Optional<scheduler::FrameRateMode> getPreferredDisplayMode(
             PhysicalDisplayId, DisplayModeId defaultModeId) const REQUIRES(mStateLock);
 
-    status_t setDesiredDisplayModeSpecsInternal(
+    std::pair<status_t, DesiredDisplayModeResult> setDesiredDisplayModeSpecsInternal(
             const sp<DisplayDevice>&, const scheduler::RefreshRateSelector::PolicyVariant&,
             sp<IBinder> displaySyncToken = nullptr) EXCLUDES(mStateLock, mModeTransitionMutex)
             REQUIRES(kMainThreadContext);
@@ -783,9 +786,9 @@ private:
             EXCLUDES(mStateLock) REQUIRES(kMainThreadContext);
 
     // TODO(b/241285191): Look up RefreshRateSelector on Scheduler to remove redundant parameter.
-    status_t applyRefreshRateSelectorPolicy(PhysicalDisplayId,
-                                            const scheduler::RefreshRateSelector&,
-                                            sp<IBinder> displaySyncToken = nullptr)
+    std::pair<status_t, DesiredDisplayModeResult> applyRefreshRateSelectorPolicy(
+            PhysicalDisplayId, const scheduler::RefreshRateSelector&,
+            sp<IBinder> displaySyncToken = nullptr)
             REQUIRES(mStateLock, mModeTransitionMutex, kMainThreadContext);
 
     void updateWorkDuration(PhysicalDisplayId, const gui::DisplayModeSpecs::WorkDuration&);
