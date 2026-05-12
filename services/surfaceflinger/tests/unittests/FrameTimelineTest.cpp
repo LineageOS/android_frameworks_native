@@ -768,6 +768,7 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfCpu_Legacy) {
     EXPECT_EQ(jankData.size(), 1u);
     EXPECT_EQ(jankData[0].jankTypeLegacy, JankType::SurfaceFlingerCpuDeadlineMissed);
     EXPECT_EQ(jankData[0].presentDelayNs, 10);
+    EXPECT_EQ(jankData[0].actualPresentDeltaNs, 21);
 }
 
 TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfCpu_Experimental) {
@@ -809,8 +810,10 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfCpu_Experimental) {
     EXPECT_EQ(jankData.size(), 2u);
     EXPECT_EQ(jankData[0].jankTypeExperimental, JankType::None);
     EXPECT_EQ(jankData[0].presentDelayNs, 0);
+    EXPECT_EQ(jankData[0].actualPresentDeltaNs, 11);
     EXPECT_EQ(jankData[1].jankTypeExperimental, JankType::SurfaceFlingerCpuDeadlineMissed);
     EXPECT_EQ(jankData[1].presentDelayNs, 10);
+    EXPECT_EQ(jankData[1].actualPresentDeltaNs, 21);
 }
 
 TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfGpu_Legacy) {
@@ -849,6 +852,7 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfGpu_Legacy) {
     EXPECT_EQ(jankData.size(), 1u);
     EXPECT_EQ(jankData[0].jankTypeLegacy, JankType::SurfaceFlingerGpuDeadlineMissed);
     EXPECT_EQ(jankData[0].presentDelayNs, 10);
+    EXPECT_EQ(jankData[0].actualPresentDeltaNs, 21);
 }
 
 TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfGpu_Experimental) {
@@ -929,6 +933,7 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsDisplayMiss_Legacy) {
     EXPECT_EQ(jankData.size(), 1u);
     EXPECT_EQ(jankData[0].jankTypeLegacy, JankType::DisplayHAL);
     EXPECT_EQ(jankData[0].presentDelayNs, 30);
+    EXPECT_EQ(jankData[0].actualPresentDeltaNs, 60);
 }
 
 TEST_F(FrameTimelineTest, presentFenceSignaled_reportsDisplayMiss_Experimental) {

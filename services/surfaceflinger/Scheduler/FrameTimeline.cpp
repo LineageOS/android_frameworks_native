@@ -1104,6 +1104,7 @@ void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLe
         jd.frameIntervalNs =
                 (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getPeriodNsecs();
         jd.presentDelayNs = presentDelay;
+        jd.actualPresentDeltaNs = mActualPresentDelta;
         jd.jankScore = mJankScore;
 
         if (mPredictionState == PredictionState::Valid) {

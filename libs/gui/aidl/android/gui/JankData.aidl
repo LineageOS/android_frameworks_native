@@ -54,6 +54,11 @@ parcelable JankData {
   long presentDelayNs;
 
   /**
+   * Time between actual present time of this frame and actual present time of the previous frame.
+   */
+  long actualPresentDeltaNs;
+
+  /**
    * Jank severity score.
    */
   double jankScore;
