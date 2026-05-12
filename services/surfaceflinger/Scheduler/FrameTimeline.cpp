@@ -408,7 +408,9 @@ bool delayMatchVsyncCadence(nsecs_t presentDelay, Fps refreshRate, nsecs_t prese
 // Formula explained in go/refined-jank-metric
 std::pair<float, JankSeverityType> calculateJankSeverity(int32_t jankType,
                                                          nsecs_t expectedPresentDelta,
-                                                         nsecs_t actualPresentDelta, Fps interval) {
+                                                         nsecs_t actualPresentDelta, Fps interval,
+                                                         nsecs_t vsyncResyncedJitter,
+                                                         bool animationTimeValid) {
     if (expectedPresentDelta <= 0) return {0.0f, JankSeverityType::Unknown};
 
     const int32_t jankBitmask = JankType::DisplayHAL | JankType::SurfaceFlingerCpuDeadlineMissed |
@@ -428,12 +430,26 @@ std::pair<float, JankSeverityType> calculateJankSeverity(int32_t jankType,
         return {0.0f, JankSeverityType::Unknown};
     }
 
+    float w_s = 0.0f;
+    float w_f = 0.0f;
     const auto absDelay = std::abs(expectedPresentDelta - actualPresentDelta);
-    const float ratio = static_cast<float>(absDelay + interval.getPeriodNsecs()) /
-            static_cast<float>(interval.getPeriodNsecs());
-    const float w_s = std::log2(ratio);
-    const float w_f = std::sqrt(static_cast<float>(interval.getPeriodNsecs()) /
-                                static_cast<float>((120_Hz).getPeriodNsecs()));
+    if (animationTimeValid) {
+        const nsecs_t jitterAdjustedDelta = expectedPresentDelta - vsyncResyncedJitter;
+        if (jitterAdjustedDelta <= 0) {
+            return {0.0f, JankSeverityType::Unknown};
+        }
+        w_s = std::log2(1.0f +
+                        (static_cast<float>(absDelay) / static_cast<float>(jitterAdjustedDelta)));
+        w_f = std::sqrt(static_cast<float>(jitterAdjustedDelta) /
+                        static_cast<float>((120_Hz).getPeriodNsecs()));
+    } else {
+        const float ratio = static_cast<float>(absDelay + interval.getPeriodNsecs()) /
+                static_cast<float>(interval.getPeriodNsecs());
+        w_s = std::log2(ratio);
+        w_f = std::sqrt(static_cast<float>(interval.getPeriodNsecs()) /
+                        static_cast<float>((120_Hz).getPeriodNsecs()));
+    }
+
     const float score = w_s * w_f;
 
     JankSeverityType type;
@@ -467,6 +483,7 @@ SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, gui::Pid 
         mInputEventId(frameTimelineInfo.inputEventId),
         mVsyncResyncedJitter(frameTimelineInfo.vsyncResyncedJitterNanos),
         mDequeueBufferDuration(frameTimelineInfo.dequeueBufferDurationNanos),
+        mAnimationTime(frameTimelineInfo.animationTime),
         mOwnerPid(ownerPid),
         mOwnerUid(ownerUid),
         mCallingPid(callingPid),
@@ -560,7 +577,8 @@ SurfaceFrame::PreviousFrameData SurfaceFrame::previousFrameDataLocked() const {
         std::scoped_lock lock(currentPrev->mMutex);
         if (currentPrev->mPresentState == PresentState::Presented) {
             return PreviousFrameData::create(currentPrev->mPredictions, currentPrev->mActuals,
-                                             currentPrev->mVsyncResyncedJitter);
+                                             currentPrev->mVsyncResyncedJitter,
+                                             currentPrev->mAnimationTime);
         }
         currentPrev = currentPrev->mPreviousSurfaceFrame.lock();
     }
@@ -906,7 +924,14 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
     }
 
     mExpectedPresentDelta = (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getPeriodNsecs();
-    mActualPresentDelta = mExpectedPresentDelta + mPresentDelay;
+    const bool isFirstAnimationFrame = FlagManager::getInstance().no_more_resync() &&
+            mAnimationTime == SurfaceFrame::kFirstFrameAnimationTime;
+
+    if (isFirstAnimationFrame) {
+        mActualPresentDelta = mExpectedPresentDelta;
+    } else {
+        mActualPresentDelta = mExpectedPresentDelta + mPresentDelay;
+    }
 
     const nsecs_t deadlineDelta = mActuals.endTime - mPredictions.endTime;
     if (outDeadlineDelta) {
@@ -922,7 +947,10 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
 
     const nsecs_t presentThreshold = mJankClassificationThresholds.presentThreshold;
 
-    if (std::abs(mPresentDelay) <= presentThreshold) {
+    if (isFirstAnimationFrame) {
+        mFramePresentMetadata.experimental() = FramePresentMetadata::UnknownPresent;
+        mJankDebugMetadata = 0;
+    } else if (std::abs(mPresentDelay) <= presentThreshold) {
         mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
     } else {
         if (mPresentDelay > impl::FrameTimeline::kThresholdFpsForAnimation.getPeriodNsecs()) {
@@ -945,10 +973,17 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                     mFramePresentMetadata.experimental() = FramePresentMetadata::LatePresent;
                     break;
                 case PreviousFrameData::Status::Valid: {
-                    const auto thisExpectedPresentTime =
+                    nsecs_t thisExpectedPresentTime =
                             mPredictions.presentTime + mVsyncResyncedJitter;
-                    const auto prevExpectedPresentTime = previousFrameData.predictions.presentTime +
+                    nsecs_t prevExpectedPresentTime = previousFrameData.predictions.presentTime +
                             previousFrameData.vsyncResyncedJitter;
+
+                    if (FlagManager::getInstance().no_more_resync() && mAnimationTime > 0 &&
+                        previousFrameData.animationTime !=
+                                SurfaceFrame::kUnspecifiedAnimationTime) {
+                        thisExpectedPresentTime = mAnimationTime;
+                        prevExpectedPresentTime = previousFrameData.animationTime;
+                    }
 
                     mActualPresentDelta =
                             mActuals.presentTime - previousFrameData.actuals.presentTime;
@@ -1085,9 +1120,12 @@ void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLe
 
     classifyJankLocked(displayFrameJankTypeLegacy, displayFrameJankTypeExperimental, refreshRate,
                        displayFrameRenderRate, &deadlineDelta, &presentDelay);
+    const bool animationTimeValid = FlagManager::getInstance().no_more_resync() &&
+            mAnimationTime != SurfaceFrame::kUnspecifiedAnimationTime;
     const auto [score, severity] =
             calculateJankSeverity(mJankType.value(), mExpectedPresentDelta, mActualPresentDelta,
-                                  mRenderRate ? *mRenderRate : mDisplayFrameRenderRate);
+                                  mRenderRate ? *mRenderRate : mDisplayFrameRenderRate,
+                                  mVsyncResyncedJitter, animationTimeValid);
     mJankSeverity = severity;
     mJankScore = score;
 
@@ -1770,8 +1808,9 @@ void FrameTimeline::DisplayFrame::onPresent(nsecs_t signalTime,
     nsecs_t displayPresentJitter = 0;
     classifyJank(deadlineDelta, displayPresentJitter, previousPredictedPresentTime,
                  previousActualPresentTime);
-    const auto [score, severity] = calculateJankSeverity(mJankType.value(), mExpectedPresentDelta,
-                                                         mActualPresentDelta, mRenderRate);
+    const auto [score, severity] =
+            calculateJankSeverity(mJankType.value(), mExpectedPresentDelta, mActualPresentDelta,
+                                  mRenderRate, 0, false);
     mJankSeverity = severity;
     mJankScore = score;
 
