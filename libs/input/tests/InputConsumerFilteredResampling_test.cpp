@@ -17,9 +17,11 @@
 #include <input/InputConsumerNoResampling.h>
 
 #include <chrono>
+#include <expected>
 #include <iostream>
 #include <memory>
 #include <queue>
+#include <string>
 
 #include <TestEventMatchers.h>
 #include <TestInputChannel.h>
@@ -111,41 +113,54 @@ protected:
 
 private:
     // InputConsumer callbacks
-    void onKeyEvent(std::unique_ptr<KeyEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event,
+                                             uint32_t seq) override {
         mKeyEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
+        return {/* OK */};
     }
 
-    void onMotionEvent(std::unique_ptr<MotionEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event,
+                                                uint32_t seq) override {
         mMotionEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
+        return {/* OK */};
     }
 
-    void onBatchedInputEventPending(int32_t pendingBatchSource) override {
+    std::expected<void, status_t> onBatchedInputEventPending(int32_t pendingBatchSource) override {
         if (!mConsumer->probablyHasInput()) {
             ADD_FAILURE() << "Should deterministically have input because there is a batch";
         }
         ++mOnBatchedInputEventPendingInvocationCount;
+        return {/* OK */};
     }
 
-    void onFocusEvent(std::unique_ptr<FocusEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event,
+                                               uint32_t seq) override {
         mFocusEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
+        return {/* OK */};
     }
 
-    void onCaptureEvent(std::unique_ptr<CaptureEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onCaptureEvent(std::unique_ptr<CaptureEvent> event,
+                                                 uint32_t seq) override {
         mCaptureEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
+        return {/* OK */};
     }
 
-    void onDragEvent(std::unique_ptr<DragEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event,
+                                              uint32_t seq) override {
         mDragEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
+        return {/* OK */};
     }
 
-    void onTouchModeEvent(std::unique_ptr<TouchModeEvent> event, uint32_t seq) override {
+    std::expected<void, status_t> onTouchModeEvent(std::unique_ptr<TouchModeEvent> event,
+                                                   uint32_t seq) override {
         mTouchModeEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
+        return {/* OK */};
     }
 
     uint32_t mLastSeq{0};

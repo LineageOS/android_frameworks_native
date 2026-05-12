@@ -17,15 +17,18 @@
 #pragma once
 
 #include <atomic>
+#include <expected>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
 
 #include <input/BlockingQueue.h>
 #include <input/Input.h>
 #include <input/InputTransport.h>
 #include <input/Resampler.h>
+#include <utils/Errors.h>
 #include <utils/Looper.h>
 
 namespace android {
@@ -38,19 +41,27 @@ namespace android {
 class InputConsumerCallbacks {
 public:
     virtual ~InputConsumerCallbacks(){};
-    virtual void onKeyEvent(std::unique_ptr<KeyEvent> event, uint32_t seq) = 0;
-    virtual void onMotionEvent(std::unique_ptr<MotionEvent> event, uint32_t seq) = 0;
+    virtual std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event,
+                                                     uint32_t seq) = 0;
+    virtual std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event,
+                                                        uint32_t seq) = 0;
     /**
      * When you receive this callback, you must (eventually) call "consumeBatchedInputEvents".
      * If you don't want batching, then call "consumeBatchedInputEvents" immediately with
      * std::nullopt requestedFrameTime to receive the pending motion event(s).
      * @param pendingBatchSource the source of the pending batch.
+     * @return {} on success, or an unexpected error code if the callback failed.
      */
-    virtual void onBatchedInputEventPending(int32_t pendingBatchSource) = 0;
-    virtual void onFocusEvent(std::unique_ptr<FocusEvent> event, uint32_t seq) = 0;
-    virtual void onCaptureEvent(std::unique_ptr<CaptureEvent> event, uint32_t seq) = 0;
-    virtual void onDragEvent(std::unique_ptr<DragEvent> event, uint32_t seq) = 0;
-    virtual void onTouchModeEvent(std::unique_ptr<TouchModeEvent> event, uint32_t seq) = 0;
+    virtual std::expected<void, status_t> onBatchedInputEventPending(
+            int32_t pendingBatchSource) = 0;
+    virtual std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event,
+                                                       uint32_t seq) = 0;
+    virtual std::expected<void, status_t> onCaptureEvent(std::unique_ptr<CaptureEvent> event,
+                                                         uint32_t seq) = 0;
+    virtual std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event,
+                                                      uint32_t seq) = 0;
+    virtual std::expected<void, status_t> onTouchModeEvent(std::unique_ptr<TouchModeEvent> event,
+                                                           uint32_t seq) = 0;
 };
 
 /**
