@@ -45,6 +45,7 @@ public:
     bool isAbandonedOrDeviceLost() override;
     bool supportsProtectedContent() const override;
 
+    void setSupportsProtectedContextRecovery(bool supportsProtectedContextRecovery) override;
     void setResourceCacheLimit(size_t maxResourceBytes) override;
     void purgeUnlockedScratchResources() override;
     void purgeResourcesNotUsedIn(std::chrono::milliseconds) override;
@@ -64,6 +65,8 @@ private:
 
     std::shared_ptr<skgpu::graphite::Context> mContext;
     std::shared_ptr<skgpu::graphite::Recorder> mRecorder;
+
+    bool mSupportsProtectedContextRecovery = false;
 };
 
 } // namespace android::renderengine::skia

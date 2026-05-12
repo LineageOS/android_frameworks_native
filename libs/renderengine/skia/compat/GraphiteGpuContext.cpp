@@ -102,6 +102,11 @@ GraphiteGpuContext::GraphiteGpuContext(std::unique_ptr<skgpu::graphite::Context>
 }
 
 GraphiteGpuContext::~GraphiteGpuContext() {
+    // Skip the cleanup if the device is lost and protected context recovery is supported.
+    if (mSupportsProtectedContextRecovery && mContext->isDeviceLost()) {
+        return;
+    }
+
     // The equivalent operation would occur when destroying the graphite::Context, but calling this
     // explicitly allows any outstanding GraphiteBackendTextures to be released, thus allowing us to
     // assert that this GraphiteGpuContext holds the last ref to the underlying graphite::Recorder.
@@ -151,6 +156,11 @@ bool GraphiteGpuContext::isAbandonedOrDeviceLost() {
 
 bool GraphiteGpuContext::supportsProtectedContent() const {
     return mContext->supportsProtectedContent();
+}
+
+void GraphiteGpuContext::setSupportsProtectedContextRecovery(
+            bool supportsProtectedContextRecovery) {
+    mSupportsProtectedContextRecovery = supportsProtectedContextRecovery;
 }
 
 void GraphiteGpuContext::setResourceCacheLimit(size_t maxResourceBytes) {

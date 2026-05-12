@@ -144,6 +144,13 @@ void VulkanInterface::onVkDeviceFault(void* callbackContext, const std::string& 
                                       const std::vector<VkDeviceFaultVendorInfoEXT>& vendorInfos,
                                       const std::vector<std::byte>& vendorBinaryData) {
     VulkanInterface* interface = static_cast<VulkanInterface*>(callbackContext);
+    // TODO(b/404524722): Check vendorFaultCode to differentiate the fault is due to a protected
+    // context teardown.
+    if (interface->mIsProtected && interface->isProtectedInterfaceRecoverable()) {
+        interface->setProtectedInTeardown();
+        ALOGI("Attempting to recovery from device fault");
+        return;
+    }
     const std::string protectedStr = interface->mIsProtected ? "protected" : "non-protected";
     // The final crash string should contain as much differentiating info as possible, up to 1024
     // bytes. As this final message is constructed, the same information is also dumped to the logs

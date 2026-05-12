@@ -990,8 +990,14 @@ void SkiaRenderEngine::drawLayersInternal(
     validateOutputBufferUsage(buffer->getBuffer());
 
     auto context = getActiveContext();
-    LOG_ALWAYS_FATAL_IF(context->isAbandonedOrDeviceLost(),
-                        "Context is abandoned/device lost at start of %s", __func__);
+    if (context->isAbandonedOrDeviceLost()) {
+        if (mInProtectedContext && isProtectedContextInTeardown()) {
+            resultPromise->set_value(base::unexpected(NO_INIT));
+            return;
+        } else {
+            LOG_ALWAYS_FATAL("Context is abandoned/device lost at start of %s", __func__);
+        }
+    }
 
     // Only dump settings on crashes that occur after the more specific validations above, which
     // aren't affected by the settings logged here.
