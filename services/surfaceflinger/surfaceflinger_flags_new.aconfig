@@ -52,6 +52,17 @@ flag {
 } # bugfix_clear_present_fence_when_display_off
 
 flag {
+  name: "bugfix_force_recompute_content_requirements"
+  namespace: "core_graphics"
+  description: "Resolves foldable idle timer race condition by forcing recompute of content requirements"
+  bug: "502175839"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # bugfix_force_recompute_content_requirements
+
+
+flag {
   name: "bugfix_on_display_mode_changed_display_id"
   namespace: "core_graphics"
   description: "Fix a bug to send the correct display id from onDisplayModeAndFrameRateOverridesChanged"

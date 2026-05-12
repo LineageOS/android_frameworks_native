@@ -109,6 +109,48 @@ public:
     using ConstVsyncSchedulePtr = std::shared_ptr<const VsyncSchedule>;
     using VsyncSchedulePtr = std::shared_ptr<VsyncSchedule>;
 
+    // Smart wrapper for layer content requirements summary vectors.
+    // Intercepts policy wipe requests (.forceRecompute()) during display power state transitions
+    // to mark the state as force-recompute rather than erasing existing elements. This guarantees
+    // that intermediate evaluation loops read previous heuristic limits instead of falling
+    // back to empty (0 layers) peak refresh rate evaluations, while forcing subsequent
+    // policy summaries to trigger a fresh mode update loop.
+    class ContentRequirements {
+    public:
+        using Summary = LayerHistory::Summary;
+
+        ContentRequirements() = default;
+
+        // Implicitly constructible from Summary vectors. This design enables direct
+        // assignment syntax from both empty initializers (contentRequirements = {}) during
+        // resets and computed heuristic moves (currentState = summary) without compiler ambiguity.
+        ContentRequirements(Summary summary)
+              : mSummary(std::move(summary)), mForceRecompute(false) {}
+
+        // Marks the requirement heuristics to be force-recomputed while preserving vector elements.
+        void forceRecompute() { mForceRecompute = true; }
+
+        // Compares against a fresh summary. Fails automatically when mForceRecompute is set
+        // to force policy updates to trigger downstream screen mode recalculations.
+        bool operator==(const Summary& other) const {
+            if (mForceRecompute) return false;
+            return mSummary == other;
+        }
+
+        // Enables implicit conversion when passed to RefreshRateSelector query methods
+        // expecting const std::vector<LayerRequirement>& arguments.
+        operator const Summary&() const { return mSummary; }
+
+        bool empty() const { return mSummary.empty(); }
+
+    private:
+        friend class SchedulerTest;
+        friend class TestableScheduler;
+
+        Summary mSummary;
+        bool mForceRecompute = false;
+    };
+
     void registerDisplay(PhysicalDisplayId, ui::DisplayConnectionType, RefreshRateSelectorPtr)
             REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
     void unregisterDisplay(PhysicalDisplayId) REQUIRES(kMainThreadContext)
@@ -156,17 +198,17 @@ public:
 
     // Returns true if the PhysicalDisplayId is the pacesetter.
     bool updatePolicyContentRequirements(PhysicalDisplayId, const FrameRateMode&,
-                                         bool clearContentRequirements)
+                                         bool forceRecomputeContentRequirements)
             EXCLUDES(mPolicyLock, mDisplayLock);
 
     // Returns true if the PhysicalDisplayId is the pacesetter.
     bool onDisplayModeAndFrameRateOverridesChanged(PhysicalDisplayId, const FrameRateMode&,
-                                                   bool clearContentRequirements)
+                                                   bool forceRecomputeContentRequirements)
             EXCLUDES(mPolicyLock, mDisplayLock);
 
     // Returns true if the PhysicalDisplayId is the pacesetter.
     bool onDisplayModeChanged(PhysicalDisplayId, const FrameRateMode&,
-                              bool clearContentRequirements) EXCLUDES(mPolicyLock);
+                              bool forceRecomputeContentRequirements) EXCLUDES(mPolicyLock);
 
     void onDisplayModeRejected(PhysicalDisplayId, DisplayModeId);
 
@@ -656,7 +698,8 @@ private:
 
     struct Policy {
         // Policy for choosing the display mode.
-        LayerHistory::Summary contentRequirements;
+        LayerHistory::Summary contentRequirementsBuggy;
+        ContentRequirements contentRequirementsWithFix;
         ui::PhysicalDisplayMap<PhysicalDisplayId, TimerState> idleTimers;
         TouchState touch = TouchState::Inactive;
         ui::PhysicalDisplayMap<PhysicalDisplayId, TimerState> displayPowerTimers;

@@ -2150,4 +2150,32 @@ TEST_F(SchedulerTest, selectorPtrForLayerStack) FTL_FAKE_GUARD(kMainThreadContex
               selector1.get());
 }
 
+TEST_F(SchedulerTest, ContentRequirementsDirtyTracking) {
+    using Summary = Scheduler::ContentRequirements::Summary;
+
+    Scheduler::ContentRequirements requirements;
+    EXPECT_TRUE(requirements.empty());
+
+    RefreshRateSelector::LayerRequirement layer1 = {.name = "Layer1", .weight = 1.0f};
+    RefreshRateSelector::LayerRequirement layer2 = {.name = "Layer2", .weight = 0.5f};
+    Summary summary = {layer1, layer2};
+
+    // Assignment clears mForceRecompute and populates summary
+    requirements = summary;
+    EXPECT_FALSE(requirements.empty());
+    EXPECT_EQ(static_cast<Summary>(requirements).size(), 2u);
+    EXPECT_TRUE(requirements == summary);
+
+    // forceRecompute() sets flag but retains elements
+    requirements.forceRecompute();
+    EXPECT_FALSE(requirements.empty());
+    EXPECT_EQ(static_cast<Summary>(requirements).size(), 2u);
+    // Comparison operator== returns false when mForceRecompute is set to force applyPolicy updates
+    EXPECT_FALSE(requirements == summary);
+
+    // Re-assigning same summary clears mForceRecompute flag
+    requirements = summary;
+    EXPECT_TRUE(requirements == summary);
+}
+
 } // namespace android::scheduler
