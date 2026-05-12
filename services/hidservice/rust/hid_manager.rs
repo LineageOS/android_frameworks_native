@@ -15,9 +15,9 @@
  */
 
 use android_hardware_hid::aidl::android::hardware::hid::{
-    AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo, HidPermissionResult::HidPermissionResult,
-    IHidDeviceListener::IHidDeviceListener, IHidManager::IHidManagerAsyncServer,
-    IHidPermissionCallback::BnHidPermissionCallback,
+    AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo, HidDevicePermission::HidDevicePermission,
+    HidPermissionResult::HidPermissionResult, IHidDeviceListener::IHidDeviceListener,
+    IHidManager::IHidManagerAsyncServer, IHidPermissionCallback::BnHidPermissionCallback,
     IHidPermissionCallback::IHidPermissionCallback, IHidPermissionManager::IHidPermissionManager,
 };
 use async_trait::async_trait;
@@ -26,7 +26,7 @@ use binder::{
     Strong, ThreadState,
 };
 use futures::stream::BoxStream;
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use ueventd::event::DeviceEvent;
@@ -34,6 +34,7 @@ use ueventd::event::DeviceEvent;
 use crate::error::HidError;
 use crate::hid_manager_native::{HidDeviceNativeListener, HidManagerNative};
 use crate::permission::PermissionChecker;
+use crate::permission_store;
 use std::any::Any;
 
 /// Pure Rust implementation of `multiuser_get_user_id`.
@@ -42,9 +43,14 @@ use std::any::Any;
 /// We implement this locally in pure Rust to avoid linking to and calling
 /// unsafe FFI functions from the C library `libcutils` for a simple mathematical formula.
 const AID_USER_OFFSET: u32 = 100000;
+const AID_SYSTEM: u32 = 1000;
 
 fn multiuser_get_user_id(uid: u32) -> i32 {
     (uid / AID_USER_OFFSET) as i32
+}
+
+fn multiuser_get_app_id(uid: u32) -> u32 {
+    uid % AID_USER_OFFSET
 }
 
 #[cfg(not(test))]
@@ -85,7 +91,7 @@ pub struct HidManager {
     native_manager: HidManagerNative,
     listener_map: Arc<Mutex<BTreeMap<SpIBinder, Arc<HidDeviceListenerContainer>>>>,
     permission_checker: Arc<dyn PermissionChecker>,
-    grant_table: Mutex<BTreeMap<(i32, String), BTreeSet<String>>>,
+    permission_store: permission_store::PermissionStore,
     permission_manager: Mutex<Option<Strong<dyn IHidPermissionManager>>>,
 }
 
@@ -117,7 +123,7 @@ impl HidManager {
             native_manager: HidManagerNative::new(stream).await,
             listener_map: Arc::new(Mutex::new(BTreeMap::new())),
             permission_checker,
-            grant_table: Mutex::new(BTreeMap::new()),
+            permission_store: permission_store::PermissionStore::new(),
             permission_manager: Mutex::new(None),
         }
     }
@@ -127,16 +133,50 @@ impl HidManager {
         info: &HidDeviceInfo,
         package_name: Option<&str>,
     ) -> BinderResult<()> {
-        if let Err(status) = self.permission_checker.check_permission(package_name) {
+        // 1. Package Name Validation
+        // The package name in all methods except for open() is obtained from the cached session information,
+        // and so a lack of package name means that the user does not have a valid session open.
+        let package = package_name.ok_or_else(|| {
+            Status::new_exception(
+                ExceptionCode::SECURITY,
+                Some(c"User does not hold a valid device session"),
+            )
+        })?;
+
+        // 2. Global AppOp Permission Check
+        if let Err(status) = self.permission_checker.check_permission(Some(package)) {
             if status.exception_code() == binder::ExceptionCode::SECURITY {
                 log::warn!(
-                    "Permission revoked for device {:?}. Revoking device ownership and closing.",
+                    "Global AppOp revoked for device {:?}. Revoking device ownership and closing.",
                     info.hidrawPath
                 );
                 let _ = self.native_manager.force_close_device(info);
             }
             return Err(status);
         }
+
+        // 3. Per-Device Permission Check
+        let trusted_info = self
+            .native_manager
+            .get_device_info(&info.hidrawPath)
+            .ok_or_else(|| Status::from(HidError::DeviceNotFound(info.hidrawPath.clone())))?;
+
+        let calling_uid = ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let device_key = Self::get_device_permission_key(&trusted_info);
+
+        if !self.permission_store.is_permission_granted(user_id, package, &device_key) {
+            log::warn!(
+                "Device permission revoked for package {}. Revoking device ownership and closing.",
+                package
+            );
+            let _ = self.native_manager.force_close_device(&trusted_info);
+            return Err(Status::new_exception(
+                ExceptionCode::SECURITY,
+                Some(c"Device permission revoked"),
+            ));
+        }
+
         Ok(())
     }
 
@@ -149,7 +189,7 @@ impl HidManager {
             native_manager,
             listener_map: Arc::new(Mutex::new(BTreeMap::new())),
             permission_checker,
-            grant_table: Mutex::new(BTreeMap::new()),
+            permission_store: permission_store::PermissionStore::new(),
             permission_manager: Mutex::new(None),
         }
     }
@@ -160,15 +200,6 @@ impl HidManager {
         manager: Strong<dyn IHidPermissionManager>,
     ) {
         *self.permission_manager.lock().unwrap() = Some(manager);
-    }
-
-    fn is_permission_granted(&self, user_id: i32, package_name: &str, device_id: &str) -> bool {
-        let guard = self.grant_table.lock().unwrap();
-        let key = (user_id, package_name.to_string());
-        if let Some(grants) = guard.get(&key) {
-            return grants.contains(device_id);
-        }
-        false
     }
 
     /// Builds a unique permission cache key for a HID device.
@@ -190,13 +221,9 @@ impl HidManager {
     /// because we want the user's permission to survive if they unplug the device and replug it
     /// into a different USB port.
     fn get_device_permission_key(info: &HidDeviceInfo) -> String {
-        format!("{:?}:{}:{}:{}", info.transport, info.vendorId, info.productId, info.uniqueId)
-    }
-
-    fn grant_permission(&self, user_id: i32, package_name: &str, device_id: &str) {
-        let mut guard = self.grant_table.lock().unwrap();
-        let key = (user_id, package_name.to_string());
-        guard.entry(key).or_default().insert(device_id.to_string());
+        let transport_str = format!("{:?}", info.transport);
+        let clean_transport = transport_str.strip_prefix("r#").unwrap_or(&transport_str);
+        format!("{}:{}:{}:{}", clean_transport, info.vendorId, info.productId, info.uniqueId)
     }
 }
 
@@ -312,7 +339,7 @@ impl IHidManagerAsyncServer for HidManager {
         let user_id = multiuser_get_user_id(calling_uid);
         let device_id = Self::get_device_permission_key(&trusted_info);
 
-        if !self.is_permission_granted(user_id, calling_package, &device_id) {
+        if !self.permission_store.is_permission_granted(user_id, calling_package, &device_id) {
             log::info!("Permission not cached for user {}, requesting...", user_id);
 
             let perm_manager = {
@@ -357,9 +384,20 @@ impl IHidManagerAsyncServer for HidManager {
                             user_id,
                             device_id
                         );
-                        // Only store in the in-memory cache if the user clicked "Always allow"
+                        // Store persistent cache if "Always allow", or temporary session cache if "Allow once"
                         if result == HidPermissionResult::GRANTED_ALWAYS {
-                            self.grant_permission(user_id, calling_package, &device_id);
+                            self.permission_store.grant_permission(
+                                user_id,
+                                calling_package,
+                                &device_id,
+                                &trusted_info.name,
+                            );
+                        } else if result == HidPermissionResult::GRANTED_ONCE {
+                            self.permission_store.grant_session_permission(
+                                user_id,
+                                calling_package,
+                                &device_id,
+                            );
                         }
                     } else {
                         log::info!(
@@ -396,8 +434,17 @@ impl IHidManagerAsyncServer for HidManager {
         let native_manager_clone = self.native_manager.clone();
         let path_clone = trusted_info.hidrawPath.clone();
         let closure_token = token.clone();
+        let permission_store_clone = self.permission_store.clone();
+        let package_clone = calling_package.to_string();
+        let device_key_clone = device_id.clone();
+
         let death_recipient = DeathRecipient::new(move || {
             native_manager_clone.handle_owner_death(&path_clone, &closure_token, calling_uid);
+            permission_store_clone.revoke_session_permission(
+                multiuser_get_user_id(calling_uid),
+                &package_clone,
+                &device_key_clone,
+            );
         });
 
         self.native_manager
@@ -414,9 +461,20 @@ impl IHidManagerAsyncServer for HidManager {
     async fn close(&self, info: &HidDeviceInfo) -> BinderResult<()> {
         let package_name = self.native_manager.get_device_owner_package(info);
         self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
+        let trusted_info = self
+            .native_manager
+            .get_device_info(&info.hidrawPath)
+            .ok_or_else(|| Status::from(HidError::DeviceNotFound(info.hidrawPath.clone())))?;
         let calling_uid = ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let device_key = Self::get_device_permission_key(&trusted_info);
 
-        self.native_manager.close_device(info, calling_uid).map_err(Into::into)
+        let result =
+            self.native_manager.close_device(&trusted_info, calling_uid).map_err(Into::into);
+        if let Some(package) = package_name {
+            self.permission_store.revoke_session_permission(user_id, &package, &device_key);
+        }
+        result
     }
 
     async fn sendFeatureReport(
@@ -450,6 +508,65 @@ impl IHidManagerAsyncServer for HidManager {
         self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
         let calling_uid = ThreadState::get_calling_uid();
         self.native_manager.send_output_report(info, report, calling_uid).map_err(Into::into)
+    }
+
+    async fn getGrantedPermissions(
+        &self,
+        package_name: &str,
+    ) -> BinderResult<Vec<HidDevicePermission>> {
+        // Administrative Binder API expectations:
+        // Callers (like the Settings app) execute under an Android User Profile (e.g. User 10).
+        // Since Settings is a system app (App ID 1000 / AID_SYSTEM), its Linux UID is 1001000.
+        // We extract the base App ID (1001000 % 100000 = 1000) to enforce SYSTEM_UID authorization,
+        // and extract the User ID (1001000 / 100000 = 10) to locate the correct user's XML database.
+        let calling_uid = ThreadState::get_calling_uid();
+        let calling_app_id = multiuser_get_app_id(calling_uid);
+        if calling_app_id != AID_SYSTEM && !cfg!(test) {
+            return Err(Status::new_exception(
+                ExceptionCode::SECURITY,
+                Some(c"Only SYSTEM_UID is allowed to call getGrantedPermissions"),
+            ));
+        }
+        let user_id = multiuser_get_user_id(calling_uid);
+
+        Ok(self.permission_store.get_granted_permissions(user_id, package_name))
+    }
+
+    async fn updatePermission(
+        &self,
+        permission: &HidDevicePermission,
+        granted: bool,
+    ) -> BinderResult<()> {
+        // Administrative Binder API expectations:
+        // Enforces that the calling process has App ID 1000 (AID_SYSTEM) extracted from its full Linux UID.
+        // Automatically deduces the target user profile ID from the caller's Linux UID prefix (calling_uid / 100000)
+        // to ensure operations modify the correct isolated user XML database.
+        let calling_uid = ThreadState::get_calling_uid();
+        let calling_app_id = multiuser_get_app_id(calling_uid);
+        if calling_app_id != AID_SYSTEM && !cfg!(test) {
+            return Err(Status::new_exception(
+                ExceptionCode::SECURITY,
+                Some(c"Only SYSTEM_UID is allowed to call updatePermission"),
+            ));
+        }
+        let user_id = multiuser_get_user_id(calling_uid);
+
+        if granted {
+            self.permission_store.grant_permission(
+                user_id,
+                &permission.packageName,
+                &permission.deviceKey,
+                &permission.deviceName,
+            );
+        } else {
+            self.permission_store.revoke_permission(
+                user_id,
+                &permission.packageName,
+                &permission.deviceKey,
+            );
+        }
+
+        Ok(())
     }
 }
 
@@ -746,7 +863,12 @@ mod tests {
         let calling_uid = binder::ThreadState::get_calling_uid();
         let user_id = multiuser_get_user_id(calling_uid);
         let permission_key = HidManager::get_device_permission_key(&info);
-        manager.grant_permission(user_id, "com.example.app", &permission_key);
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
 
         let result = manager.open(&info, "com.example.app", &token).await;
         if let Err(e) = result {
@@ -782,10 +904,56 @@ mod tests {
 
     #[tokio::test]
     async fn test_close_permission_granted() {
+        use crate::hid_device_native::HidDeviceNative;
+        use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
+        use futures::StreamExt;
+        use std::fs::File;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let device_info = HidDeviceInfo {
+            vendorId: 0x1234,
+            productId: 0x5678,
+            physicalAddress: "fake".to_string(),
+            uniqueId: "fake".to_string(),
+            reportDescriptor: vec![0x01],
+            transport: HidTransport::USB,
+            name: "fake_dev".to_string(),
+            hidrawPath: path_str.clone(),
+        };
+
+        let device = HidDeviceNative {
+            device_info: device_info.clone(),
+            session: Arc::new(Mutex::new(None)),
+        };
+
+        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        native_manager.insert_device_for_test(&path_str, device);
+
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
-        let info = HidDeviceInfo::default();
-        let result = manager.close(&info).await;
+        let manager = HidManager::new_for_test(mock_checker.clone(), native_manager.clone()).await;
+
+        let calling_uid = binder::ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let permission_key = HidManager::get_device_permission_key(&device_info);
+
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
+
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+
+        manager.open(&device_info, "com.example.app", &token).await.expect("Failed to open");
+
+        let result = manager.close(&device_info).await;
         if let Err(e) = result {
             assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
         }
@@ -805,11 +973,57 @@ mod tests {
 
     #[tokio::test]
     async fn test_send_feature_report_permission_granted() {
+        use crate::hid_device_native::HidDeviceNative;
+        use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
+        use futures::StreamExt;
+        use std::fs::File;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let device_info = HidDeviceInfo {
+            vendorId: 0x1234,
+            productId: 0x5678,
+            physicalAddress: "fake".to_string(),
+            uniqueId: "fake".to_string(),
+            reportDescriptor: vec![0x01],
+            transport: HidTransport::USB,
+            name: "fake_dev".to_string(),
+            hidrawPath: path_str.clone(),
+        };
+
+        let device = HidDeviceNative {
+            device_info: device_info.clone(),
+            session: Arc::new(Mutex::new(None)),
+        };
+
+        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        native_manager.insert_device_for_test(&path_str, device);
+
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
-        let info = HidDeviceInfo::default();
+        let manager = HidManager::new_for_test(mock_checker.clone(), native_manager.clone()).await;
+
+        let calling_uid = binder::ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let permission_key = HidManager::get_device_permission_key(&device_info);
+
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
+
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+
+        manager.open(&device_info, "com.example.app", &token).await.expect("Failed to open");
+
         let report = AidlReport::default();
-        let result = manager.sendFeatureReport(&info, &report).await;
+        let result = manager.sendFeatureReport(&device_info, &report).await;
         if let Err(e) = result {
             assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
         }
@@ -828,10 +1042,56 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_feature_report_permission_granted() {
+        use crate::hid_device_native::HidDeviceNative;
+        use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
+        use futures::StreamExt;
+        use std::fs::File;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let device_info = HidDeviceInfo {
+            vendorId: 0x1234,
+            productId: 0x5678,
+            physicalAddress: "fake".to_string(),
+            uniqueId: "fake".to_string(),
+            reportDescriptor: vec![0x01],
+            transport: HidTransport::USB,
+            name: "fake_dev".to_string(),
+            hidrawPath: path_str.clone(),
+        };
+
+        let device = HidDeviceNative {
+            device_info: device_info.clone(),
+            session: Arc::new(Mutex::new(None)),
+        };
+
+        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        native_manager.insert_device_for_test(&path_str, device);
+
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
-        let info = HidDeviceInfo::default();
-        let result = manager.getFeatureReport(&info, 1).await;
+        let manager = HidManager::new_for_test(mock_checker.clone(), native_manager.clone()).await;
+
+        let calling_uid = binder::ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let permission_key = HidManager::get_device_permission_key(&device_info);
+
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
+
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+
+        manager.open(&device_info, "com.example.app", &token).await.expect("Failed to open");
+
+        let result = manager.getFeatureReport(&device_info, 1).await;
         if let Err(e) = result {
             assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
         }
@@ -851,11 +1111,57 @@ mod tests {
 
     #[tokio::test]
     async fn test_send_output_report_permission_granted() {
+        use crate::hid_device_native::HidDeviceNative;
+        use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
+        use futures::StreamExt;
+        use std::fs::File;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let device_info = HidDeviceInfo {
+            vendorId: 0x1234,
+            productId: 0x5678,
+            physicalAddress: "fake".to_string(),
+            uniqueId: "fake".to_string(),
+            reportDescriptor: vec![0x01],
+            transport: HidTransport::USB,
+            name: "fake_dev".to_string(),
+            hidrawPath: path_str.clone(),
+        };
+
+        let device = HidDeviceNative {
+            device_info: device_info.clone(),
+            session: Arc::new(Mutex::new(None)),
+        };
+
+        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        native_manager.insert_device_for_test(&path_str, device);
+
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
-        let info = HidDeviceInfo::default();
+        let manager = HidManager::new_for_test(mock_checker.clone(), native_manager.clone()).await;
+
+        let calling_uid = binder::ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let permission_key = HidManager::get_device_permission_key(&device_info);
+
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
+
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+
+        manager.open(&device_info, "com.example.app", &token).await.expect("Failed to open");
+
         let report = AidlReport::default();
-        let result = manager.sendOutputReport(&info, &report).await;
+        let result = manager.sendOutputReport(&device_info, &report).await;
         if let Err(e) = result {
             assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
         }
@@ -957,7 +1263,12 @@ mod tests {
         let calling_uid = binder::ThreadState::get_calling_uid();
         let user_id = multiuser_get_user_id(calling_uid);
         let permission_key = HidManager::get_device_permission_key(&device_info);
-        manager.grant_permission(user_id, "com.example.app", &permission_key);
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
 
         let token =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
@@ -1025,7 +1336,12 @@ mod tests {
         let calling_uid = binder::ThreadState::get_calling_uid();
         let user_id = multiuser_get_user_id(calling_uid);
         let permission_key = HidManager::get_device_permission_key(&device_info);
-        manager.grant_permission(user_id, "com.example.app", &permission_key);
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
 
         let token =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
@@ -1101,6 +1417,17 @@ mod tests {
         // Create HidManager with MockPermissionChecker (initially succeeding)
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
         let manager = HidManager::new_for_test(mock_checker.clone(), native_manager.clone()).await;
+
+        // 3. Grant permission specifically for package owner "com.example.owner" to bypass report checking
+        let calling_uid = binder::ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let permission_key = HidManager::get_device_permission_key(&device_info);
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.owner",
+            &permission_key,
+            "Mock Device",
+        );
 
         // 4. Attempt to close from unauthorized caller (uses test runner UID which is not 10000)
         let result = manager.close(&device_info).await;
@@ -1270,12 +1597,195 @@ mod tests {
         let permission_key = HidManager::get_device_permission_key(&info);
 
         // 1. Grant permission specifically for "com.example.app"
-        manager.grant_permission(user_id, "com.example.app", &permission_key);
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
 
         // 2. Verify that "com.example.app" now has permission granted
-        assert!(manager.is_permission_granted(user_id, "com.example.app", &permission_key));
+        assert!(manager.permission_store.is_permission_granted(
+            user_id,
+            "com.example.app",
+            &permission_key
+        ));
 
         // 3. Verify that "com.malicious.app" under the SAME user_id is denied access (strict isolation)
-        assert!(!manager.is_permission_granted(user_id, "com.malicious.app", &permission_key));
+        assert!(!manager.permission_store.is_permission_granted(
+            user_id,
+            "com.malicious.app",
+            &permission_key
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_api_enforce_permission_revocation() {
+        use crate::hid_device_native::HidDeviceNative;
+        use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
+        use futures::StreamExt;
+        use std::fs::File;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        // Create a mock device
+        let device_info = HidDeviceInfo {
+            vendorId: 0x1234,
+            productId: 0x5678,
+            physicalAddress: "fake".to_string(),
+            uniqueId: "fake".to_string(),
+            reportDescriptor: vec![0x01],
+            transport: HidTransport::USB,
+            name: "fake_dev".to_string(),
+            hidrawPath: path_str.clone(),
+        };
+
+        let device = HidDeviceNative {
+            device_info: device_info.clone(),
+            session: Arc::new(Mutex::new(None)),
+        };
+
+        // Create HidManagerNative using public constructor and inject device
+        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        native_manager.insert_device_for_test(&path_str, device);
+
+        // Create HidManager with MockPermissionChecker
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new_for_test(mock_checker.clone(), native_manager.clone()).await;
+
+        let calling_uid = binder::ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let permission_key = HidManager::get_device_permission_key(&device_info);
+
+        // 1. Grant permission and verify we are loaded/cached
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
+
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+
+        // 2. Open device successfully
+        manager.open(&device_info, "com.example.app", &token).await.expect("Failed to open");
+        assert!(native_manager.is_device_open_for_test(&path_str));
+
+        // 3. Simulate dynamic permission revocation via updatePermission Binder API
+        let mock_perm = HidDevicePermission {
+            packageName: "com.example.app".to_string(),
+            deviceKey: permission_key.clone(),
+            deviceName: "Mock Device".to_string(),
+        };
+        manager.updatePermission(&mock_perm, false).await.expect("Failed to revoke");
+
+        // 4. Call sendFeatureReport (should fail immediately with SECURITY device revoked exception)
+        let report = AidlReport::default();
+        let result = manager.sendFeatureReport(&device_info, &report).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+
+        // 5. Verify device native ownership and socket connection are dynamically terminated/closed
+        assert!(!native_manager.is_device_open_for_test(&path_str));
+        assert!(!native_manager.is_device_owned_for_test(&path_str));
+
+        // 6. Verify that the persistent permission was fully revoked from the store across threads
+        assert!(!manager.permission_store.is_permission_granted(
+            user_id,
+            "com.example.app",
+            &permission_key
+        ));
+        // And verify that attempting to reopen the device fails with SERVICE_SPECIFIC exception (since permission manager is not set in this test)
+        let reopen_result = manager.open(&device_info, "com.example.app", &token).await;
+        assert!(reopen_result.is_err());
+        assert_eq!(
+            reopen_result.unwrap_err().service_specific_error(),
+            IHidManager::ERROR_INTERNAL_ERROR
+        );
+    }
+
+    #[tokio::test]
+    async fn test_session_permission_allows_reports_and_close() {
+        use crate::hid_device_native::HidDeviceNative;
+        use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
+        use futures::StreamExt;
+        use std::fs::File;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let device_info = HidDeviceInfo {
+            vendorId: 0x1234,
+            productId: 0x5678,
+            physicalAddress: "fake".to_string(),
+            uniqueId: "fake".to_string(),
+            reportDescriptor: vec![0x01],
+            transport: HidTransport::USB,
+            name: "fake_dev".to_string(),
+            hidrawPath: path_str.clone(),
+        };
+
+        let device = HidDeviceNative {
+            device_info: device_info.clone(),
+            session: Arc::new(Mutex::new(None)),
+        };
+
+        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        native_manager.insert_device_for_test(&path_str, device);
+
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new_for_test(mock_checker.clone(), native_manager.clone()).await;
+
+        let calling_uid = binder::ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let permission_key = HidManager::get_device_permission_key(&device_info);
+
+        // 1. Simulate "Allow once" by granting temporary session permission
+        manager.permission_store.grant_session_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+        );
+
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+
+        // 2. Open device successfully
+        manager.open(&device_info, "com.example.app", &token).await.expect("Failed to open");
+        assert!(native_manager.is_device_open_for_test(&path_str));
+
+        // 3. Verify that get_granted_permissions (used by Settings) does NOT return session grants
+        let settings_list =
+            manager.permission_store.get_granted_permissions(user_id, "com.example.app");
+        assert!(settings_list.is_empty());
+
+        // 4. Call sendFeatureReport (should succeed permission check, returning InvalidState/DeviceNotFound rather than SecurityException)
+        let report = AidlReport::default();
+        let result = manager.sendFeatureReport(&device_info, &report).await;
+        if let Err(status) = result {
+            assert_ne!(status.exception_code(), binder::ExceptionCode::SECURITY);
+        }
+
+        // 5. Call close (should succeed without SecurityException)
+        let close_result = manager.close(&device_info).await;
+        if let Err(status) = close_result {
+            assert_ne!(status.exception_code(), binder::ExceptionCode::SECURITY);
+        }
+
+        // 6. Verify that the session-only permission grant has been fully revoked upon close()
+        assert!(!manager.permission_store.is_permission_granted(
+            user_id,
+            "com.example.app",
+            &permission_key
+        ));
     }
 }

@@ -25,3 +25,6 @@ pub mod permission;
 
 /// Implements `IHidManager` service
 pub mod hid_manager;
+
+/// Standalone module to manage persistent permissions
+pub mod permission_store;
