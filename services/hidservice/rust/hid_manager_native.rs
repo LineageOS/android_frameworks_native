@@ -459,29 +459,33 @@ mod tests {
             )
             .expect("Failed to open device");
         // Check the device in the manager's map
-        assert!(manager
-            .hidraw_devices
-            .lock()
-            .unwrap()
-            .get(&path_str)
-            .unwrap()
-            .session
-            .lock()
-            .unwrap()
-            .is_some());
+        assert!(
+            manager
+                .hidraw_devices
+                .lock()
+                .unwrap()
+                .get(&path_str)
+                .unwrap()
+                .session
+                .lock()
+                .unwrap()
+                .is_some()
+        );
 
         // Test close_device
         manager.close_device(&device.device_info, 123).expect("Failed to close device");
-        assert!(manager
-            .hidraw_devices
-            .lock()
-            .unwrap()
-            .get(&path_str)
-            .unwrap()
-            .session
-            .lock()
-            .unwrap()
-            .is_none());
+        assert!(
+            manager
+                .hidraw_devices
+                .lock()
+                .unwrap()
+                .get(&path_str)
+                .unwrap()
+                .session
+                .lock()
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

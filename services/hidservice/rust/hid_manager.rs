@@ -23,7 +23,7 @@ use binder::{
     DeathRecipient, IBinder, Interface, Result as BinderResult, SpIBinder, Strong, ThreadState,
 };
 use futures::stream::BoxStream;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::sync::{Arc, Mutex, Weak};
 use ueventd::event::DeviceEvent;
 
@@ -141,13 +141,17 @@ impl IHidManagerAsyncServer for HidManager {
     async fn registerListener(
         &self,
         listener: &Strong<dyn IHidDeviceListener>,
-    ) -> BinderResult<()> {
+    ) -> BinderResult<Vec<HidDeviceInfo>> {
         self.permission_checker.check_permission(None)?;
+        self.native_manager.wait_until_initialized().await;
+
         let mut listener_binder = listener.as_binder();
+
         {
             let listener_map = self.listener_map.lock().unwrap();
-
             if listener_map.contains_key(&listener_binder) {
+                // in the time it took to link_to_death, another thread could have changed
+                // the listener_map so check once more
                 log::error!("Attempted to register a listener that was already registered.");
                 return Err(binder::StatusCode::ALREADY_EXISTS.into());
             }
@@ -166,19 +170,23 @@ impl IHidManagerAsyncServer for HidManager {
         listener_binder.link_to_death(&mut death_recipient)?;
 
         let mut listener_map = self.listener_map.lock().unwrap();
-        // in the time it took to link_to_death, another thread could have changed
-        // the listener_map so check once more
-        if listener_map.contains_key(&listener_binder) {
-            log::error!("Attempted to register a listener that was already registered.");
-            return Err(binder::StatusCode::ALREADY_EXISTS.into());
+        match listener_map.entry(listener_binder) {
+            Entry::Occupied(_) => {
+                log::error!("Attempted to register a listener that was already registered.");
+                Err(binder::StatusCode::ALREADY_EXISTS.into())
+            }
+            Entry::Vacant(entry) => {
+                let container = Arc::new(HidDeviceListenerContainer {
+                    inner: listener.clone(),
+                    _death_recipient: death_recipient,
+                });
+                self.native_manager.register_listener(container.clone());
+                entry.insert(container);
+
+                // Return the current snapshot of devices to the caller.
+                Ok(self.native_manager.get_devices())
+            }
         }
-        let container = Arc::new(HidDeviceListenerContainer {
-            inner: listener.clone(),
-            _death_recipient: death_recipient,
-        });
-        self.native_manager.register_listener(container.clone());
-        listener_map.insert(listener_binder, container);
-        Ok(())
     }
 
     async fn unregisterListener(
@@ -269,6 +277,10 @@ mod tests {
     use binder;
     use futures::stream::StreamExt;
     use std::sync::Arc;
+    use tokio::sync::mpsc;
+    use tokio_stream::wrappers::UnboundedReceiverStream;
+    use ueventd::device::Device;
+    use ueventd::event::{DeviceEvent, DeviceType, EventType};
 
     struct MockListener;
     impl Interface for MockListener {}
@@ -281,21 +293,49 @@ mod tests {
         }
     }
 
+    struct MockListenerWithCallback {
+        tx: mpsc::UnboundedSender<HidDeviceInfo>,
+    }
+    impl Interface for MockListenerWithCallback {}
+    impl IHidDeviceListener for MockListenerWithCallback {
+        fn onHidDeviceAdded(&self, info: &HidDeviceInfo) -> BinderResult<()> {
+            self.tx.send(info.clone()).expect("Failed to send device info in test callback");
+            Ok(())
+        }
+        fn onHidDeviceRemoved(&self, _info: &HidDeviceInfo) -> BinderResult<()> {
+            Ok(())
+        }
+    }
+
+    async fn create_initialized_manager(enabled: bool) -> HidManager {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let stream = UnboundedReceiverStream::new(rx).boxed();
+        let manager = HidManager::new(Arc::new(MockPermissionChecker::new(enabled)), stream).await;
+
+        // Send InitDone to unblock wait_until_initialized()
+        tx.send(DeviceEvent {
+            event_type: EventType::InitDone,
+            device_type: DeviceType::Raw,
+            device: Device::default(),
+            extra_data: None,
+        })
+        .unwrap();
+
+        manager
+    }
+
     #[tokio::test]
     async fn test_death_recipient_logic() {
-        let manager = HidManager::new(
-            Arc::new(MockPermissionChecker::new(true)),
-            futures::stream::empty().boxed(),
-        )
-        .await;
+        let manager = create_initialized_manager(true).await;
         let listener: Strong<dyn IHidDeviceListener> =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
         let listener_binder = listener.as_binder();
 
         // link_to_death fails with INVALID_OPERATION because we are using a local binder object.
         let res = manager.registerListener(&listener).await;
+
         match res {
-            Ok(()) => (),
+            Ok(_) => panic!("registerListener unexpectedly succeeded."),
             Err(e) if e.transaction_error() == binder::StatusCode::INVALID_OPERATION => {
                 // Since registration failed before insertion, we manually insert it
                 // here so we can test the cleanup logic of the handler.
@@ -320,7 +360,6 @@ mod tests {
         assert_eq!(manager.listener_map.lock().unwrap().len(), 1);
         assert_eq!(manager.native_manager.get_listener_count(), 1);
 
-        let listener_binder = listener.as_binder();
         let death_handler = HidDeathRecipientHandler {
             weak_listener_map: Arc::downgrade(&manager.listener_map),
             native_manager: manager.native_manager.clone(),
@@ -386,8 +425,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_register_listener_permission_denied() {
-        let mock_checker = Arc::new(MockPermissionChecker::new(false));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager = create_initialized_manager(false).await;
         let listener: Strong<dyn IHidDeviceListener> =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
         let result = manager.registerListener(&listener).await;
@@ -398,14 +436,83 @@ mod tests {
 
     #[tokio::test]
     async fn test_register_listener_permission_granted() {
-        let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager = create_initialized_manager(true).await;
         let listener: Strong<dyn IHidDeviceListener> =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
         let result = manager.registerListener(&listener).await;
-        if let Err(e) = result {
-            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
-        }
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_register_listener_returns_list_and_receives_live_events() {
+        use crate::hid_device_native::HidDeviceNative;
+        use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
+        use std::fs::File;
+
+        let (event_tx, event_rx) = mpsc::unbounded_channel::<DeviceEvent>();
+        let stream = UnboundedReceiverStream::new(event_rx).boxed();
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let device_info = HidDeviceInfo {
+            vendorId: 0x1234,
+            productId: 0x5678,
+            physicalAddress: "fake".to_string(),
+            uniqueId: "fake".to_string(),
+            reportDescriptor: vec![0x01],
+            transport: HidTransport::USB,
+            name: "fake_dev".to_string(),
+            hidrawPath: path_str.clone(),
+        };
+
+        let device = HidDeviceNative {
+            device_info: device_info.clone(),
+            session: Arc::new(Mutex::new(None)),
+        };
+
+        let native_manager = HidManagerNative::new(stream).await;
+        // Insert the initial device.
+        native_manager.insert_device_for_test(&path_str, device);
+
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new_for_test(mock_checker.clone(), native_manager.clone()).await;
+
+        // Send InitDone to unblock the manager's initialization.
+        event_tx
+            .send(DeviceEvent {
+                event_type: EventType::InitDone,
+                device_type: DeviceType::Raw,
+                device: Device::default(),
+                extra_data: None,
+            })
+            .unwrap();
+
+        native_manager.wait_until_initialized().await;
+
+        let (callback_tx, mut callback_rx) = mpsc::unbounded_channel();
+        let listener = BnHidDeviceListener::new_binder(
+            MockListenerWithCallback { tx: callback_tx },
+            binder::BinderFeatures::default(),
+        );
+
+        // Verify that registration returns the currently connected devices.
+        let initial_devices = manager.registerListener(&listener).await.unwrap();
+        assert_eq!(initial_devices.len(), 1);
+        assert_eq!(initial_devices[0].hidrawPath, path_str);
+
+        // Simulate a live hotplug event.
+        let new_path = "/dev/hidraw1".to_string();
+        let device1 = HidDeviceNative {
+            device_info: HidDeviceInfo { hidrawPath: new_path.clone(), ..HidDeviceInfo::default() },
+            session: Arc::new(Mutex::new(None)),
+        };
+        native_manager.insert_device_for_test(&new_path, device1);
+
+        // Verify the listener receives the live callback.
+        let live_info = callback_rx.recv().await.expect("Should receive live callback");
+        assert_eq!(live_info.hidrawPath, new_path);
     }
 
     #[tokio::test]
