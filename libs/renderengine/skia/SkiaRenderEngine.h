@@ -58,10 +58,6 @@ struct SkPoint3;
 
 namespace android {
 
-namespace uirenderer::skiapipeline {
-class ShaderCache;
-}
-
 namespace renderengine {
 
 class Mesh;

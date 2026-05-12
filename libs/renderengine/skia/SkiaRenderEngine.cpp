@@ -299,7 +299,6 @@ void trace(sp<Fence> fence) {
 } // namespace
 
 using base::StringAppendF;
-using uirenderer::skiapipeline::ShaderCache;
 
 std::future<void> SkiaRenderEngine::primeCache(PrimeCacheConfig config) {
     Cache::primeShaderCache(this, config);

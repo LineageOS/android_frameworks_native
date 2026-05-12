@@ -26,9 +26,7 @@
 
 class SkData;
 
-namespace android {
-namespace uirenderer {
-namespace skiapipeline {
+namespace android::renderengine::skia {
 
 // SharedSkiaDiskCache attempts to isolate the management of the FileBlobCache from
 // any interface obligations (c.f. b/487728260).
@@ -44,7 +42,7 @@ public:
     void enable() EXCLUDES(mMutex);
 
     /**
-     * init" loads the cache contents from disk,
+     * This call loads the cache contents from disk,
      * checks that the on-disk cache matches a provided identity,
      * and puts the Cache into an initialized state, such that it is
      * able to insert and retrieve entries from the cache. If identity is
@@ -56,7 +54,7 @@ public:
      * performing any cache operations.
      * Returns if validation succeeded.
      */
-    bool init(const void* identity, ssize_t size) EXCLUDES(mMutex);
+    bool setDriverVersion(uint32_t driverVersion) EXCLUDES(mMutex);
 
     /**
      * "load" attempts to retrieve the value blob associated with a given key
@@ -80,10 +78,10 @@ private:
     void operator=(const SharedSkiaDiskCache&) = delete;
 
     /**
-     * "validateCache" updates the cache to match the given identity.  If the
+     * "validateCache" updates the cache to match 'mDriverVersion'.  If the
      * cache currently has the wrong identity, all entries in the cache are cleared.
      */
-    bool validateCache(const void* identity, ssize_t size) REQUIRES(mMutex);
+    bool validateCache() REQUIRES(mMutex);
 
     /**
      * Helper for BlobCache::set to trace the result and ensure the identity hash
@@ -99,9 +97,15 @@ private:
     void saveToDiskLocked() REQUIRES(mMutex);
 
     /**
+     * "mMutex" prevents concurrent access to the member variables. It must be
+     * locked whenever the member variables are accessed.
+     */
+    std::mutex mMutex;
+
+    /**
      * "mInitialized" indicates whether the Cache is in the initialized
      * state.  It is initialized to false at construction time, and gets set to
-     * true when init is called.
+     * true when SetDriverVersion is called.
      * When in this state, the cache behaves as normal.  When not,
      * the load and store methods will return without performing any cache
      * operations.
@@ -116,6 +120,21 @@ private:
     std::unique_ptr<FileBlobCache> mBlobCache GUARDED_BY(mMutex);
 
     bool mEnabled GUARDED_BY(mMutex) = false;
+
+    /**
+     * "mSavePending" indicates whether or not a deferred save operation is
+     * pending.
+     */
+    bool mSavePending GUARDED_BY(mMutex) = false;
+
+    uint32_t mNumSaves GUARDED_BY(mMutex) = 0;
+
+    /**
+     * This stores the driver version provided by RenderEngine. Because there
+     * is no specified bad version 'mInitialized' is used to mark if it has
+     * been set.
+     */
+    uint32_t mDriverVersion GUARDED_BY(mMutex) = 0;
 
     /**
      * "mFilename" is the name of the file for storing cache contents in between
@@ -134,24 +153,6 @@ private:
      * not be stored on disk.
      */
     std::vector<uint8_t> mIDHash GUARDED_BY(mMutex);
-
-    /**
-     * "mSavePending" indicates whether or not a deferred save operation is
-     * pending.  Each time a key/value pair is inserted into the cache via
-     * store, a deferred save is initiated if one is not already pending.
-     * This will wait some amount of time and then trigger a save of the cache
-     * contents to disk, unless mDeferredSaveDelayMs is 0 in which case saving
-     * is disabled.
-     */
-    bool mSavePending GUARDED_BY(mMutex) = false;
-
-    uint32_t mNumSaves GUARDED_BY(mMutex) = 0;
-
-    /**
-     * "mMutex" prevents concurrent access to the member variables. It must be
-     * locked whenever the member variables are accessed.
-     */
-    std::mutex mMutex;
 
     static constexpr size_t kInvalidCacheSize = std::numeric_limits<size_t>::max();
 
@@ -175,6 +176,4 @@ private:
     friend class SharedSkiaDiskCacheUtils;   // used for unit testing
 };
 
-} /* namespace skiapipeline */
-} /* namespace uirenderer */
-} /* namespace android */
+} /* namespace android::renderengine::skia */

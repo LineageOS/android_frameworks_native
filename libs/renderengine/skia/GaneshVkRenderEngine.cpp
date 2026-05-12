@@ -30,7 +30,6 @@
 namespace android::renderengine::skia {
 
 using base::StringAppendF;
-using uirenderer::skiapipeline::ShaderCache;
 
 std::unique_ptr<GaneshVkRenderEngine> GaneshVkRenderEngine::create(
         const RenderEngineCreationArgs& args) {
