@@ -9229,14 +9229,13 @@ status_t SurfaceFlinger::setDesiredDisplayModeSpecs(
             }
         }
 
+        *result = status == NO_ERROR
+                ? gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged
+                : gui::BnSurfaceComposer::ModeSpecsUpdateResult::failure;
         return status;
     });
 
-    status_t status = future.get();
-    *result = status == NO_ERROR
-            ? gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged
-            : gui::BnSurfaceComposer::ModeSpecsUpdateResult::failure;
-    return status;
+    return future.get();
 }
 
 status_t SurfaceFlinger::getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
