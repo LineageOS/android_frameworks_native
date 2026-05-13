@@ -78,7 +78,7 @@ std::unique_ptr<FrameTracer> DefaultFactory::createFrameTracer() {
 }
 
 std::unique_ptr<scheduler::FrameTimeline> DefaultFactory::createFrameTimeline(
-        std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid) {
+        std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid) {
     return std::make_unique<scheduler::impl::FrameTimeline>(timeStats, surfaceFlingerPid);
 }
 

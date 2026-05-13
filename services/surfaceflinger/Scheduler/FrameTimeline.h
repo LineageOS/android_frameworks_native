@@ -30,6 +30,7 @@
 #include <gui/ISurfaceComposer.h>
 #include <gui/JankInfo.h>
 #include <gui/LayerMetadata.h>
+#include <gui/PidUid.h>
 #include <perfetto/trace/android/frame_timeline_event.pbzero.h>
 #include <perfetto/tracing.h>
 #include <ui/FenceTime.h>
@@ -201,12 +202,13 @@ public:
 
     // Only FrameTimeline can construct a SurfaceFrame as it provides Predictions(through
     // TokenManager), Thresholds and TimeStats pointer.
-    SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid, uid_t ownerUid,
+    SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, gui::Pid ownerPid, uid_t ownerUid,
                  int32_t layerId, std::string layerName, std::string debugName,
-                 PredictionState predictionState, TimelineItem&& predictions,
+                 PredictionState predictionState, scheduler::TimelineItem&& predictions,
                  std::shared_ptr<TimeStats> timeStats, JankClassificationThresholds thresholds,
                  TraceCookieCounter* traceCookieCounter, bool isBuffer, GameMode,
-                 int32_t systemContentPriority, LatchedFenceState latchedFenceState);
+                 int32_t systemContentPriority, LatchedFenceState latchedFenceState,
+                 gui::Pid callingPid);
     ~SurfaceFrame() = default;
 
     bool isSelfJanky() const;
@@ -274,7 +276,7 @@ public:
 
     // Getter functions used only by FrameTimelineTests and SurfaceFrame internally
     TimelineItem getActuals() const;
-    pid_t getOwnerPid() const { return mOwnerPid; };
+    gui::Pid getOwnerPid() const { return mOwnerPid; };
     int32_t getLayerId() const { return mLayerId; };
     PredictionState getPredictionState() const;
     PresentState getPresentState() const;
@@ -330,6 +332,10 @@ private:
                           bool filterFramesBeforeTraceStarts) const;
     void traceActuals(int64_t displayFrameToken, bool useBootTimeClock,
                       bool filterFramesBeforeTraceStarts) const;
+    void tracePredictions(gui::Pid pid, int64_t displayFrameToken, bool useBootTimeClock,
+                          bool filterFramesBeforeTraceStarts) const;
+    void traceActuals(gui::Pid pid, int64_t displayFrameToken, bool useBootTimeClock,
+                      bool filterFramesBeforeTraceStarts) const;
     void classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                             int32_t displayFrameJankTypeExperimental, const Fps& refreshRate,
                             Fps displayFrameRenderRate, nsecs_t* outDeadlineDelta,
@@ -342,8 +348,9 @@ private:
     const int32_t mInputEventId;
     const nsecs_t mVsyncResyncedJitter;
     const nsecs_t mDequeueBufferDuration;
-    const pid_t mOwnerPid;
+    const gui::Pid mOwnerPid;
     const uid_t mOwnerUid;
+    const gui::Pid mCallingPid;
     const std::string mLayerName;
     const std::string mDebugName;
     const int32_t mLayerId;
@@ -421,9 +428,10 @@ public:
     // Create a new surface frame, set the predictions based on a token and return it to the caller.
     // Debug name is the human-readable debugging string for dumpsys.
     virtual std::shared_ptr<SurfaceFrame> createSurfaceFrameForToken(
-            const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid, uid_t ownerUid,
+            const FrameTimelineInfo& frameTimelineInfo, gui::Pid ownerPid, uid_t ownerUid,
             int32_t layerId, std::string layerName, std::string debugName, bool isBuffer, GameMode,
-            int32_t systemContentPriority, LatchedFenceState latchedFenceState) = 0;
+            int32_t systemContentPriority, LatchedFenceState latchedFenceState,
+            gui::Pid callingPid) = 0;
 
     // Adds a new SurfaceFrame to the current DisplayFrame. Frames from multiple layers can be
     // composited into one display frame.
@@ -525,7 +533,7 @@ public:
         // Emits a packet for perfetto tracing. The function body will be executed only if tracing
         // is enabled. useBootTimeClock is a boolean indicating if the boottime clock should be used
         // to avoid drifts.
-        nsecs_t trace(pid_t surfaceFlingerPid, bool useBootTimeClock,
+        nsecs_t trace(gui::Pid surfaceFlingerPid, bool useBootTimeClock,
                       nsecs_t previousPredictionPresentTime,
                       bool filterFramesBeforeTraceStarts) const;
         // Sets the token, vsyncPeriod, predictions and SF start time.
@@ -572,11 +580,11 @@ public:
     private:
         template <typename Period>
         void dump(std::string& result, nsecs_t baseTime) const;
-        void tracePredictions(pid_t surfaceFlingerPid, bool useBootTimeClock,
+        void tracePredictions(gui::Pid surfaceFlingerPid, bool useBootTimeClock,
                               bool filterFramesBeforeTraceStarts) const;
-        void traceActuals(pid_t surfaceFlingerPid, bool useBootTimeClock,
+        void traceActuals(gui::Pid surfaceFlingerPid, bool useBootTimeClock,
                           bool filterFramesBeforeTraceStarts) const;
-        void addSkippedFrame(pid_t surfaceFlingerPid, bool useBootTimeClock,
+        void addSkippedFrame(gui::Pid surfaceFlingerPid, bool useBootTimeClock,
                              nsecs_t previousActualPresentTime,
                              bool filterFramesBeforeTraceStarts) const;
         void classifyJank(nsecs_t& deadlineDelta, nsecs_t& deltaToVsync,
@@ -635,16 +643,17 @@ public:
         float mJankScore = 0.0f;
     };
 
-    FrameTimeline(std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid,
+    FrameTimeline(std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid,
                   JankClassificationThresholds thresholds = {}, bool useBootTimeClock = true,
                   bool filterFramesBeforeTraceStarts = true);
     ~FrameTimeline() = default;
 
     scheduler::TokenManager* getTokenManager() override { return &mTokenManager; }
     std::shared_ptr<SurfaceFrame> createSurfaceFrameForToken(
-            const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid, uid_t ownerUid,
+            const FrameTimelineInfo& frameTimelineInfo, gui::Pid ownerPid, uid_t ownerUid,
             int32_t layerId, std::string layerName, std::string debugName, bool isBuffer, GameMode,
-            int32_t systemContentPriority, LatchedFenceState latchedFenceState) override;
+            int32_t systemContentPriority, LatchedFenceState latchedFenceState,
+            gui::Pid callingPid) override;
     void addSurfaceFrame(std::shared_ptr<scheduler::SurfaceFrame> surfaceFrame) override;
     void setSfWakeUp(int64_t token, nsecs_t wakeupTime, Fps refreshRate, Fps renderRate,
                      FrameTimelineDisplayState displayState = {}) override;
@@ -692,7 +701,7 @@ private:
     const bool mFilterFramesBeforeTraceStarts;
     uint32_t mMaxDisplayFrames;
     std::shared_ptr<TimeStats> mTimeStats;
-    const pid_t mSurfaceFlingerPid;
+    const gui::Pid mSurfaceFlingerPid;
     nsecs_t mPreviousActualPresentTime = 0;
     nsecs_t mPreviousPredictionPresentTime = 0;
     const JankClassificationThresholds mJankClassificationThresholds;

@@ -122,7 +122,7 @@ public:
     }
 
     std::unique_ptr<scheduler::FrameTimeline> createFrameTimeline(
-            std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid = 0) override {
+            std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid) override {
         return std::make_unique<mock::FrameTimeline>(timeStats, surfaceFlingerPid);
     }
 

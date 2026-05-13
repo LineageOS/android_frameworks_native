@@ -128,7 +128,8 @@ TEST_F(TunnelModeEnabledReporterTest, callsNewListenerWithFreshInformation) {
             NativeHandle::create(reinterpret_cast<native_handle_t*>(DEFAULT_SIDEBAND_STREAM),
                                  false);
     layer->setSidebandStream(stream, FrameTimelineInfo{}, 20, gui::GameMode::Unsupported,
-                             gui::ISystemContentPriorityConstants::Unset, LatchedFenceState::Unset);
+                             gui::ISystemContentPriorityConstants::Unset, LatchedFenceState::Unset,
+                             gui::Pid::INVALID);
     mTunnelModeEnabledReporter->updateTunnelModeStatus();
     mTunnelModeEnabledReporter->addListener(mTunnelModeEnabledListener);
     EXPECT_EQ(true, mTunnelModeEnabledListener->mTunnelModeEnabled);
@@ -153,7 +154,7 @@ TEST_F(TunnelModeEnabledReporterTest, layerWithSidebandStreamTriggersUpdate) {
     layerWithSidebandStream->setSidebandStream(stream, FrameTimelineInfo{}, 20,
                                                gui::GameMode::Unsupported,
                                                gui::ISystemContentPriorityConstants::Unset,
-                                               LatchedFenceState::Unset);
+                                               LatchedFenceState::Unset, gui::Pid::INVALID);
 
     mTunnelModeEnabledReporter->updateTunnelModeStatus();
     EXPECT_EQ(true, mTunnelModeEnabledListener->mTunnelModeEnabled);

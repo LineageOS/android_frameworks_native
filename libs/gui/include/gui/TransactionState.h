@@ -20,6 +20,8 @@
 #include <android/gui/TransactionBarrier.h>
 #include <binder/Parcelable.h>
 #include <gui/LayerState.h>
+#include <gui/PidUid.h>
+#include <unistd.h>
 
 namespace android {
 
@@ -39,14 +41,18 @@ struct TransactionListenerCallbacks {
 // Class to store all the transaction data and the parcelling logic
 class TransactionState {
 public:
-    explicit TransactionState() = default;
+    TransactionState() : mOriginPidForFrameTimeline(gui::Pid::INVALID) {}
+    explicit TransactionState(gui::Pid originPidForFrameTimeline)
+          : mOriginPidForFrameTimeline(originPidForFrameTimeline) {}
     TransactionState(TransactionState const& other) = default;
     TransactionState(TransactionState&& other) = default;
-    TransactionState(uint64_t id, uint32_t flags, int64_t desiredPresentTime, bool isAutoTimestamp)
+    TransactionState(uint64_t id, uint32_t flags, int64_t desiredPresentTime, bool isAutoTimestamp,
+                     gui::Pid originPidForFrameTimeline)
           : mId(id),
             mFlags(flags),
             mDesiredPresentTime(desiredPresentTime),
-            mIsAutoTimestamp(isAutoTimestamp) {}
+            mIsAutoTimestamp(isAutoTimestamp),
+            mOriginPidForFrameTimeline(originPidForFrameTimeline) {}
 
     TransactionState& operator=(TransactionState const& other) = default;
     TransactionState& operator=(TransactionState&& other) = default;
@@ -99,6 +105,9 @@ public:
     std::vector<ComposerState> mComposerStates = {};
     std::vector<DisplayState> mDisplayStates = {};
     std::vector<gui::TransactionBarrier> mBarriers = {};
+    // This is a client-provided PID. It should only be used for FrameTimeline
+    // because it can be spoofed by the client.
+    gui::Pid mOriginPidForFrameTimeline = gui::Pid::INVALID;
 
     // Keep track of the last MAX_BARRIERS_LENGTH transaction barriers.
     // Ordered most recently merged to least recently merged.

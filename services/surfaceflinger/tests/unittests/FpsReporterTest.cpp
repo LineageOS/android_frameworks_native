@@ -88,7 +88,7 @@ protected:
     frontend::LayerLifecycleManager mLifecycleManager;
 
     mock::FrameTimeline mFrameTimeline =
-            mock::FrameTimeline(std::make_shared<impl::TimeStats>(), 0);
+            mock::FrameTimeline(std::make_shared<impl::TimeStats>(), gui::Pid::INVALID);
 
     sp<Client> mClient;
     sp<Layer> mParent;

@@ -454,20 +454,22 @@ int64_t TraceCookieCounter::getCookieForTracing() {
     return ++mTraceCookie;
 }
 
-SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid,
+SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, gui::Pid ownerPid,
                            uid_t ownerUid, int32_t layerId, std::string layerName,
                            std::string debugName, PredictionState predictionState,
                            scheduler::TimelineItem&& predictions,
                            std::shared_ptr<TimeStats> timeStats,
                            JankClassificationThresholds thresholds,
                            TraceCookieCounter* traceCookieCounter, bool isBuffer, GameMode gameMode,
-                           int32_t systemContentPriority, LatchedFenceState latchedFenceState)
+                           int32_t systemContentPriority, LatchedFenceState latchedFenceState,
+                           gui::Pid callingPid)
       : mToken(frameTimelineInfo.vsyncId),
         mInputEventId(frameTimelineInfo.inputEventId),
         mVsyncResyncedJitter(frameTimelineInfo.vsyncResyncedJitterNanos),
         mDequeueBufferDuration(frameTimelineInfo.dequeueBufferDurationNanos),
         mOwnerPid(ownerPid),
         mOwnerUid(ownerUid),
+        mCallingPid(callingPid),
         mLayerName(std::move(layerName)),
         mDebugName(std::move(debugName)),
         mLayerId(layerId),
@@ -677,7 +679,7 @@ void SurfaceFrame::dump(std::string& result, const std::string& indent, nsecs_t 
     StringAppendF(&result, "%s", indent.c_str());
     StringAppendF(&result, "Is Buffer?: %d\n", mIsBuffer);
     StringAppendF(&result, "%s", indent.c_str());
-    StringAppendF(&result, "Owner Pid : %d\n", mOwnerPid);
+    StringAppendF(&result, "Owner Pid : %d\n", mOwnerPid.val());
     StringAppendF(&result, "%s", indent.c_str());
     StringAppendF(&result, "Scheduled rendering rate: %d fps\n",
                   mRenderRate ? mRenderRate->getIntValue() : 0);
@@ -1135,6 +1137,15 @@ void SurfaceFrame::onCommitNotComposited(Fps refreshRate, Fps displayFrameRender
 
 void SurfaceFrame::tracePredictions(int64_t displayFrameToken, bool useBootTimeClock,
                                     bool filterFramesBeforeTraceStarts) const {
+    tracePredictions(mOwnerPid, displayFrameToken, useBootTimeClock, filterFramesBeforeTraceStarts);
+    if (mCallingPid.isValid() && mCallingPid != mOwnerPid) {
+        tracePredictions(mCallingPid, displayFrameToken, useBootTimeClock,
+                         filterFramesBeforeTraceStarts);
+    }
+}
+
+void SurfaceFrame::tracePredictions(gui::Pid pid, int64_t displayFrameToken, bool useBootTimeClock,
+                                    bool filterFramesBeforeTraceStarts) const {
     int64_t expectedTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
 
@@ -1163,7 +1174,7 @@ void SurfaceFrame::tracePredictions(int64_t displayFrameToken, bool useBootTimeC
         expectedSurfaceFrameStartEvent->set_token(mToken);
         expectedSurfaceFrameStartEvent->set_display_frame_token(displayFrameToken);
 
-        expectedSurfaceFrameStartEvent->set_pid(mOwnerPid);
+        expectedSurfaceFrameStartEvent->set_pid(pid.val());
         expectedSurfaceFrameStartEvent->set_layer_name(mDebugName);
     });
 
@@ -1188,6 +1199,15 @@ void SurfaceFrame::tracePredictions(int64_t displayFrameToken, bool useBootTimeC
 
 void SurfaceFrame::traceActuals(int64_t displayFrameToken, bool useBootTimeClock,
                                 bool filterFramesBeforeTraceStarts) const {
+    traceActuals(mOwnerPid, displayFrameToken, useBootTimeClock, filterFramesBeforeTraceStarts);
+    if (mCallingPid.isValid() && mCallingPid != mOwnerPid) {
+        traceActuals(mCallingPid, displayFrameToken, useBootTimeClock,
+                     filterFramesBeforeTraceStarts);
+    }
+}
+
+void SurfaceFrame::traceActuals(gui::Pid pid, int64_t displayFrameToken, bool useBootTimeClock,
+                                bool filterFramesBeforeTraceStarts) const {
     int64_t actualTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
 
@@ -1197,9 +1217,9 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, bool useBootTimeClock
             std::scoped_lock lock(mMutex);
             // Actual start time is not yet available, so use expected start instead
             if (mPredictionState == PredictionState::Expired) {
-                // If prediction is expired, we can't use the predicted start time. Instead, just
-                // use a start time a little earlier than the end time so that we have some info
-                // about this frame in the trace.
+                // If prediction is expired, we can't use the predicted start time. Instead,
+                // just use a start time a little earlier than the end time so that we have some
+                // info about this frame in the trace.
                 nsecs_t endTime =
                         (mPresentState == PresentState::Dropped ? mDropTime : mActuals.endTime);
                 return endTime - kPredictionExpiredStartTimeDelta;
@@ -1230,7 +1250,7 @@ void SurfaceFrame::traceActuals(int64_t displayFrameToken, bool useBootTimeClock
         actualSurfaceFrameStartEvent->set_token(mToken);
         actualSurfaceFrameStartEvent->set_display_frame_token(displayFrameToken);
 
-        actualSurfaceFrameStartEvent->set_pid(mOwnerPid);
+        actualSurfaceFrameStartEvent->set_pid(pid.val());
         actualSurfaceFrameStartEvent->set_layer_name(mDebugName);
 
         if (mPresentState == PresentState::Dropped) {
@@ -1342,7 +1362,7 @@ std::optional<TimelineItem> TokenManager::getPredictionsForToken(int64_t token) 
     return {};
 }
 
-FrameTimeline::FrameTimeline(std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid,
+FrameTimeline::FrameTimeline(std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid,
                              JankClassificationThresholds thresholds, bool useBootTimeClock,
                              bool filterFramesBeforeTraceStarts)
       : mUseBootTimeClock(useBootTimeClock),
@@ -1369,9 +1389,10 @@ void FrameTimeline::registerDataSource() {
 }
 
 std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
-        const FrameTimelineInfo& frameTimelineInfo, pid_t ownerPid, uid_t ownerUid, int32_t layerId,
-        std::string layerName, std::string debugName, bool isBuffer, GameMode gameMode,
-        int32_t systemContentPriority, LatchedFenceState latchedFenceState) {
+        const FrameTimelineInfo& frameTimelineInfo, gui::Pid ownerPid, uid_t ownerUid,
+        int32_t layerId, std::string layerName, std::string debugName, bool isBuffer,
+        GameMode gameMode, int32_t systemContentPriority, LatchedFenceState latchedFenceState,
+        gui::Pid callingPid) {
     SFTRACE_CALL();
     if (frameTimelineInfo.vsyncId == FrameTimelineInfo::INVALID_VSYNC_ID) {
         return std::make_shared<SurfaceFrame>(frameTimelineInfo, ownerPid, ownerUid, layerId,
@@ -1379,7 +1400,7 @@ std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
                                               PredictionState::None, TimelineItem(), mTimeStats,
                                               mJankClassificationThresholds, &mTraceCookieCounter,
                                               isBuffer, gameMode, systemContentPriority,
-                                              latchedFenceState);
+                                              latchedFenceState, callingPid);
     }
     std::optional<TimelineItem> predictions =
             mTokenManager.getPredictionsForToken(frameTimelineInfo.vsyncId);
@@ -1389,14 +1410,14 @@ std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
                                               PredictionState::Valid, std::move(*predictions),
                                               mTimeStats, mJankClassificationThresholds,
                                               &mTraceCookieCounter, isBuffer, gameMode,
-                                              systemContentPriority, latchedFenceState);
+                                              systemContentPriority, latchedFenceState, callingPid);
     }
     return std::make_shared<SurfaceFrame>(frameTimelineInfo, ownerPid, ownerUid, layerId,
                                           std::move(layerName), std::move(debugName),
                                           PredictionState::Expired, TimelineItem(), mTimeStats,
                                           mJankClassificationThresholds, &mTraceCookieCounter,
                                           isBuffer, gameMode, systemContentPriority,
-                                          latchedFenceState);
+                                          latchedFenceState, callingPid);
 }
 
 FrameTimeline::DisplayFrame::DisplayFrame(std::shared_ptr<TimeStats> timeStats,
@@ -1776,7 +1797,8 @@ void FrameTimeline::DisplayFrame::onCommitNotComposited() {
     }
 }
 
-void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, bool useBootTimeClock,
+void FrameTimeline::DisplayFrame::tracePredictions(gui::Pid surfaceFlingerPid,
+                                                   bool useBootTimeClock,
                                                    bool filterFramesBeforeTraceStarts) const {
     int64_t expectedTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
@@ -1803,7 +1825,7 @@ void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, bool
         expectedDisplayFrameStartEvent->set_cookie(expectedTimelineCookie);
 
         expectedDisplayFrameStartEvent->set_token(mToken);
-        expectedDisplayFrameStartEvent->set_pid(surfaceFlingerPid);
+        expectedDisplayFrameStartEvent->set_pid(surfaceFlingerPid.val());
     });
 
     if (traced) {
@@ -1825,7 +1847,7 @@ void FrameTimeline::DisplayFrame::tracePredictions(pid_t surfaceFlingerPid, bool
     }
 }
 
-void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, bool useBootTimeClock,
+void FrameTimeline::DisplayFrame::addSkippedFrame(gui::Pid surfaceFlingerPid, bool useBootTimeClock,
                                                   nsecs_t previousPredictionPresentTime,
                                                   bool filterFramesBeforeTraceStarts) const {
     nsecs_t skippedFrameStartTime = 0, skippedFramePresentTime = 0;
@@ -1878,7 +1900,7 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, bool 
             actualDisplayFrameStartEvent->set_cookie(actualTimelineCookie);
 
             actualDisplayFrameStartEvent->set_token(0);
-            actualDisplayFrameStartEvent->set_pid(surfaceFlingerPid);
+            actualDisplayFrameStartEvent->set_pid(surfaceFlingerPid.val());
             actualDisplayFrameStartEvent->set_on_time_finish(mFrameReadyMetadata ==
                                                              FrameReadyMetadata::OnTimeFinish);
             actualDisplayFrameStartEvent->set_gpu_composition(false);
@@ -1914,7 +1936,7 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(pid_t surfaceFlingerPid, bool 
     }
 }
 
-void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, bool useBootTimeClock,
+void FrameTimeline::DisplayFrame::traceActuals(gui::Pid surfaceFlingerPid, bool useBootTimeClock,
                                                bool filterFramesBeforeTraceStarts) const {
     int64_t actualTimelineCookie = mTraceCookieCounter.getCookieForTracing();
     bool traced = false;
@@ -1941,7 +1963,7 @@ void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, bool use
         actualDisplayFrameStartEvent->set_cookie(actualTimelineCookie);
 
         actualDisplayFrameStartEvent->set_token(mToken);
-        actualDisplayFrameStartEvent->set_pid(surfaceFlingerPid);
+        actualDisplayFrameStartEvent->set_pid(surfaceFlingerPid.val());
         actualDisplayFrameStartEvent->set_present_type(toProto(mFramePresentMetadata.value()));
         actualDisplayFrameStartEvent->set_on_time_finish(mFrameReadyMetadata ==
                                                          FrameReadyMetadata::OnTimeFinish);
@@ -1984,7 +2006,7 @@ void FrameTimeline::DisplayFrame::traceActuals(pid_t surfaceFlingerPid, bool use
     }
 }
 
-nsecs_t FrameTimeline::DisplayFrame::trace(pid_t surfaceFlingerPid, bool useBootTimeClock,
+nsecs_t FrameTimeline::DisplayFrame::trace(gui::Pid surfaceFlingerPid, bool useBootTimeClock,
                                            nsecs_t previousPredictionPresentTime,
                                            bool filterFramesBeforeTraceStarts) const {
     const auto result = (mPredictionState == PredictionState::Valid)

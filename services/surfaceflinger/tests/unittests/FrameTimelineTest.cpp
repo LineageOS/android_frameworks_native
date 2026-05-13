@@ -93,9 +93,10 @@ public:
         constexpr bool kUseBootTimeClock = true;
         constexpr bool kFilterFramesBeforeTraceStarts = false;
         mTimeStats = std::make_shared<mock::TimeStats>();
-        mFrameTimeline = std::make_unique<impl::FrameTimeline>(mTimeStats, kSurfaceFlingerPid,
-                                                               kTestThresholds, !kUseBootTimeClock,
-                                                               kFilterFramesBeforeTraceStarts);
+        mFrameTimeline =
+                std::make_unique<impl::FrameTimeline>(mTimeStats, gui::Pid(kSurfaceFlingerPid),
+                                                      kTestThresholds, !kUseBootTimeClock,
+                                                      kFilterFramesBeforeTraceStarts);
         mFrameTimeline->registerDataSource();
         mTokenManager = &mFrameTimeline->mTokenManager;
         mTraceCookieCounter = &mFrameTimeline->mTraceCookieCounter;
@@ -150,12 +151,13 @@ public:
     }
 
     void addEmptySurfaceFrame() {
-        auto surfaceFrame =
-                mFrameTimeline->createSurfaceFrameForToken({}, sPidOne, sUidOne, sLayerIdOne,
-                                                           sLayerNameOne, sLayerNameOne,
-                                                           /*isBuffer*/ false, sGameMode,
-                                                           sContentPriority,
-                                                           LatchedFenceState::Unset);
+        auto surfaceFrame = mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne),
+                                                                       sUidOne, sLayerIdOne,
+                                                                       sLayerNameOne, sLayerNameOne,
+                                                                       /*isBuffer*/ false,
+                                                                       sGameMode, sContentPriority,
+                                                                       LatchedFenceState::Unset,
+                                                                       gui::Pid::INVALID);
         mFrameTimeline->addSurfaceFrame(std::move(surfaceFrame));
     }
 
@@ -246,11 +248,13 @@ public:
         ftInfo1.inputEventId = sInputEventId;
 
         auto surfaceFrame1 =
-                mFrameTimeline->createSurfaceFrameForToken(ftInfo1, sPidOne, sUidOne, sLayerIdOne,
-                                                           sLayerNameOne, sLayerNameOne,
+                mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                           sLayerIdOne, sLayerNameOne,
+                                                           sLayerNameOne,
                                                            /*isBuffer*/ true, sGameMode,
                                                            sContentPriority,
-                                                           LatchedFenceState::Unset);
+                                                           LatchedFenceState::Unset,
+                                                           gui::Pid::INVALID);
 
         mFrameTimeline->setSfWakeUp(sfToken1, sfExpectedStartTime - refreshRate.getPeriodNsecs(),
                                     refreshRate, refreshRate);
@@ -294,25 +298,28 @@ TEST_F(FrameTimelineTest, tokenManagerRemovesStalePredictions) {
 
 TEST_F(FrameTimelineTest, createSurfaceFrameForToken_getOwnerPidReturnsCorrectPid) {
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken({}, sPidOne, sUidOne, sLayerIdOne,
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne), sUidOne, sLayerIdOne,
                                                        sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken({}, sPidTwo, sUidOne, sLayerIdOne,
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidTwo), sUidOne, sLayerIdOne,
                                                        sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
-    EXPECT_EQ(surfaceFrame1->getOwnerPid(), sPidOne);
-    EXPECT_EQ(surfaceFrame2->getOwnerPid(), sPidTwo);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    EXPECT_EQ(surfaceFrame1->getOwnerPid(), gui::Pid(sPidOne));
+    EXPECT_EQ(surfaceFrame2->getOwnerPid(), gui::Pid(sPidTwo));
 }
 
 TEST_F(FrameTimelineTest, createSurfaceFrameForToken_noToken) {
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken({}, sPidOne, sUidOne, sLayerIdOne,
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne), sUidOne, sLayerIdOne,
                                                        sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     EXPECT_EQ(surfaceFrame->getPredictionState(), PredictionState::None);
 }
 
@@ -323,10 +330,11 @@ TEST_F(FrameTimelineTest, createSurfaceFrameForToken_expiredToken) {
     ftInfo.vsyncId = token1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     EXPECT_EQ(surfaceFrame->getPredictionState(), PredictionState::Expired);
 }
@@ -337,10 +345,11 @@ TEST_F(FrameTimelineTest, createSurfaceFrameForToken_validToken) {
     ftInfo.vsyncId = token1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     EXPECT_EQ(surfaceFrame->getPredictionState(), PredictionState::Valid);
     EXPECT_EQ(compareTimelineItems(surfaceFrame->getPredictions(), TimelineItem(10, 20, 30)), true);
@@ -353,10 +362,11 @@ TEST_F(FrameTimelineTest, createSurfaceFrameForToken_validInputEventId) {
     ftInfo.vsyncId = token1;
     ftInfo.inputEventId = inputEventId;
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     EXPECT_EQ(inputEventId, surfaceFrame->getInputEventId());
 }
@@ -368,10 +378,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_droppedFramesNotUpdated) {
     ftInfo.vsyncId = token1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     // Set up the display frame
     mFrameTimeline->setSfWakeUp(token1, 20, RR_11, RR_11);
@@ -400,15 +411,17 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_presentedFramesUpdated) {
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdTwo,
-                                                       sLayerNameTwo, sLayerNameTwo,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdTwo, sLayerNameTwo, sLayerNameTwo,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_11);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
@@ -450,15 +463,17 @@ TEST_F(FrameTimelineTest, displayFrameSkippedComposition) {
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdTwo,
-                                                       sLayerNameTwo, sLayerNameTwo,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdTwo, sLayerNameTwo, sLayerNameTwo,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_11);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -508,12 +523,13 @@ TEST_F(FrameTimelineTest, displayFramesSlidingWindowMovesAfterLimit) {
         FrameTimelineInfo ftInfo;
         ftInfo.vsyncId = surfaceFrameToken;
         ftInfo.inputEventId = sInputEventId;
-        auto surfaceFrame =
-                mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                           sLayerNameOne, sLayerNameOne,
-                                                           /*isBuffer*/ true, sGameMode,
-                                                           sContentPriority,
-                                                           LatchedFenceState::Unset);
+        auto surfaceFrame = mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne),
+                                                                       sUidOne, sLayerIdOne,
+                                                                       sLayerNameOne, sLayerNameOne,
+                                                                       /*isBuffer*/ true, sGameMode,
+                                                                       sContentPriority,
+                                                                       LatchedFenceState::Unset,
+                                                                       gui::Pid::INVALID);
         mFrameTimeline->setSfWakeUp(sfToken, 22 + frameTimeFactor, RR_11, RR_11);
         surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
         mFrameTimeline->addSurfaceFrame(surfaceFrame);
@@ -536,10 +552,11 @@ TEST_F(FrameTimelineTest, displayFramesSlidingWindowMovesAfterLimit) {
     ftInfo.vsyncId = surfaceFrameToken;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken, 22 + frameTimeFactor, RR_11, RR_11);
     surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame);
@@ -556,11 +573,12 @@ TEST_F(FrameTimelineTest, displayFramesSlidingWindowMovesAfterLimit) {
 
 TEST_F(FrameTimelineTest, surfaceFrameEndTimeAcquireFenceAfterQueue) {
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken({}, sPidOne, 0, sLayerIdOne,
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne), 0, sLayerIdOne,
                                                        "acquireFenceAfterQueue",
                                                        "acquireFenceAfterQueue",
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame->setActualQueueTime(123);
     surfaceFrame->setAcquireFenceTime(456);
     EXPECT_EQ(surfaceFrame->getActuals().endTime, 456);
@@ -568,11 +586,12 @@ TEST_F(FrameTimelineTest, surfaceFrameEndTimeAcquireFenceAfterQueue) {
 
 TEST_F(FrameTimelineTest, surfaceFrameEndTimeAcquireFenceUnsignaled) {
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken({}, sPidOne, 0, sLayerIdOne,
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne), 0, sLayerIdOne,
                                                        "acquireFenceAfterQueue",
                                                        "acquireFenceAfterQueue",
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame->setActualQueueTime(123);
     surfaceFrame->setAcquireFenceTime(Fence::SIGNAL_TIME_PENDING);
     EXPECT_EQ(surfaceFrame->getActuals().endTime, 123);
@@ -580,11 +599,12 @@ TEST_F(FrameTimelineTest, surfaceFrameEndTimeAcquireFenceUnsignaled) {
 
 TEST_F(FrameTimelineTest, surfaceFrameEndTimeAcquireFenceBeforeQueue) {
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken({}, sPidOne, 0, sLayerIdOne,
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne), 0, sLayerIdOne,
                                                        "acquireFenceAfterQueue",
                                                        "acquireFenceAfterQueue",
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame->setActualQueueTime(456);
     surfaceFrame->setAcquireFenceTime(123);
     EXPECT_EQ(surfaceFrame->getActuals().endTime, 456);
@@ -596,12 +616,13 @@ TEST_F(FrameTimelineTest, setMaxDisplayFramesSetsSizeProperly) {
 
     // Size shouldn't exceed maxDisplayFrames - 64
     for (size_t i = 0; i < *maxDisplayFrames + 10; i++) {
-        auto surfaceFrame =
-                mFrameTimeline->createSurfaceFrameForToken({}, sPidOne, sUidOne, sLayerIdOne,
-                                                           sLayerNameOne, sLayerNameOne,
-                                                           /*isBuffer*/ true, sGameMode,
-                                                           sContentPriority,
-                                                           LatchedFenceState::Unset);
+        auto surfaceFrame = mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne),
+                                                                       sUidOne, sLayerIdOne,
+                                                                       sLayerNameOne, sLayerNameOne,
+                                                                       /*isBuffer*/ true, sGameMode,
+                                                                       sContentPriority,
+                                                                       LatchedFenceState::Unset,
+                                                                       gui::Pid::INVALID);
         int64_t sfToken = mTokenManager->generateTokenForPredictions({22, 26, 30});
         mFrameTimeline->setSfWakeUp(sfToken, 22, RR_11, RR_11);
         surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -615,12 +636,13 @@ TEST_F(FrameTimelineTest, setMaxDisplayFramesSetsSizeProperly) {
     EXPECT_EQ(*maxDisplayFrames, 256u);
 
     for (size_t i = 0; i < *maxDisplayFrames + 10; i++) {
-        auto surfaceFrame =
-                mFrameTimeline->createSurfaceFrameForToken({}, sPidOne, sUidOne, sLayerIdOne,
-                                                           sLayerNameOne, sLayerNameOne,
-                                                           /*isBuffer*/ true, sGameMode,
-                                                           sContentPriority,
-                                                           LatchedFenceState::Unset);
+        auto surfaceFrame = mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne),
+                                                                       sUidOne, sLayerIdOne,
+                                                                       sLayerNameOne, sLayerNameOne,
+                                                                       /*isBuffer*/ true, sGameMode,
+                                                                       sContentPriority,
+                                                                       LatchedFenceState::Unset,
+                                                                       gui::Pid::INVALID);
         int64_t sfToken = mTokenManager->generateTokenForPredictions({22, 26, 30});
         mFrameTimeline->setSfWakeUp(sfToken, 22, RR_11, RR_11);
         surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -634,12 +656,13 @@ TEST_F(FrameTimelineTest, setMaxDisplayFramesSetsSizeProperly) {
     EXPECT_EQ(*maxDisplayFrames, 128u);
 
     for (size_t i = 0; i < *maxDisplayFrames + 10; i++) {
-        auto surfaceFrame =
-                mFrameTimeline->createSurfaceFrameForToken({}, sPidOne, sUidOne, sLayerIdOne,
-                                                           sLayerNameOne, sLayerNameOne,
-                                                           /*isBuffer*/ true, sGameMode,
-                                                           sContentPriority,
-                                                           LatchedFenceState::Unset);
+        auto surfaceFrame = mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne),
+                                                                       sUidOne, sLayerIdOne,
+                                                                       sLayerNameOne, sLayerNameOne,
+                                                                       /*isBuffer*/ true, sGameMode,
+                                                                       sContentPriority,
+                                                                       LatchedFenceState::Unset,
+                                                                       gui::Pid::INVALID);
         int64_t sfToken = mTokenManager->generateTokenForPredictions({22, 26, 30});
         mFrameTimeline->setSfWakeUp(sfToken, 22, RR_11, RR_11);
         surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -660,10 +683,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_invalidSignalTime) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
     surfaceFrame1->setAcquireFenceTime(20);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -694,10 +718,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_doesNotReportForInvalidTokens) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
     surfaceFrame1->setAcquireFenceTime(20);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -726,10 +751,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfCpu_Legacy) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
     surfaceFrame1->setAcquireFenceTime(20);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -766,10 +792,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfCpu_Experimental) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
     surfaceFrame1->setAcquireFenceTime(20);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -804,10 +831,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfGpu_Legacy) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
     surfaceFrame1->setAcquireFenceTime(20);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -845,10 +873,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfGpu_Experimental) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
     surfaceFrame1->setAcquireFenceTime(20);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -882,10 +911,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsDisplayMiss_Legacy) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
     surfaceFrame1->setAcquireFenceTime(20);
@@ -921,10 +951,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsDisplayMiss_Experimental) 
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 82, refreshRate, refreshRate);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
     surfaceFrame1->setAcquireFenceTime(50);
@@ -958,10 +989,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsAppMiss_Legacy) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(45);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
 
@@ -999,10 +1031,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsAppMiss_Experimental) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(45);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
 
@@ -1037,10 +1070,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfScheduling_Legacy) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(50);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
 
@@ -1078,10 +1112,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfScheduling_Experimental)
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(50);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
 
@@ -1117,10 +1152,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_Legacy) 
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
 
@@ -1157,10 +1193,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_Experime
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
 
@@ -1201,10 +1238,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_modeChan
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate,
                                 {.poweredOn = true, .modeChangeInProgress = true});
@@ -1249,10 +1287,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsAppBufferStuffing_Legacy) 
     mFrameTimeline->setSfPresent(46, presentFence1);
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken2, 82, refreshRate, refreshRate);
 
@@ -1299,10 +1338,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsAppBufferStuffing_Experime
     ftInfo1.inputEventId = sInputEventId;
 
     auto surfaceFrame0 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame0->setAcquireFenceTime(40);
 
     mFrameTimeline->setSfWakeUp(sfToken1, 40, refreshRate, refreshRate);
@@ -1313,10 +1353,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsAppBufferStuffing_Experime
     mFrameTimeline->setSfPresent(46, presentFence1);
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken2, 82, refreshRate, refreshRate);
 
@@ -1360,10 +1401,11 @@ TEST_F(FrameTimelineTest, jankClassification_oneDroppedFrame_isBufferStuffing_Ex
 
     // Frame 0: Presented
     auto surfaceFrame0 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame0->setAcquireFenceTime(40);
 
     mFrameTimeline->setSfWakeUp(sfToken1, 40, refreshRate, refreshRate);
@@ -1375,10 +1417,11 @@ TEST_F(FrameTimelineTest, jankClassification_oneDroppedFrame_isBufferStuffing_Ex
 
     // Frame 1: Dropped
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(40);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
     mFrameTimeline->onCommitNotComposited();
@@ -1390,10 +1433,11 @@ TEST_F(FrameTimelineTest, jankClassification_oneDroppedFrame_isBufferStuffing_Ex
     ftInfo2.inputEventId = sInputEventId;
 
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken2, 82, refreshRate, refreshRate);
 
@@ -1432,10 +1476,11 @@ TEST_F(FrameTimelineTest, jankClassification_twoDroppedFrames_isBufferStuffing_E
 
     // Frame 0: Presented
     auto surfaceFrame0 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame0->setAcquireFenceTime(40);
 
     mFrameTimeline->setSfWakeUp(sfToken1, 40, refreshRate, refreshRate);
@@ -1447,10 +1492,11 @@ TEST_F(FrameTimelineTest, jankClassification_twoDroppedFrames_isBufferStuffing_E
 
     // Frame 1: Dropped
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(40);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
     mFrameTimeline->onCommitNotComposited();
@@ -1461,10 +1507,11 @@ TEST_F(FrameTimelineTest, jankClassification_twoDroppedFrames_isBufferStuffing_E
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(40);
     mFrameTimeline->addSurfaceFrame(surfaceFrame2);
     mFrameTimeline->onCommitNotComposited();
@@ -1476,10 +1523,11 @@ TEST_F(FrameTimelineTest, jankClassification_twoDroppedFrames_isBufferStuffing_E
     ftInfo3.inputEventId = sInputEventId;
 
     auto surfaceFrame3 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo3, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo3, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame3->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken2, 82, refreshRate, refreshRate);
 
@@ -1512,10 +1560,11 @@ TEST_F(FrameTimelineTest, jankClassification_tooFarBack_Experimental) {
     ftInfo0.inputEventId = sInputEventId;
 
     auto surfaceFrame0 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 40, refreshRate, refreshRate);
     surfaceFrame0->setPresentState(SurfaceFrame::PresentState::Presented,
                                    {.latchTime = 42, .expectedPresentTime = 58});
@@ -1529,12 +1578,13 @@ TEST_F(FrameTimelineTest, jankClassification_tooFarBack_Experimental) {
         FrameTimelineInfo ftInfo;
         ftInfo.vsyncId = token;
         ftInfo.inputEventId = sInputEventId;
-        auto surfaceFrame =
-                mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                           sLayerNameOne, sLayerNameOne,
-                                                           /*isBuffer*/ true, sGameMode,
-                                                           sContentPriority,
-                                                           LatchedFenceState::Unset);
+        auto surfaceFrame = mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne),
+                                                                       sUidOne, sLayerIdOne,
+                                                                       sLayerNameOne, sLayerNameOne,
+                                                                       /*isBuffer*/ true, sGameMode,
+                                                                       sContentPriority,
+                                                                       LatchedFenceState::Unset,
+                                                                       gui::Pid::INVALID);
         surfaceFrame->onCommitNotComposited(refreshRate, refreshRate);
         mFrameTimeline->addSurfaceFrame(surfaceFrame);
     }
@@ -1548,10 +1598,11 @@ TEST_F(FrameTimelineTest, jankClassification_tooFarBack_Experimental) {
     ftInfo11.inputEventId = sInputEventId;
 
     auto surfaceFrame11 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo11, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo11, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken2, 82, refreshRate, refreshRate);
     surfaceFrame11->setPresentState(SurfaceFrame::PresentState::Presented,
                                     {.latchTime = 42, .expectedPresentTime = 58});
@@ -1579,10 +1630,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSFJankIfStartedLate_Legacy
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(72);
     mFrameTimeline->setSfWakeUp(sfToken1, 116, refreshRate, refreshRate);
 
@@ -1620,10 +1672,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSFJankIfStartedLate_Experi
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(72);
     mFrameTimeline->setSfWakeUp(sfToken1, 116, refreshRate, refreshRate);
 
@@ -1661,10 +1714,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsAppMissWithRenderRate_Lega
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(45);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
 
@@ -1703,10 +1757,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsAppMissWithRenderRate_Expe
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(45);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
 
@@ -1747,10 +1802,11 @@ TEST_F(FrameTimelineTest,
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(45);
     // Trigger a prediction expiry
     flushTokens();
@@ -1802,10 +1858,11 @@ TEST_F(FrameTimelineTest,
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(45);
     // Trigger a prediction expiry
     flushTokens();
@@ -1861,10 +1918,11 @@ TEST_F(FrameTimelineTest,
     flushTokens();
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(45);
     int64_t sfToken1 = mTokenManager->generateTokenForPredictions({82, 90, 90});
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate,
@@ -1911,11 +1969,11 @@ TEST_F(FrameTimelineTest,
     flushTokens();
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
                                                        /*systemContentPriority*/ -5,
-                                                       LatchedFenceState::Unset);
+                                                       LatchedFenceState::Unset, gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(45);
     int64_t sfToken1 = mTokenManager->generateTokenForPredictions({82, 90, 90});
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
@@ -1950,10 +2008,11 @@ TEST_F(FrameTimelineTest, tracing_noPacketsSentWithoutTraceStart) {
     ftInfo.vsyncId = token1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     // Set up the display frame
     mFrameTimeline->setSfWakeUp(token1, 20, RR_11, RR_11);
@@ -1981,10 +2040,11 @@ TEST_F(FrameTimelineTest, tracing_sanityTest) {
     ftInfo.vsyncId = token1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     // Set up the display frame
     mFrameTimeline->setSfWakeUp(token2, 20, RR_11, RR_11);
@@ -2028,10 +2088,11 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_invalidTokenDoesNotEmitTracePacket) 
     tracingSession->StartBlocking();
     int64_t token1 = mTokenManager->generateTokenForPredictions({10, 20, 30});
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken({}, sPidOne, sUidOne, sLayerIdOne,
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne), sUidOne, sLayerIdOne,
                                                        sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     // Set up the display frame
     mFrameTimeline->setSfWakeUp(token1, 20, RR_11, RR_11);
@@ -2241,10 +2302,11 @@ TEST_F(FrameTimelineTest, traceDisplayFrameNoSkipped) {
     ftInfo1.vsyncId = surfaceFrameToken1;
     ftInfo1.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(11);
     mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_30);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -2258,10 +2320,11 @@ TEST_F(FrameTimelineTest, traceDisplayFrameNoSkipped) {
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     // set up 2nd display frame
     surfaceFrame2->setAcquireFenceTime(16);
@@ -2310,10 +2373,11 @@ TEST_F(FrameTimelineTest, traceDisplayFrameSkipped) {
     ftInfo1.vsyncId = surfaceFrameToken1;
     ftInfo1.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(16);
     mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_30);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -2327,10 +2391,11 @@ TEST_F(FrameTimelineTest, traceDisplayFrameSkipped) {
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     // set up 2nd display frame
     surfaceFrame2->setAcquireFenceTime(36);
@@ -2546,11 +2611,12 @@ TEST_F(FrameTimelineTest, traceDisplayFrame_withLatchCounts_emitsValidTracePacke
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
                                                        sContentPriority,
-                                                       LatchedFenceState::LatchedUnsignaled);
+                                                       LatchedFenceState::LatchedUnsignaled,
+                                                       gui::Pid::INVALID);
     surfaceFrame->setAcquireFenceTime(20);
 
     mFrameTimeline->setSfWakeUp(displayFrameToken, 40, RR_11, RR_11);
@@ -2602,11 +2668,12 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_withLatchedFenceState_emitsValidTrac
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
                                                        sContentPriority,
-                                                       LatchedFenceState::LatchedUnsignaled);
+                                                       LatchedFenceState::LatchedUnsignaled,
+                                                       gui::Pid::INVALID);
     surfaceFrame->setAcquireFenceTime(20);
 
     mFrameTimeline->setSfWakeUp(displayFrameToken, 40, RR_11, RR_11);
@@ -2649,15 +2716,17 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_emitsValidTracePacket) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setActualQueueTime(10);
     surfaceFrame1->setDropTime(15);
 
@@ -2799,6 +2868,45 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_emitsValidTracePacket) {
     validateTraceEvent(actualSurfaceFrameEnd2, protoPresentedSurfaceFrameActualEnd);
 }
 
+TEST_F(FrameTimelineTest, traceSurfaceFrame_crossProcess_emitsTracePacketsForBothPids) {
+    auto tracingSession = getTracingSessionForTest();
+    auto presentFence = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+
+    tracingSession->StartBlocking();
+    int64_t surfaceFrameToken = mTokenManager->generateTokenForPredictions({10, 25, 40});
+    int64_t displayFrameToken = mTokenManager->generateTokenForPredictions({30, 35, 40});
+
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceFrameToken;
+    ftInfo.inputEventId = sInputEventId;
+
+    // Create a SurfaceFrame with owner PID (sPidOne) and a different origin PID (sPidTwo).
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid(sPidTwo));
+    surfaceFrame->setActualQueueTime(15);
+    surfaceFrame->setAcquireFenceTime(20);
+
+    mFrameTimeline->setSfWakeUp(displayFrameToken, 20, RR_11, RR_11);
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+    mFrameTimeline->setSfPresent(26, presentFence);
+    presentFence->signalForTest(40);
+
+    addEmptyDisplayFrame();
+    flushTrace();
+    tracingSession->StopBlocking();
+
+    auto packets = readFrameTimelinePacketsBlocking(tracingSession.get());
+    // Display frame has 4 packets.
+    // The SurfaceFrame is traced twice: once for sPidOne (4 packets) and once for sPidTwo (4
+    // packets). Total = 4 + 4 + 4 = 12 packets.
+    EXPECT_EQ(packets.size(), 12u);
+}
+
 TEST_F(FrameTimelineTest, traceSurfaceFrame_predictionExpiredIsAppMissedDeadline) {
     auto tracingSession = getTracingSessionForTest();
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
@@ -2816,10 +2924,11 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_predictionExpiredIsAppMissedDeadline
     ftInfo.vsyncId = surfaceFrameToken;
     ftInfo.inputEventId = 0;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setActualQueueTime(appEndTime);
     surfaceFrame1->setAcquireFenceTime(appEndTime);
 
@@ -2897,10 +3006,11 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_predictionExpiredDroppedFramesTraced
     ftInfo.vsyncId = surfaceFrameToken;
     ftInfo.inputEventId = 0;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     constexpr nsecs_t sfStartTime = std::chrono::nanoseconds(22ms).count();
     constexpr nsecs_t sfEndTime = std::chrono::nanoseconds(30ms).count();
@@ -2972,10 +3082,11 @@ TEST_F(FrameTimelineTest, jankClassification_presentOnTimeDoesNotClassify_Legacy
     ftInfo.vsyncId = surfaceFrameToken;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_11);
     surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame);
@@ -3015,10 +3126,11 @@ TEST_F(FrameTimelineTest, jankClassification_presentOnTimeDoesNotClassify_Experi
     ftInfo.vsyncId = surfaceFrameToken;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_11);
     surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame);
@@ -3058,10 +3170,11 @@ TEST_F(FrameTimelineTest, jankClassification_displayPowerChangeInProgress) {
     ftInfo.vsyncId = surfaceFrameToken;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     // Set powerModeChangeInProgress = true
     FrameTimelineDisplayState displayState = {.poweredOn = true,
@@ -3506,10 +3619,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishEarlyPresen
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(16);
     mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_11);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -3530,10 +3644,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishEarlyPresen
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(36);
     mFrameTimeline->setSfWakeUp(sfToken2, 52, RR_11, RR_11);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -3603,10 +3718,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishEarlyPresen
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(16);
     mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_11);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -3627,10 +3743,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishEarlyPresen
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(36);
     mFrameTimeline->setSfWakeUp(sfToken2, 44, RR_11, RR_11);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -3692,10 +3809,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishLatePresent
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(16);
     mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_11);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -3716,10 +3834,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishLatePresent
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(36);
     mFrameTimeline->setSfWakeUp(sfToken2, 52, RR_11, RR_11);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -3789,10 +3908,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishLatePresent
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(16);
     mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_11);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -3813,10 +3933,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishLatePresent
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(36);
     mFrameTimeline->setSfWakeUp(sfToken2, 52, RR_11, RR_11);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -3881,10 +4002,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameLateFinishEarlyPresent_
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken1, 42, RR_11, RR_11);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -3931,10 +4053,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameLateFinishEarlyPresent_
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken1, 42, RR_11, RR_11);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -3982,10 +4105,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameLateFinishLatePresent_L
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(26);
     mFrameTimeline->setSfWakeUp(sfToken1, 32, RR_11, RR_11);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4006,10 +4130,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameLateFinishLatePresent_L
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken2, 43, RR_11, RR_11);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4076,10 +4201,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameLateFinishLatePresent_E
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(26);
     mFrameTimeline->setSfWakeUp(sfToken1, 32, RR_11, RR_11);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4100,10 +4226,11 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameLateFinishLatePresent_E
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(40);
     mFrameTimeline->setSfWakeUp(sfToken2, 43, RR_11, RR_11);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4162,10 +4289,11 @@ TEST_F(FrameTimelineTest, jankClassification_multiJankBufferStuffingAndAppDeadli
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(50);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, RR_30, RR_30);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4186,10 +4314,11 @@ TEST_F(FrameTimelineTest, jankClassification_multiJankBufferStuffingAndAppDeadli
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(84);
     mFrameTimeline->setSfWakeUp(sfToken2, 112, RR_30, RR_30);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented,
@@ -4258,10 +4387,11 @@ TEST_F(FrameTimelineTest,
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(80);
     mFrameTimeline->setSfWakeUp(sfToken1, 82, RR_30, RR_30);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4282,10 +4412,11 @@ TEST_F(FrameTimelineTest,
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(114);
     mFrameTimeline->setSfWakeUp(sfToken2, 142, RR_30, RR_30);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented,
@@ -4347,10 +4478,11 @@ TEST_F(FrameTimelineTest, jankClassification_appDeadlineAdjustedForBufferStuffin
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(50);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, RR_30, RR_30);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4371,10 +4503,11 @@ TEST_F(FrameTimelineTest, jankClassification_appDeadlineAdjustedForBufferStuffin
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(80);
     mFrameTimeline->setSfWakeUp(sfToken2, 82, RR_30, RR_30);
     // Setting previous latch time to 54, adjusted deadline will be 54 + vsyncTime(30) = 84
@@ -4442,10 +4575,11 @@ TEST_F(FrameTimelineTest, jankClassification_appDeadlineAdjustedForBufferStuffin
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(80);
     mFrameTimeline->setSfWakeUp(sfToken1, 82, RR_30, RR_30);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4466,10 +4600,11 @@ TEST_F(FrameTimelineTest, jankClassification_appDeadlineAdjustedForBufferStuffin
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = sInputEventId;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(110);
     mFrameTimeline->setSfWakeUp(sfToken2, 112, RR_30, RR_30);
     // Setting previous latch time to 54, adjusted deadline will be 54 + vsyncTime(30) = 84
@@ -4550,10 +4685,11 @@ TEST_F(FrameTimelineTest, jankClassification_appVsyncResyncJitter) {
     int64_t sfToken4 = mTokenManager->generateTokenForPredictions({40, 41, 50});
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(10);
     mFrameTimeline->setSfWakeUp(sfToken1, 10, refreshRate, refreshRate);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4563,10 +4699,11 @@ TEST_F(FrameTimelineTest, jankClassification_appVsyncResyncJitter) {
     presentFence1->signalForTest(20);
 
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame2->setAcquireFenceTime(20);
     mFrameTimeline->setSfWakeUp(sfToken2, 20, refreshRate, refreshRate);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4576,10 +4713,11 @@ TEST_F(FrameTimelineTest, jankClassification_appVsyncResyncJitter) {
     presentFence2->signalForTest(30);
 
     auto surfaceFrame3 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo3, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo3, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame3->setAcquireFenceTime(30);
     mFrameTimeline->setSfWakeUp(sfToken3, 30, refreshRate, refreshRate);
     surfaceFrame3->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4589,10 +4727,11 @@ TEST_F(FrameTimelineTest, jankClassification_appVsyncResyncJitter) {
     presentFence3->signalForTest(40);
 
     auto surfaceFrame5 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo5, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo5, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame5->setAcquireFenceTime(50);
     mFrameTimeline->setSfWakeUp(sfToken4, 40, refreshRate, refreshRate);
     surfaceFrame5->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -4780,10 +4919,12 @@ TEST_F(FrameTimelineTest, computeFps_singleDisplayFrame_returnsZero) {
     const auto oneHundredMs = std::chrono::nanoseconds(100ms).count();
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdOne, sLayerNameOne,
+                                                       sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
@@ -4797,10 +4938,12 @@ TEST_F(FrameTimelineTest, computeFps_twoDisplayFrames_oneLayer) {
     const auto oneHundredMs = std::chrono::nanoseconds(100ms).count();
     const auto twoHundredMs = std::chrono::nanoseconds(200ms).count();
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdOne, sLayerNameOne,
+                                                       sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
@@ -4808,10 +4951,12 @@ TEST_F(FrameTimelineTest, computeFps_twoDisplayFrames_oneLayer) {
     mFrameTimeline->setSfPresent(oneHundredMs, presentFence1);
 
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdOne, sLayerNameOne,
+                                                       sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence2 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame2);
@@ -4825,10 +4970,12 @@ TEST_F(FrameTimelineTest, computeFps_twoDisplayFrames_twoLayers) {
     const auto oneHundredMs = std::chrono::nanoseconds(100ms).count();
     const auto twoHundredMs = std::chrono::nanoseconds(200ms).count();
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdOne, sLayerNameOne,
+                                                       sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
@@ -4836,10 +4983,12 @@ TEST_F(FrameTimelineTest, computeFps_twoDisplayFrames_twoLayers) {
     mFrameTimeline->setSfPresent(oneHundredMs, presentFence1);
 
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdTwo, sLayerNameTwo, sLayerNameTwo,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdTwo, sLayerNameTwo,
+                                                       sLayerNameTwo,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence2 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame2);
@@ -4853,10 +5002,12 @@ TEST_F(FrameTimelineTest, computeFps_filtersOutLayers) {
     const auto oneHundredMs = std::chrono::nanoseconds(100ms).count();
     const auto twoHundredMs = std::chrono::nanoseconds(200ms).count();
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdOne, sLayerNameOne,
+                                                       sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
@@ -4864,10 +5015,12 @@ TEST_F(FrameTimelineTest, computeFps_filtersOutLayers) {
     mFrameTimeline->setSfPresent(oneHundredMs, presentFence1);
 
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdTwo, sLayerNameTwo, sLayerNameTwo,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdTwo, sLayerNameTwo,
+                                                       sLayerNameTwo,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence2 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame2);
@@ -4884,10 +5037,12 @@ TEST_F(FrameTimelineTest, computeFps_averagesOverMultipleFrames) {
     const auto fiveHundredMs = std::chrono::nanoseconds(500ms).count();
     const auto sixHundredMs = std::chrono::nanoseconds(600ms).count();
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdOne, sLayerNameOne,
+                                                       sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
@@ -4895,10 +5050,12 @@ TEST_F(FrameTimelineTest, computeFps_averagesOverMultipleFrames) {
     mFrameTimeline->setSfPresent(oneHundredMs, presentFence1);
 
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdOne, sLayerNameOne,
+                                                       sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence2 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame2);
@@ -4906,10 +5063,12 @@ TEST_F(FrameTimelineTest, computeFps_averagesOverMultipleFrames) {
     mFrameTimeline->setSfPresent(twoHundredMs, presentFence2);
 
     auto surfaceFrame3 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdTwo, sLayerNameTwo, sLayerNameTwo,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdTwo, sLayerNameTwo,
+                                                       sLayerNameTwo,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence3 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame3->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame3);
@@ -4917,10 +5076,12 @@ TEST_F(FrameTimelineTest, computeFps_averagesOverMultipleFrames) {
     mFrameTimeline->setSfPresent(threeHundredMs, presentFence3);
 
     auto surfaceFrame4 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdOne, sLayerNameOne,
+                                                       sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence4 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     surfaceFrame4->setPresentState(SurfaceFrame::PresentState::Presented);
     mFrameTimeline->addSurfaceFrame(surfaceFrame4);
@@ -4928,10 +5089,12 @@ TEST_F(FrameTimelineTest, computeFps_averagesOverMultipleFrames) {
     mFrameTimeline->setSfPresent(fiveHundredMs, presentFence4);
 
     auto surfaceFrame5 =
-            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), sPidOne, sUidOne,
-                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(FrameTimelineInfo(), gui::Pid(sPidOne),
+                                                       sUidOne, sLayerIdOne, sLayerNameOne,
+                                                       sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     auto presentFence5 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     // Dropped frames will be excluded from fps computation
     surfaceFrame5->setPresentState(SurfaceFrame::PresentState::Dropped);
@@ -4950,19 +5113,21 @@ TEST_F(FrameTimelineTest, getMinTime) {
     ftInfo.vsyncId = 0L;
     mTokenManager->generateTokenForPredictions({10});
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     ASSERT_EQ(surfaceFrame->getBaseTime(), 10);
 
     // Test prediction state which is not valid.
     ftInfo.vsyncId = FrameTimelineInfo::INVALID_VSYNC_ID;
     surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     // Start time test.
     surfaceFrame->setActualStartTime(200);
     ASSERT_EQ(surfaceFrame->getBaseTime(), 200);
@@ -4987,10 +5152,11 @@ TEST_F(FrameTimelineTest, surfaceFrameRenderRateUsingDisplayRate) {
     ftInfo.vsyncId = token1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     mFrameTimeline->setSfWakeUp(token1, 20, RR_30, RR_11);
     surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -5008,10 +5174,11 @@ TEST_F(FrameTimelineTest, surfaceFrameRenderRateUsingAppFrameRate) {
     ftInfo.vsyncId = token1;
     ftInfo.inputEventId = sInputEventId;
     auto surfaceFrame =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame->setRenderRate(RR_30);
     mFrameTimeline->setSfWakeUp(token1, 20, RR_11, RR_11);
     surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -5027,37 +5194,41 @@ TEST_F(FrameTimelineTest, presviousSurfaceFrame) {
     FrameTimelineInfo ftInfo1;
     ftInfo1.vsyncId = token1;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     int64_t token2 = mTokenManager->generateTokenForPredictions({2, 2, 2});
     FrameTimelineInfo ftInfo2;
     ftInfo2.vsyncId = token2;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     int64_t token3 = mTokenManager->generateTokenForPredictions({3, 3, 3});
     FrameTimelineInfo ftInfo3;
     ftInfo3.vsyncId = token3;
     auto surfaceFrame3 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo3, sPidOne, sUidOne, sLayerIdTwo,
-                                                       sLayerNameTwo, sLayerNameTwo,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo3, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdTwo, sLayerNameTwo, sLayerNameTwo,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     int64_t token4 = mTokenManager->generateTokenForPredictions({4, 4, 4});
     FrameTimelineInfo ftInfo4;
     ftInfo4.vsyncId = token4;
     auto surfaceFrame4 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo4, sPidOne, sUidOne, sLayerIdTwo,
-                                                       sLayerNameTwo, sLayerNameTwo,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo4, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdTwo, sLayerNameTwo, sLayerNameTwo,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
 
     mFrameTimeline->setSfWakeUp(token1, 20, RR_30, RR_11);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
@@ -5101,11 +5272,11 @@ TEST_F(FrameTimelineTest, negativeContentPriorityIsNonAnimating) {
     ftInfo.inputEventId = sInputEventId;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
                                                        /*systemContentPriority*/ -5,
-                                                       LatchedFenceState::Unset);
+                                                       LatchedFenceState::Unset, gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(45);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
 
@@ -5145,10 +5316,11 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsNoJankOnLongDequeueBuffer)
     ftInfo.dequeueBufferDurationNanos = 30;
 
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
-                                                       sContentPriority, LatchedFenceState::Unset);
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(45);
     mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
 
@@ -5179,11 +5351,12 @@ TEST_F(FrameTimelineTest, latchUnsignaledMetrics) {
 
     // SurfaceFrame 1: Latched unsignaled, no jank
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
                                                        sContentPriority,
-                                                       LatchedFenceState::LatchedUnsignaled);
+                                                       LatchedFenceState::LatchedUnsignaled,
+                                                       gui::Pid::INVALID);
     surfaceFrame1->setAcquireFenceTime(25);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
 
@@ -5192,11 +5365,12 @@ TEST_F(FrameTimelineTest, latchUnsignaledMetrics) {
     FrameTimelineInfo ftInfo2;
     ftInfo2.vsyncId = surfaceFrameToken2;
     auto surfaceFrame2 =
-            mFrameTimeline
-                    ->createSurfaceFrameForToken(ftInfo2, sPidOne, sUidOne, sLayerIdTwo,
-                                                 sLayerNameTwo, sLayerNameTwo,
-                                                 /*isBuffer*/ true, sGameMode, sContentPriority,
-                                                 LatchedFenceState::DelayLatchFenceUnsignaled);
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdTwo, sLayerNameTwo, sLayerNameTwo,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority,
+                                                       LatchedFenceState::DelayLatchFenceUnsignaled,
+                                                       gui::Pid::INVALID);
     // Fence signaled at 15, which is more than one render period (11) before present (30)
     surfaceFrame2->setAcquireFenceTime(15);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -5221,11 +5395,12 @@ TEST_F(FrameTimelineTest, latchUnsignaledMetrics) {
     FrameTimelineInfo ftInfo3;
     ftInfo3.vsyncId = surfaceFrameToken3;
     auto surfaceFrame3 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo3, sPidOne, sUidOne, sLayerIdOne,
-                                                       sLayerNameOne, sLayerNameOne,
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo3, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
                                                        /*isBuffer*/ true, sGameMode,
                                                        sContentPriority,
-                                                       LatchedFenceState::LatchedUnsignaled);
+                                                       LatchedFenceState::LatchedUnsignaled,
+                                                       gui::Pid::INVALID);
     surfaceFrame3->setAcquireFenceTime(55);
     surfaceFrame3->setPresentState(SurfaceFrame::PresentState::Presented);
 
@@ -5254,9 +5429,9 @@ TEST_F(FrameTimelineTest, jankScoreIsCorrectAfterInvalidPresentTime) {
     ftInfo1.vsyncId = surfaceFrameToken1;
     ftInfo1.inputEventId = 0;
     auto surfaceFrame1 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, 10, 0, 1, "layer1", "layer1", true,
-                                                       GameMode::Unsupported, 0,
-                                                       LatchedFenceState::Unset);
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(10), 0, 1, "layer1",
+                                                       "layer1", true, GameMode::Unsupported, 0,
+                                                       LatchedFenceState::Unset, gui::Pid::INVALID);
     surfaceFrame1->setActualQueueTime(15);
     surfaceFrame1->setAcquireFenceTime(20);
     surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
@@ -5276,9 +5451,9 @@ TEST_F(FrameTimelineTest, jankScoreIsCorrectAfterInvalidPresentTime) {
     ftInfo2.vsyncId = surfaceFrameToken2;
     ftInfo2.inputEventId = 0;
     auto surfaceFrame2 =
-            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, 10, 0, 1, "layer1", "layer1", true,
-                                                       GameMode::Unsupported, 0,
-                                                       LatchedFenceState::Unset);
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(10), 0, 1, "layer1",
+                                                       "layer1", true, GameMode::Unsupported, 0,
+                                                       LatchedFenceState::Unset, gui::Pid::INVALID);
     surfaceFrame2->setActualQueueTime(45);
     surfaceFrame2->setAcquireFenceTime(50);
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);

@@ -70,8 +70,8 @@ struct QueuedTransactionState {
                            std::vector<uint64_t> uncacheBufferIds, int64_t postTime,
                            bool hasListenerCallbacks,
                            std::vector<ListenerCallbacks> listenerCallbacks, int originPid,
-                           int originUid, uint64_t transactionId,
-                           std::vector<uint64_t> mergedTransactionIds,
+                           int originUid, gui::Pid callingPidForFrameTimeline,
+                           uint64_t transactionId, std::vector<uint64_t> mergedTransactionIds,
                            std::vector<gui::EarlyWakeupInfo> earlyWakeupInfos,
                            std::vector<gui::TransactionBarrier> transactionBarriers)
           : frameTimelineInfo(frameTimelineInfo),
@@ -88,6 +88,7 @@ struct QueuedTransactionState {
             listenerCallbacks(std::move(listenerCallbacks)),
             originPid(originPid),
             originUid(originUid),
+            callingPidForFrameTimeline(callingPidForFrameTimeline),
             id(transactionId),
             mergedTransactionIds(std::move(mergedTransactionIds)),
             earlyWakeupInfos(std::move(earlyWakeupInfos)),
@@ -155,6 +156,7 @@ struct QueuedTransactionState {
     std::vector<ListenerCallbacks> listenerCallbacks;
     int originPid;
     int originUid;
+    gui::Pid callingPidForFrameTimeline = gui::Pid::INVALID;
     uint64_t id;
     bool sentFenceTimeoutWarning = false;
     LatchedFenceState latchedFenceState = LatchedFenceState::Unset;
