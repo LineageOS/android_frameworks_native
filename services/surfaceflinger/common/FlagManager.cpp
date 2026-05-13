@@ -165,6 +165,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(use_experimental_jank_classification);
     DUMP_ACONFIG_FLAG(use_last_vsync_predict);
     DUMP_ACONFIG_FLAG(vd_aware_scheduler);
+    DUMP_ACONFIG_FLAG(recompute_vsync_before_dispatch);
     DUMP_ACONFIG_FLAG(workload_hints_disabled);
 
     /// Trunk stable readonly flags ///
@@ -362,6 +363,8 @@ FLAG_MANAGER_ACONFIG_FLAG(use_content_priority_for_jank_classification, "");
 FLAG_MANAGER_ACONFIG_FLAG(use_experimental_jank_classification, "");
 FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict, "debug.sf.use_last_vsync_predict");
 FLAG_MANAGER_ACONFIG_FLAG(vd_aware_scheduler, "");
+FLAG_MANAGER_ACONFIG_FLAG(recompute_vsync_before_dispatch,
+                          "debug.sf.recompute_vsync_before_dispatch");
 FLAG_MANAGER_ACONFIG_FLAG(workload_hints_disabled, "");
 
 /// Trunk stable server (R/W) flags from outside SurfaceFlinger ///

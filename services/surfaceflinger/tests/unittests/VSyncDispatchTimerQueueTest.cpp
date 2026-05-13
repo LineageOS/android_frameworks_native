@@ -1180,7 +1180,7 @@ TEST_F(VSyncDispatchTimerQueueEntryTest, runCallback) {
     ASSERT_TRUE(ready);
     EXPECT_THAT(*ready, Eq(1000));
 
-    entry.callback(entry.executing(), *wakeup, *ready);
+    entry.callback(entry.executing(*entry.targetVsync()), *wakeup, *ready);
 
     EXPECT_THAT(callCount, Eq(1));
     EXPECT_THAT(vsyncCalledTime, Eq(mPeriod));
@@ -1242,7 +1242,7 @@ TEST_F(VSyncDispatchTimerQueueEntryTest, willSnapToNextTargettableVSync) {
 
     EXPECT_EQ(900, scheduleResult.callbackTime.ns());
     EXPECT_EQ(1000, scheduleResult.vsyncTime.ns());
-    entry.executing(); // 1000 is executing
+    entry.executing(*entry.targetVsync()); // 1000 is executing
     // had 1000 not been executing, this could have been scheduled for time 800.
     scheduleResult = entry.schedule({.workDuration = 200, .readyDuration = 0, .lastVsync = 500},
                                     *mStubTracker, 0);
@@ -1290,7 +1290,7 @@ TEST_F(VSyncDispatchTimerQueueEntryTest,
     EXPECT_EQ(900, scheduleResult.callbackTime.ns());
     EXPECT_EQ(1000, scheduleResult.vsyncTime.ns());
 
-    entry.executing(); // 1000 is executing
+    entry.executing(*entry.targetVsync()); // 1000 is executing
 
     scheduleResult = entry.schedule({.workDuration = 200, .readyDuration = 0, .lastVsync = 500},
                                     *mStubTracker, 0);
@@ -1364,7 +1364,7 @@ TEST_F(VSyncDispatchTimerQueueEntryTest, runCallbackWithReadyDuration) {
     ASSERT_TRUE(ready);
     EXPECT_THAT(*ready, Eq(970));
 
-    entry.callback(entry.executing(), *wakeup, *ready);
+    entry.callback(entry.executing(*entry.targetVsync()), *wakeup, *ready);
 
     EXPECT_THAT(callCount, Eq(1));
     EXPECT_THAT(vsyncCalledTime, Eq(mPeriod));
@@ -1373,6 +1373,35 @@ TEST_F(VSyncDispatchTimerQueueEntryTest, runCallbackWithReadyDuration) {
     auto lastCalledTarget = entry.lastExecutedVsyncTarget();
     ASSERT_TRUE(lastCalledTarget);
     EXPECT_THAT(*lastCalledTarget, Eq(mPeriod));
+}
+
+TEST_F(VSyncDispatchTimerQueueTest, recomputesVsyncBeforeDispatch) {
+    SET_FLAG_FOR_TEST(flags::recompute_vsync_before_dispatch, true);
+
+    const nsecs_t estimatedVsync = 2000;
+    const nsecs_t actualVsync = 2005;
+    const nsecs_t workDuration = 100;
+    const nsecs_t readyDuration = 50;
+
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(_, _))
+            .WillRepeatedly(Invoke([=](nsecs_t time, std::optional<nsecs_t>) {
+                if (time == estimatedVsync - mPeriod / 2) {
+                    return actualVsync;
+                }
+                return estimatedVsync;
+            }));
+
+    CountingCallback cb(mDispatch);
+    mDispatch->schedule(cb,
+                        {.workDuration = workDuration,
+                         .readyDuration = readyDuration,
+                         .lastVsync = 1000});
+
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(1));
+    EXPECT_THAT(cb.mCalls[0], Eq(actualVsync));
+    EXPECT_THAT(cb.mReadyTime[0], Eq(actualVsync - readyDuration));
 }
 
 } // namespace android::scheduler

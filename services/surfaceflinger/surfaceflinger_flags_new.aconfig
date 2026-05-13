@@ -540,6 +540,13 @@ flag {
 } # virtual_display_content_filtering
 
 flag {
+  name: "recompute_vsync_before_dispatch"
+  namespace: "core_graphics"
+  description: "Ensures target frame times are adjusted to the latest hardware model before dispatching to clients."
+  bug: "505477303"
+} # recompute_vsync_before_dispatch
+
+flag {
   name: "wb_framebuffersurface2"
   namespace: "core_graphics"
   description: "When enabled, use an updated FrameBufferSurface instead of the legacy one"

@@ -99,6 +99,7 @@ public:
     bool use_last_vsync_predict() const;
     bool vd_aware_scheduler() const;
     bool virtual_display_content_filtering() const;
+    bool recompute_vsync_before_dispatch() const;
     bool workload_hints_disabled() const;
 
     /// Trunk stable readonly flags ///
