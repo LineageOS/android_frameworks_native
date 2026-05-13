@@ -29,7 +29,7 @@
 #include <thread>
 
 #if !defined(VENDORSERVICEMANAGER) && !defined(__ANDROID_RECOVERY__)
-#include "perfetto/public/protos/trace/android/android_track_event.pzc.h"
+#include "android/tracing/frameworks_native_track_event.pzc.h"
 #include "perfetto/public/te_category_macros.h"
 #include "perfetto/public/te_macros.h"
 #endif // !defined(VENDORSERVICEMANAGER) && !defined(__ANDROID_RECOVERY__)
@@ -59,10 +59,11 @@ PERFETTO_TE_CATEGORIES_DEFINE(PERFETTO_SM_CATEGORIES);
     PERFETTO_TE_SCOPED(servicemanager, PERFETTO_TE_SLICE_BEGIN(__func__) __VA_OPT__(, ) __VA_ARGS__)
 
 constexpr uint32_t kProtoServiceName =
-        perfetto_protos_AndroidTrackEvent_binder_service_name_field_number;
+        com_android_internal_AndroidFrameworksNativeTrackEvent_binder_service_name_field_number;
 constexpr uint32_t kProtoInterfaceName =
-        perfetto_protos_AndroidTrackEvent_binder_interface_name_field_number;
-constexpr uint32_t kProtoApexName = perfetto_protos_AndroidTrackEvent_apex_name_field_number;
+        com_android_internal_AndroidFrameworksNativeTrackEvent_binder_interface_name_field_number;
+constexpr uint32_t kProtoApexName =
+        com_android_internal_AndroidFrameworksNativeTrackEvent_apex_name_field_number;
 
 #endif // !(defined(VENDORSERVICEMANAGER) || defined(__ANDROID_RECOVERY__))
 

@@ -18,15 +18,42 @@ package {
     default_applicable_licenses: ["frameworks_native_license"],
 }
 
-// frameworks/native TrackEvent extensions filegroup. Future CLs will add
-// a `genrule` that produces a .pzc.h header for native consumers (using
-// the protozero_c_plugin host tool), wrap that in a `cc_library_headers`,
-// and add this filegroup to system/core/tracing/Android.bp's descriptor
-// genrule srcs. See go/perfetto-oot-plans.
+// Native TrackEvent extensions. Bundles source schemas for offline runtime packaging.
 filegroup {
-    name: "frameworks_native_tracing_protos",
+    name: "frameworks-native-tracing-protos",
     srcs: [
         "frameworks_native_tracing_protos.json",
         "frameworks_native_track_event.proto",
     ],
+}
+
+genrule {
+    name: "frameworks-native-track-event-pzc-h-gen",
+    tools: [
+        "protozero_c_plugin",
+        "aprotoc",
+    ],
+    srcs: [
+        "frameworks_native_track_event.proto",
+        ":frameworks-base-tracing-protos",
+        ":perfetto_protos_perfetto_trace_track_event_cpp",
+    ],
+    out: ["android/tracing/frameworks_native_track_event.pzc.h"],
+    cmd: "mkdir -p $(genDir)/android/tracing && " +
+        "$(location aprotoc) " +
+        "  --plugin=protoc-gen-plugin=$(location protozero_c_plugin) " +
+        "  --plugin_out=guard_strip_prefix=FRAMEWORKS_NATIVE_,guard_add_prefix=ANDROID_TRACING_FRAMEWORKS_NATIVE_,path_strip_prefix=protos/perfetto,path_add_prefix=perfetto/public/protos:$(genDir)/android/tracing " +
+        "  --proto_path=external/perfetto " +
+        "  --proto_path=frameworks/native/tracing " +
+        "  frameworks_native_track_event.proto",
+}
+
+cc_library_headers {
+    name: "frameworks-native-tracing-protos-pzc-headers",
+    host_supported: true,
+    device_supported: true,
+    vendor_available: true,
+    recovery_available: true,
+    generated_headers: ["frameworks-native-track-event-pzc-h-gen"],
+    export_generated_headers: ["frameworks-native-track-event-pzc-h-gen"],
 }
