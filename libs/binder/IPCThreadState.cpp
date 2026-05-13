@@ -177,7 +177,8 @@ static const void* printBinderTransactionData(std::ostream& out, const void* dat
         out << "\ttarget.ptr=" << btd->target.ptr;
     }
     out << "\t (cookie " << btd->cookie << ")\n"
-        << "\tcode=" << TypeCode(btd->code) << ", flags=" << (void*)(uint64_t)btd->flags << "\n"
+        << "\tcode=" << TypeCode(btd->code).toString() << ", flags=" << (void*)(uint64_t)btd->flags
+        << "\n"
         << "\tdata=" << btd->data.ptr.buffer << " (" << (void*)btd->data_size << " bytes)\n"
         << "\toffsets=" << btd->data.ptr.offsets << " (" << (void*)btd->offsets_size << " bytes)\n";
     return btd + 1;
@@ -272,7 +273,7 @@ static const void* printReturnCommand(std::ostream& out, const void* _cmd) {
 
 static void printReturnCommandParcel(std::ostream& out, const Parcel& parcel) {
     const void* cmds = parcel.data();
-    out << "\t" << HexDump(cmds, parcel.dataSize()) << "\n";
+    out << "\t" << HexDump(cmds, parcel.dataSize()).toString() << "\n";
     IF_LOG_COMMANDS() {
         const void* end = parcel.data() + parcel.dataSize();
         while (cmds < end) cmds = printReturnCommand(out, cmds);
@@ -927,7 +928,7 @@ status_t IPCThreadState::transact(int32_t handle,
     IF_LOG_TRANSACTIONS() {
         std::ostringstream logStream;
         logStream << "BC_TRANSACTION thr " << (void*)pthread_self() << " / hand " << handle
-                  << " / code " << TypeCode(code) << ": \t" << data << "\n";
+                  << " / code " << TypeCode(code).toString() << ": \t" << data.toString() << "\n";
         std::string message = logStream.str();
         ALOGI("%s", message.c_str());
     }
@@ -977,7 +978,7 @@ status_t IPCThreadState::transact(int32_t handle,
             std::ostringstream logStream;
             logStream << "BR_REPLY thr " << (void*)pthread_self() << " / hand " << handle << ": ";
             if (reply)
-                logStream << "\t" << *reply << "\n";
+                logStream << "\t" << reply->toString() << "\n";
             else
                 logStream << "(none requested)"
                           << "\n";
@@ -1274,7 +1275,7 @@ status_t IPCThreadState::talkWithDriver(bool doReceive)
             logStream << "Sending commands to driver: ";
             const void* cmds = (const void*)bwr.write_buffer;
             const void* end = ((const uint8_t*)cmds) + bwr.write_size;
-            logStream << "\t" << HexDump(cmds, bwr.write_size) << "\n";
+            logStream << "\t" << HexDump(cmds, bwr.write_size).toString() << "\n";
             while (cmds < end) cmds = printCommand(logStream, cmds);
         }
         logStream << "Size of receive buffer: " << bwr.read_size << ", needRead: " << needRead
@@ -1544,8 +1545,8 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
             IF_LOG_TRANSACTIONS() {
                 std::ostringstream logStream;
                 logStream << "BR_TRANSACTION thr " << (void*)pthread_self() << " / obj "
-                          << tr.target.ptr << " / code " << TypeCode(tr.code) << ": \t" << buffer
-                          << "\n"
+                          << tr.target.ptr << " / code " << TypeCode(tr.code).toString() << ": \t"
+                          << buffer.toString() << "\n"
                           << "Data addr = " << reinterpret_cast<const uint8_t*>(tr.data.ptr.buffer)
                           << ", offsets addr="
                           << reinterpret_cast<const size_t*>(tr.data.ptr.offsets) << "\n";
@@ -1625,7 +1626,7 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
             IF_LOG_TRANSACTIONS() {
                 std::ostringstream logStream;
                 logStream << "BC_REPLY thr " << (void*)pthread_self() << " / obj " << tr.target.ptr
-                          << ": \t" << reply << "\n";
+                          << ": \t" << reply.toString() << "\n";
                 std::string message = logStream.str();
                 ALOGI("%s", message.c_str());
             }
