@@ -84,7 +84,7 @@ static const std::vector<std::function<void(FuzzedDataProvider*, binder::Status*
                 },
                 [](FuzzedDataProvider*, binder::Status* status, Parcel*) -> void {
                     std::stringstream ss;
-                    ss << *status;
+                    ss << status->toString8().c_str();
                 },
 };
 

@@ -258,7 +258,8 @@ void exitOnAdbDebuggingDisabled() {
     auto adb = android::waitForService<IAdbManager>(String16("adb"));
     CHECK(adb != nullptr) << "Unable to retrieve service adb";
     auto status = adb->registerCallback(sp<AdbCallback>::make());
-    CHECK(status.isOk()) << "Unable to call IAdbManager::registerCallback: " << status;
+    CHECK(status.isOk()) << "Unable to call IAdbManager::registerCallback: "
+                         << status.toString8().c_str();
 }
 
 // Log to logd. For warning and more severe messages, also log to stderr.
