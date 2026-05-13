@@ -51,6 +51,7 @@
 #include <SkString.h>
 #include <SkSurface.h>
 #include <SkTileMode.h>
+#include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <common/FlagManager.h>
@@ -371,6 +372,10 @@ SkiaRenderEngine::SkiaRenderEngine(Threaded threaded, PixelFormat pixelFormat,
         }
     }
 
+    mProtectedContextRecoveryDuration = std::chrono::milliseconds(
+            base::GetUintProperty<uint32_t>("debug.sf.protected_context_recovery_duration_ms",
+                                            1000));
+
     mCapture = std::make_unique<SkiaCapture>();
 }
 
@@ -433,6 +438,10 @@ void SkiaRenderEngine::setRecoveredProtectedContext(
     // We don't have display info here so we let drawLayersInternal() restore
     // preallocated buffers.
     mProtectedContext = std::move(protectedContext);
+}
+
+nsecs_t SkiaRenderEngine::getProtectedContextLostTime() const {
+    return mProtectedContextLostTime;
 }
 
 SkiaGpuContext* SkiaRenderEngine::getActiveContext() {
@@ -663,6 +672,9 @@ std::shared_ptr<AutoBackendTexture::LocalRef> SkiaRenderEngine::getOrCreateBacke
 
 bool SkiaRenderEngine::canSkipPostRenderCleanup() const {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
+    if (isProtectedContextInTeardown()) {
+        return false;
+    }
     return mTextureCleanupMgr.isEmpty();
 }
 
@@ -692,6 +704,25 @@ void SkiaRenderEngine::cleanupPostRender() {
         static constexpr std::chrono::milliseconds kProtectedUnusedDuration =
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::seconds(30));
         mProtectedContext->purgeResourcesNotUsedIn(kProtectedUnusedDuration);
+    }
+
+    if (mSupportsProtectedContextRecovery && isProtectedContextInTeardown()) {
+        // The protected context was torn down, waiting for the GPU to be ready for to
+        // create new protected context and apps to stop displaying old invalid layers.
+        // During this time, any protected layers will be displayed as black including
+        // layers backed by new valid protected buffers until recovery completes.
+        // TODO: b/497913871 Alternative to waiting on time to recover.
+        if (getProtectedContextLostTime()) {
+            if (systemTime() - getProtectedContextLostTime() >
+                    milliseconds_to_nanoseconds(mProtectedContextRecoveryDuration.count())) {
+                ALOGI("Recover protected context");
+                recoverProtectedContext();
+            }
+        } else  {
+            // This is after the first failed submission; teardown and start recovery.
+            ALOGI("Teardown protected context");
+            teardownProtectedContext();
+        }
     }
 }
 

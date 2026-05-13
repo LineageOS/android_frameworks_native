@@ -148,6 +148,7 @@ protected:
     virtual bool isProtectedContextInTeardownImpl() const { return false; }
     virtual void teardownProtectedContext() {};
     virtual void recoverProtectedContext() {};
+    nsecs_t getProtectedContextLostTime() const;
 
     void rdocCaptureNextFrame() override { mRenderDocCaptureNextFrame = true; }
 
@@ -208,6 +209,7 @@ protected:
     CacheManagementPolicy mProtectedCachePolicy = CacheManagementPolicy::kUponContextSwitch;
 
     bool mSupportsProtectedContextRecovery = false;
+    std::atomic<nsecs_t> mProtectedContextLostTime = 0;
 
 private:
     virtual SkiaBackend backend() const = 0;
@@ -298,6 +300,7 @@ private:
     mutable std::mutex mRenderingMutex;
 
     bool mInProtectedContext = false;
+    std::chrono::milliseconds mProtectedContextRecoveryDuration = 0ms;
 
     bool mInitializedGaneshDiskCache = false;
     SkSLCacheMonitor mSkSLCacheMonitor;

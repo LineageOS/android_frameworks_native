@@ -41,6 +41,7 @@ public:
     MOCK_CONST_METHOD0(supportsProtectedContent, bool());
     MOCK_CONST_METHOD0(supportsProtectedContextRecovery, bool());
     MOCK_CONST_METHOD0(isProtectedContextInTeardown, bool());
+    MOCK_CONST_METHOD0(getProtectedContextLostTime, nsecs_t());
     MOCK_METHOD1(useProtectedContext, void(bool));
     MOCK_METHOD0(cleanupPostRender, void());
     MOCK_CONST_METHOD0(canSkipPostRenderCleanup, bool());

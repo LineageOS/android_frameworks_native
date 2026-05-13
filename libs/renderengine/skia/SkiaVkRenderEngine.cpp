@@ -177,6 +177,7 @@ bool SkiaVkRenderEngine::isProtectedContextInTeardownImpl() const {
 void SkiaVkRenderEngine::teardownProtectedContext() {
     abandonProtectedContext();
     teardownProtectedInterface();
+    mProtectedContextLostTime = systemTime();
 }
 
 void SkiaVkRenderEngine::recoverProtectedContext() {
@@ -187,6 +188,7 @@ void SkiaVkRenderEngine::recoverProtectedContext() {
     LOG_ALWAYS_FATAL_IF(!protectedContext,
                         "Could not recover protected content Vulkan context.");
     setRecoveredProtectedContext(std::move(protectedContext));
+    mProtectedContextLostTime = 0;
 }
 
 VulkanInterface& SkiaVkRenderEngine::getVulkanInterface(bool protectedContext) {

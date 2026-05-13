@@ -1246,11 +1246,25 @@ GpuCompositionResult Output::prepareFrameAsync() {
     base::unique_fd bufferFence;
     std::shared_ptr<renderengine::ExternalTexture> buffer;
     updateProtectedContentState();
-    const bool dequeueSucceeded = dequeueRenderBuffer(&bufferFence, &buffer);
+    bool dequeueSucceeded = dequeueRenderBuffer(&bufferFence, &buffer);
     GpuCompositionResult compositionResult;
     if (dequeueSucceeded) {
         base::expected<base::unique_fd, status_t> readyFence =
                 composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
+        // If the protected context was lost, recompose on an unprotected surface
+        if (!readyFence.has_value() &&
+            (readyFence.error() == NO_INIT) &&
+            getCompositionEngine().getRenderEngine().supportsProtectedContextRecovery()) {
+            updateProtectedContentState();
+            if (mRecomposeUnprotected) {
+                mRenderSurface->cancelBuffer(base::unique_fd(-1));
+                dequeueSucceeded = dequeueRenderBuffer(&bufferFence, &buffer);
+                if (dequeueSucceeded) {
+                    readyFence = composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
+                    mRecomposeUnprotected = false;
+                }
+            }
+        }
         if (readyFence.has_value()) {
             compositionResult.fence = std::move(readyFence.value());
         }
@@ -1335,6 +1349,20 @@ void Output::finishFrame(GpuCompositionResult&& result) {
         // Repaint the framebuffer (if needed), getting the optional fence for when
         // the composition completes.
         readyFence = composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
+        // If the protected context was lost, recompose on an unprotected surface
+        if (!readyFence.has_value() &&
+            (readyFence.error() == NO_INIT) &&
+            getCompositionEngine().getRenderEngine().supportsProtectedContextRecovery()) {
+            updateProtectedContentState();
+            if (mRecomposeUnprotected) {
+                mRenderSurface->cancelBuffer(base::unique_fd(-1));
+                if (!dequeueRenderBuffer(&bufferFence, &buffer)) {
+                    return;
+                }
+                readyFence = composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
+                mRecomposeUnprotected = false;
+            }
+        }
     }
     if (!readyFence.has_value()) {
         return;
@@ -1347,6 +1375,17 @@ void Output::updateProtectedContentState() {
     const auto& outputState = getState();
     auto& renderEngine = getCompositionEngine().getRenderEngine();
     const bool supportsProtectedContent = renderEngine.supportsProtectedContent();
+
+    if (renderEngine.supportsProtectedContextRecovery() &&
+        renderEngine.isProtectedContextInTeardown()) {
+        // The protected context was torn down and pending recovery by renderengine.
+        // In the meantime, force the render surface as not protected which will replace protected
+        // layers draws as black and recompose the failed drawLayers.
+        if (mRenderSurface->isProtected()) {
+            mRenderSurface->setProtected(false);
+            mRecomposeUnprotected = true;
+        }
+    }
 
     // We need to set the render surface as protected (DRM) if all the following conditions are met:
     // 1. The display is protected (in legacy, check if the display is secure)

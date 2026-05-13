@@ -201,6 +201,7 @@ private:
 
     bool mPredictCompositionStrategy = false;
     bool mOffloadPresent = false;
+    bool mRecomposeUnprotected = false;
 
     // Whether the content must be recomposed this frame.
     bool mMustRecompose = false;
