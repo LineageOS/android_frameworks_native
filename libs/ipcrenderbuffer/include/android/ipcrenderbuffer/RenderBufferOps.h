@@ -36,6 +36,7 @@
 #include <SkFontMgr_empty.h>
 #include <SkImage.h>
 #include <SkImageAndroid.h>
+#include <SkM44.h>
 #include <SkNoDrawCanvas.h>
 #include <SkPaint.h>
 #include <SkPath.h>
@@ -131,6 +132,20 @@ enum OoprOpType {
 };
 
 // clang-format on
+
+enum OoprHolePunchKind : uint32_t {
+    kOoprHolePunchRRect,
+    kOoprHolePunchPath,
+};
+
+struct OoprHolePunch {
+    RPointer<OoprHolePunch> next;
+    RPointer<OoprHolePunch> prev;
+    RPointer<IPCRenderBufferOp> op;
+    OoprHolePunchKind kind;
+    SkRRect rrect;
+    RSpan<uint8_t> pathData;
+};
 
 enum OoprNodeKind : uint32_t {
     kOoprNodeKind_RenderNode,
@@ -354,11 +369,30 @@ public:
         return mRenderCommandBufferProducer;
     }
 
+    void recordHolePunch(const SkRRect& rrect);
+
+    struct ClipElement {
+        enum Kind { kRRect, kPath };
+        Kind kind;
+        SkRRect rrect;
+        SkPath path;
+        SkMatrix matrix;
+        SkClipOp op;
+        bool aa;
+    };
+
 private:
+    bool detectHolePunch(const SkPaint& paint);
+
     RenderCommandBuffer& getCmdBuffer() {
         return mRenderCommandBufferProducer->getRenderRegion()->mCmds;
     }
+
     typedef SkCanvasVirtualEnforcer<SkNoDrawCanvas> INHERITED;
+
+    std::vector<ClipElement> mClipStack;
+    std::vector<size_t> mSaveOffsets;
+
     std::shared_ptr<RenderCommandBufferProducer> mRenderCommandBufferProducer;
     OoprClientCache& mResourceCache;
     bool mIsRecording = false;

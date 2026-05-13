@@ -15,6 +15,19 @@
 cc_library_static {
     name: "libipcrenderbuffer_static",
     export_include_dirs: ["include"],
+    static_libs: ["libskia_renderengine"],
+    shared_libs: ["libgui"],
+    srcs: [
+        "src/RenderBufferOps.cpp",
+        "src/OoprClient.cpp",
+        "src/OoprServer.cpp",
+    ],
+}
+
+cc_library_static {
+    name: "libipcrenderbuffer_test_lib",
+    export_include_dirs: ["include"],
+    defaults: ["skia_deps"],
     static_libs: ["libskia"],
     shared_libs: ["libgui"],
     srcs: [
@@ -29,7 +42,7 @@ cc_binary {
     srcs: ["replay_render_buffer.cpp"], // Adjust path if needed
     static_libs: [
         "libipcrenderbuffer_static",
-        "libskia",
+        "libskia_renderengine",
     ],
     shared_libs: [
         "libandroid",

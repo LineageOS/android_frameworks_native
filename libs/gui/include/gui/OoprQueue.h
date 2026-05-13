@@ -76,6 +76,9 @@ template <typename T>
 struct RSpan {
     RPointer<T> data;
     uint32_t size;
+
+    T& operator[](size_t index) { return data.get()[index]; }
+    const T& operator[](size_t index) const { return data.get()[index]; }
 };
 
 template <typename T>
@@ -84,14 +87,19 @@ struct RList {
     RPointer<T> mHead;
 
     void pushBack(T* item) {
+        item->next = nullptr;
+
+        if constexpr (requires { item->prev; }) {
+            item->prev = mTail;
+        }
+
         if (mTail) {
             mTail->next = item;
-        }
-        if (!mHead) {
+        } else {
             mHead = item;
         }
+
         mTail = item;
-        item->next = nullptr;
     }
 
     void clear() {
@@ -208,6 +216,8 @@ struct IPCRenderBufferOp {
     uint32_t type;
 };
 
+struct OoprHolePunch;
+
 struct OoprFrame {
     // For creating and updating resources, has side effects
     RList<IPCRenderBufferOp> mUpdateOps;
@@ -217,6 +227,9 @@ struct OoprFrame {
 
     // For rendering to main render target, no side effects
     RList<IPCRenderBufferOp> mDrawingOps;
+
+    // For punch-hole handling
+    RList<OoprHolePunch> mPunches;
 
     // For freeing resources, has side effects
     RList<IPCRenderBufferOp> mCleanupOps;

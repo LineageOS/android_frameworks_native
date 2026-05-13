@@ -24,7 +24,11 @@
 #include <SkPixelRef.h>
 #include <SkSurface.h>
 #include <gui/TraceUtils.h>
+#include <include/core/SkPath.h>
+#include <include/core/SkPathBuilder.h>
 #include <include/gpu/ganesh/SkImageGanesh.h>
+#include <include/pathops/SkPathOps.h>
+#include <optional>
 #if defined(SK_GRAPHITE)
 #include <include/gpu/graphite/Image.h>
 #include <include/gpu/graphite/Recorder.h>
@@ -59,6 +63,7 @@
 #endif
 
 namespace android {
+
 constexpr bool DUMP_OPS = false;
 
 std::string to_string(OoprNodeHandle handle) {
@@ -1588,8 +1593,71 @@ DestroyNodeOp* createDestroyNodeOp(RenderCommandBuffer& region, OoprNodeHandle h
     return op;
 }
 
+bool isOpAffectedByClip(uint32_t type) {
+    switch (type) {
+        case kOoprOpType_DrawPaintOp:
+        case kOoprOpType_DrawBehindOp:
+        case kOoprOpType_DrawPathOp:
+        case kOoprOpType_DrawRectOp:
+        case kOoprOpType_DrawRegionOp:
+        case kOoprOpType_DrawOvalOp:
+        case kOoprOpType_DrawArcOp:
+        case kOoprOpType_DrawRRectOp:
+        case kOoprOpType_DrawAnnotationOp:
+        case kOoprOpType_DrawDrawableOp:
+        case kOoprOpType_DrawPictureOp:
+        case kOoprOpType_DrawImageOp:
+        case kOoprOpType_DrawImageRectOp:
+        case kOoprOpType_DrawTextBlobOp:
+        case kOoprOpType_DrawPatchOp:
+        case kOoprOpType_DrawPointsOp:
+        case kOoprOpType_DrawVerticesOp:
+        case kOoprOpType_DrawAtlasOp:
+        case kOoprOpType_DrawShadowRecOp:
+        case kOoprOpType_DrawSkMeshOp:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool applyHolePunches(SkCanvas* canvas, const IPCRenderBufferOp* childOp,
+                      const RList<OoprHolePunch>* punches, const SkMatrix& initialMatrix) {
+    if (!canvas || !isOpAffectedByClip(childOp->type) || !punches || !punches->mTail) {
+        return false;
+    }
+
+    bool saved = false;
+    for (const OoprHolePunch* punch = punches->mTail; punch; punch = punch->prev) {
+        if (childOp > punch->op.get()) {
+            break;
+        }
+
+        if (!saved) {
+            canvas->save();
+            saved = true;
+        }
+
+        SkMatrix oldMatrix = canvas->getTotalMatrix();
+        canvas->setMatrix(initialMatrix);
+
+        if (punch->kind == kOoprHolePunchRRect) {
+            canvas->clipRRect(punch->rrect, SkClipOp::kDifference, true);
+        } else if (punch->kind == kOoprHolePunchPath) {
+            const SkPath path =
+                    SkPath::ReadFromMemory(punch->pathData.data.get(), punch->pathData.size)
+                            .value_or(SkPath());
+            canvas->clipPath(path, SkClipOp::kDifference, true);
+        }
+        canvas->setMatrix(oldMatrix);
+    }
+
+    return saved;
+}
+
 void renderOps(const RList<IPCRenderBufferOp>* opList, OoprServerCache* cache, SkCanvas* canvas,
-               const SkMatrix& rootMatrix, const SkRect& rootClip) {
+               const SkMatrix& rootMatrix, const SkRect& rootClip,
+               const RList<OoprHolePunch>* punches) {
     OoprNode* boundNode = nullptr;
 
     for (const IPCRenderBufferOp* childOp = opList->mHead; childOp; childOp = childOp->next) {
@@ -1640,6 +1708,8 @@ void renderOps(const RList<IPCRenderBufferOp>* opList, OoprServerCache* cache, S
                 boundCanvas = boundNode->surface->getCanvas();
             }
 
+            bool appliedHolePunch = applyHolePunches(boundCanvas, childOp, punches, initialMatrix);
+
             // Execute the op
             switch (childOp->type) {
 #define X(ty)                                                                    \
@@ -1653,7 +1723,37 @@ void renderOps(const RList<IPCRenderBufferOp>* opList, OoprServerCache* cache, S
                     break;
                 }
             }
+
+            if (appliedHolePunch) {
+                boundCanvas->restore();
+            }
         }
+    }
+}
+
+static void drawDebugHolePunches(SkCanvas* canvas, const OoprFrame* frame,
+                                 const SkMatrix& rootMatrix) {
+    if (!canvas || !frame->mPunches.mHead) {
+        return;
+    }
+
+    SkPaint magentaPaint;
+    magentaPaint.setColor(SkColorSetARGB(255, 255, 0, 255));
+    magentaPaint.setStyle(SkPaint::kFill_Style);
+
+    for (const OoprHolePunch* punch = frame->mPunches.mHead; punch; punch = punch->next) {
+        canvas->save();
+        canvas->setMatrix(rootMatrix);
+        if (punch->kind == kOoprHolePunchRRect) {
+            canvas->clipRRect(punch->rrect, SkClipOp::kIntersect, true);
+        } else if (punch->kind == kOoprHolePunchPath) {
+            const SkPath path =
+                    SkPath::ReadFromMemory(punch->pathData.data.get(), punch->pathData.size)
+                            .value_or(SkPath());
+            canvas->clipPath(path, SkClipOp::kIntersect, true);
+        }
+        canvas->drawPaint(magentaPaint);
+        canvas->restore();
     }
 }
 
@@ -1690,19 +1790,24 @@ bool renderCommandBufferToCanvas(OoprServerCache* cache, RenderCommandBufferCons
         if constexpr (DUMP_OPS) {
             ALOGI("UpdateOps:");
         }
-        renderOps(&frame->mUpdateOps, cache, canvas, rootMatrix, rootClip);
+        renderOps(&frame->mUpdateOps, cache, canvas, rootMatrix, rootClip, nullptr);
         frame->mUpdateOps.clear();
 
         if constexpr (DUMP_OPS) {
             ALOGI("LayerOps:");
         }
-        renderOps(&frame->mLayerOps, cache, canvas, rootMatrix, rootClip);
+        renderOps(&frame->mLayerOps, cache, canvas, rootMatrix, rootClip, nullptr);
         frame->mLayerOps.clear();
 
         if constexpr (DUMP_OPS) {
             ALOGI("DrawingOps:");
         }
-        renderOps(&frame->mDrawingOps, cache, canvas, rootMatrix, rootClip);
+        renderOps(&frame->mDrawingOps, cache, canvas, rootMatrix, rootClip, &frame->mPunches);
+
+        constexpr bool drawHolePunches = false;
+        if constexpr (drawHolePunches) {
+            drawDebugHolePunches(canvas, frame, rootMatrix);
+        }
 
         if constexpr (DUMP_OPS) {
             ALOGI("Ending Server Frame %" PRIu64 " ---------------------------------",
@@ -1732,9 +1837,10 @@ void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsume
         ATRACE_FORMAT("OOPR_skipFrame %" PRIu64, currentFrameId);
         OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
 
-        renderOps(&frame->mUpdateOps, cache, nullptr, rootMatrix, rootClip);
-        renderOps(&frame->mLayerOps, cache, nullptr, rootMatrix, rootClip);
-        renderOps(&frame->mCleanupOps, cache, nullptr, rootMatrix, rootClip);
+        renderOps(&frame->mUpdateOps, cache, nullptr, rootMatrix, rootClip, nullptr);
+        renderOps(&frame->mLayerOps, cache, nullptr, rootMatrix, rootClip, nullptr);
+        // We skip mDrawingOps because they have no side effect
+        renderOps(&frame->mCleanupOps, cache, nullptr, rootMatrix, rootClip, nullptr);
         ipcRegion->mCmds.pop();
     }
 
@@ -1832,6 +1938,10 @@ IPCRecordingCanvas::IPCRecordingCanvas(OoprClientCache& resourceCache)
 bool IPCRecordingCanvas::startRecording(int width, int height) {
     IPC_CANVAS_TRACE_CALL;
 
+    mSaveOffsets.clear();
+    mSaveOffsets.push_back(0);
+    mClipStack.clear();
+
     if (DUMP_OPS) {
         ALOGI("Beginning Client Frame %" PRIu64 " ---------------------------------",
               mRenderCommandBufferProducer->getProducerFrameId() + 1);
@@ -1869,6 +1979,103 @@ void IPCRecordingCanvas::onDrawDrawable(SkDrawable* drawable, const SkMatrix* ma
     }
 }
 
+static std::optional<SkRRect> tryResolvePunchAsRRect(
+        const std::vector<IPCRecordingCanvas::ClipElement>& clipStack, const SkRRect& initialRRect,
+        const SkMatrix& localToDevice) {
+    SkRRect resolvedRRect;
+    if (!initialRRect.transform(localToDevice, &resolvedRRect)) {
+        return std::nullopt;
+    }
+
+    for (const auto& element : clipStack) {
+        if (element.op != SkClipOp::kIntersect) return std::nullopt;
+        if (element.kind != IPCRecordingCanvas::ClipElement::kRRect) return std::nullopt;
+
+        SkRRect deviceElement;
+        if (!element.rrect.transform(element.matrix, &deviceElement)) {
+            return std::nullopt;
+        }
+
+        if (deviceElement.contains(resolvedRRect.rect())) {
+            // clip contains punch, no change
+        } else if (resolvedRRect.contains(deviceElement.rect())) {
+            // punch contains clip, reduce punch to clip
+            resolvedRRect = deviceElement;
+        } else {
+            return std::nullopt;
+        }
+    }
+    return resolvedRRect;
+}
+
+static SkPath resolvePunchAsPath(const std::vector<IPCRecordingCanvas::ClipElement>& clipStack,
+                                 const SkRRect& initialRRect, const SkMatrix& localToDevice) {
+    SkPath resolvedPath =
+            SkPathBuilder().addRRect(initialRRect).detach().makeTransform(localToDevice);
+    for (const auto& element : clipStack) {
+        SkPath elementPath = (element.kind == IPCRecordingCanvas::ClipElement::kRRect)
+                ? SkPathBuilder().addRRect(element.rrect).detach().makeTransform(element.matrix)
+                : element.path.makeTransform(element.matrix);
+
+        SkPathOp op;
+        if (element.op == SkClipOp::kIntersect) {
+            op = kIntersect_SkPathOp;
+        } else if (element.op == SkClipOp::kDifference) {
+            op = kDifference_SkPathOp;
+        } else {
+            continue;
+        }
+
+        if (auto res = Op(resolvedPath, elementPath, op)) {
+            resolvedPath = *res;
+        } else {
+            ALOGE("Hole punch intersection failed");
+        }
+    }
+    return resolvedPath;
+}
+
+void IPCRecordingCanvas::recordHolePunch(const SkRRect& rrect) {
+    IPC_CANVAS_TRACE_CALL;
+    assert(mIsRecording);
+
+    OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
+    OoprHolePunch* punch =
+            mRenderCommandBufferProducer->getRenderRegion()->mCmds.alloc<OoprHolePunch>();
+    if (!punch) {
+        ALOGE("Failed to allocate hole punch");
+        return;
+    }
+
+    punch->op = frame->mRecordingList->mTail;
+    punch->pathData.data = nullptr;
+    punch->pathData.size = 0;
+
+    if (std::optional<SkRRect> resolved =
+                tryResolvePunchAsRRect(mClipStack, rrect, getLocalToDevice().asM33())) {
+        punch->kind = kOoprHolePunchRRect;
+        punch->rrect = *resolved;
+    } else {
+        // Restart with Path approach
+        SkPath resolvedPath = resolvePunchAsPath(mClipStack, rrect, getLocalToDevice().asM33());
+        punch->kind = kOoprHolePunchPath;
+        sk_sp<SkData> data = resolvedPath.serialize();
+        if (data &&
+            !SetRSpan<uint8_t>(punch->pathData, getCmdBuffer(), (const uint8_t*)data->data(),
+                               data->size())) {
+            ALOGE("Failed to allocate path data for hole punch");
+            return;
+        }
+    }
+
+    frame->mPunches.pushBack(punch);
+
+    if constexpr (DUMP_OPS) {
+        ALOGI("Recorded hole punch (resolved to %s)",
+              punch->kind == kOoprHolePunchRRect ? "RRect" : "Path");
+    }
+}
+
 #define OOPR_CHECK_CALL(...)                                   \
     ({                                                         \
         IPC_CANVAS_TRACE_CALL;                                 \
@@ -1884,6 +2091,8 @@ void IPCRecordingCanvas::onDrawDrawable(SkDrawable* drawable, const SkMatrix* ma
     })
 
 void IPCRecordingCanvas::willSave() {
+    mSaveOffsets.push_back(mClipStack.size());
+
     OOPR_CHECK_CALL(createSaveOp(getCmdBuffer()));
 }
 SkCanvas::SaveLayerStrategy IPCRecordingCanvas::getSaveLayerStrategy(const SaveLayerRec& rec) {
@@ -1891,6 +2100,12 @@ SkCanvas::SaveLayerStrategy IPCRecordingCanvas::getSaveLayerStrategy(const SaveL
     return SkCanvas::kNoLayer_SaveLayerStrategy;
 }
 void IPCRecordingCanvas::willRestore() {
+    if (mSaveOffsets.size() > 1) {
+        // Roll back the active clips to the state at the last save()
+        mClipStack.resize(mSaveOffsets.back());
+        mSaveOffsets.pop_back();
+    }
+
     OOPR_CHECK_CALL(createRestoreOp(getCmdBuffer()));
 }
 bool IPCRecordingCanvas::onDoSaveBehind(const SkRect* subset) {
@@ -1910,12 +2125,36 @@ void IPCRecordingCanvas::didTranslate(SkScalar tx, SkScalar ty) {
     OOPR_CHECK_CALL(createTranslateOp(getCmdBuffer(), tx, ty));
 }
 void IPCRecordingCanvas::onClipRect(const SkRect& r, SkClipOp o, ClipEdgeStyle s) {
+    mClipStack.push_back({
+            .kind = ClipElement::kRRect,
+            .rrect = SkRRect::MakeRect(r),
+            .matrix = getLocalToDevice().asM33(),
+            .op = o,
+            .aa = s == kSoft_ClipEdgeStyle,
+    });
+
     OOPR_CHECK_CALL(createClipRectOp(getCmdBuffer(), r, o, s == kSoft_ClipEdgeStyle));
 }
 void IPCRecordingCanvas::onClipRRect(const SkRRect& r, SkClipOp o, ClipEdgeStyle s) {
+    mClipStack.push_back({
+            .kind = ClipElement::kRRect,
+            .rrect = r,
+            .matrix = getLocalToDevice().asM33(),
+            .op = o,
+            .aa = s == kSoft_ClipEdgeStyle,
+    });
+
     OOPR_CHECK_CALL(createClipRRectOp(getCmdBuffer(), r, o, s == kSoft_ClipEdgeStyle));
 }
 void IPCRecordingCanvas::onClipPath(const SkPath& p, SkClipOp o, ClipEdgeStyle s) {
+    mClipStack.push_back({
+            .kind = ClipElement::kPath,
+            .path = p,
+            .matrix = getLocalToDevice().asM33(),
+            .op = o,
+            .aa = s == kSoft_ClipEdgeStyle,
+    });
+
     OOPR_CHECK_CALL(createClipPathOp(getCmdBuffer(), p, o, s == kSoft_ClipEdgeStyle));
 }
 void IPCRecordingCanvas::onClipShader(sk_sp<SkShader> shader, SkClipOp clipOp) {
@@ -1925,6 +2164,7 @@ void IPCRecordingCanvas::onClipRegion(const SkRegion& r, SkClipOp o) {
     OOPR_CHECK_CALL(createClipRegionOp(getCmdBuffer(), r, o));
 }
 void IPCRecordingCanvas::onResetClip() {
+    mClipStack.clear();
     OOPR_CHECK_CALL(createResetClipOp(getCmdBuffer()));
 }
 void IPCRecordingCanvas::onDrawPaint(const SkPaint& p) {
@@ -1937,6 +2177,13 @@ void IPCRecordingCanvas::onDrawPath(const SkPath& path, const SkPaint& paint) {
     OOPR_CHECK_CALL(createDrawPathOp(getCmdBuffer(), path, paint, &mResourceCache));
 }
 void IPCRecordingCanvas::onDrawRect(const SkRect& rect, const SkPaint& paint) {
+    std::optional<SkBlendMode> blendMode = paint.asBlendMode();
+    OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
+    if (blendMode && *blendMode == SkBlendMode::kClear &&
+        frame->mRecordingList == &frame->mDrawingOps) {
+        recordHolePunch(SkRRect::MakeRect(rect));
+        return;
+    }
     OOPR_CHECK_CALL(createDrawRectOp(getCmdBuffer(), rect, paint, &mResourceCache));
 }
 void IPCRecordingCanvas::onDrawRegion(const SkRegion& region, const SkPaint& paint) {
@@ -1951,6 +2198,13 @@ void IPCRecordingCanvas::onDrawArc(const SkRect& oval, SkScalar startAngle, SkSc
                                     &mResourceCache));
 }
 void IPCRecordingCanvas::onDrawRRect(const SkRRect& rect, const SkPaint& paint) {
+    std::optional<SkBlendMode> blendMode = paint.asBlendMode();
+    OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
+    if (blendMode && *blendMode == SkBlendMode::kClear &&
+        frame->mRecordingList == &frame->mDrawingOps) {
+        recordHolePunch(rect);
+        return;
+    }
     OOPR_CHECK_CALL(createDrawRRectOp(getCmdBuffer(), rect, paint, &mResourceCache));
 }
 void IPCRecordingCanvas::onDrawTextBlob(const SkTextBlob* blob, SkScalar x, SkScalar y,
@@ -1982,7 +2236,7 @@ void IPCRecordingCanvas::onDrawShadowRec(const SkPath& path, const SkDrawShadowR
     OOPR_CHECK_CALL(createDrawShadowRecOp(getCmdBuffer(), path, rec));
 }
 void IPCRecordingCanvas::beginRenderTarget(OoprNodeHandle handle) {
-    // All commands inside a render target should be inside mPreDrawOps
+    // All commands inside a render target should be inside mLayerOps
     OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
     frame->mRecordingList = &frame->mLayerOps;
 
