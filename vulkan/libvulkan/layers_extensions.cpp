@@ -541,6 +541,22 @@ void* GetLayerGetProcAddr(const Layer& layer,
 
 }  // anonymous namespace
 
+/* This function works around an Android 17-launch issue where Zygote may
+ * pre-populate the g_layer_libraries and g_instance_layers vectors with OEM and
+ * Platform layers (OPLs).  That is fine except for when implicit/debug and
+ * explicit layers are used, resulting in which case those layers will be after
+ * OPLs instead of before them (which violates current assumptions).
+ *
+ * TODO: Refactor the layer code to take advantage of Zygote's pre-population of
+ * OPLs, and delete this function.
+ */
+void ClearKnownLayers() {
+    g_layer_libraries.clear();
+    g_layer_libraries.shrink_to_fit();
+    g_instance_layers.clear();
+    g_instance_layers.shrink_to_fit();
+}
+
 /* This function is used to discover all of the implicit, explicit, platform,
  * and OEM layers that should be used for the process (typically an application
  * APK, but potentially a system process such as SurfaceFlinger).
@@ -572,6 +588,10 @@ void* GetLayerGetProcAddr(const Layer& layer,
  */
 void DiscoverLayers() {
     ATRACE_CALL();
+
+    // Temporarily workaround an issue by clearing any pre-populated knowledge
+    // of OEM and Platform layers, done by Zygote (b/512640763).
+    ClearKnownLayers();
 
     // Look in the original Android "implicit" layer (a.k.a. "debug layer") path
     // for implicit layers, configured by the following settings (as described
