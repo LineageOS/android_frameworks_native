@@ -53,7 +53,7 @@ using ::android::expresslog::Counter;
 using ndk::ScopedAStatus;
 
 ScopedAStatus StatsHal::reportVendorAtom(const VendorAtom& vendorAtom) {
-    if (!isPushedVendorAtom(vendorAtom.atomId)) {
+    if (!isPushedVendorAtom(vendorAtom.atomId) && !isPulledVendorAtom(vendorAtom.atomId)) {
         ALOGE("Atom ID %ld is not a valid pushed vendor atom ID", (long)vendorAtom.atomId);
         Counter::logIncrement(kAtomErrorMetricName);
         return ScopedAStatus::fromServiceSpecificErrorWithMessage(
@@ -99,7 +99,11 @@ static bool toAStatsEventList(const std::vector<VendorAtom>& vendorAtoms, AStats
 AStatsManager_PullAtomCallbackReturn pullAtomCallback(int32_t atomTag, AStatsEventList* data,
                                                       void* /*cookie*/) {
     VLOG("pullAtomCallback for atom tag %d", atomTag);
-    ALOGE_IF(data == nullptr, "pullAtomCallback data is null");
+
+    if (data == nullptr) {
+        ALOGE("pullAtomCallback data is null");
+        return AStatsManager_PULL_SKIP;
+    }
 
     std::optional<PullCallbackRegistry::CallbackData> callback =
             PullCallbackRegistry::getInstance().getCallback(atomTag);
@@ -128,7 +132,8 @@ AStatsManager_PullAtomCallbackReturn pullAtomCallback(int32_t atomTag, AStatsEve
             // if callback is already timed out - skip processing the result
             // data pointer is potentially already freed by the caller
             if (state->timedOut || state->callbackInvoked) {
-                VLOG("pullFinished called after timeout, ignoring");
+                VLOG("pullFinished called after timeout or repeatedly called for atom tag %d",
+                     atomTag);
                 return;
             }
             if (returnCode == VendorPullAtomReturnCode::PULL_SUCCESS &&
@@ -140,7 +145,7 @@ AStatsManager_PullAtomCallbackReturn pullAtomCallback(int32_t atomTag, AStatsEve
         state->cv.notify_one();
     });
 
-    // trigger callback in vendor process to pull data in async way
+    VLOG("Trigger callback in vendor process to pull data in async way for atom tag %d", atomTag);
     ScopedAStatus status = (*callback).callback->onPullAtom(atomTag, resultReceiver);
 
     if (!status.isOk()) {
@@ -153,6 +158,8 @@ AStatsManager_PullAtomCallbackReturn pullAtomCallback(int32_t atomTag, AStatsEve
         }
         return AStatsManager_PULL_SKIP;
     }
+
+    VLOG("blocking wait for pullAtomCallback result for atom tag %d", atomTag);
 
     std::unique_lock<std::mutex> lck(state->mtx);
     state->cv.wait_for(lck, std::chrono::milliseconds((*callback).timeoutMillis),
