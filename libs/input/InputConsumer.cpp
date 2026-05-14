@@ -15,6 +15,8 @@
  */
 
 #include <cstdint>
+#include <expected>
+
 #define LOG_TAG "InputTransport"
 #define ATRACE_TAG ATRACE_TAG_INPUT
 
@@ -247,7 +249,7 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
             mMsgDeferred = false;
         } else {
             // Receive a fresh message.
-            android::base::Result<InputMessage> result = mChannel->receiveMessage();
+            std::expected<InputMessage, status_t> result = mChannel->receiveMessage();
             if (result.has_value()) {
                 mMsg = std::move(result.value());
                 const auto [_, inserted] =
@@ -259,25 +261,27 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
                 ATRACE_ASYNC_BEGIN(mProcessingTraceTag.c_str(), /*cookie=*/mMsg.header.seq);
             } else {
                 // Consume the next batched event unless batches are being held for later.
-                if (consumeBatches || result.error().code() != WOULD_BLOCK) {
-                    result = android::base::Error(
-                            consumeBatch(factory, frameTime, outSeq, outEvent));
+                if (consumeBatches || result.error() != WOULD_BLOCK) {
+                    status_t batchResult = consumeBatch(factory, frameTime, outSeq, outEvent);
                     if (*outEvent) {
                         ALOGD_IF(DEBUG_TRANSPORT_CONSUMER,
                                  "channel '%s' consumer ~ consumed batch event, seq=%u",
                                  mChannel->getName().c_str(), *outSeq);
                         break;
                     }
+                    return ConsumeResult{std::unexpected(batchResult), unfinishedInputMessages};
                 }
-                return ConsumeResult{result.error(), unfinishedInputMessages};
+                return ConsumeResult{std::unexpected(result.error()), unfinishedInputMessages};
             }
         }
 
         switch (mMsg.header.type) {
             case InputMessage::Type::KEY: {
                 KeyEvent* keyEvent = factory->createKeyEvent();
-                if (!keyEvent)
-                    return ConsumeResult{android::base::Error(NO_MEMORY), unfinishedInputMessages};
+                if (!keyEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 initializeKeyEvent(*keyEvent, mMsg);
                 *outSeq = mMsg.header.seq;
@@ -326,8 +330,9 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
                                                          outSeq, outEvent);
                         mBatches.erase(mBatches.begin() + batchIndex);
                         if (result) {
-                            return ConsumeResult{android::base::Error(result),
-                                                 unfinishedInputMessages};
+                            ALOGE("Consume samples failed with status: %s (%d)", strerror(-result),
+                                  result);
+                            return ConsumeResult{std::unexpected(result), unfinishedInputMessages};
                         }
                         ALOGD_IF(DEBUG_TRANSPORT_CONSUMER,
                                  "channel '%s' consumer ~ consumed batch event and "
@@ -350,8 +355,10 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
                 }
 
                 MotionEvent* motionEvent = factory->createMotionEvent();
-                if (!motionEvent)
-                    return ConsumeResult{android::base::Error(NO_MEMORY), unfinishedInputMessages};
+                if (!motionEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 updateTouchState(mMsg);
                 initializeMotionEvent(*motionEvent, mMsg);
@@ -375,8 +382,10 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
 
             case InputMessage::Type::FOCUS: {
                 FocusEvent* focusEvent = factory->createFocusEvent();
-                if (!focusEvent)
-                    return ConsumeResult{android::base::Error(NO_MEMORY), unfinishedInputMessages};
+                if (!focusEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 initializeFocusEvent(*focusEvent, mMsg);
                 *outSeq = mMsg.header.seq;
@@ -386,8 +395,10 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
 
             case InputMessage::Type::CAPTURE: {
                 CaptureEvent* captureEvent = factory->createCaptureEvent();
-                if (!captureEvent)
-                    return ConsumeResult{android::base::Error(NO_MEMORY), unfinishedInputMessages};
+                if (!captureEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 initializeCaptureEvent(*captureEvent, mMsg);
                 *outSeq = mMsg.header.seq;
@@ -397,8 +408,10 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
 
             case InputMessage::Type::DRAG: {
                 DragEvent* dragEvent = factory->createDragEvent();
-                if (!dragEvent)
-                    return ConsumeResult{android::base::Error(NO_MEMORY), unfinishedInputMessages};
+                if (!dragEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 initializeDragEvent(*dragEvent, mMsg);
                 *outSeq = mMsg.header.seq;
@@ -408,8 +421,10 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
 
             case InputMessage::Type::TOUCH_MODE: {
                 TouchModeEvent* touchModeEvent = factory->createTouchModeEvent();
-                if (!touchModeEvent)
-                    return ConsumeResult{android::base::Error(NO_MEMORY), unfinishedInputMessages};
+                if (!touchModeEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 initializeTouchModeEvent(*touchModeEvent, mMsg);
                 *outSeq = mMsg.header.seq;

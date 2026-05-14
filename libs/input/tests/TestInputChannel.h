@@ -16,11 +16,11 @@
 
 #pragma once
 
+#include <expected>
 #include <queue>
 #include <string>
 
 #include <android-base/logging.h>
-#include <android-base/result.h>
 #include <gtest/gtest.h>
 #include <input/InputTransport.h>
 #include <utils/Errors.h>
@@ -44,7 +44,7 @@ public:
     /**
      * Returns an InputMessage from mReceivedMessages.
      */
-    base::Result<InputMessage> receiveMessage();
+    std::expected<InputMessage, status_t> receiveMessage();
 
     /**
      * Returns if mReceivedMessages is not empty.
@@ -86,7 +86,9 @@ public:
         return mTarget->sendMessage(message);
     }
 
-    base::Result<InputMessage> receiveMessage() override { return mTarget->receiveMessage(); }
+    std::expected<InputMessage, status_t> receiveMessage() override {
+        return mTarget->receiveMessage();
+    }
 
     bool probablyHasInput() const override { return mTarget->probablyHasInput(); }
 

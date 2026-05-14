@@ -28,10 +28,7 @@
 #include <input/InputTransport.h>
 #include <utils/Errors.h>
 
-using android::base::Result;
-using android::base::testing::Ok;
 using ::testing::Matcher;
-using ::testing::Not;
 
 namespace android {
 
@@ -204,13 +201,14 @@ void publishMotionEvent(InputPublisher& publisher, const PublishMotionArgs& a) {
     ASSERT_EQ(OK, status) << "publisher publishMotionEvent should return OK";
 }
 
-Result<InputPublisher::ConsumerResponse> receiveConsumerResponse(
+std::expected<InputPublisher::ConsumerResponse, status_t> receiveConsumerResponse(
         InputPublisher& publisher, std::chrono::milliseconds timeout) {
     const std::chrono::time_point start = std::chrono::steady_clock::now();
 
     while (true) {
-        Result<InputPublisher::ConsumerResponse> result = publisher.receiveConsumerResponse();
-        if (result.ok()) {
+        std::expected<InputPublisher::ConsumerResponse, status_t> result =
+                publisher.receiveConsumerResponse();
+        if (result.has_value()) {
             return result;
         }
         const std::chrono::duration waited = std::chrono::steady_clock::now() - start;
@@ -221,8 +219,10 @@ Result<InputPublisher::ConsumerResponse> receiveConsumerResponse(
 }
 
 void verifyFinishedSignal(InputPublisher& publisher, uint32_t seq, nsecs_t publishTime) {
-    Result<InputPublisher::ConsumerResponse> result = receiveConsumerResponse(publisher, TIMEOUT);
-    ASSERT_THAT(result, Ok()) << "receiveConsumerResponse returned " << result.error().message();
+    std::expected<InputPublisher::ConsumerResponse, status_t> result =
+            receiveConsumerResponse(publisher, TIMEOUT);
+    ASSERT_TRUE(result.has_value())
+            << "receiveConsumerResponse returned " << statusToString(result.error());
     ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*result));
     const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*result);
     ASSERT_EQ(seq, finish.seq)
@@ -733,9 +733,10 @@ void InputPublisherAndConsumerNoResamplingTest::publishAndConsumeBatchedMotionMo
             mMotionEvents.popWithTimeout(NO_EVENT_TIMEOUT);
     ASSERT_FALSE(noEvent.has_value()) << "Got unexpected event: " << *noEvent;
 
-    Result<InputPublisher::ConsumerResponse> result = mPublisher->receiveConsumerResponse();
-    ASSERT_THAT(result, Not(Ok()));
-    ASSERT_EQ(WOULD_BLOCK, result.error().code());
+    std::expected<InputPublisher::ConsumerResponse, status_t> result =
+            mPublisher->receiveConsumerResponse();
+    ASSERT_FALSE(result.has_value());
+    ASSERT_EQ(WOULD_BLOCK, result.error());
 
     // We shouldn't be calling mConsumer on the UI thread, but in this situation, the looper
     // thread is locked, so this should be safe to do.
@@ -880,8 +881,9 @@ TEST_F(InputPublisherAndConsumerNoResamplingTest, SendTimeline) {
     mReportTimelineArgs.emplace(inputEventId, gpuCompletedTime, presentTime);
     sendMessage(LooperMessage::CALL_REPORT_TIMELINE);
 
-    Result<InputPublisher::ConsumerResponse> result = receiveConsumerResponse(*mPublisher, TIMEOUT);
-    ASSERT_THAT(result, Ok()) << "receiveConsumerResponse should return OK";
+    std::expected<InputPublisher::ConsumerResponse, status_t> result =
+            receiveConsumerResponse(*mPublisher, TIMEOUT);
+    ASSERT_TRUE(result.has_value()) << "receiveConsumerResponse should return OK";
     ASSERT_TRUE(std::holds_alternative<InputPublisher::Timeline>(*result));
     const InputPublisher::Timeline& timeline = std::get<InputPublisher::Timeline>(*result);
     ASSERT_EQ(inputEventId, timeline.inputEventId);
@@ -1090,9 +1092,9 @@ TEST_F(InputPublisherAndConsumerNoResamplingTest, StopProcessingFlushesPendingBa
 
     // Verify that the publisher receives FINISHED signals for all batched events
     for (uint32_t seq : publishedSeqs) {
-        Result<InputPublisher::ConsumerResponse> result =
+        std::expected<InputPublisher::ConsumerResponse, status_t> result =
                 receiveConsumerResponse(*mPublisher, TIMEOUT);
-        ASSERT_THAT(result, Ok());
+        ASSERT_TRUE(result.has_value());
         ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*result));
         const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*result);
         EXPECT_EQ(seq, finish.seq);

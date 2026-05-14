@@ -64,9 +64,9 @@ status_t TestInputChannel::sendMessage(const InputMessage* message) {
     return OK;
 }
 
-base::Result<InputMessage> TestInputChannel::receiveMessage() {
+std::expected<InputMessage, status_t> TestInputChannel::receiveMessage() {
     if (mReceivedMessages.empty()) {
-        return base::Error(WOULD_BLOCK);
+        return std::unexpected(WOULD_BLOCK);
     }
     InputMessage message = mReceivedMessages.front();
     mReceivedMessages.pop();

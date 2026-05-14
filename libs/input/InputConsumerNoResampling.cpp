@@ -497,9 +497,9 @@ std::expected<void, status_t> InputConsumerNoResampling::consumeMessage(const In
 void InputConsumerNoResampling::consumeMessages() {
     ensureCalledOnLooperThread(__func__);
     while (mChannel != nullptr) {
-        android::base::Result<InputMessage> result = mChannel->receiveMessage();
+        std::expected<InputMessage, status_t> result = mChannel->receiveMessage();
         if (!result.has_value()) {
-            switch (result.error().code()) {
+            switch (result.error()) {
                 case WOULD_BLOCK: {
                     break;
                 }
@@ -512,7 +512,7 @@ void InputConsumerNoResampling::consumeMessages() {
                     break;
                 }
                 default: {
-                    LOG(FATAL) << "Unexpected error: " << result.error().message();
+                    LOG(FATAL) << "Unexpected error: " << statusToString(result.error());
                     break;
                 }
             }

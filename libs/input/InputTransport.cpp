@@ -6,6 +6,8 @@
 #define LOG_TAG "InputTransport"
 #define ATRACE_TAG ATRACE_TAG_INPUT
 
+#include <expected>
+
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -426,7 +428,7 @@ status_t InputChannel::sendMessage(const InputMessage* msg) {
     return OK;
 }
 
-android::base::Result<InputMessage> InputChannel::receiveMessage() {
+std::expected<InputMessage, status_t> InputChannel::receiveMessage() {
     ssize_t nRead;
     InputMessage msg;
     do {
@@ -438,36 +440,41 @@ android::base::Result<InputMessage> InputChannel::receiveMessage() {
         ALOGD_IF(DEBUG_CHANNEL_MESSAGES, "channel '%s' ~ receive message failed, errno=%d",
                  name.c_str(), errno);
         if (error == EAGAIN || error == EWOULDBLOCK) {
-            return android::base::Error(WOULD_BLOCK);
+            return std::unexpected(WOULD_BLOCK);
         }
         if (error == EPIPE) {
-            return android::base::ResultError("Got EPIPE", DEAD_OBJECT);
+            ALOGW("receiveMessage failed: Got EPIPE");
+            return std::unexpected(DEAD_OBJECT);
         }
         if (error == ENOTCONN) {
-            return android::base::ResultError("Got ENOTCONN", DEAD_OBJECT);
+            ALOGW("receiveMessage failed: Got ENOTCONN");
+            return std::unexpected(DEAD_OBJECT);
         }
         if (error == ECONNREFUSED) {
-            return android::base::ResultError("Got ECONNREFUSED", DEAD_OBJECT);
+            ALOGW("receiveMessage failed: Got ECONNREFUSED");
+            return std::unexpected(DEAD_OBJECT);
         }
         if (error == ECONNRESET) {
+            ALOGW("receiveMessage failed: Got ECONNRESET");
             // This means that the client has closed the channel while there was
             // still some data in the buffer. In most cases, subsequent reads
             // would result in more data. However, that is not guaranteed, so we
             // should not return WOULD_BLOCK here to try again.
-            return android::base::ResultError("Got ECONNRESET", DEAD_OBJECT);
+            return std::unexpected(DEAD_OBJECT);
         }
-        return android::base::Error(-error);
+        ALOGW("receiveMessage failed: %s", strerror(error));
+        return std::unexpected(-error);
     }
 
     if (nRead == 0) { // check for EOF
         LOG_IF(INFO, DEBUG_CHANNEL_MESSAGES)
                 << "channel '" << name << "' ~ receive message failed because peer was closed";
-        return android::base::ResultError("::recv returned 0", DEAD_OBJECT);
+        return std::unexpected(DEAD_OBJECT);
     }
 
     if (!msg.isValid(nRead)) {
         ALOGE("channel '%s' ~ received invalid message of size %zd", name.c_str(), nRead);
-        return android::base::Error(BAD_VALUE);
+        return std::unexpected(BAD_VALUE);
     }
 
     ALOGD_IF(DEBUG_CHANNEL_MESSAGES, "channel '%s' ~ received message of type %s", name.c_str(),
@@ -753,14 +760,15 @@ status_t InputPublisher::publishTouchModeEvent(uint32_t seq, int32_t eventId, bo
     return mChannel->sendMessage(&msg);
 }
 
-android::base::Result<InputPublisher::ConsumerResponse> InputPublisher::receiveConsumerResponse() {
-    android::base::Result<InputMessage> result = mChannel->receiveMessage();
+std::expected<InputPublisher::ConsumerResponse, status_t>
+InputPublisher::receiveConsumerResponse() {
+    std::expected<InputMessage, status_t> result = mChannel->receiveMessage();
     if (!result.has_value()) {
-        if (debugTransportPublisher() && result.error().code() != WOULD_BLOCK) {
+        if (debugTransportPublisher() && result.error() != WOULD_BLOCK) {
             LOG(INFO) << "channel '" << mChannel->getName() << "' publisher ~ " << __func__ << ": "
-                      << result.error().message();
+                      << statusToString(result.error());
         }
-        return result.error();
+        return std::unexpected(result.error());
     }
 
     const InputMessage& msg = *result;
@@ -787,7 +795,7 @@ android::base::Result<InputPublisher::ConsumerResponse> InputPublisher::receiveC
 
     ALOGE("channel '%s' publisher ~ Received unexpected %s message from consumer",
           mChannel->getName().c_str(), ftl::enum_string(msg.header.type).c_str());
-    return android::base::Error(UNKNOWN_ERROR);
+    return std::unexpected(UNKNOWN_ERROR);
 }
 
 std::ostream& operator<<(std::ostream& out, const InputMessage& msg) {

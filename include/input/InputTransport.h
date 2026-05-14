@@ -28,11 +28,11 @@
  * The InputConsumer is used by the application to receive events from the input dispatcher.
  */
 
+#include <expected>
 #include <string>
 #include <unordered_map>
 
 #include <android-base/chrono_utils.h>
-#include <android-base/result.h>
 #include <android-base/unique_fd.h>
 
 #include <android/os/InputChannelCore.h>
@@ -278,7 +278,7 @@ public:
      * Return DEAD_OBJECT if the channel's peer has been closed.
      * Other errors probably indicate that the channel is broken.
      */
-    virtual android::base::Result<InputMessage> receiveMessage();
+    virtual std::expected<InputMessage, status_t> receiveMessage();
 
     /* Tells whether there is a message in the channel available to be received.
      *
@@ -451,7 +451,7 @@ public:
      *         DEAD_OBJECT if the channel's peer has been closed.
      *         Other errors probably indicate that the channel is broken.
      */
-    android::base::Result<ConsumerResponse> receiveConsumerResponse();
+    std::expected<ConsumerResponse, status_t> receiveConsumerResponse();
 
 private:
     std::unique_ptr<InputChannel> mChannel;

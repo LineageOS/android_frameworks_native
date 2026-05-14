@@ -337,7 +337,7 @@ private:
 
             auto [result, unfinishedInputMessages] =
                     mInputConsumer->consume(&mInputEventFactory, true, -1, &seqId, &ev);
-            if (!result.ok()) {
+            if (!result.has_value()) {
                 return nullptr;
             }
             status_t status = mInputConsumer->sendFinishedSignal(seqId, true);

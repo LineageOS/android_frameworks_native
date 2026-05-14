@@ -26,6 +26,7 @@
 #include <input/InputConsumer.h>
 #include <input/InputTransport.h>
 #include <input/ScopedFlagOverride.h>
+#include <utils/Errors.h>
 
 using namespace std::chrono_literals;
 
@@ -156,9 +157,9 @@ void TouchResamplingTest::publishInputEventEntries(const std::vector<InputEventE
 void TouchResamplingTest::receiveResponseUntilSequence(uint32_t seq) {
     size_t consumedEvents = 0;
     while (consumedEvents < 100) {
-        android::base::Result<InputPublisher::ConsumerResponse> response =
+        std::expected<InputPublisher::ConsumerResponse, status_t> response =
                 mPublisher->receiveConsumerResponse();
-        ASSERT_THAT(response, Ok());
+        ASSERT_TRUE(response.has_value());
         ASSERT_TRUE(std::holds_alternative<InputPublisher::Finished>(*response));
         const InputPublisher::Finished& finish = std::get<InputPublisher::Finished>(*response);
         ASSERT_TRUE(finish.handled)
@@ -190,7 +191,7 @@ void TouchResamplingTest::consumeInputEventEntries(const std::vector<InputEventE
         // When consumeBatches is false, mConsumer->consume only returns an event if a NEW message
         // is received from the channel *and* that message is either not batchable
         // (e.g., DOWN, UP) or causes a pending batch to be flushed.
-        if (!result.ok() && result.error().code() == WOULD_BLOCK) {
+        if (!result.has_value() && result.error() == WOULD_BLOCK) {
             // This is the common case if no new message has arrived on the channel
             // since the last call. No event should have been produced.
             ASSERT_TRUE(entries.empty())
@@ -201,16 +202,16 @@ void TouchResamplingTest::consumeInputEventEntries(const std::vector<InputEventE
 
         // If not WOULD_BLOCK, an event must have been consumed. This implies a new message
         // arrived and was processed, resulting in an event.
-        ASSERT_THAT(result, Ok()) << "consume(consumeBatches=false) failed unexpectedly: "
-                                  << result.error().message();
+        ASSERT_TRUE(result.has_value()) << "consume(consumeBatches=false) failed unexpectedly: "
+                                        << statusToString(result.error());
         ASSERT_FALSE(entries.empty()) << "consume(consumeBatches=false) returned an event, but the "
                                          "expected entries list is empty.";
     } else { // consumeBatches == true
         // When consumeBatches is true, mConsumer->consume will always try to produce an event
         // from any buffered batches if the channel has no new messages (WOULD_BLOCK).
         // An error result here would likely indicate a more serious issue like NO_MEMORY.
-        ASSERT_THAT(result, Ok()) << "consume(consumeBatches=true) failed unexpectedly: "
-                                  << result.error().message();
+        ASSERT_TRUE(result.has_value()) << "consume(consumeBatches=true) failed unexpectedly: "
+                                        << statusToString(result.error());
 
         if (event == nullptr) {
             // This means consumeBatch was called but determined no batched events were ready
