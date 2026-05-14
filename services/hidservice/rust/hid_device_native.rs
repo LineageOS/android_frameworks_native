@@ -320,7 +320,7 @@ impl HidDeviceNative {
             // SAFETY:
             // `raw_fd` is derived from `session` which is guaranteed to be a valid file
             // descriptor as long as the device is open and the lock is held.
-            unsafe { raw_hid::write_feature_report(raw_fd, &report_buffer) }.map_err(|e| {
+            unsafe { raw_hid::write_feature_report(raw_fd, &mut report_buffer) }.map_err(|e| {
                 log::error!("Error writing a feature report, received error: {}", e);
                 HidError::IoError(e.into())
             })?;
@@ -398,7 +398,7 @@ impl HidDeviceNative {
             // SAFETY:
             // `raw_fd` is derived from `session` which is guaranteed to be a valid file
             // descriptor as long as the device is open and the lock is held.
-            unsafe { raw_hid::write_output_report(raw_fd, &report_buffer) }.map_err(|e| {
+            unsafe { raw_hid::write_output_report(raw_fd, &mut report_buffer) }.map_err(|e| {
                 log::error!("Error writing an output report, received error: {}", e);
                 HidError::IoError(e.into())
             })?;
