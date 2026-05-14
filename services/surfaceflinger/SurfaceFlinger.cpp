@@ -4645,16 +4645,7 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
         if (const auto virtualDisplayIdVariant = display->getVirtualDisplayIdVariant()) {
             releaseVirtualDisplay(*virtualDisplayIdVariant);
         } else {
-            const bool wasPacesetter =
-                    mScheduler->getPacesetterDisplayId() == display->getPhysicalId();
             mScheduler->unregisterDisplay(display->getPhysicalId());
-
-            // Pacesetter display designation migrates automatically if the current pacesetter is
-            // removed from the scheduler.
-            if (wasPacesetter) {
-                onNewPacesetterDisplay();
-            }
-            // Front-internal displays cannot be removed and thus can't change here.
         }
 
         if (display->isRefreshable()) {
@@ -4813,6 +4804,7 @@ void SurfaceFlinger::processDisplayChangesLocked() {
     // Apply the current color matrix to any added or changed display.
     mCurrentState.colorMatrixChanged = true;
 
+    const PhysicalDisplayId oldPacesetterId = mScheduler->getPacesetterDisplayId();
     for (const auto& [displayToken, drawingState] : drawingDisplays) {
         if (const auto currentState = currentDisplays.get(displayToken)) {
             processDisplayChanged(displayToken, *currentState, drawingState);
@@ -4828,6 +4820,12 @@ void SurfaceFlinger::processDisplayChangesLocked() {
     }
 
     mDrawingState.displays = mCurrentState.displays;
+
+    // Pacesetter display designation migrates automatically if the current pacesetter is
+    // added or removed from the scheduler.
+    if (mScheduler->getPacesetterDisplayId() != oldPacesetterId) {
+        onNewPacesetterDisplay();
+    }
 }
 
 void SurfaceFlinger::commitTransactionsLocked(uint32_t transactionFlags) {
