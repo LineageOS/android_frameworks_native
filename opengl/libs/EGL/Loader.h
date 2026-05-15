@@ -47,6 +47,8 @@ public:
     static Loader& getInstance();
     ~Loader();
 
+    static bool should_unload_system_driver(egl_connection_t* cnx);
+
     void* open(egl_connection_t* cnx);
     void close(egl_connection_t* cnx);
 

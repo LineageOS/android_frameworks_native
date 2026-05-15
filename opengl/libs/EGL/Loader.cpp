@@ -167,11 +167,12 @@ Loader::~Loader() {
 }
 
 // Check whether the loaded system drivers should be unloaded in order to
-// load ANGLE or the updatable graphics drivers.
-// If ANGLE namespace is set, it means the application is identified to run on top of ANGLE.
-// If updatable graphics driver namespace is set, it means the application is identified to
-// run on top of updatable graphics drivers.
-static bool should_unload_system_driver(egl_connection_t* cnx) {
+// load the driver that the app requests, for example:
+// 1. app requests to use ANGLE in an apk
+// 2. app requests to use an updated driver
+// 3. system driver is not ANGLE, but app requests to use ANGLE
+// 4. system driver is ANGLE, but app requests to use non-ANGLE
+bool Loader::should_unload_system_driver(egl_connection_t* cnx) {
     // Return false if the system driver has been unloaded once.
     if (cnx->systemDriverUnloaded) {
         return false;
@@ -185,7 +186,7 @@ static bool should_unload_system_driver(egl_connection_t* cnx) {
         return false;
     }
 
-    // Return true if ANGLE namespace is set.
+    // Return true if ANGLE namespace is set. It means app requests to use ANGLE packaged in an apk
     android_namespace_t* ns = android::GraphicsEnv::getInstance().getAngleNamespace();
     if (ns) {
         // Unless the default GLES driver is ANGLE and the process should use system ANGLE, since
@@ -201,9 +202,6 @@ static bool should_unload_system_driver(egl_connection_t* cnx) {
     }
 
     // Return true if app requests to use ANGLE, but ANGLE is not loaded.
-    // Difference with the case above is on devices that don't have an ANGLE apk installed,
-    // ANGLE namespace is not set. In that case if ANGLE in system partition is not loaded,
-    // we should unload the system driver first, and then load ANGLE from system partition.
     if (!cnx->angleLoaded && android::GraphicsEnv::getInstance().shouldUseAngle()) {
         return true;
     }
