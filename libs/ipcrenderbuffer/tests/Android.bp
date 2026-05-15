@@ -28,9 +28,6 @@ cc_test {
         "libgui",
         "liblog",
         "libbinder",
-        "libperfetto",
-        "libtracing_perfetto",
-        "libperfetto_c",
         "libandroid",
         "libjnigraphics",
     ],
@@ -40,9 +37,8 @@ cc_test {
     ],
 
     static_libs: [
-        "libgmock",
-        "libipcrenderbuffer_static",
-        "libperfetto_client_experimental",
+        "libipcrenderbuffer_test_lib",
         "libskia",
+        "libgmock",
     ],
 }
