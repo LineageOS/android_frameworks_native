@@ -368,12 +368,14 @@ void Scheduler::unregisterDisplay(PhysicalDisplayId displayId) {
                                         .follower_arbitrary_refresh_rate_selection_combined()};
     demotePacesetterDisplay(kPromotionParams);
 
+    RefreshRateSelectorPtr selectorPtr;
     {
         std::scoped_lock lock(mDisplayLock);
 
         if (FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined()) {
-            mDisplays.get(displayId).transform(
-                    ftl::unit_fn([](Display& display) { display.selectorPtr->stopIdleTimer(); }));
+            mDisplays.get(displayId).transform(ftl::unit_fn([&selectorPtr](Display& display) {
+                selectorPtr = std::move(display.selectorPtr);
+            }));
         }
 
         mDisplays.erase(displayId);
@@ -387,6 +389,13 @@ void Scheduler::unregisterDisplay(PhysicalDisplayId displayId) {
             mForcedPacesetterDisplayId.reset();
         }
     }
+
+    if (selectorPtr) {
+        // Idle timer should not be stopped while holding the `mDisplayLock` to avoid deadlock
+        // caused by the timer callback also trying to acquire it.
+        selectorPtr->stopIdleTimer();
+    }
+
     promotePacesetterDisplay(kPromotionParams);
 
     {
