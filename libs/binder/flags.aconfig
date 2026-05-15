@@ -7,14 +7,6 @@ package: "android.os.binder.flags"
 container: "system"
 
 flag {
-    name: "enable_frozen_object_error"
-    namespace: "system_performance"
-    description: "Exposes BR_FROZEN_OBJECT to the framwork."
-    is_fixed_read_only: true
-    bug: "449200336"
-}
-
-flag {
     name: "binder_stats_v3"
     namespace: "system_performance"
     description: "Add Latency histogram, main thread detection and proc_state detection in native binder stats "

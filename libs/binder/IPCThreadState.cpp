@@ -101,10 +101,6 @@ namespace {
         return false;
 #endif
     }
-
-    bool enableFrozenObjectErrorCode() {
-        return android::os::binder::flags::enable_frozen_object_error();
-    }
 }
 
 // Static const and functions will be optimized out if not used,
@@ -1193,7 +1189,7 @@ status_t IPCThreadState::waitForResponse(Parcel *reply, status_t *acquireResult)
             goto finish;
 
         case BR_FROZEN_REPLY:
-            err = enableFrozenObjectErrorCode() ? FROZEN_OBJECT : FAILED_TRANSACTION;
+            err = FROZEN_OBJECT;
             goto finish;
 
         case BR_ACQUIRE_RESULT:
