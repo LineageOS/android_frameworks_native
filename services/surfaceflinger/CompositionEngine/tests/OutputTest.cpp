@@ -1121,9 +1121,9 @@ struct OutputPrepareFrameAsyncTest : public testing::Test {
                 chooseCompositionStrategyAsync,
                 std::future<bool>(std::optional<android::HWComposer::DeviceRequestedChanges>*));
         MOCK_METHOD3(composeSurfaces,
-                     std::optional<base::unique_fd>(const Region&,
-                                                    std::shared_ptr<renderengine::ExternalTexture>,
-                                                    base::unique_fd&));
+                     base::expected<base::unique_fd, status_t>(const Region&,
+                                                               std::shared_ptr<renderengine::ExternalTexture>,
+                                                               base::unique_fd&));
         MOCK_METHOD0(resetCompositionStrategy, void());
     };
 
@@ -3008,9 +3008,9 @@ struct OutputDevOptRepaintFlashTest : public testing::Test {
         // mock implementations.
         MOCK_METHOD(Region, getDirtyRegion, (), (const));
         MOCK_METHOD3(composeSurfaces,
-                     std::optional<base::unique_fd>(const Region&,
-                                                    std::shared_ptr<renderengine::ExternalTexture>,
-                                                    base::unique_fd&));
+                     base::expected<base::unique_fd, status_t>(const Region&,
+                                                               std::shared_ptr<renderengine::ExternalTexture>,
+                                                               base::unique_fd&));
         MOCK_METHOD(void, presentFrameAndReleaseLayers, (bool flushEvenWhenDisabled));
         MOCK_METHOD0(prepareFrame, void());
         MOCK_METHOD0(updateProtectedContentState, void());
@@ -3094,9 +3094,9 @@ struct OutputFinishFrameTest : public testing::Test {
         // Sets up the helper functions called by the function under test to use
         // mock implementations.
         MOCK_METHOD3(composeSurfaces,
-                     std::optional<base::unique_fd>(const Region&,
-                                                    std::shared_ptr<renderengine::ExternalTexture>,
-                                                    base::unique_fd&));
+                     base::expected<base::unique_fd, status_t>(const Region&,
+                                                               std::shared_ptr<renderengine::ExternalTexture>,
+                                                               base::unique_fd&));
         MOCK_METHOD(void, presentFrameAndReleaseLayers, (bool flushEvenWhenDisabled), (override));
         MOCK_METHOD0(updateProtectedContentState, void());
         MOCK_METHOD2(dequeueRenderBuffer,
@@ -3133,7 +3133,8 @@ TEST_F(OutputFinishFrameTest, takesEarlyOutifComposeSurfacesReturnsNoFence) {
     mOutput.mState.isEnabled = true;
     EXPECT_CALL(mOutput, updateProtectedContentState());
     EXPECT_CALL(mOutput, dequeueRenderBuffer(_, _)).WillOnce(Return(true));
-    EXPECT_CALL(mOutput, composeSurfaces(RegionEq(Region::INVALID_REGION), _, _));
+    EXPECT_CALL(mOutput, composeSurfaces(RegionEq(Region::INVALID_REGION), _, _))
+            .WillOnce(Return(base::unexpected(BAD_VALUE)));
 
     impl::GpuCompositionResult result;
     mOutput.finishFrame(std::move(result));
@@ -3695,9 +3696,9 @@ struct OutputComposeSurfacesTest : public testing::Test {
     };
 
     struct FenceCheckState : public CallOrderStateMachineHelper<TestType, FenceCheckState> {
-        void expectNoFenceWasReturned() { EXPECT_FALSE(getInstance()->mReadyFence); }
+        void expectNoFenceWasReturned() { EXPECT_FALSE(getInstance()->mReadyFence.has_value()); }
 
-        void expectAFenceWasReturned() { EXPECT_TRUE(getInstance()->mReadyFence); }
+        void expectAFenceWasReturned() { EXPECT_TRUE(getInstance()->mReadyFence.has_value()); }
     };
 
     // Call this member function to start using the mini-DSL defined above.
@@ -3737,7 +3738,7 @@ struct OutputComposeSurfacesTest : public testing::Test {
                                      renderengine::impl::ExternalTexture::Usage::READABLE |
                                              renderengine::impl::ExternalTexture::Usage::WRITEABLE);
 
-    std::optional<base::unique_fd> mReadyFence;
+    base::expected<base::unique_fd, status_t> mReadyFence;
 };
 
 const Rect OutputComposeSurfacesTest::kDefaultOutputFrame{1001, 1002, 1003, 1004};

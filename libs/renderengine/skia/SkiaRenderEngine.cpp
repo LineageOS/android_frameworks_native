@@ -1715,19 +1715,24 @@ void SkiaRenderEngine::drawLayersInternal(
 
     LOG_THREAD_STATE_AND_CRASH_IF(activeSurface != dstSurface);
 
-    auto drawFence = sp<Fence>::make(flushAndSubmit(context, displayIdForTrace, options));
-    trace(drawFence);
-    FenceTimePtr fenceTime = FenceTime::makeValid(drawFence);
-    for (const auto& layer : layers) {
-        if (FlagManager::getInstance().monitor_buffer_fences()) {
-            if (layer.source.buffer.buffer) {
-                layer.source.buffer.buffer->getBuffer()
-                        ->getDependencyMonitor()
-                        .addAccessCompletion(fenceTime, "RE");
+    auto res = flushAndSubmit(context, displayIdForTrace, options);
+    if (res.has_value()) {
+        auto drawFence = sp<Fence>::make(std::move(res.value()));
+        trace(drawFence);
+        FenceTimePtr fenceTime = FenceTime::makeValid(drawFence);
+        for (const auto& layer : layers) {
+            if (FlagManager::getInstance().monitor_buffer_fences()) {
+                if (layer.source.buffer.buffer) {
+                    layer.source.buffer.buffer->getBuffer()
+                            ->getDependencyMonitor()
+                            .addAccessCompletion(fenceTime, "RE");
+                }
             }
         }
+        resultPromise->set_value(std::move(drawFence));
+    } else {
+        resultPromise->set_value(base::unexpected(res.error()));
     }
-    resultPromise->set_value(std::move(drawFence));
 
     if (mRenderDocCaptureNextFrame) {
         mRenderDoc.endFrameCapture();
@@ -1797,9 +1802,14 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
         canvas->drawPaint(paint);
     }
 
-    auto sharedFence = sp<Fence>::make(flushAndSubmit(context, "<tonemapAndDrawGainmap>", options));
-    trace(sharedFence);
-    resultPromise->set_value(std::move(sharedFence));
+    auto res = flushAndSubmit(context, "<tonemapAndDrawGainmap>", options);
+    if (res.has_value()) {
+        auto sharedFence = sp<Fence>::make(std::move(res.value()));
+        trace(sharedFence);
+        resultPromise->set_value(std::move(sharedFence));
+    } else {
+        resultPromise->set_value(base::unexpected(res.error()));
+    }
 }
 
 size_t SkiaRenderEngine::getMaxTextureSize() const {

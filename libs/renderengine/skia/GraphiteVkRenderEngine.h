@@ -42,9 +42,11 @@ protected:
     // If DrawingOptions::canDropGpuWork is set, this will only snap a recording. This executes most
     // of the CPU work required for a draw (including preparing resources like pipelines), without
     // actually submitting the GPU work. This optimization should be used during prewarming.
-    base::unique_fd flushAndSubmit(SkiaGpuContext* context, const std::string& outputName,
-                                   const ftl::Flags<DrawingOptions> options) override;
+    base::expected<base::unique_fd, status_t> flushAndSubmit(
+            SkiaGpuContext* context, const std::string& outputName,
+            const ftl::Flags<DrawingOptions> options) override;
     void appendBackendSpecificInfoToDump(std::string& result) override;
+
 
 private:
     friend class GraphiteVkRenderEngineTestUtils;

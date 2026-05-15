@@ -227,9 +227,9 @@ void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fe
     mStagedWaitSemaphores.push_back(beSemaphore);
 }
 
-base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
-                                                       const std::string& outputName,
-                                                       const ftl::Flags<DrawingOptions> options) {
+base::expected<base::unique_fd, status_t> GraphiteVkRenderEngine::flushAndSubmit(
+        SkiaGpuContext* context, const std::string& outputName,
+        const ftl::Flags<DrawingOptions> options) {
     std::unique_ptr<graphite::Recording> recording = context->graphiteRecorder()->snap();
 
     // Skip insertRecording/submit, if possible (e.g. during pipeline prewarming).

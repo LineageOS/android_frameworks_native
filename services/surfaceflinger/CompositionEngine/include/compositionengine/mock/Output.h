@@ -118,9 +118,9 @@ public:
     MOCK_METHOD1(finishFrame, void(GpuCompositionResult&&));
 
     MOCK_METHOD3(composeSurfaces,
-                 std::optional<base::unique_fd>(const Region&,
-                                                std::shared_ptr<renderengine::ExternalTexture>,
-                                                base::unique_fd&));
+                 base::expected<base::unique_fd, status_t>(const Region&,
+                                                           std::shared_ptr<renderengine::ExternalTexture>,
+                                                           base::unique_fd&));
     MOCK_CONST_METHOD0(getSkipColorTransform, bool());
 
     MOCK_METHOD(void, presentFrameAndReleaseLayers, (bool flushEvenWhenDisabled));

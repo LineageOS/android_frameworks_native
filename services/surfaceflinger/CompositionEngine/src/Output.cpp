@@ -1249,10 +1249,10 @@ GpuCompositionResult Output::prepareFrameAsync() {
     const bool dequeueSucceeded = dequeueRenderBuffer(&bufferFence, &buffer);
     GpuCompositionResult compositionResult;
     if (dequeueSucceeded) {
-        std::optional<base::unique_fd> optFd =
+        base::expected<base::unique_fd, status_t> readyFence =
                 composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
-        if (optFd) {
-            compositionResult.fence = std::move(*optFd);
+        if (readyFence.has_value()) {
+            compositionResult.fence = std::move(readyFence.value());
         }
     }
 
@@ -1317,11 +1317,11 @@ void Output::finishFrame(GpuCompositionResult&& result) {
         return;
     }
 
-    std::optional<base::unique_fd> optReadyFence;
+    base::expected<base::unique_fd, status_t> readyFence;
     std::shared_ptr<renderengine::ExternalTexture> buffer;
     base::unique_fd bufferFence;
     if (outputState.strategyPrediction == CompositionStrategyPredictionState::SUCCESS) {
-        optReadyFence = std::move(result.fence);
+        readyFence = std::move(result.fence);
     } else {
         if (result.bufferAvailable()) {
             buffer = std::move(result.buffer);
@@ -1334,13 +1334,13 @@ void Output::finishFrame(GpuCompositionResult&& result) {
         }
         // Repaint the framebuffer (if needed), getting the optional fence for when
         // the composition completes.
-        optReadyFence = composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
+        readyFence = composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
     }
-    if (!optReadyFence) {
+    if (!readyFence.has_value()) {
         return;
     }
     // swap buffers (presentation)
-    mRenderSurface->queueBuffer(std::move(*optReadyFence), getHdrSdrRatio(buffer));
+    mRenderSurface->queueBuffer(std::move(readyFence.value()), getHdrSdrRatio(buffer));
 }
 
 void Output::updateProtectedContentState() {
@@ -1382,7 +1382,7 @@ bool Output::dequeueRenderBuffer(base::unique_fd* bufferFence,
     return true;
 }
 
-std::optional<base::unique_fd> Output::composeSurfaces(
+base::expected<base::unique_fd, status_t> Output::composeSurfaces(
         const Region& debugRegion, std::shared_ptr<renderengine::ExternalTexture> tex,
         base::unique_fd& fd) {
     SFTRACE_CALL();
@@ -1403,7 +1403,7 @@ std::optional<base::unique_fd> Output::composeSurfaces(
         ALOGW("Buffer not valid for display [%s], bailing out of "
               "client composition for this frame",
               mName.c_str());
-        return {};
+        return base::unexpected(BAD_VALUE);
     }
 
     ALOGV("hasClientComposition");
@@ -1467,6 +1467,9 @@ std::optional<base::unique_fd> Output::composeSurfaces(
                                .drawLayers(clientCompositionDisplay, clientRenderEngineLayers, tex,
                                            std::move(fd))
                                .get();
+    if (!fenceResult.has_value()) {
+        return base::unexpected(fenceResult.error());
+    }
 
     if (mClientCompositionRequestCache && fenceStatus(fenceResult) != NO_ERROR) {
         // If rendering was not successful, remove the request from the cache.

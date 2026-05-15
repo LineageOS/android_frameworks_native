@@ -20,6 +20,7 @@
 #include <renderengine/RenderEngine.h>
 #include <ui/HdrRenderTypeUtils.h>
 
+#include <android-base/expected.h>
 #include <android-base/thread_annotations.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <gui/OoprQueue.h>
@@ -32,6 +33,7 @@
 #include <renderengine/ExternalTexture.h>
 #include <renderengine/RenderEngine.h>
 #include <sys/types.h>
+#include <utils/Errors.h>
 
 #include <memory>
 #include <mutex>
@@ -123,8 +125,9 @@ protected:
     virtual bool useProtectedContextImpl(GrProtected isProtected) = 0;
     virtual void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
                                const ftl::Flags<DrawingOptions> options) = 0;
-    virtual base::unique_fd flushAndSubmit(SkiaGpuContext* context, const std::string& outputName,
-                                           const ftl::Flags<DrawingOptions> options) = 0;
+    virtual base::expected<base::unique_fd, status_t> flushAndSubmit(
+            SkiaGpuContext* context, const std::string& outputName,
+            const ftl::Flags<DrawingOptions> options) = 0;
     virtual void appendBackendSpecificInfoToDump(std::string& result) = 0;
 
     size_t getMaxTextureSize() const override final;
