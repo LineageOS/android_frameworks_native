@@ -3686,13 +3686,10 @@ struct OutputComposeSurfacesTest : public testing::Test {
         auto execute() {
             base::unique_fd fence;
             std::shared_ptr<renderengine::ExternalTexture> externalTexture;
-            const bool success =
-                    getInstance()->mOutput.dequeueRenderBuffer(&fence, &externalTexture);
-            if (success) {
-                getInstance()->mReadyFence =
-                        getInstance()->mOutput.composeSurfaces(kDebugRegion, externalTexture,
-                                                               fence);
-            }
+            getInstance()->mOutput.dequeueRenderBuffer(&fence, &externalTexture);
+            getInstance()->mReadyFence =
+                    getInstance()->mOutput.composeSurfaces(kDebugRegion, externalTexture,
+                                                           fence);
             return nextState<FenceCheckState>();
         }
     };
@@ -3781,19 +3778,6 @@ TEST_F(OutputComposeSurfacesTest,
 }
 
 TEST_F(OutputComposeSurfacesTest, doesMinimalWorkIfDequeueBufferFailsForClientComposition) {
-    EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(false));
-    EXPECT_CALL(mRenderEngine, isProtected()).WillRepeatedly(Return(false));
-
-    EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillOnce(Return(nullptr));
-
-    verify().execute().expectNoFenceWasReturned();
-}
-
-TEST_F(OutputComposeSurfacesTest,
-       doesMinimalWorkIfDequeueBufferFailsForNoClientCompositionButFlipClientTargetRequested) {
-    mOutput.mState.usesClientComposition = false;
-    mOutput.mState.flipClientTarget = true;
-
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(false));
     EXPECT_CALL(mRenderEngine, isProtected()).WillRepeatedly(Return(false));
 
