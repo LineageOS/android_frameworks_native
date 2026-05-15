@@ -586,6 +586,7 @@ const std::map<int, int> VirtualKeyboard::KEY_CODE_MAPPING = {
         {AKEYCODE_VOLUME_DOWN, KEY_VOLUMEDOWN},
         {AKEYCODE_VOLUME_UP, KEY_VOLUMEUP},
         {AKEYCODE_MEDIA_PLAY_PAUSE, KEY_PLAYPAUSE},
+        {AKEYCODE_ACCESSIBILITY, KEY_ACCESSIBILITY},
 };
 
 VirtualKeyboard::VirtualKeyboard(unique_fd fd) : VirtualInputDevice(std::move(fd)) {}
