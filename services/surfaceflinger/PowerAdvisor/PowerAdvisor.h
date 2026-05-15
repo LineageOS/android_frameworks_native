@@ -67,7 +67,6 @@ public:
     // set before onBootFinished, which gates all methods that run on threads other than SF main
     virtual bool usePowerHintSession() = 0;
     virtual bool supportsPowerHintSession() = 0;
-    virtual bool supportsGpuReporting() = 0;
     virtual void setOptimizeForPerformance(bool enabled) = 0;
 
     // Sends a power hint that updates to the target work duration for the frame
@@ -158,7 +157,6 @@ public:
     bool isUsingExpensiveRendering() override { return mNotifiedExpensiveRendering; };
     bool usePowerHintSession() override;
     bool supportsPowerHintSession() override;
-    bool supportsGpuReporting() override;
     void setOptimizeForPerformance(bool enabled) override;
     void updateTargetWorkDuration(Duration targetDuration) override;
     void reportActualWorkDuration() override;
