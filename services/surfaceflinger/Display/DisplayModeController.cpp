@@ -211,8 +211,11 @@ bool DisplayModeController::isModeSetPending(PhysicalDisplayId displayId) const 
     return getPendingMode(displayId).has_value();
 }
 
-scheduler::FrameRateMode DisplayModeController::getActiveMode(PhysicalDisplayId displayId) const {
-    return selectorPtrFor(displayId)->getActiveMode();
+ftl::Optional<scheduler::FrameRateMode> DisplayModeController::getActiveMode(
+        PhysicalDisplayId displayId) const {
+    std::lock_guard lock(mDisplayLock);
+    return mDisplays.get(displayId).transform(
+            [](const DisplayPtr& displayPtr) { return displayPtr->selectorPtr->getActiveMode(); });
 }
 
 auto DisplayModeController::desiredModeMatches(PhysicalDisplayId displayId,

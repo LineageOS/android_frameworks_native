@@ -102,7 +102,7 @@ MATCHER_P2(HasActiveMode, dmc, modeId, "") {
         return false;
     }
 
-    if (dmc->getActiveMode(displayId).modePtr->getId() != modeId) {
+    if (dmc->getActiveMode(displayId)->modePtr->getId() != modeId) {
         *result_listener << "Settled to unexpected active mode " << ftl::to_underlying(modeId);
         return false;
     }
