@@ -412,7 +412,15 @@ impl InputVerifier {
                 // For compatibility reasons, we allow HOVER_MOVE without a prior HOVER_ENTER.
                 // If there was no prior HOVER_ENTER, just start a new hovering pointer.
                 let it = self.hovering_pointer_ids_by_device.entry(event.device_id).or_default();
-                it.insert(event.pointer_properties[0].id);
+                let pointer_id = event.pointer_properties[0].id;
+                if !it.is_empty() && !it.contains(&pointer_id) {
+                    return Err(format!(
+                        "{}: Got HOVER_MOVE with pointerId {}, but another pointer id ({:?}) \
+                        is already hovering for device {:?}.",
+                        self.name, pointer_id, it, event.device_id
+                    ));
+                }
+                it.insert(pointer_id);
             }
             MotionAction::HoverExit => {
                 if !self.hovering_pointer_ids_by_device.contains_key(&event.device_id) {
@@ -423,7 +431,13 @@ impl InputVerifier {
                 }
                 let pointer_id = event.pointer_properties[0].id;
                 let it = self.hovering_pointer_ids_by_device.get_mut(&event.device_id).unwrap();
-                it.remove(&pointer_id);
+                if !it.remove(&pointer_id) {
+                    return Err(format!(
+                        "{}: Got HOVER_EXIT, but pointerId {} is not hovering. \
+                        Hovering pointers: {:?} for device {:?}",
+                        self.name, pointer_id, it, event.device_id
+                    ));
+                }
 
                 if !it.is_empty() {
                     return Err(format!(
@@ -1566,6 +1580,54 @@ mod tests {
                     action: MotionAction::Down,
                     button_state: MotionButton::empty(),
                     ..BASE_MOUSE_EVENT
+                })
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn hover_move_with_different_pointer_id() {
+        let mut verifier = make_test_verifier();
+        assert!(
+            verifier
+                .process_movement(NotifyMotionArgs {
+                    action: MotionAction::HoverEnter,
+                    pointer_properties: &[RustPointerProperties { id: 0 }],
+                    ..BASE_EVENT
+                })
+                .is_ok()
+        );
+
+        assert!(
+            verifier
+                .process_movement(NotifyMotionArgs {
+                    action: MotionAction::HoverMove,
+                    pointer_properties: &[RustPointerProperties { id: 1 }],
+                    ..BASE_EVENT
+                })
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn hover_exit_with_different_pointer_id() {
+        let mut verifier = make_test_verifier();
+        assert!(
+            verifier
+                .process_movement(NotifyMotionArgs {
+                    action: MotionAction::HoverEnter,
+                    pointer_properties: &[RustPointerProperties { id: 0 }],
+                    ..BASE_EVENT
+                })
+                .is_ok()
+        );
+
+        assert!(
+            verifier
+                .process_movement(NotifyMotionArgs {
+                    action: MotionAction::HoverExit,
+                    pointer_properties: &[RustPointerProperties { id: 1 }],
+                    ..BASE_EVENT
                 })
                 .is_err()
         );
