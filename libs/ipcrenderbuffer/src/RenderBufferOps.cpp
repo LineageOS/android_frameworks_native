@@ -2035,16 +2035,27 @@ static SkPath resolvePunchAsPath(const std::vector<IPCRecordingCanvas::ClipEleme
     return resolvedPath;
 }
 
-void IPCRecordingCanvas::recordHolePunch(const SkRRect& rrect) {
+bool IPCRecordingCanvas::tryRecordHolePunch(const SkRRect& rrect, const SkPaint& paint) {
+    OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
+    if (frame->mRecordingList != &frame->mDrawingOps) {
+        return false;
+    }
+
+    auto bm = paint.asBlendMode();
+    if (!bm ||
+        (*bm != SkBlendMode::kClear &&
+         !(*bm == SkBlendMode::kDstOut && paint.getColor4f() == SkColors::kBlack))) {
+        return false;
+    }
+
     IPC_CANVAS_TRACE_CALL;
     assert(mIsRecording);
 
-    OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
     OoprHolePunch* punch =
             mRenderCommandBufferProducer->getRenderRegion()->mCmds.alloc<OoprHolePunch>();
     if (!punch) {
         ALOGE("Failed to allocate hole punch");
-        return;
+        return true; // Return true because it WAS a hole punch, just failed to alloc
     }
 
     punch->op = frame->mRecordingList->mTail;
@@ -2064,7 +2075,7 @@ void IPCRecordingCanvas::recordHolePunch(const SkRRect& rrect) {
             !SetRSpan<uint8_t>(punch->pathData, getCmdBuffer(), (const uint8_t*)data->data(),
                                data->size())) {
             ALOGE("Failed to allocate path data for hole punch");
-            return;
+            return true;
         }
     }
 
@@ -2074,6 +2085,8 @@ void IPCRecordingCanvas::recordHolePunch(const SkRRect& rrect) {
         ALOGI("Recorded hole punch (resolved to %s)",
               punch->kind == kOoprHolePunchRRect ? "RRect" : "Path");
     }
+
+    return true;
 }
 
 #define OOPR_CHECK_CALL(...)                                   \
@@ -2177,11 +2190,7 @@ void IPCRecordingCanvas::onDrawPath(const SkPath& path, const SkPaint& paint) {
     OOPR_CHECK_CALL(createDrawPathOp(getCmdBuffer(), path, paint, &mResourceCache));
 }
 void IPCRecordingCanvas::onDrawRect(const SkRect& rect, const SkPaint& paint) {
-    std::optional<SkBlendMode> blendMode = paint.asBlendMode();
-    OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
-    if (blendMode && *blendMode == SkBlendMode::kClear &&
-        frame->mRecordingList == &frame->mDrawingOps) {
-        recordHolePunch(SkRRect::MakeRect(rect));
+    if (tryRecordHolePunch(SkRRect::MakeRect(rect), paint)) {
         return;
     }
     OOPR_CHECK_CALL(createDrawRectOp(getCmdBuffer(), rect, paint, &mResourceCache));
@@ -2198,11 +2207,7 @@ void IPCRecordingCanvas::onDrawArc(const SkRect& oval, SkScalar startAngle, SkSc
                                     &mResourceCache));
 }
 void IPCRecordingCanvas::onDrawRRect(const SkRRect& rect, const SkPaint& paint) {
-    std::optional<SkBlendMode> blendMode = paint.asBlendMode();
-    OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
-    if (blendMode && *blendMode == SkBlendMode::kClear &&
-        frame->mRecordingList == &frame->mDrawingOps) {
-        recordHolePunch(rect);
+    if (tryRecordHolePunch(rect, paint)) {
         return;
     }
     OOPR_CHECK_CALL(createDrawRRectOp(getCmdBuffer(), rect, paint, &mResourceCache));
