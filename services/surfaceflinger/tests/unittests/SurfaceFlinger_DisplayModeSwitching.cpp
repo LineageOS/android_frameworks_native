@@ -663,5 +663,52 @@ TEST_F(DisplayModeSwitchingTest, updateWorkDuration) {
               std::chrono::nanoseconds(workDuration.maxSfDurationNanos));
 }
 
+TEST_F(DisplayModeSwitchingTest, sameSpecResultsInUnchanged) {
+    SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
+
+    // set display for next part of test.
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(
+                      mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId90,
+                                                   120_Hz)),
+              NO_ERROR);
+
+    mFlinger.commit();
+    mFlinger.commit();
+
+    gui::DisplayModeSpecs specs =
+            mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 60_Hz);
+
+    gui::ISurfaceComposerDefault::ModeSpecsUpdateResult result;
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged);
+
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged);
+}
+
+TEST_F(DisplayModeSwitchingTest, closeSpecResultsInUnchanged) {
+    SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
+
+    // set display for next part of test.
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(
+                      mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId90,
+                                                   120_Hz)),
+              NO_ERROR);
+
+    mFlinger.commit();
+    mFlinger.commit();
+
+    gui::DisplayModeSpecs specs60 =
+            mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 60_Hz);
+    gui::ISurfaceComposerDefault::ModeSpecsUpdateResult result;
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs60, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged);
+
+    gui::DisplayModeSpecs specs59 =
+            mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 61_Hz);
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs59, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged);
+}
+
 } // namespace
 } // namespace android

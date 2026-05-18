@@ -534,6 +534,12 @@ public:
         return mFlinger->setDesiredDisplayModeSpecs(applyToken, {specs}, &result);
     }
 
+    auto setDesiredDisplayModeSpecs(const gui::DisplayModeSpecs& specs,
+                                    gui::ISurfaceComposerDefault::ModeSpecsUpdateResult* result) {
+        sp<IBinder> applyToken = sp<BBinder>::make();
+        return mFlinger->setDesiredDisplayModeSpecs(applyToken, {specs}, result);
+    }
+
     void onNewFrontInternalDisplay(const DisplayDevice* oldFrontInternalDisplayPtr,
                                    const DisplayDevice& newFrontInternalDisplay) {
         Mutex::Autolock lock(mFlinger->mStateLock);
