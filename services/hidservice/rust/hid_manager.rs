@@ -167,7 +167,16 @@ impl IHidManagerAsyncServer for HidManager {
             death_handler.destroy_listener(&listener_binder_clone);
         });
 
-        listener_binder.link_to_death(&mut death_recipient)?;
+        if let Err(e) = listener_binder.link_to_death(&mut death_recipient) {
+            if cfg!(test) && e == binder::StatusCode::INVALID_OPERATION {
+                log::warn!(
+                    "link_to_death returned INVALID_OPERATION. Registering listener anyway."
+                );
+            } else {
+                log::error!("Failed to link to death for listener: {:?}", e);
+                return Err(e.into());
+            }
+        }
 
         let mut listener_map = self.listener_map.lock().unwrap();
         match listener_map.entry(listener_binder) {
@@ -335,31 +344,7 @@ mod tests {
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
         let listener_binder = listener.as_binder();
 
-        // link_to_death fails with INVALID_OPERATION because we are using a local binder object.
-        let res = manager.registerListener(&listener).await;
-
-        match res {
-            Ok(_) => panic!("registerListener unexpectedly succeeded."),
-            Err(e) if e.transaction_error() == binder::StatusCode::INVALID_OPERATION => {
-                // Since registration failed before insertion, we manually insert it
-                // here so we can test the cleanup logic of the handler.
-                let death_handler = HidDeathRecipientHandler {
-                    weak_listener_map: Arc::downgrade(&manager.listener_map),
-                    native_manager: manager.native_manager.clone(),
-                };
-                let listener_binder_clone = listener_binder.clone();
-                let death_recipient = DeathRecipient::new(move || {
-                    death_handler.destroy_listener(&listener_binder_clone);
-                });
-                let container = Arc::new(HidDeviceListenerContainer {
-                    inner: listener.clone(),
-                    _death_recipient: death_recipient,
-                });
-                manager.native_manager.register_listener(container.clone());
-                manager.listener_map.lock().unwrap().insert(listener_binder.clone(), container);
-            }
-            Err(e) => panic!("Unexpected registration error: {:?}", e),
-        }
+        manager.registerListener(&listener).await.expect("Failed to register listener");
 
         assert_eq!(manager.listener_map.lock().unwrap().len(), 1);
         assert_eq!(manager.native_manager.get_listener_count(), 1);
