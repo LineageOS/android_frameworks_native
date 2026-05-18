@@ -251,6 +251,17 @@ class OverrideLayerNames {
     }
 
     void AddImplicitLayer(int priority, const char* name, size_t len) {
+        // Ensure that the layer name was previously found by DiscoverLayers.
+        // Otherwise, vkCreateInstance will fail when it goes to use the layer.
+        std::string layerName(name, len);
+        if (nullptr == FindLayer(layerName.c_str())) {
+            ALOGE(
+                "Skipping the debug layer named \"%s\" because "
+                "it was not found in a known layer library.",
+                layerName.c_str());
+            return;
+        }
+
         if (!GrowImplicitLayerArray(1, 0))
             return;
 
