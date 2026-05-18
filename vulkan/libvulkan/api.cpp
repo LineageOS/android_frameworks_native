@@ -123,7 +123,7 @@ class OverrideLayerNames {
 
         // Add platform and OEM layer names
         uint32_t oplStartIdx = GetEnumeratedLayerCount();
-        for (uint32_t i = oplStartIdx; i < oemAndPlatformLayerCount; i++) {
+        for (uint32_t i = oplStartIdx; i < layersToAdd; i++) {
             names_[name_count_++] = GetLayerProperties(GetLayer(i)).layerName;
         }
 
