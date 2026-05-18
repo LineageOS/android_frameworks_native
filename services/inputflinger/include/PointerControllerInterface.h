@@ -46,8 +46,6 @@ public:
     /**
      * Enum used to differentiate various types of PointerControllers for the transition to
      * using PointerChoreographer.
-     *
-     * TODO(b/293587049): Refactor the PointerController class into different controller types.
      */
     enum class ControllerType {
         // Represents a single mouse pointer.
