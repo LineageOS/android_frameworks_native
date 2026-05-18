@@ -19,6 +19,7 @@
 
 #include <EGL/egl.h>
 #include <stdint.h>
+#include <string>
 
 namespace android {
 
@@ -47,7 +48,8 @@ public:
     static Loader& getInstance();
     ~Loader();
 
-    static bool should_unload_system_driver(egl_connection_t* cnx);
+    static bool should_unload_system_driver(egl_connection_t* cnx,
+                                            const std::string& nativeDriverSuffix);
 
     void* open(egl_connection_t* cnx);
     void close(egl_connection_t* cnx);
