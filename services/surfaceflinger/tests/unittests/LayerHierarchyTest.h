@@ -108,7 +108,6 @@ protected:
                                         .displays = mFrontEndDisplayInfos,
                                         .displayChanges = mHasDisplayChanges,
                                         .globalShadowSettings = globalShadowSettings,
-                                        .supportsBlur = true,
                                         .supportedLayerGenericMetadata = {},
                                         .genericLayerMetadataKeyMap = {}};
         snapshotBuilder.update(args);

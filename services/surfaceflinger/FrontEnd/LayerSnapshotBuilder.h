@@ -68,7 +68,6 @@ public:
         // Set to true if there were display changes since last update.
         bool displayChanges = false;
         const ShadowSettings& globalShadowSettings;
-        bool supportsBlur = true;
         bool forceFullDamage = false;
         std::optional<FloatRect> parentCrop = std::nullopt;
         std::unordered_set<uint32_t> excludeLayerIds;

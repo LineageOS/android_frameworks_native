@@ -1227,14 +1227,9 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
                  layer_state_t::eBackgroundBlurScaleChanged |
                  layer_state_t::eBlurRegionsChanged |
                  layer_state_t::eAlphaChanged)) {
-        snapshot.backgroundBlurRadius = args.supportsBlur
-                ? static_cast<int>(parentSnapshot.color.a * (float)requested.backgroundBlurRadius)
-                : 0;
-        snapshot.backgroundBlurScale = args.supportsBlur
-                ? requested.backgroundBlurScale
-                : 1.0f;
-        // args.supportsBlur can't be used here to remove blur region requests, because otherwise
-        // apps will break.
+        snapshot.backgroundBlurRadius =
+                static_cast<int>(parentSnapshot.color.a * (float)requested.backgroundBlurRadius);
+        snapshot.backgroundBlurScale = requested.backgroundBlurScale;
         snapshot.blurRegions = requested.blurRegions;
         for (auto& region : snapshot.blurRegions) {
             region.alpha = region.alpha * snapshot.color.a;
