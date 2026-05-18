@@ -4676,30 +4676,11 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRates) {
     }
 }
 
-TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRRNonGroupMode) {
-    const bool enableFrameRateOverride = GetParam().enableFrameRateOverride;
-    if (!enableFrameRateOverride) {
-        return;
-    }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, false);
-    const auto selector = createSelector(kModes_1_10_60_90G1_120, kModeId90);
-
-    const std::vector<float> expected = {90.0f, 45.0f, 30.0f, 22.5f};
-    const auto allSupportedFrameRates = selector.getSupportedFrameRates();
-    ASSERT_EQ(expected.size(), allSupportedFrameRates.size());
-    constexpr float kEpsilon = 0.001f;
-    for (size_t i = 0; i < expected.size(); i++) {
-        EXPECT_TRUE(std::abs(expected[i] - allSupportedFrameRates[i]) <= kEpsilon)
-                << "expected " << expected[i] << " received " << allSupportedFrameRates[i];
-    }
-}
-
 TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRRNonGroupMode_FullList) {
     const bool enableFrameRateOverride = GetParam().enableFrameRateOverride;
     if (!enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
     const auto selector = createSelector(kModes_1_10_60_90G1_120, kModeId90);
 
     const std::vector<float> expected = {120.0f, 90.0f, 60.0f, 45.0f, 30.0f, 22.5f, 10.0f, 1.0f};
@@ -4812,7 +4793,6 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesAnchorListArr480) {
 }
 
 TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRRRealDevice) {
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
 
     const DisplayModeId kModeId0{0};
     const DisplayModeId kModeId1{1};
@@ -4866,7 +4846,6 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRR_60_90) {
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
 
     auto selector = createSelector(kModes_60_90, kModeId60);
     const auto allSupportedFrameRates = selector.getSupportedFrameRates();
@@ -4883,7 +4862,7 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRR_120_60) {
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
+
 
     auto selector = createSelector(kModes_60_120, kModeId120);
     const auto allSupportedFrameRates = selector.getSupportedFrameRates();
@@ -4906,7 +4885,7 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesVRR_240_120) {
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
+
 
     const DisplayModeId kModeId0{0};
     const DisplayModeId kModeId1{1};
@@ -4936,7 +4915,7 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRR_MixedResolution) {
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
+
 
     auto selector = createSelector(kModes_60_90_4K, kModeId60);
     const auto allSupportedFrameRates = selector.getSupportedFrameRates();
@@ -4960,7 +4939,7 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesMRR_DifferentGroupsSamePea
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
+
 
     const DisplayModeId kModeId0{0};
     const DisplayModeId kModeId1{1};
@@ -4983,7 +4962,7 @@ TEST_P(RefreshRateSelectorTest, getSupportedFrameRatesVRR_SmallVsyncDiff) {
     if (!GetParam().enableFrameRateOverride) {
         return;
     }
-    SET_FLAG_FOR_TEST(flags::mrr_full_frame_rate_list, true);
+
 
     const DisplayModeId kModeId0{0};
     const DisplayModeId kModeId1{1};

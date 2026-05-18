@@ -1681,8 +1681,7 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
     mPrimaryFrameRates = filterRefreshRates(policy->primaryRanges, "primary");
     mAppRequestFrameRates = filterRefreshRates(policy->appRequestRanges, "app request");
 
-    const bool useMrrFullList =
-            FlagManager::getInstance().mrr_full_frame_rate_list() && !mIsVrrDisplay;
+    const bool useMrrFullList = !mIsVrrDisplay;
     const FpsRange fullRange = useMrrFullList
             ? FpsRange{0_Hz, mGlobalMaxRefreshRateModeIt->second->getPeakFps()}
             : getSupportedFrameRateRangeLocked();
