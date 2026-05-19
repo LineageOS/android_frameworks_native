@@ -343,6 +343,33 @@ void FakeInputDispatcherPolicy::setInterceptKeyBeforeDispatchingResult(
     mInterceptKeyBeforeDispatchingResult = result;
 }
 
+void FakeInputDispatcherPolicy::assertInterceptKeyPolicyFlags(uint32_t expectedFlags) {
+    std::unique_lock lock(mLock);
+    base::ScopedLockAssertion assumeLocked(mLock);
+    std::optional<uint32_t> flags =
+            getItemFromStorageLockedInterruptible(EVENT_SHOULD_OCCUR_TIMEOUT,
+                                                  mInterceptKeyPolicyFlags, lock,
+                                                  mNotifyInterceptKey);
+    ASSERT_TRUE(flags.has_value());
+    ASSERT_EQ(expectedFlags, *flags);
+}
+
+void FakeInputDispatcherPolicy::assertInterceptMotionPolicyFlags(uint32_t expectedFlags) {
+    std::unique_lock lock(mLock);
+    base::ScopedLockAssertion assumeLocked(mLock);
+    std::optional<uint32_t> flags =
+            getItemFromStorageLockedInterruptible(EVENT_SHOULD_OCCUR_TIMEOUT,
+                                                  mInterceptMotionPolicyFlags, lock,
+                                                  mNotifyInterceptMotion);
+    ASSERT_TRUE(flags.has_value());
+    ASSERT_EQ(expectedFlags, *flags);
+}
+
+void FakeInputDispatcherPolicy::assertInterceptMotionBeforeQueueingNotCalled() {
+    std::scoped_lock lock(mLock);
+    ASSERT_TRUE(mInterceptMotionPolicyFlags.empty());
+}
+
 void FakeInputDispatcherPolicy::assertFocusedDisplayNotified(ui::LogicalDisplayId expectedDisplay) {
     std::unique_lock lock(mLock);
     base::ScopedLockAssertion assumeLocked(mLock);
@@ -547,7 +574,11 @@ bool FakeInputDispatcherPolicy::filterInputEvent(const InputEvent& inputEvent,
     return true;
 }
 
-void FakeInputDispatcherPolicy::interceptKeyBeforeQueueing(const KeyEvent& inputEvent, uint32_t&) {
+void FakeInputDispatcherPolicy::interceptKeyBeforeQueueing(const KeyEvent& inputEvent,
+                                                           uint32_t& policyFlags) {
+    std::scoped_lock lock(mLock);
+    mInterceptKeyPolicyFlags.push(policyFlags);
+    mNotifyInterceptKey.notify_all();
     if (inputEvent.getAction() == AKEY_EVENT_ACTION_UP) {
         // Clear intercept state when we handled the event.
         if (std::holds_alternative<nsecs_t>(mInterceptKeyBeforeDispatchingResult)) {
@@ -556,8 +587,13 @@ void FakeInputDispatcherPolicy::interceptKeyBeforeQueueing(const KeyEvent& input
     }
 }
 
-void FakeInputDispatcherPolicy::interceptMotionBeforeQueueing(ui::LogicalDisplayId, uint32_t,
-                                                              int32_t, nsecs_t, uint32_t&) {}
+void FakeInputDispatcherPolicy::interceptMotionBeforeQueueing(ui::LogicalDisplayId displayId,
+                                                              uint32_t source, int32_t action,
+                                                              nsecs_t when, uint32_t& policyFlags) {
+    std::scoped_lock lock(mLock);
+    mInterceptMotionPolicyFlags.push(policyFlags);
+    mNotifyInterceptMotion.notify_all();
+}
 
 std::variant<nsecs_t, inputdispatcher::KeyEntry::InterceptKeyResult>
 FakeInputDispatcherPolicy::interceptKeyBeforeDispatching(const sp<IBinder>&, const KeyEvent& event,

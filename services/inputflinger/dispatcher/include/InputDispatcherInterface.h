@@ -29,6 +29,7 @@
 #include <input/InputDevice.h>
 #include <input/InputTransport.h>
 #include <chrono>
+#include <flat_set>
 #include <unordered_map>
 
 namespace android {
@@ -261,6 +262,9 @@ public:
      * Notify the dispatcher of the latest DisplayTopology.
      */
     virtual void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph) = 0;
+
+    virtual void setNonInteractiveDisplays(
+            const std::flat_set<ui::LogicalDisplayId>& displayIds) = 0;
 };
 
 } // namespace android

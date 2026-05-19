@@ -4759,14 +4759,18 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
                      flags, keyCode, args.scanCode, metaState, repeatCount, args.downTime,
                      args.eventTime);
 
-    android::base::Timer t;
     uint32_t rawPolicyFlags = policyFlags.get();
-    mPolicy.interceptKeyBeforeQueueing(event, /*byref*/ rawPolicyFlags);
-    policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlags);
-    if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
-        ALOGW("Excessive delay in interceptKeyBeforeQueueing; took %s ms",
-              std::to_string(t.duration().count()).c_str());
+    bool shouldIntercept =
+            shouldAllowPolicyToInterceptKey(args.displayId, /*byref*/ rawPolicyFlags);
+    if (shouldIntercept) {
+        android::base::Timer t;
+        mPolicy.interceptKeyBeforeQueueing(event, /*byref*/ rawPolicyFlags);
+        if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
+            ALOGW("Excessive delay in interceptKeyBeforeQueueing; took %s ms",
+                  std::to_string(t.duration().count()).c_str());
+        }
     }
+    policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlags);
 
     bool needWake = false;
     { // acquire lock
@@ -4886,15 +4890,19 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
     ftl::Flags<PolicyFlag> policyFlags = args.policyFlags;
     policyFlags |= PolicyFlag::TRUSTED;
 
-    android::base::Timer t;
     uint32_t rawPolicyFlags = policyFlags.get();
-    mPolicy.interceptMotionBeforeQueueing(args.displayId, args.source, args.action, args.eventTime,
-                                          /*byref*/ rawPolicyFlags);
-    policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlags);
-    if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
-        ALOGW("Excessive delay in interceptMotionBeforeQueueing; took %s ms",
-              std::to_string(t.duration().count()).c_str());
+    bool shouldIntercept =
+            shouldAllowPolicyToInterceptMotion(args.displayId, /*byref*/ rawPolicyFlags);
+    if (shouldIntercept) {
+        android::base::Timer t;
+        mPolicy.interceptMotionBeforeQueueing(args.displayId, args.source, args.action,
+                                              args.eventTime, /*byref*/ rawPolicyFlags);
+        if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
+            ALOGW("Excessive delay in interceptMotionBeforeQueueing; took %s ms",
+                  std::to_string(t.duration().count()).c_str());
+        }
     }
+    policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlags);
 
     bool needWake = false;
     { // acquire lock
@@ -5143,14 +5151,20 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
             }
 
             if (!policyFlags.test(PolicyFlag::FILTERED)) {
-                android::base::Timer t;
                 uint32_t rawPolicyFlagsToIntercept = policyFlags.get();
-                mPolicy.interceptKeyBeforeQueueing(keyEvent, /*byref*/ rawPolicyFlagsToIntercept);
-                policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlagsToIntercept);
-                if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
-                    ALOGW("Excessive delay in interceptKeyBeforeQueueing; took %s ms",
-                          std::to_string(t.duration().count()).c_str());
+                bool shouldIntercept = shouldAllowPolicyToInterceptKey(incomingKey.getDisplayId(),
+                                                                       rawPolicyFlagsToIntercept);
+
+                if (shouldIntercept) {
+                    android::base::Timer t;
+                    mPolicy.interceptKeyBeforeQueueing(keyEvent,
+                                                       /*byref*/ rawPolicyFlagsToIntercept);
+                    if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
+                        ALOGW("Excessive delay in interceptKeyBeforeQueueing; took %s ms",
+                              std::to_string(t.duration().count()).c_str());
+                    }
                 }
+                policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlagsToIntercept);
             }
 
             mLock.lock();
@@ -5181,17 +5195,22 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
             ftl::Flags<MotionFlag> flags = motionEvent.getFlags();
 
             if (!policyFlags.test(PolicyFlag::FILTERED)) {
-                nsecs_t eventTime = motionEvent.getEventTime();
-                android::base::Timer t;
                 uint32_t rawPolicyFlagsToIntercept = policyFlags.get();
-                mPolicy.interceptMotionBeforeQueueing(displayId, motionEvent.getSource(),
-                                                      motionEvent.getAction(), eventTime,
-                                                      /*byref*/ rawPolicyFlagsToIntercept);
-                policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlagsToIntercept);
-                if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
-                    ALOGW("Excessive delay in interceptMotionBeforeQueueing; took %s ms",
-                          std::to_string(t.duration().count()).c_str());
+                bool shouldIntercept =
+                        shouldAllowPolicyToInterceptMotion(displayId, rawPolicyFlagsToIntercept);
+
+                if (shouldIntercept) {
+                    nsecs_t eventTime = motionEvent.getEventTime();
+                    android::base::Timer t;
+                    mPolicy.interceptMotionBeforeQueueing(displayId, motionEvent.getSource(),
+                                                          motionEvent.getAction(), eventTime,
+                                                          /*byref*/ rawPolicyFlagsToIntercept);
+                    if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
+                        ALOGW("Excessive delay in interceptMotionBeforeQueueing; took %s ms",
+                              std::to_string(t.duration().count()).c_str());
+                    }
                 }
+                policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlagsToIntercept);
             }
 
             if (policyFlags.test(PolicyFlag::INJECTED_FROM_ACCESSIBILITY)) {
@@ -6547,6 +6566,15 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
         }
     } else {
         dump += INDENT "TouchModePerDisplay: <none>\n";
+    }
+
+    if (!mNonInteractiveDisplays.empty()) {
+        dump += INDENT "NonInteractiveDisplays:\n";
+        for (const auto& displayId : mNonInteractiveDisplays) {
+            dump += StringPrintf(INDENT2 "%s\n", displayId.toString().c_str());
+        }
+    } else {
+        dump += INDENT "NonInteractiveDisplays: <none>\n";
     }
 
     dump += INDENT "Configuration:\n";
@@ -8130,6 +8158,73 @@ bool InputDispatcher::DispatcherTouchState::isStylusActiveInDisplay(
     }
     const TouchState& state = it->second;
     return state.hasActiveStylus();
+}
+
+void InputDispatcher::setNonInteractiveDisplays(
+        const std::flat_set<ui::LogicalDisplayId>& displayIds) {
+    std::scoped_lock _l(mLock);
+    mNonInteractiveDisplays = displayIds;
+}
+
+bool InputDispatcher::isDisplayInteractiveLocked(ui::LogicalDisplayId displayId) const {
+    if (displayId == ui::LogicalDisplayId::INVALID) {
+        displayId = ui::LogicalDisplayId::DEFAULT;
+    }
+
+    auto it = mNonInteractiveDisplays.find(displayId);
+    if (it != mNonInteractiveDisplays.end()) {
+        return false;
+    }
+
+    return true;
+}
+
+bool InputDispatcher::shouldAllowPolicyToInterceptKey(ui::LogicalDisplayId displayId,
+                                                      uint32_t& policyFlags) const {
+    std::scoped_lock _l(mLock);
+    const bool interactive = isDisplayInteractiveLocked(displayId);
+    // Policy:
+    // - Ignore untrusted events and pass them along.
+    // - Ask the window manager what to do with normal events and trusted injected events.
+    // - Set flag for policy to deal with normal events wake and brighten the screen if currently
+    // off or dim, which happens higher in the stack.
+    if (interactive) {
+        policyFlags |= POLICY_FLAG_INTERACTIVE;
+    }
+
+    if ((policyFlags & POLICY_FLAG_TRUSTED) == 0) {
+        if (interactive) {
+            policyFlags |= POLICY_FLAG_PASS_TO_USER;
+        }
+        return false;
+    }
+    return true;
+}
+
+bool InputDispatcher::shouldAllowPolicyToInterceptMotion(ui::LogicalDisplayId displayId,
+                                                         uint32_t& policyFlags) const {
+    std::scoped_lock _l(mLock);
+    const bool interactive = isDisplayInteractiveLocked(displayId);
+    // Policy:
+    // - Ignore untrusted events and pass them along.
+    // - No special filtering for injected events required at this time.
+    // - Filter normal events based on screen state.
+    // - Set flag for policy to deal with normal events wake and brighten the screen if currently
+    // off or dim, which happens higher in the stack.
+    if (interactive) {
+        policyFlags |= POLICY_FLAG_INTERACTIVE;
+    }
+
+    if ((policyFlags & POLICY_FLAG_TRUSTED) == 0 || (policyFlags & POLICY_FLAG_INJECTED)) {
+        if (interactive) {
+            policyFlags |= POLICY_FLAG_PASS_TO_USER;
+        }
+        return false;
+    } else if (policyFlags & POLICY_FLAG_INTERACTIVE) {
+        policyFlags |= POLICY_FLAG_PASS_TO_USER;
+        return false;
+    }
+    return true;
 }
 
 } // namespace android::inputdispatcher

@@ -155,6 +155,9 @@ public:
      */
     void setInterceptKeyBeforeDispatchingResult(
             std::variant<nsecs_t, inputdispatcher::KeyEntry::InterceptKeyResult> result);
+    void assertInterceptKeyPolicyFlags(uint32_t expectedFlags);
+    void assertInterceptMotionPolicyFlags(uint32_t expectedFlags);
+    void assertInterceptMotionBeforeQueueingNotCalled();
     void assertFocusedDisplayNotified(ui::LogicalDisplayId expectedDisplay);
     void assertKeyConsumedByPolicy(const ::testing::Matcher<KeyEvent>& matcher);
     void assertNoKeysConsumedByPolicy();
@@ -201,6 +204,11 @@ private:
 
     BlockingQueue<std::pair<int32_t /*deviceId*/, std::set<gui::Uid>>> mNotifiedInteractions;
 
+    std::queue<uint32_t> mInterceptKeyPolicyFlags GUARDED_BY(mLock);
+    std::queue<uint32_t> mInterceptMotionPolicyFlags GUARDED_BY(mLock);
+    std::condition_variable mNotifyInterceptKey;
+    std::condition_variable mNotifyInterceptMotion;
+
     std::condition_variable mNotifyUnhandledKey;
     std::queue<int32_t> mReportedUnhandledKeycodes GUARDED_BY(mLock);
     std::function<std::optional<KeyEvent>(const KeyEvent&)> mUnhandledKeyHandler GUARDED_BY(mLock);
@@ -246,9 +254,10 @@ private:
                               InputDeviceSensorAccuracy accuracy) override;
     void notifyVibratorState(DeviceId deviceId, bool isOn) override;
     bool filterInputEvent(const InputEvent& inputEvent, uint32_t policyFlags) override;
-    void interceptKeyBeforeQueueing(const KeyEvent& inputEvent, uint32_t&) override;
-    void interceptMotionBeforeQueueing(ui::LogicalDisplayId, uint32_t, int32_t, nsecs_t,
-                                       uint32_t&) override;
+    void interceptKeyBeforeQueueing(const KeyEvent& inputEvent, uint32_t& policyFlags) override;
+    void interceptMotionBeforeQueueing(ui::LogicalDisplayId displayId, uint32_t source,
+                                       int32_t action, nsecs_t when,
+                                       uint32_t& policyFlags) override;
     std::variant<nsecs_t, inputdispatcher::KeyEntry::InterceptKeyResult>
     interceptKeyBeforeDispatching(const sp<IBinder>&, const KeyEvent&, uint32_t) override;
     std::optional<KeyEvent> dispatchUnhandledKey(const sp<IBinder>&, const KeyEvent& event,
