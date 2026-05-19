@@ -369,7 +369,7 @@ public:
         return mRenderCommandBufferProducer;
     }
 
-    void recordHolePunch(const SkRRect& rrect);
+    bool tryRecordHolePunch(const SkRRect& rrect, const SkPaint& paint);
 
     struct ClipElement {
         enum Kind { kRRect, kPath };
@@ -382,8 +382,6 @@ public:
     };
 
 private:
-    bool detectHolePunch(const SkPaint& paint);
-
     RenderCommandBuffer& getCmdBuffer() {
         return mRenderCommandBufferProducer->getRenderRegion()->mCmds;
     }

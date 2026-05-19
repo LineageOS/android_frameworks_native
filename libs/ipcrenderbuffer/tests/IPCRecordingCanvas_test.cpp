@@ -1210,4 +1210,41 @@ TEST_F(IPCRecordingCanvasTest, HolePunchConcaveClip) {
     expectBitmapsMatch(expected, actual);
 }
 
+TEST_F(IPCRecordingCanvasTest, HolePunchDstOut) {
+    SkRect hole = SkRect::MakeLTRB(100, 100, 200, 200);
+
+    auto doDraw = [&](SkCanvas* c) {
+        SkPaint bluePaint;
+        bluePaint.setColor(SK_ColorBLUE);
+        c->drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
+
+        // Punch a hole using kDstOut + Black
+        SkPaint dstOutPaint;
+        dstOutPaint.setColor(SK_ColorBLACK);
+        dstOutPaint.setBlendMode(SkBlendMode::kDstOut);
+        c->drawRect(hole, dstOutPaint);
+    };
+
+    mIPCCanvasBackend.canvas->clear(SK_ColorRED);
+    renderWithIPCCanvas(doDraw);
+
+    SkBitmap actual;
+    actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    mIPCCanvasBackend.surface->readPixels(actual, 0, 0);
+
+    // Create expected result
+    SkBitmap expected;
+    expected.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    SkCanvas expectedCanvas(expected);
+    expectedCanvas.clear(SK_ColorRED);
+    expectedCanvas.save();
+    expectedCanvas.clipRect(hole, SkClipOp::kDifference);
+    SkPaint bluePaint;
+    bluePaint.setColor(SK_ColorBLUE);
+    expectedCanvas.drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
+    expectedCanvas.restore();
+
+    expectBitmapsMatch(expected, actual);
+}
+
 } // namespace android
