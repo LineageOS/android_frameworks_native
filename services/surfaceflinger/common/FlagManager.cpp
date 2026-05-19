@@ -135,6 +135,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(configure_work_duration);
     DUMP_ACONFIG_FLAG(debug_gpu_present_times);
     DUMP_ACONFIG_FLAG(disable_transparent_region_hint);
+    DUMP_ACONFIG_FLAG(enable_always_on_layer_tracing);
     DUMP_ACONFIG_FLAG(enable_color_correction_bugfix);
     DUMP_ACONFIG_FLAG(exempt_cursor_layer_caching);
     DUMP_ACONFIG_FLAG(force_sdr_invalid_hdr_type);
@@ -338,6 +339,8 @@ FLAG_MANAGER_ACONFIG_FLAG(color_transform_translation, "");
 FLAG_MANAGER_ACONFIG_FLAG(configure_work_duration, "");
 FLAG_MANAGER_ACONFIG_FLAG(disable_transparent_region_hint,
                           "debug.sf.disable_transparent_region_hint");
+FLAG_MANAGER_ACONFIG_FLAG(enable_always_on_layer_tracing,
+                          "debug.sf.enable_always_on_layer_tracing");
 FLAG_MANAGER_ACONFIG_FLAG(enable_color_correction_bugfix, "");
 FLAG_MANAGER_ACONFIG_FLAG(exempt_cursor_layer_caching, "");
 FLAG_MANAGER_ACONFIG_FLAG(force_sdr_invalid_hdr_type, "");

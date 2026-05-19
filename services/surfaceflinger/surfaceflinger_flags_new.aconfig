@@ -165,6 +165,13 @@ flag {
 } # disable_transparent_region_hint
 
 flag {
+  name: "enable_always_on_layer_tracing"
+  namespace: "windowing_tools"
+  description: "Enabled always on layer tracing using ProtoVM"
+  bug: "503670243"
+} # enable_always_on_layer_tracing
+
+flag {
   name: "enable_color_correction_bugfix"
   namespace: "accessibility"
   description: "Enable a corrected color correction (daltonization) algorithm matching the one used in ChromeOS"

@@ -88,6 +88,7 @@ class LayerTracing {
 public:
     using Mode = perfetto::protos::pbzero::SurfaceFlingerLayersConfig::Mode;
     using OnLayersSnapshotCallback = std::function<void(perfetto::protos::LayersSnapshotProto&&)>;
+    using OnLayersPatchCallback = std::function<void(perfetto::protos::LayersPatchProto&&)>;
 
     enum Flag : uint32_t {
         TRACE_INPUT = 1 << 1,
@@ -104,6 +105,8 @@ public:
     ~LayerTracing();
     void setTakeLayersSnapshotProtoFunction(
             const std::function<void(uint32_t, const OnLayersSnapshotCallback&)>&);
+    void setTakeInitialLayersPatchProtoFunction(
+            const std::function<void(uint32_t, const OnLayersPatchCallback&)>&);
     void setTransactionTracing(TransactionTracing&);
 
     // Start event from perfetto data source
@@ -122,9 +125,11 @@ public:
 private:
     void writeSnapshotToStream(perfetto::protos::LayersSnapshotProto&& snapshot) const;
     void writeSnapshotToPerfetto(const perfetto::protos::LayersSnapshotProto& snapshot, Mode mode);
+    void writePatchToPerfetto(const perfetto::protos::LayersPatchProto& snapshot);
     bool checkAndUpdateLastVsyncIdWrittenToPerfetto(Mode mode, std::int64_t vsyncId);
 
     std::function<void(uint32_t, const OnLayersSnapshotCallback&)> mTakeLayersSnapshotProto;
+    std::function<void(uint32_t, const OnLayersPatchCallback&)> mTakeInitialLayersPatchProto;
     TransactionTracing* mTransactionTracing;
 
     std::atomic<bool> mIsActiveTracingStarted{false};
