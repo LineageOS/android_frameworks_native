@@ -119,6 +119,7 @@ struct SurfaceQueueBufferInput {
     int64_t timestamp = 0;
     int isAutoTimestamp = 0;
     bool getFrameTimestamps = false;
+    bool isDroppable = false;
 
     std::optional<PictureProfileHandle> pictureProfileHandle;
 };
@@ -528,6 +529,7 @@ public:
     virtual int setAutoPrerotation(bool autoPrerotation);
     virtual int setBuffersDimensions(uint32_t width, uint32_t height);
     virtual int setLegacyBufferDrop(bool legacyBufferDrop);
+    virtual void setAllowBufferDropping(bool allow);
     virtual int lock(ANativeWindow_Buffer* outBuffer, ARect* inOutDirtyBounds);
     virtual int unlockAndPost();
     virtual int query(int what, int* value) const;
@@ -951,8 +953,13 @@ protected:
 
     // The frame id of the last frame replaced by bufferQueueProducer::queueBuffer
     std::optional<uint64_t> mLastReplacedFrameId;
+
+    // Indicates whether the Surface should allow buffers to be dropped by the
+    // BufferQueue when the queue is full. This is used by getQueueBufferInputLocked
+    // to set the isDroppable flag on the QueueBufferInput.
+    bool mAllowBufferDropping = false;
 };
 
 } // namespace android
 
-#endif  // ANDROID_GUI_SURFACE_H
+#endif // ANDROID_GUI_SURFACE_H

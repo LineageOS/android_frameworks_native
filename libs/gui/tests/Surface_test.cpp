@@ -410,6 +410,76 @@ TEST_F(SurfaceTest, AutoGenerationUpdate) {
     ASSERT_EQ(NO_ERROR, surface->cancelBuffer(buffer, fence));
 }
 
+TEST_F(SurfaceTest, IsDroppableTest) {
+    // Use bufferCount=1 to ensure the queue is "full" after one buffer is queued.
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN, 1, false);
+    ASSERT_EQ(NO_ERROR, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+
+    sp<GraphicBuffer> buffer1;
+    sp<GraphicBuffer> buffer2;
+    sp<Fence> fence;
+
+    // Queue buffer1 as droppable
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer1, &fence));
+    SurfaceQueueBufferInput input;
+    input.isDroppable = true;
+    input.fence = fence;
+    input.timestamp = NATIVE_WINDOW_TIMESTAMP_AUTO;
+    SurfaceQueueBufferOutput output;
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer1, input, &output));
+    EXPECT_FALSE(output.bufferReplaced);
+
+    // Queue buffer2 (non-droppable).
+    // This should replace buffer1 because the queue is full and buffer1 was droppable.
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer2, &fence));
+    SurfaceQueueBufferInput input2;
+    input2.isDroppable = false;
+    input2.fence = fence;
+    input2.timestamp = NATIVE_WINDOW_TIMESTAMP_AUTO;
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer2, input2, &output));
+
+    // If replacement worked, bufferReplaced should be true
+    EXPECT_TRUE(output.bufferReplaced);
+
+    BufferItem item;
+    ASSERT_EQ(NO_ERROR, consumer->acquireBuffer(&item, 0));
+    // If replacement worked, we should get buffer2
+    EXPECT_EQ(buffer2->handle, item.mGraphicBuffer->handle);
+    consumer->releaseBuffer(item);
+}
+
+TEST_F(SurfaceTest, SetAllowBufferDroppingTest) {
+    // Use bufferCount=1 to ensure the queue is "full" after one buffer is queued.
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN, 1, false);
+    ASSERT_EQ(NO_ERROR, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+
+    surface->setAllowBufferDropping(true);
+
+    sp<GraphicBuffer> buffer1;
+    sp<GraphicBuffer> buffer2;
+    sp<Fence> fence;
+
+    // Queue buffer1
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer1, &fence));
+    SurfaceQueueBufferOutput output;
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer1, fence, &output));
+    EXPECT_FALSE(output.bufferReplaced);
+
+    // Queue buffer2.
+    // This should replace buffer1 because the queue is full and buffer1 was droppable.
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer2, &fence));
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer2, fence, &output));
+
+    // If replacement worked, bufferReplaced should be true
+    EXPECT_TRUE(output.bufferReplaced);
+
+    BufferItem item;
+    ASSERT_EQ(NO_ERROR, consumer->acquireBuffer(&item, 0));
+    // If replacement worked, we should get buffer2
+    EXPECT_EQ(buffer2->handle, item.mGraphicBuffer->handle);
+    consumer->releaseBuffer(item);
+}
+
 TEST_F(SurfaceTest, GetConsumerName) {
     sp<IGraphicBufferProducer> producer;
     sp<IGraphicBufferConsumer> consumer;

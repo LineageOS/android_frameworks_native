@@ -140,7 +140,8 @@ Surface::Surface(const sp<IGraphicBufferProducer>& bufferProducer, bool controll
         mQueriedSupportedTimestamps(false),
         mFrameTimestampsSupportsPresent(false),
         mEnableFrameTimestamps(false),
-        mFrameEventHistory(std::make_unique<ProducerFrameEventHistory>()) {
+        mFrameEventHistory(std::make_unique<ProducerFrameEventHistory>()),
+        mAllowBufferDropping(false) {
     LOG_ALWAYS_FATAL_IF(!mGraphicBufferProducer); // it will crash anyway
 
     // Initialize the ANativeWindow function pointers.
@@ -1379,6 +1380,8 @@ void Surface::getQueueBufferInputLocked(const sp<GraphicBuffer>& buffer, const s
 
         input.setSurfaceDamage(flippedRegion);
     }
+
+    input.isDroppable = mAllowBufferDropping;
     *out = input;
 }
 
@@ -1423,10 +1426,12 @@ status_t Surface::queueBufferImpl(const sp<GraphicBuffer>& buffer, const sp<Fenc
                                                              maybeSurfaceInput->stickyTransform,
                                                              maybeSurfaceInput->getFrameTimestamps);
 
+            igbpInput.isDroppable = maybeSurfaceInput->isDroppable;
         } else {
             getQueueBufferInputLocked(buffer, fence, mTimestamp, &igbpInput);
             applyGrallocMetadataLocked(buffer, igbpInput);
         }
+
         igbpInput.slot = slot;
     }
     nsecs_t now = systemTime();
@@ -2508,6 +2513,7 @@ int Surface::disconnect(int api, IGraphicBufferProducer::DisconnectMode mode) {
     mLastReplacedFrameId = {};
     mGenerationNumber = 0;
     mAutoGenerationUpdate = true;
+    mAllowBufferDropping = false;
 
     if (api == NATIVE_WINDOW_API_CPU) {
         mConnectedToCpu = false;
@@ -2811,8 +2817,15 @@ int Surface::setLegacyBufferDrop(bool legacyBufferDrop) {
     return mGraphicBufferProducer->setLegacyBufferDrop(legacyBufferDrop);
 }
 
-int Surface::setBuffersUserDimensions(uint32_t width, uint32_t height)
-{
+void Surface::setAllowBufferDropping(bool allow) {
+    ATRACE_CALL();
+    SURF_LOGV("Surface::setAllowBufferDropping %s", allow ? "true" : "false");
+
+    Mutex::Autolock lock(mMutex);
+    mAllowBufferDropping = allow;
+}
+
+int Surface::setBuffersUserDimensions(uint32_t width, uint32_t height) {
     ATRACE_CALL();
     SURF_LOGV("Surface::setBuffersUserDimensions");
 
