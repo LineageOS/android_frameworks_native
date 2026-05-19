@@ -14,13 +14,9 @@
  * limitations under the License.
  */
 
-#undef LOG_TAG
-#define LOG_TAG "LayerTraceGenerator"
-
-#include <sys/stat.h>
-#include <cerrno>
-#include <cstring>
+#include <fstream>
 #include <iostream>
+#include <string>
 
 #include <Tracing/LayerTracing.h>
 #include "LayerTraceGenerator.h"
@@ -31,35 +27,51 @@ int main(int argc, char** argv) {
     if (argc > 4) {
         std::cout << "Usage: " << argv[0]
                   << " [transaction-trace-path] [output-layers-trace-path] [--last-entry-only]\n";
-        return EXIT_FAILURE;
+        return -1;
     }
 
     const char* transactionTracePath =
             (argc > 1) ? argv[1] : "/data/misc/wmtrace/transactions_trace.winscope";
     std::cout << "Parsing " << transactionTracePath << "\n";
+    std::fstream input(transactionTracePath, std::ios::in | std::ios::binary);
+    if (!input) {
+        std::cout << "Error: Could not open " << transactionTracePath;
+        return -1;
+    }
+
+    perfetto::protos::TransactionTraceFile transactionTraceFile;
+    if (!transactionTraceFile.ParseFromIstream(&input)) {
+        std::cout << "Error: Failed to parse " << transactionTracePath;
+        return -1;
+    }
 
     const auto* outputLayersTracePath =
             (argc == 3) ? argv[2] : "/data/misc/wmtrace/layers_trace.winscope";
     auto outStream = std::ofstream{outputLayersTracePath, std::ios::binary | std::ios::out};
 
+    auto layerTracing = LayerTracing{outStream};
+
     const bool generateLastEntryOnly =
             argc >= 4 && std::string_view(argv[3]) == "--last-entry-only";
 
     auto traceFlags = LayerTracing::Flag::TRACE_INPUT | LayerTracing::Flag::TRACE_BUFFERS;
+
+    ALOGD("Generating %s...", outputLayersTracePath);
     std::cout << "Generating " << outputLayersTracePath << "\n";
 
-    if (!LayerTraceGenerator().generateFromFile(transactionTracePath, traceFlags,
-                                                generateLastEntryOnly, outStream)) {
+    if (!LayerTraceGenerator().generate(transactionTraceFile, traceFlags, layerTracing,
+                                        generateLastEntryOnly)) {
         std::cout << "Error: Failed to generate layers trace " << outputLayersTracePath << "\n";
-        return EXIT_FAILURE;
+        return -1;
     }
 
     // Set output file permissions (-rw-r--r--)
     outStream.close();
     const mode_t mode = S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH;
     if (chmod(outputLayersTracePath, mode) != 0) {
-        std::cout << "Warning: Failed to set permissions for " << outputLayersTracePath << ": "
-                  << std::strerror(errno) << " (" << errno << ")\n";
+        std::cout << "Error: Failed to set permissions of " << outputLayersTracePath << "\n";
+        return -1;
     }
-    return EXIT_SUCCESS;
+
+    return 0;
 }
