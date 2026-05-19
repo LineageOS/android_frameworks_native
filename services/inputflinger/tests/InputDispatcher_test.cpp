@@ -695,6 +695,59 @@ TEST_F(InputDispatcherTest, WhenInputChannelBreaks_PolicyIsNotified) {
     mFakePolicy->assertNotifyInputChannelBrokenWasCalled(window->getInfo()->token);
 }
 
+TEST_F(InputDispatcherTest, NotifyKey_InteractiveDisplay_SetsInteractiveFlag) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Test Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+
+    NotifyKeyArgs args = generateKeyArgs(AKEY_EVENT_ACTION_DOWN, ui::LogicalDisplayId::DEFAULT);
+    mDispatcher->notifyKey(args);
+
+    mFakePolicy->assertInterceptKeyPolicyFlags(POLICY_FLAG_TRUSTED | POLICY_FLAG_INTERACTIVE |
+                                               POLICY_FLAG_PASS_TO_USER);
+}
+
+TEST_F(InputDispatcherTest, NotifyKey_NonInteractiveDisplay_DoesNotSetInteractiveFlag) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Test Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+    mDispatcher->setNonInteractiveDisplays({ui::LogicalDisplayId::DEFAULT});
+
+    NotifyKeyArgs args = generateKeyArgs(AKEY_EVENT_ACTION_DOWN, ui::LogicalDisplayId::DEFAULT);
+    mDispatcher->notifyKey(args);
+
+    mFakePolicy->assertInterceptKeyPolicyFlags(POLICY_FLAG_TRUSTED | POLICY_FLAG_PASS_TO_USER);
+}
+
+TEST_F(InputDispatcherTest, NotifyMotion_InteractiveDisplay_SkipsPolicyCall) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Test Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+
+    NotifyMotionArgs args = generateMotionArgs(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN,
+                                               ui::LogicalDisplayId::DEFAULT);
+    mDispatcher->notifyMotion(args);
+
+    mFakePolicy->assertInterceptMotionBeforeQueueingNotCalled();
+}
+
+TEST_F(InputDispatcherTest, NotifyMotion_NonInteractiveDisplay_DoesNotSetInteractiveFlag) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Test Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+    mDispatcher->setNonInteractiveDisplays({ui::LogicalDisplayId::DEFAULT});
+
+    NotifyMotionArgs args = generateMotionArgs(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN,
+                                               ui::LogicalDisplayId::DEFAULT);
+    mDispatcher->notifyMotion(args);
+
+    mFakePolicy->assertInterceptMotionPolicyFlags(POLICY_FLAG_TRUSTED | POLICY_FLAG_PASS_TO_USER);
+}
+
 TEST_F(InputDispatcherTest, SetInputWindow_SingleWindowTouch) {
     std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
     sp<FakeWindowHandle> window =

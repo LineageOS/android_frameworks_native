@@ -57,6 +57,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <flat_set>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -170,6 +171,8 @@ public:
     void setInputMethodConnectionIsActive(bool isActive) override;
 
     void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph) override;
+
+    void setNonInteractiveDisplays(const std::flat_set<ui::LogicalDisplayId>& displayIds) override;
 
 private:
     enum class DropReason {
@@ -1042,6 +1045,13 @@ private:
     /** Stores the value of the flag for ANR warning callback from input dispatcher. */
     bool mAnrWarningCallbackInputDispatcherEnabled{
             com::android::input::flags::enable_anr_warning_callback_input_dispatcher()};
+
+    std::flat_set<ui::LogicalDisplayId> mNonInteractiveDisplays GUARDED_BY(mLock);
+    bool isDisplayInteractiveLocked(ui::LogicalDisplayId displayId) const REQUIRES(mLock);
+    bool shouldAllowPolicyToInterceptKey(ui::LogicalDisplayId displayId,
+                                         uint32_t& policyFlags) const;
+    bool shouldAllowPolicyToInterceptMotion(ui::LogicalDisplayId displayId,
+                                            uint32_t& policyFlags) const;
 };
 
 } // namespace android::inputdispatcher
