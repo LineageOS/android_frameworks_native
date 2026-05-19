@@ -92,13 +92,6 @@ MATCHER_P(StatusEq, expected, (negation ? "not " : "") + statusToString(expected
     return expected == arg;
 }
 
-// The error code that is expected when a transaction is sent to a frozen
-// process.
-int frozenError() {
-    return android::os::binder::flags::enable_frozen_object_error() ? FROZEN_OBJECT
-                                                                    : FAILED_TRANSACTION;
-}
-
 static ::testing::AssertionResult IsPageAligned(void *buf) {
     if (((unsigned long)buf & ((unsigned long)getpagesize() - 1)) == 0)
         return ::testing::AssertionSuccess();
@@ -730,7 +723,7 @@ TEST_F(BinderLibTest, Freeze) {
     }
 
     EXPECT_EQ(NO_ERROR, IPCThreadState::self()->freeze(pid, true, 1000));
-    EXPECT_EQ(frozenError(), m_server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
+    EXPECT_EQ(FROZEN_OBJECT, m_server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
 
     uint32_t sync_received, async_received;
 
@@ -756,7 +749,7 @@ TEST_F(BinderLibTest, FreezeTxn) {
     int32_t pid = replypid.readInt32();
 
     EXPECT_EQ(NO_ERROR, IPCThreadState::self()->freeze(pid, true, 1000));
-    EXPECT_EQ(frozenError(), server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
+    EXPECT_EQ(FROZEN_OBJECT, server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
     EXPECT_EQ(NO_ERROR, IPCThreadState::self()->freeze(pid, false, 0));
     EXPECT_EQ(NO_ERROR, server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
 }
