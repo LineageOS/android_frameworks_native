@@ -16,8 +16,8 @@ package {
     default_applicable_licenses: ["frameworks_native_license"],
 }
 
-cc_library_shared {
-    name: "libVkLayer_sample",
+cc_defaults {
+    name: "libVkLayer_sample_defaults",
     srcs: [
         "sample_layer.cpp",
     ],
@@ -38,6 +38,11 @@ cc_library_shared {
     stl: "c++_static",
 }
 
+cc_library_shared {
+    name: "libVkLayer_sample",
+    defaults: ["libVkLayer_sample_defaults"],
+}
+
 android_app {
     name: "VkLayerSample",
     manifest: "AndroidManifest.xml",
@@ -48,4 +53,27 @@ android_app {
     compile_multilib: "both",
     use_embedded_native_libs: true,
     owner: "google",
+}
+
+cc_library_shared {
+    name: "libVkLayer_sample_ol",
+    defaults: ["libVkLayer_sample_defaults"],
+    cflags: [
+        "-DLAYER_NAME=\"VK_LAYER_OEM_sample_ol\"",
+        "-DLAYER_DESCRIPTION=\"Android Vulkan Sample OEM Layer\"",
+        "-DLOG_TAG=\"VkSampleLayer_OEM\"",
+    ],
+    product_specific: true,
+    relative_install_path: "vulkan",
+}
+
+cc_library_shared {
+    name: "libVkLayer_sample_pl",
+    defaults: ["libVkLayer_sample_defaults"],
+    cflags: [
+        "-DLAYER_NAME=\"VK_LAYER_PLATFORM_sample_pl\"",
+        "-DLAYER_DESCRIPTION=\"Android Vulkan Sample Platform Layer\"",
+        "-DLOG_TAG=\"VkSampleLayer_Platform\"",
+    ],
+    relative_install_path: "vulkan",
 }

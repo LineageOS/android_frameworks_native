@@ -22,10 +22,18 @@
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 
+#ifndef LAYER_NAME
 #define LAYER_NAME "VK_LAYER_ANDROID_sample"
-#define LAYER_DESCRIPTION "Android Vulkan Sample Layer"
+#endif
 
-#define LOG_TAG "VkSampleLayer"
+#ifndef LAYER_DESCRIPTION
+#define LAYER_DESCRIPTION "Android Vulkan Sample Layer"
+#endif
+
+#ifndef LOG_TAG
+#define LOG_TAG "VkSampleLayer_APK"
+#endif
+
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
