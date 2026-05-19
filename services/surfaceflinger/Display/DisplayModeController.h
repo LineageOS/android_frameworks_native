@@ -119,7 +119,8 @@ public:
     void setDebugModeConstraints(
             std::optional<std::vector<DebugDisplayModeConstraint>> constraints);
 
-    scheduler::FrameRateMode getActiveMode(PhysicalDisplayId) const EXCLUDES(mDisplayLock);
+    ftl::Optional<scheduler::FrameRateMode> getActiveMode(PhysicalDisplayId) const
+            EXCLUDES(mDisplayLock);
 
     ModeChangeResult initiateModeChange(PhysicalDisplayId, DisplayModeRequest&&,
                                         const hal::VsyncPeriodChangeConstraints&,

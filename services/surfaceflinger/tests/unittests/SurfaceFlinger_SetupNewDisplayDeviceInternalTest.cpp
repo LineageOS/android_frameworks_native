@@ -301,7 +301,7 @@ void SetupNewDisplayDeviceInternalTest::setupNewDisplayDeviceInternalTest() {
         EXPECT_EQ(Case::Display::HWC_ACTIVE_CONFIG_ID,
                   mFlinger.mutableDisplayModeController()
                           .getActiveMode(device->getPhysicalId())
-                          .modePtr->getHwcId());
+                          ->modePtr->getHwcId());
 
         EXPECT_EQ(Case::Display::PORT::value,
                   mFlinger.physicalDisplays()

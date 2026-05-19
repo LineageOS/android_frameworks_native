@@ -1535,8 +1535,9 @@ bool SurfaceFlinger::finalizeDisplayModeChange(PhysicalDisplayId displayId) {
     }
 
     const auto& pendingMode = pendingModeOpt->mode;
+    const auto activeMode = mDisplayModeController.getActiveMode(displayId);
     const bool resolutionMatch =
-            pendingMode.matchesResolution(mDisplayModeController.getActiveMode(displayId));
+            pendingMode.matchesResolution(*mDisplayModeController.getActiveMode(displayId));
 
     if (!shouldSyncResolutionSwitch() && !resolutionMatch) {
         auto& state = mCurrentState.displays.get(getPhysicalDisplayTokenLocked(displayId))->get();
@@ -2650,7 +2651,12 @@ void SurfaceFlinger::onRefreshRateChangedDebug(const RefreshRateChangedDebugData
                                                                         : data.vsyncPeriodNanos);
                 SFTRACE_FORMAT("%s refresh rate = %d", whence, refreshRate.getIntValue());
 
-                const auto renderRate = mDisplayModeController.getActiveMode(*displayIdOpt).fps;
+                const auto activeModeOpt = mDisplayModeController.getActiveMode(*displayIdOpt);
+                if (!activeModeOpt) {
+                    return;
+                }
+
+                const auto renderRate = activeModeOpt->fps;
                 constexpr bool kSetByHwc = true;
                 display->updateRefreshRateOverlayRate(refreshRate, renderRate, kSetByHwc);
             }
@@ -3128,7 +3134,7 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
         mPowerAdvisor->setTotalFrameTargetWorkDuration(idealSfWorkDuration);
 
         const Period idealVsyncPeriod =
-                mDisplayModeController.getActiveMode(pacesetterId).fps.getPeriod();
+                mDisplayModeController.getActiveMode(pacesetterId)->fps.getPeriod();
         mPowerAdvisor->updateTargetWorkDuration(idealVsyncPeriod);
     }
 
@@ -4647,16 +4653,7 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
         if (const auto virtualDisplayIdVariant = display->getVirtualDisplayIdVariant()) {
             releaseVirtualDisplay(*virtualDisplayIdVariant);
         } else {
-            const bool wasPacesetter =
-                    mScheduler->getPacesetterDisplayId() == display->getPhysicalId();
             mScheduler->unregisterDisplay(display->getPhysicalId());
-
-            // Pacesetter display designation migrates automatically if the current pacesetter is
-            // removed from the scheduler.
-            if (wasPacesetter) {
-                onNewPacesetterDisplay();
-            }
-            // Front-internal displays cannot be removed and thus can't change here.
         }
 
         if (display->isRefreshable()) {
@@ -4815,6 +4812,7 @@ void SurfaceFlinger::processDisplayChangesLocked() {
     // Apply the current color matrix to any added or changed display.
     mCurrentState.colorMatrixChanged = true;
 
+    const PhysicalDisplayId oldPacesetterId = mScheduler->getPacesetterDisplayId();
     for (const auto& [displayToken, drawingState] : drawingDisplays) {
         if (const auto currentState = currentDisplays.get(displayToken)) {
             processDisplayChanged(displayToken, *currentState, drawingState);
@@ -4830,6 +4828,12 @@ void SurfaceFlinger::processDisplayChangesLocked() {
     }
 
     mDrawingState.displays = mCurrentState.displays;
+
+    // Pacesetter display designation migrates automatically if the current pacesetter is
+    // added or removed from the scheduler.
+    if (mScheduler->getPacesetterDisplayId() != oldPacesetterId) {
+        onNewPacesetterDisplay();
+    }
 }
 
 void SurfaceFlinger::commitTransactionsLocked(uint32_t transactionFlags) {
@@ -8033,9 +8037,12 @@ status_t SurfaceFlinger::onTransact(uint32_t code, const Parcel& data, Parcel* r
                     data.readInt64(&appDurationNs) != NO_ERROR) {
                     return BAD_VALUE;
                 }
-                mScheduler->reloadPhaseConfiguration(mDisplayModeController.getActiveMode(
-                                                             mFrontInternalDisplayId),
-                                                     Duration::fromNs(minSfNs),
+                const auto activeModeOpt =
+                        mDisplayModeController.getActiveMode(mFrontInternalDisplayId);
+                if (!activeModeOpt) {
+                    return BAD_VALUE;
+                }
+                mScheduler->reloadPhaseConfiguration(*activeModeOpt, Duration::fromNs(minSfNs),
                                                      Duration::fromNs(maxSfNs),
                                                      Duration::fromNs(appDurationNs));
                 return NO_ERROR;
@@ -9084,9 +9091,8 @@ SurfaceFlinger::applyRefreshRateSelectorPolicy(PhysicalDisplayId displayId,
         if (FlagManager::getInstance().configure_work_duration()) {
             if (currentPolicy.workDuration.has_value()) {
                 updateWorkDuration(displayId, *currentPolicy.workDuration);
-            } else {
-                mScheduler->resetPhaseConfiguration(
-                        mDisplayModeController.getActiveMode(displayId));
+            } else if (const auto activeModeOpt = mDisplayModeController.getActiveMode(displayId)) {
+                mScheduler->resetPhaseConfiguration(*activeModeOpt);
             }
         }
     }
@@ -9155,13 +9161,16 @@ gui::DisplayModeSpecs::RefreshRateRanges translate(const FpsRanges& ranges) {
 
 void SurfaceFlinger::updateWorkDuration(PhysicalDisplayId displayId,
                                         const gui::DisplayModeSpecs::WorkDuration& workDuration) {
-    SFTRACE_FORMAT("Updating the work duration. minSf=%" PRId64 ", maxSf=%" PRId64 ", app=%" PRId64,
-                   workDuration.minSfDurationNanos, workDuration.maxSfDurationNanos,
-                   workDuration.appDurationNanos);
-    mScheduler->reloadPhaseConfiguration(mDisplayModeController.getActiveMode(displayId),
-                                         Duration::fromNs(workDuration.minSfDurationNanos),
-                                         Duration::fromNs(workDuration.maxSfDurationNanos),
-                                         Duration::fromNs(workDuration.appDurationNanos));
+    if (auto activeModeOpt = mDisplayModeController.getActiveMode(displayId)) {
+        SFTRACE_FORMAT("Updating the work duration. minSf=%" PRId64 ", maxSf=%" PRId64
+                       ", app=%" PRId64,
+                       workDuration.minSfDurationNanos, workDuration.maxSfDurationNanos,
+                       workDuration.appDurationNanos);
+        mScheduler->reloadPhaseConfiguration(*activeModeOpt,
+                                             Duration::fromNs(workDuration.minSfDurationNanos),
+                                             Duration::fromNs(workDuration.maxSfDurationNanos),
+                                             Duration::fromNs(workDuration.appDurationNanos));
+    }
 }
 
 bool SurfaceFlinger::testDisplayModeSpecsForUnchanged(
@@ -9391,8 +9400,8 @@ void SurfaceFlinger::enableRefreshRateOverlay(bool enable) {
             if (const auto display = getDisplayDeviceLocked(displayId)) {
                 const auto enableOverlay = [&](bool setByHwc) FTL_FAKE_GUARD(kMainThreadContext) {
                     const auto activeMode = mDisplayModeController.getActiveMode(displayId);
-                    const Fps refreshRate = activeMode.modePtr->getVsyncRate();
-                    const Fps renderFps = activeMode.fps;
+                    const Fps refreshRate = activeMode->modePtr->getVsyncRate();
+                    const Fps renderFps = activeMode->fps;
 
                     display->enableRefreshRateOverlay(enable, setByHwc, refreshRate, renderFps,
                                                       mRefreshRateOverlaySpinner,
