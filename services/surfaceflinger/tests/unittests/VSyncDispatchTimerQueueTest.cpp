@@ -308,6 +308,7 @@ TEST_F(VSyncDispatchTimerQueueTest, updateDoesntSchedule) {
 }
 
 TEST_F(VSyncDispatchTimerQueueTest, basicAlarmSettingFutureWithAdjustmentToTrueVsync) {
+    SET_FLAG_FOR_TEST(flags::recompute_vsync_before_dispatch, false);
     EXPECT_CALL(*mStubTracker.get(),
                 nextAnticipatedVSyncTimeFrom(1000, std::optional<nsecs_t>(mPeriod)))
             .WillOnce(Return(1150));
@@ -416,6 +417,7 @@ TEST_F(VSyncDispatchTimerQueueTest, unregisterSynchronizes) {
 }
 
 TEST_F(VSyncDispatchTimerQueueTest, basicTwoAlarmSetting) {
+    SET_FLAG_FOR_TEST(flags::recompute_vsync_before_dispatch, false);
     EXPECT_CALL(*mStubTracker.get(),
                 nextAnticipatedVSyncTimeFrom(1000, std::optional<nsecs_t>(1000)))
             .Times(4)
@@ -445,6 +447,7 @@ TEST_F(VSyncDispatchTimerQueueTest, basicTwoAlarmSetting) {
 }
 
 TEST_F(VSyncDispatchTimerQueueTest, noCloseCallbacksAfterPeriodChange) {
+    SET_FLAG_FOR_TEST(flags::recompute_vsync_before_dispatch, false);
     EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(_, _))
             .Times(4)
             .WillOnce(Return(1000))
@@ -584,6 +587,7 @@ TEST_F(VSyncDispatchTimerQueueTest, rearmsWhenEndingAndDoesntCancel) {
 }
 
 TEST_F(VSyncDispatchTimerQueueTest, setAlarmCallsAtCorrectTimeWithChangingVsync) {
+    SET_FLAG_FOR_TEST(flags::recompute_vsync_before_dispatch, false);
     EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(_, _))
             .Times(3)
             .WillOnce(Return(950))
@@ -989,6 +993,7 @@ TEST_F(VSyncDispatchTimerQueueTest, rearmsWhenCancelledAndIsNextScheduled) {
 }
 
 TEST_F(VSyncDispatchTimerQueueTest, laggedTimerGroupsCallbacksWithinLag) {
+    SET_FLAG_FOR_TEST(flags::recompute_vsync_before_dispatch, false);
     CountingCallback cb1(mDispatch);
     CountingCallback cb2(mDispatch);
 
@@ -1402,6 +1407,28 @@ TEST_F(VSyncDispatchTimerQueueTest, recomputesVsyncBeforeDispatch) {
     ASSERT_THAT(cb.mCalls.size(), Eq(1));
     EXPECT_THAT(cb.mCalls[0], Eq(actualVsync));
     EXPECT_THAT(cb.mReadyTime[0], Eq(actualVsync - readyDuration));
+
+    // Test negative correction.
+    const nsecs_t estimatedVsync2 = 3000;
+    const nsecs_t actualVsync2 = 2995;
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(_, _))
+            .WillRepeatedly(Invoke([=](nsecs_t time, std::optional<nsecs_t>) {
+                if (time == estimatedVsync2 - mPeriod / 2) {
+                    return actualVsync2;
+                }
+                return estimatedVsync2;
+            }));
+
+    mDispatch->schedule(cb,
+                        {.workDuration = workDuration,
+                         .readyDuration = readyDuration,
+                         .lastVsync = 2000});
+
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(2));
+    EXPECT_THAT(cb.mCalls[1], Eq(actualVsync2));
+    EXPECT_THAT(cb.mReadyTime[1], Eq(actualVsync2 - readyDuration));
 }
 
 } // namespace android::scheduler
