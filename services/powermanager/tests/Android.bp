@@ -25,7 +25,6 @@ cc_test {
     name: "libpowermanager_test",
     defaults: [
         "android.hardware.power-ndk_shared",
-        "android.hardware.power-ndk_shared",
     ],
     test_suites: ["device-tests"],
     srcs: [
