@@ -120,7 +120,13 @@ void LayerTracing::onFlush(Mode mode, uint32_t flags, bool isBugreport) {
     }
 
     auto transactionTrace = mTransactionTracing->writeToProto();
-    LayerTraceGenerator{}.generate(transactionTrace, flags, *this);
+    LayerTraceGenerator{}
+            .generateLayersFromTransactionProto(transactionTrace, flags,
+                                                [&](perfetto::protos::LayersSnapshotProto&&
+                                                            snapshot) {
+                                                    addProtoSnapshotToOstream(std::move(snapshot),
+                                                                              Mode::MODE_GENERATED);
+                                                });
     ALOGD("Flushed generated tracing");
 }
 

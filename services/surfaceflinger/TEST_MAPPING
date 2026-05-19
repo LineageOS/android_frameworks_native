@@ -23,6 +23,9 @@
       "name": "libscheduler_test"
     },
     {
+      "name": "transactiontrace_testsuite"
+    },
+    {
       "name": "CtsGraphicsTestCases",
       // flaky on mixed gsi builds
       "options": [
