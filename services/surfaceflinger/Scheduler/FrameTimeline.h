@@ -208,7 +208,7 @@ public:
                  std::shared_ptr<TimeStats> timeStats, JankClassificationThresholds thresholds,
                  TraceCookieCounter* traceCookieCounter, bool isBuffer, GameMode,
                  int32_t systemContentPriority, LatchedFenceState latchedFenceState,
-                 gui::Pid callingPid);
+                 gui::Pid callingPid, bool noMoreResync);
     ~SurfaceFrame() = default;
 
     bool isSelfJanky() const;
@@ -416,6 +416,7 @@ private:
     nsecs_t mActualPresentDelta GUARDED_BY(mMutex) = 0;
     JankSeverityType mJankSeverity GUARDED_BY(mMutex) = JankSeverityType::None;
     float mJankScore GUARDED_BY(mMutex) = 0.0f;
+    const bool mNoMoreResync;
 };
 
 struct FrameTimelineDisplayState {
@@ -657,7 +658,8 @@ public:
 
     FrameTimeline(std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid,
                   JankClassificationThresholds thresholds = {}, bool useBootTimeClock = true,
-                  bool filterFramesBeforeTraceStarts = true);
+                  bool filterFramesBeforeTraceStarts = true,
+                  bool noMoreResync = FlagManager::getInstance().no_more_resync());
     ~FrameTimeline() = default;
 
     scheduler::TokenManager* getTokenManager() override { return &mTokenManager; }
@@ -717,6 +719,7 @@ private:
     nsecs_t mPreviousActualPresentTime = 0;
     nsecs_t mPreviousPredictionPresentTime = 0;
     const JankClassificationThresholds mJankClassificationThresholds;
+    const bool mNoMoreResync;
     static constexpr uint32_t kDefaultMaxDisplayFrames = 64;
     // The initial container size for the vector<SurfaceFrames> inside display frame. Although
     // this number doesn't represent any bounds on the number of surface frames that can go in a

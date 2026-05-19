@@ -96,7 +96,8 @@ public:
         mFrameTimeline =
                 std::make_unique<impl::FrameTimeline>(mTimeStats, gui::Pid(kSurfaceFlingerPid),
                                                       kTestThresholds, !kUseBootTimeClock,
-                                                      kFilterFramesBeforeTraceStarts);
+                                                      kFilterFramesBeforeTraceStarts,
+                                                      /*noMoreResync*/ true);
         mFrameTimeline->registerDataSource();
         mTokenManager = &mFrameTimeline->mTokenManager;
         mTraceCookieCounter = &mFrameTimeline->mTraceCookieCounter;
@@ -4769,6 +4770,137 @@ TEST_F(FrameTimelineTest, jankClassification_appVsyncResyncJitter) {
     EXPECT_FLOAT_EQ(*surfaceFrame5->getJankSeverityScore(), 0);
 }
 
+TEST_F(FrameTimelineTest, jankClassification_pacingJankWithOnTimeFrame_noJitter_Experimental) {
+    SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
+
+    const auto refreshRate = Fps::fromPeriodNsecs(16);
+
+    int64_t surfaceFrameToken1 = mTokenManager->generateTokenForPredictions({980, 990, 1000});
+    int64_t surfaceFrameToken2 = mTokenManager->generateTokenForPredictions({996, 1006, 1016});
+
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions({992, 1000, 1000});
+    int64_t sfToken2 = mTokenManager->generateTokenForPredictions({1008, 1016, 1016});
+
+    FrameTimelineInfo ftInfo1;
+    ftInfo1.vsyncId = surfaceFrameToken1;
+    ftInfo1.inputEventId = sInputEventId;
+    ftInfo1.animationTime = 0;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    surfaceFrame1->setAcquireFenceTime(990);
+    mFrameTimeline->setSfWakeUp(sfToken1, 992, refreshRate, refreshRate);
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    mFrameTimeline->setSfPresent(1008, presentFence1);
+    presentFence1->signalForTest(1008);
+
+    FrameTimelineInfo ftInfo2;
+    ftInfo2.vsyncId = surfaceFrameToken2;
+    ftInfo2.inputEventId = sInputEventId;
+    ftInfo2.animationTime = 16;
+
+    auto surfaceFrame2 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    surfaceFrame2->setAcquireFenceTime(1006);
+    mFrameTimeline->setSfWakeUp(sfToken2, 1008, refreshRate, refreshRate);
+    surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame2);
+    auto presentFence2 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    mFrameTimeline->setSfPresent(1016, presentFence2);
+    presentFence2->signalForTest(1016);
+
+    addEmptyDisplayFrame();
+
+    EXPECT_EQ(surfaceFrame1->getFramePresentMetadata(), FramePresentMetadata::UnknownPresent);
+    EXPECT_EQ(surfaceFrame1->getFrameReadyMetadata(), FrameReadyMetadata::OnTimeFinish);
+    EXPECT_EQ(*surfaceFrame1->getJankType(), JankType::NonAnimating);
+
+    EXPECT_EQ(surfaceFrame2->getFramePresentMetadata(), FramePresentMetadata::EarlyPresent);
+    EXPECT_EQ(surfaceFrame2->getFrameReadyMetadata(), FrameReadyMetadata::OnTimeFinish);
+    EXPECT_EQ(*surfaceFrame2->getJankType(), JankType::SurfaceFlingerScheduling);
+
+    const float w_s = std::log2(1.5f);
+    const float w_f = std::sqrt(16.f / static_cast<float>((120_Hz).getPeriodNsecs()));
+    EXPECT_NEAR(*surfaceFrame2->getJankSeverityScore(), w_s * w_f, 0.001f);
+}
+
+TEST_F(FrameTimelineTest, jankClassification_pacingJankWithOnTimeFrame_withJitter_Experimental) {
+    SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
+
+    const auto refreshRate = Fps::fromPeriodNsecs(16);
+
+    int64_t surfaceFrameToken1 = mTokenManager->generateTokenForPredictions({980, 990, 1000});
+    int64_t surfaceFrameToken2 = mTokenManager->generateTokenForPredictions({996, 1006, 1016});
+
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions({992, 1000, 1000});
+    int64_t sfToken2 = mTokenManager->generateTokenForPredictions({1008, 1016, 1016});
+
+    FrameTimelineInfo ftInfo1;
+    ftInfo1.vsyncId = surfaceFrameToken1;
+    ftInfo1.inputEventId = sInputEventId;
+    ftInfo1.animationTime = 0;
+    ftInfo1.vsyncResyncedJitterNanos = 0;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    surfaceFrame1->setAcquireFenceTime(990);
+    mFrameTimeline->setSfWakeUp(sfToken1, 992, refreshRate, refreshRate);
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    mFrameTimeline->setSfPresent(1008, presentFence1);
+    presentFence1->signalForTest(1008);
+
+    FrameTimelineInfo ftInfo2;
+    ftInfo2.vsyncId = surfaceFrameToken2;
+    ftInfo2.inputEventId = sInputEventId;
+    ftInfo2.animationTime = 16;
+    ftInfo2.vsyncResyncedJitterNanos = 8; // vsyncJitter = 8
+
+    auto surfaceFrame2 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    surfaceFrame2->setAcquireFenceTime(1006);
+    mFrameTimeline->setSfWakeUp(sfToken2, 1008, refreshRate, refreshRate);
+    surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame2);
+    auto presentFence2 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    mFrameTimeline->setSfPresent(1016, presentFence2);
+    presentFence2->signalForTest(1016);
+
+    addEmptyDisplayFrame();
+
+    EXPECT_EQ(surfaceFrame1->getFramePresentMetadata(), FramePresentMetadata::UnknownPresent);
+    EXPECT_EQ(surfaceFrame1->getFrameReadyMetadata(), FrameReadyMetadata::OnTimeFinish);
+    EXPECT_EQ(*surfaceFrame1->getJankType(), JankType::NonAnimating);
+
+    EXPECT_EQ(surfaceFrame2->getFramePresentMetadata(), FramePresentMetadata::EarlyPresent);
+    EXPECT_EQ(surfaceFrame2->getFrameReadyMetadata(), FrameReadyMetadata::OnTimeFinish);
+    EXPECT_EQ(*surfaceFrame2->getJankType(),
+              JankType::SurfaceFlingerScheduling | JankType::AppResyncedJitter);
+
+    const float w_s = 1.0f; // log2(1 + 8/8) = 1
+    const float w_f = std::sqrt(8.f / static_cast<float>((120_Hz).getPeriodNsecs()));
+    EXPECT_NEAR(*surfaceFrame2->getJankSeverityScore(), w_s * w_f, 0.001f);
+}
+
 TEST_F(FrameTimelineTest,
        jankClassification_displayFrameLateFinishLatePresent_GpuAndCpuMiss_Legacy) {
     SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, false);
@@ -5548,13 +5680,8 @@ TEST_F(FrameTimelineTest, animationTimeZero_classifiedAsNonAnimating) {
     auto jankData = getLayerOneJankData();
     ASSERT_EQ(jankData.size(), 1u);
 
-    if (FlagManager::getInstance().no_more_resync()) {
-        EXPECT_EQ(*surfaceFrame->getJankType(), JankType::NonAnimating);
-        EXPECT_EQ(jankData[0].actualPresentDeltaNs, refreshRate.getPeriodNsecs());
-    } else {
-        EXPECT_EQ(*surfaceFrame->getJankType(), JankType::None);
-        EXPECT_EQ(jankData[0].actualPresentDeltaNs, refreshRate.getPeriodNsecs());
-    }
+    EXPECT_EQ(*surfaceFrame->getJankType(), JankType::NonAnimating);
+    EXPECT_EQ(jankData[0].actualPresentDeltaNs, refreshRate.getPeriodNsecs());
 }
 
 TEST_F(FrameTimelineTest, animationTimePositive_updatesExpectedPresentDeltaAndScore) {
@@ -5613,11 +5740,7 @@ TEST_F(FrameTimelineTest, animationTimePositive_updatesExpectedPresentDeltaAndSc
     addEmptyDisplayFrame();
 
     ASSERT_TRUE(surfaceFrame2->getJankSeverityScore().has_value());
-    if (FlagManager::getInstance().no_more_resync()) {
-        EXPECT_NEAR(*surfaceFrame2->getJankSeverityScore(), 0.001054f, 0.0001f);
-    } else {
-        EXPECT_NEAR(*surfaceFrame2->getJankSeverityScore(), 0.001717f, 0.0001f);
-    }
+    EXPECT_NEAR(*surfaceFrame2->getJankSeverityScore(), 0.001054f, 0.0001f);
 }
 
 } // namespace android::scheduler

@@ -478,7 +478,7 @@ SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, gui::Pid 
                            JankClassificationThresholds thresholds,
                            TraceCookieCounter* traceCookieCounter, bool isBuffer, GameMode gameMode,
                            int32_t systemContentPriority, LatchedFenceState latchedFenceState,
-                           gui::Pid callingPid)
+                           gui::Pid callingPid, bool noMoreResync)
       : mToken(frameTimelineInfo.vsyncId),
         mInputEventId(frameTimelineInfo.inputEventId),
         mVsyncResyncedJitter(frameTimelineInfo.vsyncResyncedJitterNanos),
@@ -500,7 +500,8 @@ SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, gui::Pid 
         mIsBuffer(isBuffer),
         mGameMode(gameMode),
         mSystemContentPriority(systemContentPriority),
-        mLatchedFenceState(latchedFenceState) {}
+        mLatchedFenceState(latchedFenceState),
+        mNoMoreResync(noMoreResync) {}
 
 void SurfaceFrame::setActualStartTime(nsecs_t actualStartTime) {
     std::scoped_lock lock(mMutex);
@@ -917,6 +918,11 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                              outDeadlineDelta, outPresentDelay);
 
     const auto previousFrameData = previousFrameDataLocked();
+    const bool usesAnimationTime = mNoMoreResync &&
+            mAnimationTime > 0 &&
+            previousFrameData.status == PreviousFrameData::Status::Valid &&
+            previousFrameData.animationTime !=
+                    SurfaceFrame::kUnspecifiedAnimationTime;
 
     mPresentDelay = mActuals.presentTime - mPredictions.presentTime;
     if (outPresentDelay) {
@@ -924,7 +930,7 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
     }
 
     mExpectedPresentDelta = (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getPeriodNsecs();
-    const bool isFirstAnimationFrame = FlagManager::getInstance().no_more_resync() &&
+    const bool isFirstAnimationFrame = mNoMoreResync &&
             mAnimationTime == SurfaceFrame::kFirstFrameAnimationTime;
 
     if (isFirstAnimationFrame) {
@@ -950,7 +956,7 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
     if (isFirstAnimationFrame) {
         mFramePresentMetadata.experimental() = FramePresentMetadata::UnknownPresent;
         mJankDebugMetadata = 0;
-    } else if (std::abs(mPresentDelay) <= presentThreshold) {
+    } else if (std::abs(mPresentDelay) <= presentThreshold && !usesAnimationTime) {
         mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
     } else {
         if (mPresentDelay > impl::FrameTimeline::kThresholdFpsForAnimation.getPeriodNsecs()) {
@@ -978,9 +984,7 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                     nsecs_t prevExpectedPresentTime = previousFrameData.predictions.presentTime +
                             previousFrameData.vsyncResyncedJitter;
 
-                    if (FlagManager::getInstance().no_more_resync() && mAnimationTime > 0 &&
-                        previousFrameData.animationTime !=
-                                SurfaceFrame::kUnspecifiedAnimationTime) {
+                    if (usesAnimationTime) {
                         thisExpectedPresentTime = mAnimationTime;
                         prevExpectedPresentTime = previousFrameData.animationTime;
                     }
@@ -1004,7 +1008,8 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                     } else {
                         const auto delayRatio = static_cast<float>(std::abs(mPresentDelay)) /
                                 static_cast<float>(mExpectedPresentDelta);
-                        if (delayRatio > impl::FrameTimeline::kDeltaFramesRatioThreshold) {
+                        if (delayRatio > impl::FrameTimeline::kDeltaFramesRatioThreshold ||
+                            usesAnimationTime) {
                             mFramePresentMetadata.experimental() =
                                     (presentationConsistencyDelay > 0)
                                     ? FramePresentMetadata::LatePresent
@@ -1120,7 +1125,7 @@ void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLe
 
     classifyJankLocked(displayFrameJankTypeLegacy, displayFrameJankTypeExperimental, refreshRate,
                        displayFrameRenderRate, &deadlineDelta, &presentDelay);
-    const bool animationTimeValid = FlagManager::getInstance().no_more_resync() &&
+    const bool animationTimeValid = mNoMoreResync &&
             mAnimationTime != SurfaceFrame::kUnspecifiedAnimationTime;
     const auto [score, severity] =
             calculateJankSeverity(mJankType.value(), mExpectedPresentDelta, mActualPresentDelta,
@@ -1404,13 +1409,14 @@ std::optional<TimelineItem> TokenManager::getPredictionsForToken(int64_t token) 
 
 FrameTimeline::FrameTimeline(std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid,
                              JankClassificationThresholds thresholds, bool useBootTimeClock,
-                             bool filterFramesBeforeTraceStarts)
+                             bool filterFramesBeforeTraceStarts, bool noMoreResync)
       : mUseBootTimeClock(useBootTimeClock),
         mFilterFramesBeforeTraceStarts(filterFramesBeforeTraceStarts),
         mMaxDisplayFrames(kDefaultMaxDisplayFrames),
         mTimeStats(std::move(timeStats)),
         mSurfaceFlingerPid(surfaceFlingerPid),
-        mJankClassificationThresholds(thresholds) {
+        mJankClassificationThresholds(thresholds),
+        mNoMoreResync(noMoreResync) {
     mCurrentDisplayFrame =
             std::make_shared<DisplayFrame>(mTimeStats, thresholds, &mTraceCookieCounter);
 }
@@ -1440,7 +1446,7 @@ std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
                                               PredictionState::None, TimelineItem(), mTimeStats,
                                               mJankClassificationThresholds, &mTraceCookieCounter,
                                               isBuffer, gameMode, systemContentPriority,
-                                              latchedFenceState, callingPid);
+                                              latchedFenceState, callingPid, mNoMoreResync);
     }
     std::optional<TimelineItem> predictions =
             mTokenManager.getPredictionsForToken(frameTimelineInfo.vsyncId);
@@ -1450,14 +1456,15 @@ std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
                                               PredictionState::Valid, std::move(*predictions),
                                               mTimeStats, mJankClassificationThresholds,
                                               &mTraceCookieCounter, isBuffer, gameMode,
-                                              systemContentPriority, latchedFenceState, callingPid);
+                                              systemContentPriority, latchedFenceState, callingPid,
+                                              mNoMoreResync);
     }
     return std::make_shared<SurfaceFrame>(frameTimelineInfo, ownerPid, ownerUid, layerId,
                                           std::move(layerName), std::move(debugName),
                                           PredictionState::Expired, TimelineItem(), mTimeStats,
                                           mJankClassificationThresholds, &mTraceCookieCounter,
                                           isBuffer, gameMode, systemContentPriority,
-                                          latchedFenceState, callingPid);
+                                          latchedFenceState, callingPid, mNoMoreResync);
 }
 
 FrameTimeline::DisplayFrame::DisplayFrame(std::shared_ptr<TimeStats> timeStats,
