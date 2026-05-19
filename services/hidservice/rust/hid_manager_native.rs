@@ -119,9 +119,18 @@ impl HidManagerNative {
         })
     }
 
+    pub fn get_device_info(&self, path: &str) -> Option<HidDeviceInfo> {
+        let devices = self.hidraw_devices.lock().unwrap();
+        devices.get(path).map(|dev| dev.device_info.clone())
+    }
+
     #[cfg(test)]
     pub(crate) fn insert_device_for_test(&self, path: &str, dev: HidDeviceNative) {
-        self.hidraw_devices.lock().unwrap().insert(path.to_string(), dev);
+        self.hidraw_devices.lock().unwrap().insert(path.to_string(), dev.clone());
+        let listeners = self.listeners.lock().unwrap().clone();
+        for listener in listeners {
+            listener.on_device_added(&dev.device_info);
+        }
     }
 
     #[cfg(test)]

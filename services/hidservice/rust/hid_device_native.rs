@@ -234,7 +234,7 @@ impl HidDeviceNative {
                 let mut token_clone = token.clone();
                 let mut dr = death_recipient;
                 if let Err(e) = token_clone.link_to_death(&mut dr) {
-                    if e == binder::StatusCode::INVALID_OPERATION {
+                    if cfg!(test) && e == binder::StatusCode::INVALID_OPERATION {
                         // link_to_death() returns INVALID_OPERATION when attempting to link a
                         // death recipient to a local binder object (e.g. in the same exact
                         // process). There is no IPC lifecycle to monitor, but we treat the
