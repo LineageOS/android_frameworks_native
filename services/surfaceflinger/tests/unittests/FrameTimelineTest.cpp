@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-#include <android_view_flags.h>
 #include <common/test/FlagUtils.h>
 #include "BackgroundExecutor.h"
 #include "Jank/JankTracker.h"
