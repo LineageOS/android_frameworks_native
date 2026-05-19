@@ -4,6 +4,21 @@ package {
     default_team: "trendy_team_windowing_infra_",
 }
 
+cc_library_static {
+    name: "GTestIPCRenderBufferHooks",
+    static_libs: [
+        "libgtest",
+        "libgmock",
+        "libbase",
+    ],
+    header_libs: [
+        "liblog_headers",
+    ],
+    srcs: [
+        "GTestPrinter.cpp",
+    ],
+}
+
 cc_test {
     name: "libipcrenderbuffer_test",
 
@@ -18,6 +33,7 @@ cc_test {
         "IPCRecordingCanvas_test.cpp",
     ],
     defaults: ["skia_deps"],
+    test_suites: ["device-tests"],
 
     shared_libs: [
         "libbase",
@@ -35,6 +51,8 @@ cc_test {
     data: [
         "testdata/*",
     ],
+
+    whole_static_libs: ["GTestIPCRenderBufferHooks"],
 
     static_libs: [
         "libipcrenderbuffer_test_lib",

@@ -59,10 +59,13 @@ namespace android {
 
 #define CANVAS_TEST_SIZE 512
 
-static const std::string kScreenshotPath("/data/local/tmp/libipcrenderbuffer_test_screenshots/");
-
-static void writePng(const std::filesystem::path& path, const void* pixels, uint32_t width,
+static void writePng(const std::string& filename, const void* pixels, uint32_t width,
                      uint32_t height, uint32_t stride) {
+    std::filesystem::path screenshotsDir =
+            std::filesystem::temp_directory_path() / "libipcrenderbuffer_test_screenshots";
+    std::error_code ec;
+    std::filesystem::create_directories(screenshotsDir, ec);
+
     AndroidBitmapInfo info{
             .width = width,
             .height = height,
@@ -71,8 +74,13 @@ static void writePng(const std::filesystem::path& path, const void* pixels, uint
             .flags = ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE,
     };
 
+    std::filesystem::path path = screenshotsDir / filename;
+
     std::ofstream file(path, std::ios::binary);
-    ASSERT_TRUE(file.is_open());
+    if (!file.is_open()) {
+        ALOGE("Failed to open %s", path.c_str());
+    }
+    ASSERT_TRUE(file.is_open()) << "Failed to open " << path.c_str();
 
     auto writeFunc = [](void* filePtr, const void* data, size_t size) -> bool {
         auto file = reinterpret_cast<std::ofstream*>(filePtr);
@@ -133,14 +141,16 @@ bool compareSurfaces(const sk_sp<SkSurface>& a, const sk_sp<SkSurface>& b, const
     auto da = surfaceToPNGData(a);
     auto db = surfaceToPNGData(b);
 
+    std::string screenshotPrefix(testName);
+
     SkPixmap pixmapA;
     a->peekPixels(&pixmapA);
-    writePng(kScreenshotPath + testName + "_direct.png", pixmapA.addr(), a->width(), a->height(),
+    writePng(screenshotPrefix + "_direct.png", pixmapA.addr(), a->width(), a->height(),
              pixmapA.rowBytes());
 
     SkPixmap pixmapB;
     b->peekPixels(&pixmapB);
-    writePng(kScreenshotPath + testName + "_ipc.png", pixmapB.addr(), b->width(), b->height(),
+    writePng(screenshotPrefix + "_ipc.png", pixmapB.addr(), b->width(), b->height(),
              pixmapB.rowBytes());
 
     return compareData(da, db);
