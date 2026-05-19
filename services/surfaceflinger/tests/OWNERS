@@ -2,7 +2,7 @@ per-file HdrSdrRatioOverlay_test.cpp = alecmouri@google.com, sallyqi@google.com,
 
 # Most layer-related files are owned by WM
 per-file Layer* = set noparent
-per-file Layer* = pdwilliams@google.com, vishnun@google.com, melodymhsu@google.com, racarr@google.com
+per-file Layer* = pdwilliams@google.com, vishnun@google.com, melodymhsu@google.com
 
 # Effects-related files are owned by A11y
 per-file Daltonizer* = set noparent
