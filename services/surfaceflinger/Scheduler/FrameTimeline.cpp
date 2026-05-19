@@ -1319,6 +1319,7 @@ void SurfaceFrame::traceActuals(gui::Pid pid, int64_t displayFrameToken, bool us
         actualSurfaceFrameStartEvent->set_jank_severity_score(mJankScore);
         actualSurfaceFrameStartEvent->set_jank_severity_type(toProto(mJankSeverity));
         actualSurfaceFrameStartEvent->set_latched_fence_state(toProto(mLatchedFenceState));
+        actualSurfaceFrameStartEvent->set_animation_time_millis(mAnimationTime / 1e6f);
     });
 
     if (traced) {
