@@ -25,6 +25,7 @@
 
 #include "Layer.h"
 #include "LayerSnapshot.h"
+#include "Tracking/DirtyTracker.h"
 
 namespace android::surfaceflinger::frontend {
 
@@ -731,6 +732,15 @@ char LayerSnapshot::classifyCompositionForDebug(
         return static_cast<char>(std::toupper(code));
     } else {
         return code;
+    }
+}
+
+void LayerSnapshot::writeToPatch(com::android::internal::pbzero::LayersPatchProto* root) {
+    auto* msg = root->add_layers();
+    msg->set_id(static_cast<int32_t>(uniqueSequence));
+
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::Sequence))) {
+        msg->set_original_id(static_cast<uint32_t>(sequence));
     }
 }
 

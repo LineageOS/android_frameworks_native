@@ -120,15 +120,18 @@ public:
     void addProtoSnapshotToOstream(com::android::internal::LayersSnapshotProto&& snapshot,
                                    Mode mode);
     bool isActiveTracingStarted() const;
+    bool isProtoVmTracingActive() const;
     uint32_t getActiveTracingFlags() const;
+    uint32_t getProtoVmTracingFlags() const;
     bool isActiveTracingFlagSet(Flag flag) const;
+    void writePatchToPerfetto(const com::android::internal::LayersPatchProto& snapshot);
+    void writePatchBytesToPerfetto(const uint8_t* data, size_t size, int64_t elapsedRealtimeNanos);
     static com::android::internal::LayersTraceFileProto createTraceFileProto();
 
 private:
     void writeSnapshotToStream(com::android::internal::LayersSnapshotProto&& snapshot) const;
     void writeSnapshotToPerfetto(const com::android::internal::LayersSnapshotProto& snapshot,
                                  Mode mode);
-    void writePatchToPerfetto(const com::android::internal::LayersPatchProto& snapshot);
 
     bool checkAndUpdateLastVsyncIdWrittenToPerfetto(Mode mode, std::int64_t vsyncId);
 
@@ -137,7 +140,9 @@ private:
     TransactionTracing* mTransactionTracing;
 
     std::atomic<bool> mIsActiveTracingStarted{false};
+    std::atomic<bool> mIsProtoVmTracingActive{false};
     std::atomic<uint32_t> mActiveTracingFlags{0};
+    std::atomic<uint32_t> mProtoVmTracingFlags{0};
     std::atomic<std::int64_t> mLastVsyncIdWrittenToPerfetto{-1};
     std::optional<std::reference_wrapper<std::ostream>> mOutStream;
 };
