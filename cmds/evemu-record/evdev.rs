@@ -31,16 +31,6 @@ pub mod constants {
     include!(concat!(env!("OUT_DIR"), "/evdev_constants.rs"));
 }
 
-pub const SYN_CNT: usize = 0x10;
-pub const KEY_CNT: usize = 0x300;
-pub const REL_CNT: usize = 0x10;
-pub const ABS_CNT: usize = 0x40;
-pub const MSC_CNT: usize = 0x08;
-pub const SW_CNT: usize = 0x11;
-pub const LED_CNT: usize = 0x10;
-pub const SND_CNT: usize = 0x08;
-pub const REP_CNT: usize = 0x02;
-
 // Disable naming warnings, as these are supposed to match the EV_ constants in input-event-codes.h.
 #[allow(non_camel_case_types)]
 // Some of these types aren't referenced for evemu purposes, but are included for completeness.
@@ -65,15 +55,15 @@ pub enum EventType {
 impl EventType {
     fn code_count(&self) -> usize {
         match self {
-            EventType::SYN => SYN_CNT,
-            EventType::KEY => KEY_CNT,
-            EventType::REL => REL_CNT,
-            EventType::ABS => ABS_CNT,
-            EventType::MSC => MSC_CNT,
-            EventType::SW => SW_CNT,
-            EventType::LED => LED_CNT,
-            EventType::SND => SND_CNT,
-            EventType::REP => REP_CNT,
+            EventType::SYN => constants::SYN_CNT,
+            EventType::KEY => constants::KEY_CNT,
+            EventType::REL => constants::REL_CNT,
+            EventType::ABS => constants::ABS_CNT,
+            EventType::MSC => constants::MSC_CNT,
+            EventType::SW => constants::SW_CNT,
+            EventType::LED => constants::LED_CNT,
+            EventType::SND => constants::SND_CNT,
+            EventType::REP => constants::REP_CNT,
             _ => {
                 panic!("Event type {self:?} does not have a defined code count.");
             }
@@ -112,8 +102,6 @@ pub const EVENT_TYPES_WITH_BITMAPS: [EventType; 7] = [
     EventType::LED,
     EventType::SND,
 ];
-
-const INPUT_PROP_CNT: usize = 32;
 
 /// The `ioctl_*!` macros create public functions by default, so this module makes them private.
 mod ioctl {
@@ -292,7 +280,7 @@ impl Device {
     }
 
     pub fn properties_bitmap(&self) -> Result<Vec<u8>, nix::errno::Errno> {
-        let buf_size = INPUT_PROP_CNT.div_ceil(8);
+        let buf_size = constants::INPUT_PROP_CNT.div_ceil(8);
         // SAFETY:
         // We know that fd is a valid file descriptor as it comes from a File that we have open.
         //

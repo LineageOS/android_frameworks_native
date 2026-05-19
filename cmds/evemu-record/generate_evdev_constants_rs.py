@@ -90,6 +90,19 @@ print(f'''
 use lazy_static::lazy_static;
 use std::collections::HashMap;
 
+// The …_MAX constants use literals in the headers, so use them and add 1
+// instead of supporting parsing of the …_CNT macros.
+pub const INPUT_PROP_CNT: usize = {prop_map['INPUT_PROP_MAX']} + 1;
+pub const SYN_CNT: usize = {axis_maps['SYN']['SYN_MAX']} + 1;
+pub const KEY_CNT: usize = {axis_maps['KEY']['KEY_MAX']} + 1;
+pub const REL_CNT: usize = {axis_maps['REL']['REL_MAX']} + 1;
+pub const ABS_CNT: usize = {axis_maps['ABS']['ABS_MAX']} + 1;
+pub const MSC_CNT: usize = {axis_maps['MSC']['MSC_MAX']} + 1;
+pub const SW_CNT: usize = {axis_maps['SW']['SW_MAX']} + 1;
+pub const LED_CNT: usize = {axis_maps['LED']['LED_MAX']} + 1;
+pub const SND_CNT: usize = {axis_maps['SND']['SND_MAX']} + 1;
+pub const REP_CNT: usize = {axis_maps['REP']['REP_MAX']} + 1;
+
 pub const SYN_DROPPED: u16 = {axis_maps['SYN']['SYN_DROPPED']};
 pub const ABS_MT_TOOL_TYPE: u16 = {axis_maps['ABS']['ABS_MT_TOOL_TYPE']};
 
