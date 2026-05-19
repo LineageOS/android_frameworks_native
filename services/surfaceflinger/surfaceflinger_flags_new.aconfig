@@ -165,6 +165,13 @@ flag {
 } # enable_color_correction_bugfix
 
 flag {
+  name: "improve_color_correction_non_desktop"
+  namespace: "accessibility"
+  description: "Improve color correction for non-desktop"
+  bug: "512356609"
+} # improve_color_correction_non_desktop
+
+flag {
   name: "display_command_modeset"
   namespace: "core_graphics"
   description: "Guards use of the new display command modeset"
