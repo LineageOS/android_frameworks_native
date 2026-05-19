@@ -124,7 +124,8 @@ public:
     explicit InputConsumerNoResampling(
             std::unique_ptr<InputChannel> channel, sp<Looper> looper,
             wp<InputConsumerCallbacks> callbacks,
-            std::function<std::unique_ptr<Resampler>()> resamplerCreator);
+            std::function<std::unique_ptr<Resampler>(const InputMessage& initialMsg)>
+                    resamplerCreator);
 
     ~InputConsumerNoResampling();
 
@@ -178,7 +179,8 @@ private:
     std::unique_ptr<InputChannel> mChannel;
     sp<Looper> mLooper;
     wp<InputConsumerCallbacks> mCallbacks;
-    const std::function<std::unique_ptr<Resampler>()> mResamplerCreator;
+    const std::function<std::unique_ptr<Resampler>(const InputMessage& initialMsg)>
+            mResamplerCreator;
     std::string mProcessingTraceTag;
     std::string mLifetimeTraceTag;
     int32_t mLifetimeTraceCookie;

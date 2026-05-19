@@ -173,7 +173,7 @@ InputStream::operator MotionEvent() const {
  */
 class ResamplerTest : public testing::Test {
 protected:
-    ResamplerTest() : mResampler(std::make_unique<LegacyResampler>()) {}
+    ResamplerTest() : mResampler(std::make_unique<LegacyResampler>(InputSample{0ms, {}})) {}
 
     ~ResamplerTest() override {}
 

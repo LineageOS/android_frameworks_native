@@ -108,8 +108,9 @@ protected:
         mConsumer = std::make_unique<
                 InputConsumerNoResampling>(std::make_unique<DelegatedInputChannel>(
                                                    mClientTestChannel),
-                                           mLooper, mTestCallbacks,
-                                           []() { return std::make_unique<LegacyResampler>(); });
+                                           mLooper, mTestCallbacks, [](const InputMessage& msg) {
+                                               return std::make_unique<LegacyResampler>(msg);
+                                           });
     }
 
     bool invokeLooperCallback() const {

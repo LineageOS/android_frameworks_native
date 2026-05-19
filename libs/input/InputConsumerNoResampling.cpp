@@ -253,7 +253,7 @@ sp<InputConsumerNoResampling::TimelinePublisher> InputConsumerNoResampling::getT
 InputConsumerNoResampling::InputConsumerNoResampling(
         std::unique_ptr<InputChannel> channel, sp<Looper> looper,
         wp<InputConsumerCallbacks> callbacks,
-        std::function<std::unique_ptr<Resampler>()> resamplerCreator)
+        std::function<std::unique_ptr<Resampler>(const InputMessage& initialMsg)> resamplerCreator)
       : mChannel{std::move(channel)},
         mLooper{looper},
         mCallbacks{callbacks},
@@ -453,12 +453,12 @@ std::expected<void, status_t> InputConsumerNoResampling::consumeMessage(const In
                 (isFromSource(source, AINPUT_SOURCE_CLASS_POINTER));
         if (canResample) {
             if (action == AMOTION_EVENT_ACTION_DOWN) {
-                if (std::unique_ptr<Resampler> resampler = mResamplerCreator();
+                if (std::unique_ptr<Resampler> resampler = mResamplerCreator(/*initialMsg=*/msg);
                     resampler != nullptr) {
                     const auto [_, resamplerInserted] =
-                            mResamplers.insert(std::pair(deviceId, std::move(resampler)));
+                            mResamplers.insert_or_assign(deviceId, std::move(resampler));
                     LOG_IF(WARNING, !resamplerInserted)
-                            << deviceId << " already exists in mResamplers";
+                            << deviceId << " already existed in mResamplers and was replaced";
                 }
             }
         }

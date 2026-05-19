@@ -128,6 +128,10 @@ std::ostream& operator<<(std::ostream& os, const PointerCoords& pointerCoords) {
 
 } // namespace
 
+LegacyResampler::LegacyResampler(const InputMessage& initialMsg) {
+    mLatestSamples.pushBack(messageToSample(initialMsg));
+}
+
 void LegacyResampler::updateLatestSamples(const MotionEvent& motionEvent) {
     const size_t numSamples = motionEvent.getHistorySize() + 1;
     const size_t latestIndex = numSamples - 1;
@@ -477,8 +481,9 @@ void LegacyResampler::resampleMotionEvent(nanoseconds frameTime, MotionEvent& mo
 
 // --- FilteredLegacyResampler ---
 
-FilteredLegacyResampler::FilteredLegacyResampler(float minCutoffFreq, float beta)
-      : mResampler{}, mMinCutoffFreq{minCutoffFreq}, mBeta{beta} {}
+FilteredLegacyResampler::FilteredLegacyResampler(const InputMessage& initialMsg,
+                                                 float minCutoffFreq, float beta)
+      : mResampler(initialMsg), mMinCutoffFreq(minCutoffFreq), mBeta(beta) {}
 
 void FilteredLegacyResampler::resampleMotionEvent(std::chrono::nanoseconds requestedFrameTime,
                                                   MotionEvent& motionEvent,

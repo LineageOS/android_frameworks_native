@@ -65,6 +65,7 @@ struct Resampler {
 
 class LegacyResampler final : public Resampler {
 public:
+    explicit LegacyResampler(const InputMessage& initialMsg);
     /**
      * Tries to resample `motionEvent` at `frameTime` by adding a resampled sample at the end of
      * `motionEvent` with eventTime equal to `resampleTime` and pointer coordinates determined by
@@ -327,7 +328,8 @@ public:
      * Creates a resampler, using the given minCutoffFreq and beta to instantiate its One Euro
      * filters.
      */
-    explicit FilteredLegacyResampler(float minCutoffFreq, float beta);
+    explicit FilteredLegacyResampler(const InputMessage& initialMsg, float minCutoffFreq,
+                                     float beta);
 
     void resampleMotionEvent(std::chrono::nanoseconds requestedFrameTime, MotionEvent& motionEvent,
                              const InputMessage* futureMessage) override;

@@ -107,10 +107,13 @@ protected:
         mConsumer = std::make_unique<
                 InputConsumerNoResampling>(std::make_unique<DelegatedInputChannel>(
                                                    mClientTestChannel),
-                                           mLooper, mTestCallbacks, []() {
+                                           mLooper, mTestCallbacks,
+                                           [](const InputMessage& initialMsg) {
                                                return std::make_unique<
-                                                       FilteredLegacyResampler>(/*minCutoffFreq=*/
-                                                                                4.7, /*beta=*/0.01);
+                                                       FilteredLegacyResampler>(initialMsg,
+                                                                                /*minCutoffFreq=*/
+                                                                                4.7,
+                                                                                /*beta=*/0.01);
                                            });
     }
 
