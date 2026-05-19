@@ -299,20 +299,31 @@ public:
         TimelineItem predictions;
         TimelineItem actuals;
         nsecs_t vsyncResyncedJitter;
+        nsecs_t animationTime;
 
-        static PreviousFrameData unknown() { return PreviousFrameData{Status::Unknown, {}, {}, 0}; }
+        static PreviousFrameData unknown() {
+            return PreviousFrameData{Status::Unknown, {}, {}, 0, kUnspecifiedAnimationTime};
+        }
         static PreviousFrameData tooFarBack() {
-            return PreviousFrameData{Status::FrameHistoryTooLong, {}, {}, 0};
+            return PreviousFrameData{Status::FrameHistoryTooLong,
+                                     {},
+                                     {},
+                                     0,
+                                     kUnspecifiedAnimationTime};
         }
         static PreviousFrameData outOfOrder() {
-            return PreviousFrameData{Status::OutOfOrder, {}, {}, 0};
+            return PreviousFrameData{Status::OutOfOrder, {}, {}, 0, kUnspecifiedAnimationTime};
         }
         static PreviousFrameData create(TimelineItem predictions, TimelineItem actuals,
-                                        nsecs_t vsyncResyncedJitter) {
-            return PreviousFrameData{Status::Valid, predictions, actuals, vsyncResyncedJitter};
+                                        nsecs_t vsyncResyncedJitter, nsecs_t animationTime) {
+            return PreviousFrameData{Status::Valid, predictions, actuals, vsyncResyncedJitter,
+                                     animationTime};
         }
     };
     PreviousFrameData previousFrameDataLocked() const REQUIRES(mMutex);
+
+    static constexpr nsecs_t kUnspecifiedAnimationTime = -1;
+    static constexpr nsecs_t kFirstFrameAnimationTime = 0;
 
     // For prediction expired frames, this delta is subtracted from the actual end time to get a
     // start time decent enough to see in traces.
@@ -348,6 +359,7 @@ private:
     const int32_t mInputEventId;
     const nsecs_t mVsyncResyncedJitter;
     const nsecs_t mDequeueBufferDuration;
+    const nsecs_t mAnimationTime;
     const gui::Pid mOwnerPid;
     const uid_t mOwnerUid;
     const gui::Pid mCallingPid;
