@@ -68,7 +68,7 @@ impl DeviceEventsHandler {
         }
 
         let DeviceType::DeviceNode { devnode_path } = device_event.device_type else {
-            log::error!("unexpected device type {:?}", device_event.device_type);
+            log::debug!("Ignoring device type {:?}", device_event.device_type);
             return Ok(());
         };
 
@@ -87,7 +87,7 @@ impl DeviceEventsHandler {
                 self.callback.on_device_removed(&devnode_str);
             }
             _ => {
-                log::info!(
+                log::debug!(
                     "Ignoring event type {:?} for device {}",
                     device_event.event_type,
                     devnode_str
