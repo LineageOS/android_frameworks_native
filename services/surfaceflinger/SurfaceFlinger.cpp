@@ -4648,6 +4648,28 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
     applyOptimizationPolicy(__func__);
 
     mDisplays.try_emplace(displayToken, std::move(display));
+
+    // For an external display with no properly set mode, loadDisplayModes already attempted to
+    // select a decent default mode, but SF still needs to be updated to match.
+    // TODO (b/318534874): Let DM decide the initial mode.
+    if (FlagManager::getInstance().bugfix_apply_selected_mode_on_hotplug() && mScheduler &&
+        state.isPhysical()) {
+        const auto& physical = state.getPhysical();
+        const bool isInternalDisplay = mPhysicalDisplays.get(physical.id)
+                                               .transform(&PhysicalDisplay::isInternal)
+                                               .value_or(false);
+
+        if (!isInternalDisplay) {
+            auto activeModePtr = physical.activeMode;
+            const auto fps = activeModePtr->getPeakFps();
+
+            setDesiredMode(
+                    {.mode = scheduler::FrameRateMode{fps,
+                                                      ftl::as_non_null(std::move(activeModePtr))},
+                     .emitEvent = false,
+                     .force = true});
+        }
+    }
 }
 
 void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {

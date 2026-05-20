@@ -32,6 +32,16 @@ flag {
 } # arr_surfacecontrol_setframerate_api
 
 flag {
+  name: "bugfix_apply_selected_mode_on_hotplug"
+  namespace: "core_graphics"
+  description: "Fix a bug where the mode selected as default if none was set, is not applied"
+  bug: "510418462"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # bugfix_clear_content_requirements
+
+flag {
   name: "bugfix_clear_content_requirements"
   namespace: "core_graphics"
   description: "Fix a bug where clearContentRequirements is set but shouldn't"
