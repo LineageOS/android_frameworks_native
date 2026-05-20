@@ -75,6 +75,7 @@ cc_test {
         "JoystickInputMapper_test.cpp",
         "KeyboardInputMapper_test.cpp",
         "LatencyTracker_test.cpp",
+        "MotionButtonInterceptor_test.cpp",
         "MultiTouchInputMapper_test.cpp",
         "MultiTouchMotionAccumulator_test.cpp",
         "NotifyArgs_test.cpp",

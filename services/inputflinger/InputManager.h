@@ -26,6 +26,7 @@
 #include "InputReaderBase.h"
 #include "InteractionReporterInterface.h"
 #include "PointerChoreographer.h"
+#include "MotionButtonInterceptor.h"
 #include "include/UnwantedInteractionBlockerInterface.h"
 
 #include <InputDispatcherInterface.h>
@@ -126,8 +127,9 @@ public:
     InputManager(const sp<InputReaderPolicyInterface>& readerPolicy,
                  InputDispatcherPolicyInterface& dispatcherPolicy,
                  PointerChoreographerPolicyInterface& choreographerPolicy,
-                 InputFilterPolicyInterface& inputFilterPolicy, JavaVM* vm,
-                 bool createInteractionReporter);
+                 InputFilterPolicyInterface& inputFilterPolicy,
+                 MotionButtonInterceptorPolicyInterface& motionButtonInterceptorPolicy,
+                 JavaVM* vm, bool createInteractionReporter);
 
     status_t start() override;
     status_t stop() override;
@@ -162,6 +164,8 @@ private:
     std::unique_ptr<InputDeviceMetricsCollectorInterface> mCollector;
 
     std::unique_ptr<InteractionReporterInterface> mInteractionReporter;
+
+    std::unique_ptr<MotionButtonInterceptor> mMotionButtonInterceptor;
 
     std::unique_ptr<InputDispatcherInterface> mDispatcher;
 
