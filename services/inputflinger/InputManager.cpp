@@ -127,13 +127,15 @@ std::shared_ptr<IInputFlingerRust> createInputFlingerRust() {
  *     -> InputProcessor
  *     -> InputDeviceMetricsCollector
  *     -> InteractionReporter
+ *     -> MotionButtonInterceptor
  *     -> InputDispatcher
  */
 InputManager::InputManager(const sp<InputReaderPolicyInterface>& readerPolicy,
                            InputDispatcherPolicyInterface& dispatcherPolicy,
                            PointerChoreographerPolicyInterface& choreographerPolicy,
-                           InputFilterPolicyInterface& inputFilterPolicy, JavaVM* vm,
-                           bool createInteractionReporter) {
+                           InputFilterPolicyInterface& inputFilterPolicy,
+                           MotionButtonInterceptorPolicyInterface& motionButtonInterceptorPolicy,
+                           JavaVM* vm, bool createInteractionReporter) {
     mInputFlingerRust = createInputFlingerRust();
 
     std::shared_ptr<input_trace::InputTracingBackendInterface> tracingBackend =
@@ -142,6 +144,13 @@ InputManager::InputManager(const sp<InputReaderPolicyInterface>& readerPolicy,
                                                                      tracingBackend, vm);
     mTracingStages.emplace_back(
             std::make_unique<TracedInputListener>("InputDispatcher", *mDispatcher));
+
+    mMotionButtonInterceptor =
+            std::make_unique<MotionButtonInterceptor>(*mTracingStages.back(),
+                                                      motionButtonInterceptorPolicy);
+    mTracingStages.emplace_back(
+            std::make_unique<TracedInputListener>("MotionButtonInterceptor",
+                                                 *mMotionButtonInterceptor));
 
     if (createInteractionReporter) {
         // On devices without the Attention service, we can skip the InteractionReporter stage.
@@ -270,6 +279,8 @@ void InputManager::dump(std::string& dump) {
         dump += '\n';
     }
     mInputFilter->dump(dump);
+    dump += '\n';
+    mMotionButtonInterceptor->dump(dump);
     dump += '\n';
     mDispatcher->dump(dump);
     dump += '\n';

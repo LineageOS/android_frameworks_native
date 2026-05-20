@@ -92,6 +92,7 @@ filegroup {
         "InputFilterCallbacks.cpp",
         "InteractionReporter.cpp",
         "InputProcessor.cpp",
+        "MotionButtonInterceptor.cpp",
         "PointerChoreographer.cpp",
         "PreferStylusOverTouchBlocker.cpp",
         "UnwantedInteractionBlocker.cpp",
