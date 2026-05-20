@@ -115,8 +115,9 @@ VsyncSchedule::TrackerPtr VsyncSchedule::createTracker(ftl::NonNull<DisplayModeP
                                                        FeatureFlags features) {
     size_t historySize = 20;
     size_t minSamples = 6;
+    const bool isVrr = modePtr->getVrrConfig().has_value();
     const bool hasPresentFences = features.test(Feature::kPresentFences);
-    if (FlagManager::getInstance().use_last_vsync_predict() && hasPresentFences) {
+    if (FlagManager::getInstance().use_last_vsync_predict() && isVrr && hasPresentFences) {
         ALOGI("%s: Using one sample prediction mode for display %s", __func__,
               to_string(modePtr->getPhysicalDisplayId()).c_str());
         historySize = 1;
