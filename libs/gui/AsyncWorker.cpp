@@ -16,14 +16,10 @@
 
 #include "AsyncWorker.h"
 
-AsyncWorker::AsyncWorker() {}
+AsyncWorker::AsyncWorker() : mState(std::make_shared<AsyncWorkerState>()) {}
 
 AsyncWorker::~AsyncWorker() {
-    {
-        std::scoped_lock<std::mutex> lock(mMutex);
-        mDone = true;
-        mCv.notify_all();
-    }
+    signalWorkerDone();
 
     if (mThread.joinable()) {
         mThread.join();
@@ -31,36 +27,36 @@ AsyncWorker::~AsyncWorker() {
 }
 
 void AsyncWorker::post(std::function<void()> runnable) {
-    std::scoped_lock<std::mutex> lock(mMutex);
+    std::scoped_lock<std::mutex> lock(mState->mMutex);
     // Not joinable means mThread is still default constructed
     // and needs initialization now.
     if (!mThread.joinable()) {
-        mThread = std::thread(&AsyncWorker::run, this);
+        mThread = std::thread(&AsyncWorker::run, mState);
     }
-    mRunnables.emplace_back(std::move(runnable));
-    mCv.notify_one();
+    mState->mRunnables.emplace_back(std::move(runnable));
+    mState->mCv.notify_one();
 }
 
-bool AsyncWorker::waitingDone() {
+bool AsyncWorker::AsyncWorkerState::waitingDone() {
     return mDone || !mRunnables.empty();
 }
 
-void AsyncWorker::run() {
-    std::unique_lock<std::mutex> lock(mMutex);
-    android::base::ScopedLockAssertion lock_assertion(mMutex);
-    while (!mDone) {
-        while (!mRunnables.empty()) {
-            std::deque<std::function<void()>> runnables = std::move(mRunnables);
-            mRunnables.clear();
+void AsyncWorker::run(std::shared_ptr<AsyncWorkerState> state) {
+    std::unique_lock<std::mutex> lock(state->mMutex);
+    android::base::ScopedLockAssertion lock_assertion(state->mMutex);
+    while (!state->mDone) {
+        while (!state->mRunnables.empty()) {
+            std::deque<std::function<void()>> runnables = std::move(state->mRunnables);
+            state->mRunnables.clear();
             lock.unlock();
             // Run outside the lock since the runnable might trigger another
             // post to the async worker.
             execute(runnables);
             lock.lock();
         }
-        mCv.wait(lock, [this] {
-            android::base::ScopedLockAssertion lock_assertion(mMutex);
-            return waitingDone();
+        state->mCv.wait(lock, [&state] {
+            android::base::ScopedLockAssertion lock_assertion(state->mMutex);
+            return state->waitingDone();
         });
     }
 }
@@ -70,5 +66,19 @@ void AsyncWorker::execute(std::deque<std::function<void()>>& runnables) {
         std::function<void()> runnable = runnables.front();
         runnables.pop_front();
         runnable();
+    }
+}
+
+void AsyncWorker::signalWorkerDone() {
+    std::scoped_lock<std::mutex> lock(mState->mMutex);
+    mState->mDone = true;
+    mState->mCv.notify_all();
+}
+
+void AsyncWorker::exitNoFlush() {
+    signalWorkerDone();
+
+    if (mThread.joinable()) {
+        mThread.detach();
     }
 }

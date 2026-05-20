@@ -1214,6 +1214,12 @@ public:
                const sp<BLASTBufferQueue>& bbq)
           : Surface(igbp, controlledByApp, scHandle, std::move(surfaceConfig)), mBbq(bbq) {}
 
+    ~BBQSurface() {
+        if (com_android_graphics_libgui_flags_allocate_buffer_priority_inheritance()) {
+            mAllocWorker.exitNoFlush();
+        }
+    }
+
     void allocateBuffers() override {
         ATRACE_CALL();
         uint32_t reqWidth = mReqWidth ? mReqWidth : mUserWidth;
