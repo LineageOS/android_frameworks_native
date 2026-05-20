@@ -61,6 +61,7 @@ public:
     std::shared_ptr<renderengine::ExternalTexture> dequeueBuffer(
             base::unique_fd* bufferFence) override;
     void queueBuffer(base::unique_fd readyFence, float hdrSdrRatio) override;
+    void cancelBuffer(base::unique_fd readyFence) override;
     void onPresentDisplayCompleted() override;
     bool supportsCompositionStrategyPrediction() const override;
 

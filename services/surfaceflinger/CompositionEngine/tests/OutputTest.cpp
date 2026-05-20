@@ -1121,9 +1121,9 @@ struct OutputPrepareFrameAsyncTest : public testing::Test {
                 chooseCompositionStrategyAsync,
                 std::future<bool>(std::optional<android::HWComposer::DeviceRequestedChanges>*));
         MOCK_METHOD3(composeSurfaces,
-                     std::optional<base::unique_fd>(const Region&,
-                                                    std::shared_ptr<renderengine::ExternalTexture>,
-                                                    base::unique_fd&));
+                     base::expected<base::unique_fd, status_t>(const Region&,
+                                                               std::shared_ptr<renderengine::ExternalTexture>,
+                                                               base::unique_fd&));
         MOCK_METHOD0(resetCompositionStrategy, void());
     };
 
@@ -3008,9 +3008,9 @@ struct OutputDevOptRepaintFlashTest : public testing::Test {
         // mock implementations.
         MOCK_METHOD(Region, getDirtyRegion, (), (const));
         MOCK_METHOD3(composeSurfaces,
-                     std::optional<base::unique_fd>(const Region&,
-                                                    std::shared_ptr<renderengine::ExternalTexture>,
-                                                    base::unique_fd&));
+                     base::expected<base::unique_fd, status_t>(const Region&,
+                                                               std::shared_ptr<renderengine::ExternalTexture>,
+                                                               base::unique_fd&));
         MOCK_METHOD(void, presentFrameAndReleaseLayers, (bool flushEvenWhenDisabled));
         MOCK_METHOD0(prepareFrame, void());
         MOCK_METHOD0(updateProtectedContentState, void());
@@ -3094,9 +3094,9 @@ struct OutputFinishFrameTest : public testing::Test {
         // Sets up the helper functions called by the function under test to use
         // mock implementations.
         MOCK_METHOD3(composeSurfaces,
-                     std::optional<base::unique_fd>(const Region&,
-                                                    std::shared_ptr<renderengine::ExternalTexture>,
-                                                    base::unique_fd&));
+                     base::expected<base::unique_fd, status_t>(const Region&,
+                                                               std::shared_ptr<renderengine::ExternalTexture>,
+                                                               base::unique_fd&));
         MOCK_METHOD(void, presentFrameAndReleaseLayers, (bool flushEvenWhenDisabled), (override));
         MOCK_METHOD0(updateProtectedContentState, void());
         MOCK_METHOD2(dequeueRenderBuffer,
@@ -3133,7 +3133,8 @@ TEST_F(OutputFinishFrameTest, takesEarlyOutifComposeSurfacesReturnsNoFence) {
     mOutput.mState.isEnabled = true;
     EXPECT_CALL(mOutput, updateProtectedContentState());
     EXPECT_CALL(mOutput, dequeueRenderBuffer(_, _)).WillOnce(Return(true));
-    EXPECT_CALL(mOutput, composeSurfaces(RegionEq(Region::INVALID_REGION), _, _));
+    EXPECT_CALL(mOutput, composeSurfaces(RegionEq(Region::INVALID_REGION), _, _))
+            .WillOnce(Return(base::unexpected(BAD_VALUE)));
 
     impl::GpuCompositionResult result;
     mOutput.finishFrame(std::move(result));
@@ -3686,21 +3687,18 @@ struct OutputComposeSurfacesTest : public testing::Test {
         auto execute() {
             base::unique_fd fence;
             std::shared_ptr<renderengine::ExternalTexture> externalTexture;
-            const bool success =
-                    getInstance()->mOutput.dequeueRenderBuffer(&fence, &externalTexture);
-            if (success) {
-                getInstance()->mReadyFence =
-                        getInstance()->mOutput.composeSurfaces(kDebugRegion, externalTexture,
-                                                               fence);
-            }
+            getInstance()->mOutput.dequeueRenderBuffer(&fence, &externalTexture);
+            getInstance()->mReadyFence =
+                    getInstance()->mOutput.composeSurfaces(kDebugRegion, externalTexture,
+                                                           fence);
             return nextState<FenceCheckState>();
         }
     };
 
     struct FenceCheckState : public CallOrderStateMachineHelper<TestType, FenceCheckState> {
-        void expectNoFenceWasReturned() { EXPECT_FALSE(getInstance()->mReadyFence); }
+        void expectNoFenceWasReturned() { EXPECT_FALSE(getInstance()->mReadyFence.has_value()); }
 
-        void expectAFenceWasReturned() { EXPECT_TRUE(getInstance()->mReadyFence); }
+        void expectAFenceWasReturned() { EXPECT_TRUE(getInstance()->mReadyFence.has_value()); }
     };
 
     // Call this member function to start using the mini-DSL defined above.
@@ -3740,7 +3738,7 @@ struct OutputComposeSurfacesTest : public testing::Test {
                                      renderengine::impl::ExternalTexture::Usage::READABLE |
                                              renderengine::impl::ExternalTexture::Usage::WRITEABLE);
 
-    std::optional<base::unique_fd> mReadyFence;
+    base::expected<base::unique_fd, status_t> mReadyFence;
 };
 
 const Rect OutputComposeSurfacesTest::kDefaultOutputFrame{1001, 1002, 1003, 1004};
@@ -3781,19 +3779,6 @@ TEST_F(OutputComposeSurfacesTest,
 }
 
 TEST_F(OutputComposeSurfacesTest, doesMinimalWorkIfDequeueBufferFailsForClientComposition) {
-    EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(false));
-    EXPECT_CALL(mRenderEngine, isProtected()).WillRepeatedly(Return(false));
-
-    EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillOnce(Return(nullptr));
-
-    verify().execute().expectNoFenceWasReturned();
-}
-
-TEST_F(OutputComposeSurfacesTest,
-       doesMinimalWorkIfDequeueBufferFailsForNoClientCompositionButFlipClientTargetRequested) {
-    mOutput.mState.usesClientComposition = false;
-    mOutput.mState.flipClientTarget = true;
-
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(false));
     EXPECT_CALL(mRenderEngine, isProtected()).WillRepeatedly(Return(false));
 
@@ -4462,6 +4447,7 @@ TEST_F(OutputComposeSurfacesTest_HandlesProtectedContent, ifNoProtectedContentLa
     mOutput.mState.isProtected = true;
     mLayer2.mLayerFEState.hasProtectedContent = false;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, isProtected).WillOnce(Return(true));
     EXPECT_CALL(*mRenderSurface, setProtected(false));
 
@@ -4477,6 +4463,7 @@ TEST_F(OutputComposeSurfacesTest_HandlesProtectedContent, ifNotEnabled) {
     mOutput.mState.isProtected = true;
     mLayer2.mLayerFEState.hasProtectedContent = true;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
 
     // For this test, we also check the call order of key functions.
     InSequence seq;
@@ -4500,6 +4487,7 @@ TEST_F(OutputComposeSurfacesTest_HandlesProtectedContent, ifAlreadyEnabledEveryw
     mOutput.mState.isProtected = true;
     mLayer2.mLayerFEState.hasProtectedContent = true;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, isProtected).WillOnce(Return(true));
 
     base::unique_fd fd;
@@ -4514,6 +4502,7 @@ TEST_F(OutputComposeSurfacesTest_HandlesProtectedContent, ifAlreadyEnabledInRend
     mOutput.mState.isProtected = true;
     mLayer2.mLayerFEState.hasProtectedContent = true;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, isProtected).WillOnce(Return(true));
 
     base::unique_fd fd;
@@ -4537,6 +4526,8 @@ struct OutputComposeSurfacesTest_SetsExpensiveRendering : public OutputComposeSu
 
 TEST_F(OutputComposeSurfacesTest_SetsExpensiveRendering, IfExepensiveOutputDataspaceIsUsed) {
     mOutput.mState.dataspace = kExpensiveOutputDataspace;
+
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
 
     LayerFE::LayerSettings layerSettings;
     EXPECT_CALL(mOutput, generateClientCompositionRequests(_, kExpensiveOutputDataspace, _))
@@ -5649,6 +5640,7 @@ TEST_F(OutputUpdateProtectedContentStateTest, ifProtectedContentLayerComposeByHW
     mLayer1.mLayerFEState.hasProtectedContent = false;
     mLayer2.mLayerFEState.hasProtectedContent = true;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, isProtected).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, setProtected(true));
     EXPECT_CALL(mLayer1.mOutputLayer, requiresClientComposition()).WillRepeatedly(Return(true));
@@ -5662,6 +5654,7 @@ TEST_F(OutputUpdateProtectedContentStateTest, ifProtectedContentLayerComposeByCl
     mLayer1.mLayerFEState.hasProtectedContent = false;
     mLayer2.mLayerFEState.hasProtectedContent = true;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, isProtected).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, setProtected(true));
     EXPECT_CALL(mLayer1.mOutputLayer, requiresClientComposition()).WillRepeatedly(Return(true));

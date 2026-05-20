@@ -226,6 +226,9 @@ public:
 
     // queries that are required to be thread safe
     virtual bool supportsProtectedContent() const = 0;
+    virtual bool supportsProtectedContextRecovery() const = 0;
+
+    virtual bool isProtectedContextInTeardown() const = 0;
 
     // Notify RenderEngine of changes to the dimensions of the active display
     // so that it can configure its internal caches accordingly.
@@ -381,6 +384,7 @@ struct RenderEngineCreationArgs {
     uint32_t imageCacheSize;
     bool useColorManagement;
     bool enableProtectedContext;
+    bool enableProtectedContextRecovery;
     bool precacheToneMapperShaderOnly;
     RenderEngine::BlurAlgorithm blurAlgorithm;
     RenderEngine::ContextPriority contextPriority;
@@ -393,7 +397,9 @@ struct RenderEngineCreationArgs {
 private:
     // must be created by Builder via constructor with full argument list
     RenderEngineCreationArgs(int _pixelFormat, uint32_t _imageCacheSize,
-                             bool _enableProtectedContext, bool _precacheToneMapperShaderOnly,
+                             bool _enableProtectedContext,
+                             bool _enableProtectedContextRecovery,
+                             bool _precacheToneMapperShaderOnly,
                              RenderEngine::BlurAlgorithm _blurAlgorithm,
                              RenderEngine::ContextPriority _contextPriority,
                              RenderEngine::Threaded _threaded,
@@ -402,6 +408,7 @@ private:
           : pixelFormat(_pixelFormat),
             imageCacheSize(_imageCacheSize),
             enableProtectedContext(_enableProtectedContext),
+            enableProtectedContextRecovery(_enableProtectedContextRecovery),
             precacheToneMapperShaderOnly(_precacheToneMapperShaderOnly),
             blurAlgorithm(_blurAlgorithm),
             contextPriority(_contextPriority),
@@ -424,6 +431,10 @@ struct RenderEngineCreationArgs::Builder {
     }
     Builder& setEnableProtectedContext(bool enableProtectedContext) {
         this->enableProtectedContext = enableProtectedContext;
+        return *this;
+    }
+    Builder& setEnableProtectedContextRecovery(bool enableProtectedContextRecovery) {
+        this->enableProtectedContextRecovery = enableProtectedContextRecovery;
         return *this;
     }
     Builder& setPrecacheToneMapperShaderOnly(bool precacheToneMapperShaderOnly) {
@@ -452,6 +463,7 @@ struct RenderEngineCreationArgs::Builder {
     }
     RenderEngineCreationArgs build() const {
         return RenderEngineCreationArgs(pixelFormat, imageCacheSize, enableProtectedContext,
+                                        enableProtectedContextRecovery,
                                         precacheToneMapperShaderOnly, blurAlgorithm,
                                         contextPriority, threaded, graphicsApi, skiaBackend);
     }
@@ -461,6 +473,7 @@ private:
     int pixelFormat = 1;
     uint32_t imageCacheSize = 0;
     bool enableProtectedContext = false;
+    bool enableProtectedContextRecovery = false;
     bool precacheToneMapperShaderOnly = false;
     RenderEngine::BlurAlgorithm blurAlgorithm = RenderEngine::BlurAlgorithm::None;
     RenderEngine::ContextPriority contextPriority = RenderEngine::ContextPriority::Medium;

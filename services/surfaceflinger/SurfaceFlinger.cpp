@@ -437,6 +437,7 @@ std::optional<int64_t> SurfaceFlinger::maxAcquiredBuffersOpt;
 uint32_t SurfaceFlinger::maxGraphicsWidth;
 uint32_t SurfaceFlinger::maxGraphicsHeight;
 bool SurfaceFlinger::useContextPriority;
+bool SurfaceFlinger::supportsProtectedContextRecovery;
 Dataspace SurfaceFlinger::defaultCompositionDataspace = Dataspace::V0_SRGB;
 ui::PixelFormat SurfaceFlinger::defaultCompositionPixelFormat = ui::PixelFormat::RGBA_8888;
 Dataspace SurfaceFlinger::wideColorGamutCompositionDataspace = Dataspace::V0_SRGB;
@@ -532,6 +533,9 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
     useContextPriority = use_context_priority(true);
 
     mInternalDisplayPrimaries = sysprop::getDisplayNativePrimaries();
+
+    supportsProtectedContextRecovery =
+        base::GetBoolProperty("ro.surface_flinger.protected_context_recovery", false);
 
     // debugging stuff...
     char value[PROPERTY_VALUE_MAX];
@@ -953,6 +957,7 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
                            .setPixelFormat(static_cast<int32_t>(defaultCompositionPixelFormat))
                            .setImageCacheSize(maxFrameBufferAcquiredBuffers)
                            .setEnableProtectedContext(enable_protected_contents(false))
+                           .setEnableProtectedContextRecovery(supportsProtectedContextRecovery)
                            .setPrecacheToneMapperShaderOnly(false)
                            .setBlurAlgorithm(chooseBlurAlgorithm(true))
                            .setContextPriority(

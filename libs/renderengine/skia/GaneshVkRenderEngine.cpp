@@ -83,9 +83,9 @@ void GaneshVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed
     context->grDirectContext()->wait(1, &beSemaphore, kDeleteAfterWait);
 }
 
-base::unique_fd GaneshVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
-                                                     const std::string& outputName,
-                                                     const ftl::Flags<DrawingOptions> /*options*/) {
+base::expected<base::unique_fd, status_t> GaneshVkRenderEngine::flushAndSubmit(
+        SkiaGpuContext* context, const std::string& outputName,
+        const ftl::Flags<DrawingOptions> /*options*/) {
     sk_sp<GrDirectContext> grContext = context->grDirectContext();
     VulkanInterface& vi = getVulkanInterface(isProtected());
     VkSemaphore semaphore = vi.createExportableSemaphore();

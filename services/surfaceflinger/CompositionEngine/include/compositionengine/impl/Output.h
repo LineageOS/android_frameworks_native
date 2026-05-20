@@ -105,9 +105,9 @@ public:
     GpuCompositionResult prepareFrameAsync() override;
     void devOptRepaintFlash(const CompositionRefreshArgs&) override;
     void finishFrame(GpuCompositionResult&&) override;
-    std::optional<base::unique_fd> composeSurfaces(const Region&,
-                                                   std::shared_ptr<renderengine::ExternalTexture>,
-                                                   base::unique_fd&) override;
+    base::expected<base::unique_fd, status_t> composeSurfaces(const Region&,
+                                                             std::shared_ptr<renderengine::ExternalTexture>,
+                                                             base::unique_fd&) override;
     void presentFrameAndReleaseLayers(bool flushEvenWhenDisabled) override;
     void renderCachedSets(const CompositionRefreshArgs&) override;
     void cacheClientCompositionRequests(uint32_t) override;
@@ -201,6 +201,7 @@ private:
 
     bool mPredictCompositionStrategy = false;
     bool mOffloadPresent = false;
+    bool mRecomposeUnprotected = false;
 
     // Whether the content must be recomposed this frame.
     bool mMustRecompose = false;

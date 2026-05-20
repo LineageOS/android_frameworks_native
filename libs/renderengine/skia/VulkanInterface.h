@@ -25,6 +25,8 @@
 
 #include "VulkanMemoryTracker.h"
 
+#include <ftl/flags.h>
+
 using namespace skgpu;
 
 namespace android {
@@ -40,12 +42,21 @@ public:
     VulkanInterface& operator=(const VulkanInterface&) = delete;
     VulkanInterface& operator=(VulkanInterface&&) = delete;
 
-    void init(bool protectedContent = false);
+    enum class VulkanInterfaceOptions : uint32_t {
+        None = 0,
+        ProtectedContentEnabled = 1 << 1,
+        ProtectedInterfaceRecoverable = 1 << 2,
+
+        ftl_last = ProtectedInterfaceRecoverable
+    };
+
+    void init(ftl::Flags<VulkanInterfaceOptions> options = VulkanInterfaceOptions::None);
     // Returns true and marks this VulkanInterface as "owned" if it is initialized but unused by any
     // RenderEngine instances. Returns false if already owned, indicating that it must not be used
     // by a new RE instance.
     bool takeOwnership();
     void teardown();
+    void setProtectedInTeardown();
 
     VulkanBackendContext createSkiaVulkanBackendContext(bool threadSafeVMA);
     VkSemaphore createExportableSemaphore();
@@ -55,6 +66,8 @@ public:
 
     bool isInitialized() const { return mInitialized; }
     bool isProtected() const { return mIsProtected; }
+    bool isProtectedInTeardown() const { return mIsProtectedInTeardown; }
+    bool isProtectedInterfaceRecoverable() const { return mIsProtectedInterfaceRecoverable; }
     bool isRealtimePriority() const { return mIsRealtimePriority; }
 
     uint32_t driverVersion() const { return mPhysicalDeviceProperties.driverVersion; }
@@ -99,6 +112,8 @@ private:
     VkDeviceDeviceMemoryReportCreateInfoEXT mMemoryCallbackInfo = {};
     skgpu::VulkanGetProc mGrGetProc = nullptr;
     bool mIsProtected = false;
+    bool mIsProtectedInterfaceRecoverable = false;
+    bool mIsProtectedInTeardown = false;
     bool mIsRealtimePriority = false;
 
     VulkanFuncs mFuncs;

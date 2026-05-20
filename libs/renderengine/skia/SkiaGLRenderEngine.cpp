@@ -351,9 +351,9 @@ void SkiaGLRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fenceF
     }
 }
 
-base::unique_fd SkiaGLRenderEngine::flushAndSubmit(SkiaGpuContext* context,
-                                                   const std::string& /* outputName */,
-                                                   const ftl::Flags<DrawingOptions> /*options*/) {
+base::expected<base::unique_fd, status_t> SkiaGLRenderEngine::flushAndSubmit(
+        SkiaGpuContext* context, const std::string& /* outputName */,
+        const ftl::Flags<DrawingOptions> /*options*/) {
     sk_sp<GrDirectContext> grContext = context->grDirectContext();
     {
         SFTRACE_NAME("flush context");

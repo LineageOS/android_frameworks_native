@@ -117,6 +117,13 @@ public:
     virtual bool isAbandonedOrDeviceLost() = 0;
     virtual bool supportsProtectedContent() const = 0;
 
+    /**
+     * Only callable on Graphite-backed instances of SkiaGpuContext, otherwise fatal.
+     */
+    virtual void setSupportsProtectedContextRecovery(bool) {
+        LOG_ALWAYS_FATAL("setSupportsProtectedContextRecovery() called on a non-Graphite instance"
+                         "of SkiaGpuContext!");
+    }
     virtual void setResourceCacheLimit(size_t maxResourceBytes) = 0;
     virtual void purgeUnlockedScratchResources() = 0;
     virtual void resetContextIfApplicable() = 0; // No-op outside of GL (&& Ganesh at this point.)

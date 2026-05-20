@@ -59,6 +59,8 @@ GraphiteVkRenderEngine::GraphiteVkRenderEngine(const RenderEngineCreationArgs& a
     mUnprotectedCachePolicy = CacheManagementPolicy::kClearStaleResourcesPostRender;
     mProtectedCachePolicy = CacheManagementPolicy::kClearStaleResourcesPostRender;
 
+    mSupportsProtectedContextRecovery = args.enableProtectedContextRecovery;
+
     mEnableGpuStats = FlagManager::getInstance().renderengine_gpu_stats() &&
             FlagManager::getInstance().renderengine_gpu_stats_desktop_rollout();
 }
@@ -192,6 +194,7 @@ std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(
                                                 SkSpan(mRuntimeEffectManager.mKnownEffects.data(),
                                                        mRuntimeEffectManager.mKnownEffects.size()),
                                                 pipelineCallbackHandler);
+    context->setSupportsProtectedContextRecovery(mSupportsProtectedContextRecovery);
 
     pipelineCallbackHandler->prepopulate(context->graphiteContext()->makePrecompileContext());
 
@@ -227,9 +230,9 @@ void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fe
     mStagedWaitSemaphores.push_back(beSemaphore);
 }
 
-base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
-                                                       const std::string& outputName,
-                                                       const ftl::Flags<DrawingOptions> options) {
+base::expected<base::unique_fd, status_t> GraphiteVkRenderEngine::flushAndSubmit(
+        SkiaGpuContext* context, const std::string& outputName,
+        const ftl::Flags<DrawingOptions> options) {
     std::unique_ptr<graphite::Recording> recording = context->graphiteRecorder()->snap();
 
     // Skip insertRecording/submit, if possible (e.g. during pipeline prewarming).
@@ -294,16 +297,25 @@ base::unique_fd GraphiteVkRenderEngine::flushAndSubmit(SkiaGpuContext* context,
                                   "errors");
     auto slice = panopticon::slice(panopticon::SliceType::CG_Skia_submit);
     const bool submitted = context->graphiteContext()->submit(graphite::SyncToCpu::kNo);
-    LOG_THREAD_STATE_AND_CRASH_IF(!submitted,
-                                  "graphite::Context::submit(...) failed, check for Skia errors");
+
+    base::expected<base::unique_fd, status_t> drawFenceFd = base::unique_fd(-1);
+    if (!submitted) {
+        if (isProtected() && isProtectedContextInTeardown()) {
+            // Return an unexpected error so signal rendering failed to submit
+            vkSignalSemaphore = VK_NULL_HANDLE;
+            drawFenceFd = base::unexpected(NO_INIT);
+        } else {
+            LOG_THREAD_STATE_AND_CRASH("graphite::Context::submit(...) failed, check for Skia "
+                                       "errors");
+        }
+    }
 
     // Skia's "backend" semaphores can be deleted immediately after inserting the recording; only
     // the underlying VK semaphores need to be kept until GPU work is complete.
     mStagedWaitSemaphores.clear();
 
-    base::unique_fd drawFenceFd(-1);
     if (vkSignalSemaphore != VK_NULL_HANDLE) {
-        drawFenceFd.reset(vulkanInterface.exportSemaphoreSyncFd(vkSignalSemaphore));
+        drawFenceFd->reset(vulkanInterface.exportSemaphoreSyncFd(vkSignalSemaphore));
     }
     // Now that drawFenceFd has been created, we can delete RE's reference to this semaphore, as
     // another reference is still held until fFinishedProc is called after completion of GPU work.

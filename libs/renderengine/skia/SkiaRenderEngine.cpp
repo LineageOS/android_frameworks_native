@@ -51,6 +51,7 @@
 #include <SkString.h>
 #include <SkSurface.h>
 #include <SkTileMode.h>
+#include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <common/FlagManager.h>
@@ -287,6 +288,16 @@ static inline SkPoint3 getSkPoint3(const android::vec3& vector) {
     return SkPoint3::Make(vector.x, vector.y, vector.z);
 }
 
+static inline int getSkiaCacheLimit(ui::Size size, PixelFormat format) {
+    // This cache multiplier was selected based on review of cache sizes relative
+    // to the screen resolution. Looking at the worst case memory needed by blur (~1.5x),
+    // shadows (~1x), and general data structures (e.g. vertex buffers) we selected this as a
+    // conservative default based on that analysis.
+    const float surfaceSizeCacheMultiplier =
+            3.5f * bytesPerPixel(format);
+    return size.width * size.height * surfaceSizeCacheMultiplier;
+}
+
 void trace(sp<Fence> fence) {
     static gui::FenceMonitor sMonitor("RE Completion");
     sMonitor.queueFence(std::move(fence),
@@ -361,6 +372,10 @@ SkiaRenderEngine::SkiaRenderEngine(Threaded threaded, PixelFormat pixelFormat,
         }
     }
 
+    mProtectedContextRecoveryDuration = std::chrono::milliseconds(
+            base::GetUintProperty<uint32_t>("debug.sf.protected_context_recovery_duration_ms",
+                                            1000));
+
     mCapture = std::make_unique<SkiaCapture>();
 }
 
@@ -409,6 +424,24 @@ void SkiaRenderEngine::useProtectedContext(bool useProtectedContext) {
             getActiveContext()->resetContextIfApplicable();
         }
     }
+}
+
+void SkiaRenderEngine::abandonProtectedContext() {
+    if (mBlurFilter) {
+        mBlurFilter->clearPreallocatedBuffers(mProtectedContext.get());
+    }
+    mProtectedContext.reset();
+}
+
+void SkiaRenderEngine::setRecoveredProtectedContext(
+        std::unique_ptr<SkiaGpuContext> protectedContext) {
+    // We don't have display info here so we let drawLayersInternal() restore
+    // preallocated buffers.
+    mProtectedContext = std::move(protectedContext);
+}
+
+nsecs_t SkiaRenderEngine::getProtectedContextLostTime() const {
+    return mProtectedContextLostTime;
 }
 
 SkiaGpuContext* SkiaRenderEngine::getActiveContext() {
@@ -639,6 +672,9 @@ std::shared_ptr<AutoBackendTexture::LocalRef> SkiaRenderEngine::getOrCreateBacke
 
 bool SkiaRenderEngine::canSkipPostRenderCleanup() const {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
+    if (isProtectedContextInTeardown()) {
+        return false;
+    }
     return mTextureCleanupMgr.isEmpty();
 }
 
@@ -668,6 +704,25 @@ void SkiaRenderEngine::cleanupPostRender() {
         static constexpr std::chrono::milliseconds kProtectedUnusedDuration =
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::seconds(30));
         mProtectedContext->purgeResourcesNotUsedIn(kProtectedUnusedDuration);
+    }
+
+    if (mSupportsProtectedContextRecovery && isProtectedContextInTeardown()) {
+        // The protected context was torn down, waiting for the GPU to be ready for to
+        // create new protected context and apps to stop displaying old invalid layers.
+        // During this time, any protected layers will be displayed as black including
+        // layers backed by new valid protected buffers until recovery completes.
+        // TODO: b/497913871 Alternative to waiting on time to recover.
+        if (getProtectedContextLostTime()) {
+            if (systemTime() - getProtectedContextLostTime() >
+                    milliseconds_to_nanoseconds(mProtectedContextRecoveryDuration.count())) {
+                ALOGI("Recover protected context");
+                recoverProtectedContext();
+            }
+        } else  {
+            // This is after the first failed submission; teardown and start recovery.
+            ALOGI("Teardown protected context");
+            teardownProtectedContext();
+        }
     }
 }
 
@@ -966,8 +1021,14 @@ void SkiaRenderEngine::drawLayersInternal(
     validateOutputBufferUsage(buffer->getBuffer());
 
     auto context = getActiveContext();
-    LOG_ALWAYS_FATAL_IF(context->isAbandonedOrDeviceLost(),
-                        "Context is abandoned/device lost at start of %s", __func__);
+    if (context->isAbandonedOrDeviceLost()) {
+        if (mInProtectedContext && isProtectedContextInTeardown()) {
+            resultPromise->set_value(base::unexpected(NO_INIT));
+            return;
+        } else {
+            LOG_ALWAYS_FATAL("Context is abandoned/device lost at start of %s", __func__);
+        }
+    }
 
     // Only dump settings on crashes that occur after the more specific validations above, which
     // aren't affected by the settings logged here.
@@ -1070,10 +1131,14 @@ void SkiaRenderEngine::drawLayersInternal(
                                                  display.physicalDisplay.getSize())) {
             ALOGE("Allocating %s blur surfaces during draw! Preallocation failed, or destination "
                   "size (%dx%d) is bigger than the preallocated size from the last active display "
-                  "size change",
+                  "size change or the protected context was recovered",
                   isProtected() ? "protected" : "unprotected",
                   display.physicalDisplay.getSize().width,
                   display.physicalDisplay.getSize().height);
+            if (mSupportsProtectedContextRecovery) {
+                getActiveContext()->setResourceCacheLimit(
+                        getSkiaCacheLimit(display.physicalDisplay.getSize(), mDefaultPixelFormat));
+            }
             mBlurFilter->preallocateBuffers(getActiveContext(), display.physicalDisplay.getSize());
         }
     }
@@ -1715,19 +1780,24 @@ void SkiaRenderEngine::drawLayersInternal(
 
     LOG_THREAD_STATE_AND_CRASH_IF(activeSurface != dstSurface);
 
-    auto drawFence = sp<Fence>::make(flushAndSubmit(context, displayIdForTrace, options));
-    trace(drawFence);
-    FenceTimePtr fenceTime = FenceTime::makeValid(drawFence);
-    for (const auto& layer : layers) {
-        if (FlagManager::getInstance().monitor_buffer_fences()) {
-            if (layer.source.buffer.buffer) {
-                layer.source.buffer.buffer->getBuffer()
-                        ->getDependencyMonitor()
-                        .addAccessCompletion(fenceTime, "RE");
+    auto res = flushAndSubmit(context, displayIdForTrace, options);
+    if (res.has_value()) {
+        auto drawFence = sp<Fence>::make(std::move(res.value()));
+        trace(drawFence);
+        FenceTimePtr fenceTime = FenceTime::makeValid(drawFence);
+        for (const auto& layer : layers) {
+            if (FlagManager::getInstance().monitor_buffer_fences()) {
+                if (layer.source.buffer.buffer) {
+                    layer.source.buffer.buffer->getBuffer()
+                            ->getDependencyMonitor()
+                            .addAccessCompletion(fenceTime, "RE");
+                }
             }
         }
+        resultPromise->set_value(std::move(drawFence));
+    } else {
+        resultPromise->set_value(base::unexpected(res.error()));
     }
-    resultPromise->set_value(std::move(drawFence));
 
     if (mRenderDocCaptureNextFrame) {
         mRenderDoc.endFrameCapture();
@@ -1797,9 +1867,14 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
         canvas->drawPaint(paint);
     }
 
-    auto sharedFence = sp<Fence>::make(flushAndSubmit(context, "<tonemapAndDrawGainmap>", options));
-    trace(sharedFence);
-    resultPromise->set_value(std::move(sharedFence));
+    auto res = flushAndSubmit(context, "<tonemapAndDrawGainmap>", options);
+    if (res.has_value()) {
+        auto sharedFence = sp<Fence>::make(std::move(res.value()));
+        trace(sharedFence);
+        resultPromise->set_value(std::move(sharedFence));
+    } else {
+        resultPromise->set_value(base::unexpected(res.error()));
+    }
 }
 
 size_t SkiaRenderEngine::getMaxTextureSize() const {
@@ -1830,12 +1905,7 @@ void SkiaRenderEngine::drawShadow(SkCanvas* canvas,
 }
 
 void SkiaRenderEngine::onActiveDisplaySizeChanged(ui::Size size) {
-    // This cache multiplier was selected based on review of cache sizes relative
-    // to the screen resolution. Looking at the worst case memory needed by blur (~1.5x),
-    // shadows (~1x), and general data structures (e.g. vertex buffers) we selected this as a
-    // conservative default based on that analysis.
-    const float surfaceSizeCacheMultiplier = 3.5f * bytesPerPixel(mDefaultPixelFormat);
-    const int skiaCacheLimit = size.width * size.height * surfaceSizeCacheMultiplier;
+    const int skiaCacheLimit = getSkiaCacheLimit(size, mDefaultPixelFormat);
     if (FlagManager::getInstance().re_powered_off_displays_inform_cache_budgets()) {
         LOG_ALWAYS_FATAL_IF(skiaCacheLimit <= 0,
                             "Invalid skiaCacheLimit (size: %dx%d, bytesPerPixel(%d): %" PRIu32

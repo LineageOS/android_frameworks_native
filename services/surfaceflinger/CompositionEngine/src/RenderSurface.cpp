@@ -247,6 +247,13 @@ void RenderSurface::queueBuffer(base::unique_fd readyFence, float hdrSdrRatio) {
     }
 }
 
+void RenderSurface::cancelBuffer(base::unique_fd readyFence) {
+    mNativeWindow->cancelBuffer(mNativeWindow.get(),
+                                mTexture->getBuffer()->getNativeBuffer(),
+                                dup(readyFence));
+    mTexture = nullptr;
+}
+
 void RenderSurface::onPresentDisplayCompleted() {
     mDisplaySurface->onFrameCommitted();
 }

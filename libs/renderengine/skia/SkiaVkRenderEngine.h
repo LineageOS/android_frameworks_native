@@ -80,8 +80,9 @@ protected:
     // Redeclare parent functions that Ganesh vs. Graphite subclasses must implement.
     virtual void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
                                const ftl::Flags<DrawingOptions> options) override = 0;
-    virtual base::unique_fd flushAndSubmit(SkiaGpuContext* context, const std::string& outputName,
-                                           const ftl::Flags<DrawingOptions> options) override = 0;
+    virtual base::expected<base::unique_fd, status_t> flushAndSubmit(
+            SkiaGpuContext* context, const std::string& outputName,
+            const ftl::Flags<DrawingOptions> options) override = 0;
 
     SkiaVkRenderEngine(const RenderEngineCreationArgs& args);
 
@@ -90,6 +91,9 @@ protected:
     SkiaRenderEngine::Contexts createContexts() override;
     bool supportsProtectedContentImpl() const override;
     bool useProtectedContextImpl(GrProtected isProtected) override;
+    bool isProtectedContextInTeardownImpl() const override;
+    void teardownProtectedContext() override;
+    void recoverProtectedContext() override;
     virtual void appendBackendSpecificInfoToDump(std::string& result) override;
 
     // TODO: b/300533018 - refactor this to be non-static

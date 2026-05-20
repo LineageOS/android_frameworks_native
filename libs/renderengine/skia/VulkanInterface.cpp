@@ -144,6 +144,13 @@ void VulkanInterface::onVkDeviceFault(void* callbackContext, const std::string& 
                                       const std::vector<VkDeviceFaultVendorInfoEXT>& vendorInfos,
                                       const std::vector<std::byte>& vendorBinaryData) {
     VulkanInterface* interface = static_cast<VulkanInterface*>(callbackContext);
+    // TODO(b/404524722): Check vendorFaultCode to differentiate the fault is due to a protected
+    // context teardown.
+    if (interface->mIsProtected && interface->isProtectedInterfaceRecoverable()) {
+        interface->setProtectedInTeardown();
+        ALOGI("Attempting to recovery from device fault");
+        return;
+    }
     const std::string protectedStr = interface->mIsProtected ? "protected" : "non-protected";
     // The final crash string should contain as much differentiating info as possible, up to 1024
     // bytes. As this final message is constructed, the same information is also dumped to the logs
@@ -248,13 +255,18 @@ void prependToChain(VulkanStruct1* chainStart, VulkanStruct2* ptr) {
 }
 } // namespace
 
-void VulkanInterface::init(bool protectedContent) {
+void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
     if (isInitialized()) {
         ALOGW("Called init on already initialized VulkanInterface");
         return;
     }
 
     const nsecs_t timeBefore = systemTime();
+
+    const bool protectedContent =
+        options.test(VulkanInterfaceOptions::ProtectedContentEnabled);
+    const bool protectedInterfaceRecoverable =
+        options.test(VulkanInterfaceOptions::ProtectedInterfaceRecoverable);
 
     VK_GET_PROC(EnumerateInstanceVersion);
     uint32_t instanceVersion;
@@ -632,6 +644,8 @@ void VulkanInterface::init(bool protectedContent) {
     // feature pointers already constructed
     mGrGetProc = sGetProc;
     mIsProtected = protectedContent;
+    mIsProtectedInterfaceRecoverable = protectedInterfaceRecoverable;
+    mIsProtectedInTeardown = false;
     // mIsRealtimePriority already initialized by constructor
     // funcs already initialized
 
@@ -694,6 +708,11 @@ void VulkanInterface::teardown() {
 
     // Destroy VulkanMemoryTracker after any possibility of other GPU frees causing callbacks.
     mMemoryTracker.reset();
+}
+
+void VulkanInterface::setProtectedInTeardown() {
+     mIsProtectedInTeardown = true;
+     mInitialized = false;
 }
 
 void VulkanInterface::appendVulkanInfoToDump(std::string& result) const {

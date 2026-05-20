@@ -49,6 +49,8 @@ public:
     size_t getMaxViewportDims() const override;
 
     bool supportsProtectedContent() const override;
+    bool supportsProtectedContextRecovery() const override;
+    bool isProtectedContextInTeardown() const override;
     void cleanupPostRender() override;
 
     void drainOOPRBuffers(const std::vector<OoprLayer>& layers) override;

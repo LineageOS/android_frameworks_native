@@ -20,6 +20,7 @@
 #include <renderengine/RenderEngine.h>
 #include <ui/HdrRenderTypeUtils.h>
 
+#include <android-base/expected.h>
 #include <android-base/thread_annotations.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <gui/OoprQueue.h>
@@ -32,6 +33,7 @@
 #include <renderengine/ExternalTexture.h>
 #include <renderengine/RenderEngine.h>
 #include <sys/types.h>
+#include <utils/Errors.h>
 
 #include <memory>
 #include <mutex>
@@ -107,12 +109,17 @@ public:
     bool supportsProtectedContent() const override {
         return supportsProtectedContentImpl();
     }
+    bool isProtectedContextInTeardown() const override {
+        return isProtectedContextInTeardownImpl();
+    }
     void ensureContextsCreated();
 
 protected:
     // This is so backends can stop the generic rendering state first before cleaning up
     // backend-specific state. SkiaGpuContexts are invalid after invocation.
     void finishRenderingAndAbandonContexts();
+    void abandonProtectedContext();
+    void setRecoveredProtectedContext(std::unique_ptr<SkiaGpuContext> protectedContext);
 
     // Functions that a given backend (GLES, Vulkan) must implement
     using Contexts = std::pair<unique_ptr<SkiaGpuContext>, unique_ptr<SkiaGpuContext>>;
@@ -123,8 +130,9 @@ protected:
     virtual bool useProtectedContextImpl(GrProtected isProtected) = 0;
     virtual void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
                                const ftl::Flags<DrawingOptions> options) = 0;
-    virtual base::unique_fd flushAndSubmit(SkiaGpuContext* context, const std::string& outputName,
-                                           const ftl::Flags<DrawingOptions> options) = 0;
+    virtual base::expected<base::unique_fd, status_t> flushAndSubmit(
+            SkiaGpuContext* context, const std::string& outputName,
+            const ftl::Flags<DrawingOptions> options) = 0;
     virtual void appendBackendSpecificInfoToDump(std::string& result) = 0;
 
     size_t getMaxTextureSize() const override final;
@@ -134,6 +142,13 @@ protected:
     SkiaGpuContext* getActiveContext();
 
     bool isProtected() const { return mInProtectedContext; }
+    bool supportsProtectedContextRecovery() const override {
+        return mSupportsProtectedContextRecovery;
+    }
+    virtual bool isProtectedContextInTeardownImpl() const { return false; }
+    virtual void teardownProtectedContext() {};
+    virtual void recoverProtectedContext() {};
+    nsecs_t getProtectedContextLostTime() const;
 
     void rdocCaptureNextFrame() override { mRenderDocCaptureNextFrame = true; }
 
@@ -192,6 +207,9 @@ protected:
     };
     CacheManagementPolicy mUnprotectedCachePolicy = CacheManagementPolicy::kUponContextSwitch;
     CacheManagementPolicy mProtectedCachePolicy = CacheManagementPolicy::kUponContextSwitch;
+
+    bool mSupportsProtectedContextRecovery = false;
+    std::atomic<nsecs_t> mProtectedContextLostTime = 0;
 
 private:
     virtual SkiaBackend backend() const = 0;
@@ -282,6 +300,7 @@ private:
     mutable std::mutex mRenderingMutex;
 
     bool mInProtectedContext = false;
+    std::chrono::milliseconds mProtectedContextRecoveryDuration = 0ms;
 
     bool mInitializedGaneshDiskCache = false;
     SkSLCacheMonitor mSkSLCacheMonitor;
