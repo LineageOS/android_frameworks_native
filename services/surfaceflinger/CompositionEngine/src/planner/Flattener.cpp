@@ -415,7 +415,8 @@ std::vector<Flattener::Run> Flattener::findCandidateRuns(time_point now) const {
     for (auto currentSet = mLayers.cbegin(); currentSet != mLayers.cend(); ++currentSet) {
         bool layerIsInactive = now - currentSet->getLastUpdate() > mTunables.mActiveLayerTimeout;
         const bool layerHasBlur = currentSet->hasBlurBehind();
-        const bool layerDeniedFromCaching = currentSet->cachingHintExcludesLayers();
+        const bool layerDeniedFromCaching = currentSet->cachingHintExcludesLayers() ||
+                                            currentSet->hasProtectedLayers();
 
         // Layers should also be considered inactive whenever their framerate is lower than 1fps.
         if (!layerIsInactive && currentSet->getLayerCount() == kNumLayersFpsConsideration) {
@@ -495,11 +496,13 @@ void Flattener::buildCachedSets(time_point now) {
         return;
     }
 
-    for (const CachedSet& layer : mLayers) {
-        // TODO (b/191997217): make it less aggressive, and sync with findCandidateRuns
-        if (layer.hasProtectedLayers()) {
-            SFTRACE_NAME("layer->hasProtectedLayers()");
-            return;
+    if (!FlagManager::getInstance().layer_caching_allow_excluded_protected_layers() ||
+        !mTunables.mEnableExcludedProtectedLayers) {
+        for (const CachedSet& layer : mLayers) {
+            if (layer.hasProtectedLayers()) {
+                SFTRACE_NAME("layer->hasProtectedLayers()");
+                return;
+            }
         }
     }
 

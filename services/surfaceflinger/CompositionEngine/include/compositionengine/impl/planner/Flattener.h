@@ -81,6 +81,8 @@ public:
 
         static const constexpr size_t kDefaultMaxPoolSize = 4;
 
+        static const constexpr bool kDefaultEnableExcludedProtectedLayers = false;
+
         // Threshold for determing whether a layer is active. A layer whose properties, including
         // the buffer, have not changed in at least this time is considered inactive and is
         // therefore a candidate for flattening.
@@ -101,6 +103,10 @@ public:
 
         // Maximum number of textures retained in the texture pool.
         const size_t mMaxPoolSize;
+
+        // Toggles allowing layer caching when protected layers exist but are excluded from the
+        // cache itself.
+        const bool mEnableExcludedProtectedLayers;
     };
 
     // Constants not yet backed by a sysprop
