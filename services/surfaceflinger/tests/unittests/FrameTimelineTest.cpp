@@ -1181,6 +1181,9 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_Legacy) 
 }
 
 TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_Experimental) {
+    // Inconsistent prediction: expected present delta is 24ns (68 - 44), which is not a multiple
+    // of vsync period (16ns). Actual present delta is 16ns (60 - 44), which is consistent.
+    // Since HW did not drift (actual delta matches vsync), this is a PredictionError.
     SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
     Fps refreshRate = Fps::fromPeriodNsecs(16);
     addFirstFrame(refreshRate, /*expectedStartTime*/ 30, /*expectedEndTime*/ 40,
@@ -1189,8 +1192,53 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_Experime
     EXPECT_CALL(*mTimeStats,
                 incrementJankyFrames(TimeStats::JankyFramesInfo{refreshRate, std::nullopt, sUidOne,
                                                                 sLayerNameOne, sGameMode,
-                                                                JankType::PredictionError, -4, 5,
+                                                                JankType::PredictionError, -4, 8,
                                                                 0}));
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceFrameToken1 = mTokenManager->generateTokenForPredictions({30, 40, 68});
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions({52, 60, 68});
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceFrameToken1;
+    ftInfo.inputEventId = sInputEventId;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    surfaceFrame1->setAcquireFenceTime(40);
+    mFrameTimeline->setSfWakeUp(sfToken1, 52, refreshRate, refreshRate);
+
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(60);
+    mFrameTimeline->setSfPresent(56, presentFence1);
+
+    EXPECT_EQ(surfaceFrame1->getJankType(), JankType::PredictionError);
+    EXPECT_EQ(surfaceFrame1->getJankSeverityType(), JankSeverityType::Partial);
+
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 2u);
+    EXPECT_EQ(jankData[0].jankTypeExperimental, JankType::None);
+    EXPECT_EQ(jankData[0].presentDelayNs, 0);
+    EXPECT_EQ(jankData[1].jankTypeExperimental, JankType::PredictionError);
+    EXPECT_EQ(jankData[1].presentDelayNs, -8);
+}
+
+TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfDisplayHalOnDrift_Experimental) {
+    // Consistent prediction: expected present delta is 16ns (60 - 44), which matches vsync period.
+    // Actual present delta is 21ns (65 - 44), which is not a multiple of vsync period.
+    // Since SF finished on time, this represents HW vsync drift and should be DisplayHAL.
+    SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
+    Fps refreshRate = Fps::fromPeriodNsecs(16);
+    addFirstFrame(refreshRate, /*expectedStartTime*/ 30, /*expectedEndTime*/ 40,
+                  /*sfExpectedStartTime*/ 52, /*sfExpectedEndTime*/ 60,
+                  /*sfExpectedPresentTime*/ 60);
+    EXPECT_CALL(*mTimeStats,
+                incrementJankyFrames(TimeStats::JankyFramesInfo{refreshRate, std::nullopt, sUidOne,
+                                                                sLayerNameOne, sGameMode,
+                                                                JankType::DisplayHAL, -4, 5, 0}));
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     int64_t surfaceFrameToken1 = mTokenManager->generateTokenForPredictions({30, 40, 60});
     int64_t sfToken1 = mTokenManager->generateTokenForPredictions({52, 60, 60});
@@ -1212,18 +1260,18 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_Experime
     presentFence1->signalForTest(65);
     mFrameTimeline->setSfPresent(56, presentFence1);
 
-    EXPECT_EQ(surfaceFrame1->getJankType(), JankType::PredictionError);
+    EXPECT_EQ(surfaceFrame1->getJankType(), JankType::DisplayHAL);
     EXPECT_EQ(surfaceFrame1->getJankSeverityType(), JankSeverityType::Partial);
 
     auto jankData = getLayerOneJankData();
     EXPECT_EQ(jankData.size(), 2u);
     EXPECT_EQ(jankData[0].jankTypeExperimental, JankType::None);
     EXPECT_EQ(jankData[0].presentDelayNs, 0);
-    EXPECT_EQ(jankData[1].jankTypeExperimental, JankType::PredictionError);
+    EXPECT_EQ(jankData[1].jankTypeExperimental, JankType::DisplayHAL);
     EXPECT_EQ(jankData[1].presentDelayNs, 5);
 }
 
-TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_modeChangeInProgress) {
+TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfDisplayHalOnDrift_modeChangeInProgress) {
     SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
     Fps refreshRate = Fps::fromPeriodNsecs(16);
     addFirstFrame(refreshRate, /*expectedStartTime*/ 30, /*expectedEndTime*/ 40,
@@ -1233,7 +1281,7 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_modeChan
                 incrementJankyFrames(
                         TimeStats::JankyFramesInfo{refreshRate, std::nullopt, sUidOne,
                                                    sLayerNameOne, sGameMode,
-                                                   JankType::PredictionError |
+                                                   JankType::DisplayHAL |
                                                            JankType::DisplayModeChangeInProgress,
                                                    -4, 5, 0}));
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
@@ -1259,7 +1307,7 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_modeChan
     mFrameTimeline->setSfPresent(56, presentFence1);
 
     EXPECT_EQ(surfaceFrame1->getJankType(),
-              JankType::PredictionError | JankType::DisplayModeChangeInProgress);
+              JankType::DisplayHAL | JankType::DisplayModeChangeInProgress);
     EXPECT_EQ(surfaceFrame1->getJankSeverityType(), JankSeverityType::Partial);
 
     auto jankData = getLayerOneJankData();
@@ -1267,7 +1315,7 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfPredictionError_modeChan
     EXPECT_EQ(jankData[0].jankTypeExperimental, JankType::None);
     EXPECT_EQ(jankData[0].presentDelayNs, 0);
     EXPECT_EQ(jankData[1].jankTypeExperimental,
-              JankType::PredictionError | JankType::DisplayModeChangeInProgress);
+              JankType::DisplayHAL | JankType::DisplayModeChangeInProgress);
     EXPECT_EQ(jankData[1].presentDelayNs, 5);
 }
 
@@ -3907,9 +3955,9 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishLatePresent
     EXPECT_CALL(*mTimeStats, incrementJankyFrames(_));
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     int64_t sfToken1 = mTokenManager->generateTokenForPredictions({22, 30, 40});
-    int64_t sfToken2 = mTokenManager->generateTokenForPredictions({52, 60, 70});
+    int64_t sfToken2 = mTokenManager->generateTokenForPredictions({52, 60, 62});
     int64_t surfaceFrameToken1 = mTokenManager->generateTokenForPredictions({5, 16, 40});
-    int64_t surfaceFrameToken2 = mTokenManager->generateTokenForPredictions({25, 36, 70});
+    int64_t surfaceFrameToken2 = mTokenManager->generateTokenForPredictions({25, 36, 62});
     FrameTimelineInfo ftInfo;
     ftInfo.vsyncId = surfaceFrameToken1;
     ftInfo.inputEventId = sInputEventId;
@@ -3926,7 +3974,7 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishLatePresent
     mFrameTimeline->setSfPresent(26, presentFence1);
     auto displayFrame1 = getDisplayFrame(1);
     auto& presentedSurfaceFrame1 = getSurfaceFrame(1, 0);
-    presentFence1->signalForTest(50);
+    presentFence1->signalForTest(51);
 
     // Fences for the first frame haven't been flushed yet, so it should be 0
     EXPECT_EQ(displayFrame1->getActuals().presentTime, 0);
@@ -3953,21 +4001,21 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishLatePresent
     auto& presentedSurfaceFrame2 = getSurfaceFrame(2, 0);
 
     // Fences for the first frame have flushed, so the present timestamps should be updated
-    EXPECT_EQ(displayFrame1->getActuals().presentTime, 50);
+    EXPECT_EQ(displayFrame1->getActuals().presentTime, 51);
     EXPECT_EQ(displayFrame1->getFramePresentMetadata(), FramePresentMetadata::LatePresent);
     EXPECT_EQ(displayFrame1->getFrameReadyMetadata(), FrameReadyMetadata::OnTimeFinish);
     EXPECT_EQ(displayFrame1->getJankType(), JankType::DisplayHAL);
-    EXPECT_EQ(displayFrame1->getJankSeverityType(), JankSeverityType::Partial);
+    EXPECT_EQ(displayFrame1->getJankSeverityType(), JankSeverityType::Full);
 
     actuals1 = presentedSurfaceFrame1.getActuals();
-    EXPECT_EQ(actuals1.presentTime, 50);
+    EXPECT_EQ(actuals1.presentTime, 51);
     EXPECT_EQ(presentedSurfaceFrame1.getFramePresentMetadata(), FramePresentMetadata::LatePresent);
     EXPECT_EQ(presentedSurfaceFrame1.getFrameReadyMetadata(), FrameReadyMetadata::OnTimeFinish);
     EXPECT_EQ(presentedSurfaceFrame1.getJankType(), JankType::DisplayHAL);
-    EXPECT_EQ(presentedSurfaceFrame1.getJankSeverityType(), JankSeverityType::Partial);
+    EXPECT_EQ(presentedSurfaceFrame1.getJankSeverityType(), JankSeverityType::Full);
 
     // Fences for the second frame haven't been flushed yet, so it should be 0
-    presentFence2->signalForTest(97);
+    presentFence2->signalForTest(84);
     EXPECT_EQ(displayFrame2->getActuals().presentTime, 0);
     auto actuals2 = presentedSurfaceFrame2.getActuals();
     EXPECT_EQ(actuals2.presentTime, 0);
@@ -3977,23 +4025,22 @@ TEST_F(FrameTimelineTest, jankClassification_surfaceFrameOnTimeFinishLatePresent
     EXPECT_CALL(*mTimeStats,
                 incrementJankyFrames(TimeStats::JankyFramesInfo{RR_11, std::nullopt, sUidOne,
                                                                 sLayerNameOne, sGameMode,
-                                                                JankType::PredictionError, -3, 5,
-                                                                0}));
+                                                                JankType::DisplayHAL, -3, 0, 0}));
 
     addEmptyDisplayFrame();
 
     // Fences for the second frame have flushed, so the present timestamps should be updated
-    EXPECT_EQ(displayFrame2->getActuals().presentTime, 97);
+    EXPECT_EQ(displayFrame2->getActuals().presentTime, 84);
     EXPECT_EQ(displayFrame2->getFramePresentMetadata(), FramePresentMetadata::LatePresent);
     EXPECT_EQ(displayFrame2->getFrameReadyMetadata(), FrameReadyMetadata::OnTimeFinish);
-    EXPECT_EQ(displayFrame2->getJankType(), JankType::PredictionError);
+    EXPECT_EQ(displayFrame2->getJankType(), JankType::DisplayHAL);
     EXPECT_EQ(displayFrame2->getJankSeverityType(), JankSeverityType::Full);
 
     actuals2 = presentedSurfaceFrame2.getActuals();
-    EXPECT_EQ(actuals2.presentTime, 97);
+    EXPECT_EQ(actuals2.presentTime, 84);
     EXPECT_EQ(presentedSurfaceFrame2.getFramePresentMetadata(), FramePresentMetadata::LatePresent);
     EXPECT_EQ(presentedSurfaceFrame2.getFrameReadyMetadata(), FrameReadyMetadata::OnTimeFinish);
-    EXPECT_EQ(presentedSurfaceFrame2.getJankType(), JankType::PredictionError);
+    EXPECT_EQ(presentedSurfaceFrame2.getJankType(), JankType::DisplayHAL);
     EXPECT_EQ(presentedSurfaceFrame2.getJankSeverityType(), JankSeverityType::Full);
 }
 
