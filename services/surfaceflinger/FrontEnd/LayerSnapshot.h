@@ -95,7 +95,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     TrackedPrimitive<int32_t, TrackedField::kSequence> sequence;
     std::string name;
     std::string debugName;
-    bool contentOpaque;
+    TrackedPrimitive<bool, TrackedField::kIsOpaque> contentOpaque;
     bool layerOpaqueFlagSet;
     RoundedCornerState roundedCorner;
     // roundedCorner of the parent but in local space.
@@ -121,7 +121,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     // is a mirror root
     bool ignoreLocalTransform;
     gui::DropInputMode dropInputMode;
-    gui::TrustedOverlay trustedOverlay;
+    TrackedPrimitive<gui::TrustedOverlay, TrackedField::kTrustedOverlay> trustedOverlay;
     gui::GameMode gameMode;
     scheduler::LayerInfo::FrameRate frameRate;
     scheduler::LayerInfo::FrameRate inheritedFrameRate;
@@ -137,7 +137,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     LayerHierarchy::TraversalPath mirrorRootPath;
     uint32_t stopLayerId = UNASSIGNED_LAYER_ID;
     uint32_t touchCropId;
-    gui::Uid uid = gui::Uid::INVALID;
+    TrackedPrimitive<gui::Uid, TrackedField::kOwnerUid> uid{gui::Uid::INVALID};
     gui::Pid pid = gui::Pid::INVALID;
     int32_t systemContentPriority = gui::ISystemContentPriorityConstants::Unset;
     std::optional<FloatRect> mirrorCrop;

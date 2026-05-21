@@ -2951,7 +2951,7 @@ TEST_F(LayerSnapshotTest, dropInputModeObscuredAllowParentCrop) {
             getSnapshot(11)->inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::DROP_INPUT));
 }
 
-TEST_F(LayerSnapshotTest, ProtoVMDirtyTracking) {
+TEST_F(LayerSnapshotTest, ProtoVM_InitialCreationMarksAllDirty) {
     createRootLayer(999);
     ResolvedComposerState state;
     state.state.what = layer_state_t::ePositionChanged;
@@ -2972,6 +2972,8 @@ TEST_F(LayerSnapshotTest, ProtoVMDirtyTracking) {
 
     EXPECT_TRUE(mSnapshotBuilder.hasDirtySnapshots());
     EXPECT_TRUE(getSnapshot(999)->dirtyMask.test(static_cast<size_t>(TrackedField::kSequence)));
+    EXPECT_TRUE(getSnapshot(999)->dirtyMask.test(static_cast<size_t>(TrackedField::kName)));
+    EXPECT_TRUE(getSnapshot(999)->dirtyMask.test(static_cast<size_t>(TrackedField::kOwnerUid)));
 
     mSnapshotBuilder.clearDirtyMasks();
     update(mSnapshotBuilder);
@@ -2997,6 +2999,25 @@ TEST_F(LayerSnapshotTest, updateLayerSurfaceControlsToVerifyTransparency) {
     EXPECT_EQ(getSnapshot(1)->layerIdsToVerifyTransparency.size(), 1u);
     EXPECT_EQ(getSnapshot(1)->layerIdsToVerifyTransparency[0].layerId, 2u);
     EXPECT_EQ(getSnapshot(1)->layerIdsToVerifyTransparency[0].dispatchInput, true);
+}
+
+TEST_F(LayerSnapshotTest, ProtoVM_SelectiveFieldChangesMarkDirty) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+    setColor(/*id=*/1, /*rgb=*/{1._hf, 0._hf, 0._hf});
+    setAlpha(/*id=*/1, /*alpha=*/0.5f);
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+
+    mSnapshotBuilder.clearDirtyMasks();
+
+    setFlags(/*id=*/1, layer_state_t::eLayerOpaque, layer_state_t::eLayerOpaque);
+    setDataspace(/*id=*/1, ui::Dataspace::DISPLAY_P3);
+
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+
+    const LayerSnapshot* snapshot = getSnapshot(/*id=*/1);
+    ASSERT_NE(nullptr, snapshot);
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kIsOpaque)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kDataspace)));
 }
 
 } // namespace android::surfaceflinger::frontend

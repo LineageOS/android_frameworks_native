@@ -2786,8 +2786,8 @@ struct OutputUpdateColorProfile_AffectsChosenRenderIntentTest
           : public CallOrderStateMachineHelper<TestType, ThenExpectBestColorModeCallUsesState> {
         [[nodiscard]] auto thenExpectBestColorModeCallUses(ui::RenderIntent intent) {
             EXPECT_CALL(*getInstance()->mDisplayColorProfile,
-                        getBestColorMode(getInstance()->mLayer1.mLayerFEState.dataspace, intent, _,
-                                         _, _));
+                        getBestColorMode(getInstance()->mLayer1.mLayerFEState.dataspace.get(),
+                                         intent, _, _, _));
             return nextState<ExecuteState>();
         }
     };

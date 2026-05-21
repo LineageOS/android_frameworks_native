@@ -140,6 +140,7 @@ cc_test {
         ":libcompositionengine_sources",
         ":libsurfaceflinger_backend_mock_sources",
         ":libsurfaceflinger_backend_sources",
+        ":libsurfaceflinger_dirtyscope_sources",
         "tests/planner/CachedSetTest.cpp",
         "tests/planner/FlattenerTest.cpp",
         "tests/planner/LayerStateTest.cpp",

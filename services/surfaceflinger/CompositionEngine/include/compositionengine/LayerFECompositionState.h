@@ -47,6 +47,7 @@
 #include <ui/StretchEffect.h>
 
 #include "DisplayHardware/Hal.h"
+#include "Tracking/Trackers.h"
 
 #include <aidl/android/hardware/graphics/composer3/Composition.h>
 
@@ -188,13 +189,13 @@ struct LayerFECompositionState {
     bool isOpaque{true};
 
     // If true, invalidates the entire visible region
-    bool contentDirty{false};
+    TrackedPrimitive<bool, TrackedField::kInvalidate> contentDirty{false};
 
     // The alpha value for this layer
     float alpha{1.f};
 
     // Background blur in pixels
-    int backgroundBlurRadius{0};
+    TrackedPrimitive<int, TrackedField::kBackgroundBlurRadius> backgroundBlurRadius{0};
 
     // Background blur content scale factor, between 0.0 and 1.0
     float backgroundBlurScale{1.0f};
@@ -287,7 +288,7 @@ struct LayerFECompositionState {
     bool isColorspaceAgnostic{false};
 
     // The dataspace for this layer
-    ui::Dataspace dataspace{ui::Dataspace::UNKNOWN};
+    TrackedPrimitive<ui::Dataspace, TrackedField::kDataspace> dataspace{ui::Dataspace::UNKNOWN};
 
     // The metadata for this layer
     HdrMetadata hdrMetadata;
@@ -297,7 +298,7 @@ struct LayerFECompositionState {
     bool colorTransformIsIdentity{true};
 
     // True if the layer has protected content
-    bool hasProtectedContent{false};
+    TrackedPrimitive<bool, TrackedField::kIsProtected> hasProtectedContent{false};
 
     /*
      * Cursor state
