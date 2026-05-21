@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <android-base/file.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <filesystem>
@@ -48,7 +49,10 @@ public:
 protected:
     void SetUp() override {
         std::filesystem::path transactionTracePath = GetParam();
-        parseTransactionTraceFromFile(transactionTracePath.c_str(), mTransactionTrace);
+        EXPECT_TRUE(
+                LayerTraceGenerator().parseTransactionTraceFromFile(transactionTracePath.string(),
+                                                                    mTransactionTrace))
+                << "Failed to parse " << transactionTracePath;
 
         std::string expectedLayersFilename = std::string(sLayersTracePrefix) +
                 transactionTracePath.filename().string().substr(sTransactionTracePrefix.length());
@@ -56,30 +60,26 @@ protected:
                 transactionTracePath.parent_path().string() + "/" + expectedLayersFilename;
         EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(expectedLayersTracePath)));
         parseLayersTraceFromFile(expectedLayersTracePath.c_str(), mExpectedLayersTraceProto);
-        TemporaryDir temp_dir;
-
+        TemporaryDir tempDir;
         std::string actualLayersTracePath =
-                std::string(temp_dir.path) + "/" + expectedLayersFilename + "_actual";
+                std::string(tempDir.path) + "/" + expectedLayersFilename + "_actual";
         {
             auto traceFlags = LayerTracing::TRACE_INPUT | LayerTracing::TRACE_BUFFERS;
-            std::ofstream outStream{actualLayersTracePath, std::ios::binary | std::ios::app};
-            auto layerTracing = LayerTracing{outStream};
-            EXPECT_TRUE(LayerTraceGenerator().generate(mTransactionTrace, traceFlags, layerTracing,
-                                                       /*onlyLastEntry=*/true))
+            std::ofstream outStream{actualLayersTracePath, std::ios::binary | std::ios::out};
+            auto callback = [&](perfetto::protos::LayersSnapshotProto&& snapshot) {
+                auto fileProto = LayerTracing::createTraceFileProto();
+                *fileProto.add_entry() = std::move(snapshot);
+                outStream << fileProto.SerializeAsString();
+            };
+            EXPECT_TRUE(LayerTraceGenerator()
+                                .generateLayersFromTransactionProto(mTransactionTrace, traceFlags,
+                                                                    callback,
+                                                                    /*onlyLastEntry=*/true))
                     << "Failed to generate layers trace from " << transactionTracePath;
         }
 
         EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(actualLayersTracePath)));
         parseLayersTraceFromFile(actualLayersTracePath.c_str(), mActualLayersTraceProto);
-    }
-
-    void parseTransactionTraceFromFile(const char* transactionTracePath,
-                                       perfetto::protos::TransactionTraceFile& outProto) {
-        ALOGD("Parsing file %s...", transactionTracePath);
-        std::fstream input(transactionTracePath, std::ios::in | std::ios::binary);
-        EXPECT_TRUE(input) << "Error could not open " << transactionTracePath;
-        EXPECT_TRUE(outProto.ParseFromIstream(&input))
-                << "Failed to parse " << transactionTracePath;
     }
 
     void parseLayersTraceFromFile(const char* layersTracePath,

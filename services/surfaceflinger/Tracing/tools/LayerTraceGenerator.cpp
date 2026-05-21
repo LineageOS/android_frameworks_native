@@ -17,14 +17,22 @@
 //#define LOG_NDEBUG 0
 
 #include <Tracing/TransactionProtoParser.h>
+#include <android-base/logging.h>
+#include <android-base/unique_fd.h>
+#include <fcntl.h>
 #include <gui/LayerState.h>
 #include <log/log.h>
-#include <renderengine/ExternalTexture.h>
-#include <utils/String16.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <utils/Timers.h>
+#include <array>
+#include <chrono>
 #include <filesystem>
-#include <fstream>
-#include <ios>
+#include <memory>
+#include <optional>
+#include <ostream>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "FrontEnd/LayerCreationArgs.h"
 #include "FrontEnd/RequestedLayerState.h"
@@ -33,10 +41,15 @@
 #include "Tracing/LayerTracing.h"
 #include "cutils/properties.h"
 
+#include <perfetto/protozero/scattered_heap_buffer.h>
+#include <perfetto/trace/clock_snapshot.pbzero.h>
+#include <perfetto/trace/trace.pbzero.h>
+#include <perfetto/trace/trace_packet.pbzero.h>
 #include "LayerTraceGenerator.h"
 
 namespace android {
 using namespace ftl::flag_operators;
+using namespace perfetto;
 
 namespace {
 class ScopedTraceDisabler {
@@ -44,11 +57,106 @@ public:
     ScopedTraceDisabler() { TransactionTraceWriter::getInstance().disable(); }
     ~ScopedTraceDisabler() { TransactionTraceWriter::getInstance().enable(); }
 };
+
+class MappedFile {
+public:
+    static std::optional<MappedFile> map(std::string_view pathStr) {
+        std::filesystem::path path(pathStr);
+        std::error_code ec;
+
+        size_t size = static_cast<size_t>(std::filesystem::file_size(path, ec));
+        if (ec) {
+            LOG(ERROR) << "Failed to get file size for " << pathStr << ": " << ec.message();
+            return std::nullopt;
+        }
+        if (size == 0) {
+            LOG(DEBUG) << "Trace file is empty";
+            return std::nullopt;
+        }
+
+        base::unique_fd fd(open(path.c_str(), O_RDONLY | O_CLOEXEC));
+        if (fd < 0) {
+            LOG(ERROR) << "Could not open " << pathStr;
+            return std::nullopt;
+        }
+
+        void* addr = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd.get(), 0 /* offset */);
+        if (addr == MAP_FAILED) {
+            LOG(ERROR) << "Failed to mmap " << pathStr;
+            return std::nullopt;
+        }
+
+        return MappedFile(addr, size);
+    }
+
+    ~MappedFile() {
+        if (mAddr) {
+            munmap(mAddr, mSize);
+        }
+    }
+
+    MappedFile(const MappedFile&) = delete;
+    MappedFile& operator=(const MappedFile&) = delete;
+
+    MappedFile(MappedFile&& other) noexcept : mAddr(other.mAddr), mSize(other.mSize) {
+        other.mAddr = nullptr;
+        other.mSize = 0;
+    }
+
+    MappedFile& operator=(MappedFile&& other) noexcept {
+        if (this != &other) {
+            if (mAddr) {
+                munmap(mAddr, mSize);
+            }
+            mAddr = other.mAddr;
+            mSize = other.mSize;
+            other.mAddr = nullptr;
+            other.mSize = 0;
+        }
+        return *this;
+    }
+
+    const void* data() const { return mAddr; }
+    size_t size() const { return mSize; }
+
+private:
+    explicit MappedFile(void* addr, size_t size) : mAddr(addr), mSize(size) {}
+
+    void* mAddr = nullptr;
+    size_t mSize = 0;
+};
+
+// Manually serialize each TracePacket to the output stream.
+// In the protobuf binary format, a repeated field (like `repeated TracePacket packet = 1;`)
+// is encoded as a sequence of the individual serialized items, each prefixed by a tag and
+// a varint representing its length.
+void writePacket(std::ostream& outStream, std::string_view packetData) {
+    // Field number for 'packet' is 1. Wire type for length-delimited is 2.
+    // Tag = (field_number << 3) | wire_type = (1 << 3) | 2
+    constexpr uint8_t kTag = (1 << 3) | 2;
+    outStream.write(reinterpret_cast<const char*>(&kTag), 1);
+
+    // Encode the size of the payload as a base-128 varint and write it.
+    size_t size = packetData.size();
+    std::array<uint8_t, 10> varint;
+    size_t varintLen = 0;
+    while (size >= 0x80) {
+        varint[varintLen++] = (size & 0x7f) | 0x80;
+        size >>= 7;
+    }
+    varint[varintLen++] = size & 0x7f;
+
+    outStream.write(reinterpret_cast<const char*>(varint.data()),
+                    static_cast<std::streamsize>(varintLen));
+
+    // Write the actual serialized TracePacket payload.
+    outStream.write(packetData.data(), static_cast<std::streamsize>(packetData.size()));
+}
 } // namespace
 
-bool LayerTraceGenerator::generate(const perfetto::protos::TransactionTraceFile& traceFile,
-                                   std::uint32_t traceFlags, LayerTracing& layerTracing,
-                                   bool onlyLastEntry) {
+bool LayerTraceGenerator::generateLayersFromTransactionProto(
+        const protos::TransactionTraceFile& traceFile, std::uint32_t traceFlags,
+        std::function<void(protos::LayersSnapshotProto&&)> callback, bool onlyLastEntry) {
     // We are generating the layers trace by replaying back a set of transactions. If the
     // transactions have unexpected states, we may generate a transaction trace to debug
     // the unexpected state. This is silly. So we disable it by poking the
@@ -77,7 +185,7 @@ bool LayerTraceGenerator::generate(const perfetto::protos::TransactionTraceFile&
     ALOGD("Generating %d transactions...", traceFile.entry_size());
     for (int i = 0; i < traceFile.entry_size(); i++) {
         // parse proto
-        perfetto::protos::TransactionTraceEntry entry = traceFile.entry(i);
+        protos::TransactionTraceEntry entry = traceFile.entry(i);
         ALOGV("    Entry %04d/%04d for time=%" PRId64 " vsyncid=%" PRId64
               " layers +%d -%d handles -%d transactions=%d",
               i, traceFile.entry_size(), entry.elapsed_realtime_nanos(), entry.vsync_id(),
@@ -165,7 +273,7 @@ bool LayerTraceGenerator::generate(const perfetto::protos::TransactionTraceFile&
 
         auto displayProtos = LayerProtoHelper::writeDisplayInfoToProto(displayInfos);
         if (!onlyLastEntry || (i == traceFile.entry_size() - 1)) {
-            perfetto::protos::LayersSnapshotProto snapshotProto{};
+            protos::LayersSnapshotProto snapshotProto{};
             snapshotProto.set_vsync_id(entry.vsync_id());
             snapshotProto.set_elapsed_realtime_nanos(entry.elapsed_realtime_nanos());
             snapshotProto.set_where(visibleRegionsDirty ? "visibleRegionsDirty" : "bufferLatched");
@@ -175,12 +283,130 @@ bool LayerTraceGenerator::generate(const perfetto::protos::TransactionTraceFile&
             }
             *snapshotProto.mutable_displays() = std::move(displayProtos);
 
-            layerTracing.addProtoSnapshotToOstream(std::move(snapshotProto),
-                                                   LayerTracing::Mode::MODE_GENERATED);
+            callback(std::move(snapshotProto));
         }
     }
+
+    int framesGenerated = onlyLastEntry ? 1 : traceFile.entry_size();
+    std::chrono::nanoseconds oldest(traceFile.entry(0).elapsed_realtime_nanos());
+    std::chrono::nanoseconds newest(
+            traceFile.entry(traceFile.entry_size() - 1).elapsed_realtime_nanos());
+    auto elapsed = newest - oldest;
+    auto elapsedSeconds = std::chrono::duration_cast<std::chrono::duration<double>>(elapsed);
+
+    ALOGD("Generated %d frames. Elapsed time between oldest and newest entry:%3.3f s",
+          framesGenerated, elapsedSeconds.count());
+
     ALOGD("End of generating trace file");
     return true;
+}
+
+bool LayerTraceGenerator::parseTransactionTraceFromFile(std::string_view tracePath,
+                                                        protos::TransactionTraceFile& traceFile) {
+    const std::optional<MappedFile> mappedFileOpt = MappedFile::map(tracePath);
+    if (!mappedFileOpt) {
+        return false;
+    }
+    const std::string_view fileView(reinterpret_cast<const char*>(mappedFileOpt->data()),
+                                    mappedFileOpt->size());
+
+    // Try to parse as legacy TransactionTraceFile
+    if (fileView.starts_with("\x09TNXTRACE")) {
+        ALOGD("Detected legacy TransactionTraceFile magic number");
+        if (traceFile.ParseFromArray(mappedFileOpt->data(),
+                                     static_cast<int>(mappedFileOpt->size()))) {
+            ALOGD("Parsed as legacy TransactionTraceFile");
+            return true;
+        }
+    }
+
+    // Try to parse as Perfetto trace
+    const protos::pbzero::Trace::Decoder traceDecoder(reinterpret_cast<const uint8_t*>(
+                                                              fileView.data()),
+                                                      fileView.size());
+
+    bool parsedAny = false;
+    for (auto it = traceDecoder.packet(); it; ++it) {
+        if (const protos::pbzero::TracePacket::Decoder packetDecoder(*it);
+            packetDecoder.has_surfaceflinger_transactions()) {
+            const auto sfTxBytes = packetDecoder.surfaceflinger_transactions();
+            protos::TransactionTraceEntry entry;
+            entry.ParseFromArray(sfTxBytes.data, static_cast<int>(sfTxBytes.size));
+            *traceFile.add_entry() = std::move(entry);
+            parsedAny = true;
+        }
+    }
+
+    if (parsedAny) return true;
+
+    LOG(ERROR) << "Failed to parse " << tracePath << " in any supported format";
+    return false;
+}
+
+bool LayerTraceGenerator::generateFromFile(std::string_view tracePath, std::uint32_t traceFlags,
+                                           bool onlyLastEntry, std::ostream& outStream) {
+    protos::TransactionTraceFile traceFile;
+    if (!parseTransactionTraceFromFile(tracePath, traceFile)) {
+        return false;
+    }
+
+    if (traceFile.entry_size() == 0) {
+        ALOGD("Trace file is empty");
+        return false;
+    }
+
+    uint64_t firstTimestamp = static_cast<uint64_t>(traceFile.entry(0).elapsed_realtime_nanos());
+    uint64_t offset = traceFile.real_to_elapsed_time_offset_nanos();
+    if (offset == 0) {
+        ALOGW("real_to_elapsed_time_offset_nanos is missing/zero in trace header.");
+        offset = static_cast<uint64_t>(systemTime(SYSTEM_TIME_REALTIME) -
+                                       systemTime(SYSTEM_TIME_MONOTONIC));
+    }
+
+    // Manually serialize each TracePacket to the file to avoid memory spikes.
+    // Since LayersSnapshotProto can be huge, accumulating thousands of them into a single
+    // perfetto::protos::Trace object before serializing will cause Out-Of-Memory (OOM) crashes.
+    // Instead, we stream the packets. In the protobuf binary format, a repeated field
+    // (like `repeated TracePacket packet = 1;`) is encoded as a sequence of the individual
+    // serialized items, each prefixed by a tag and a varint representing its length.
+
+    {
+        protozero::HeapBuffered<protos::pbzero::TracePacket> packetWriter;
+
+        auto* clockSnapshot = packetWriter->set_clock_snapshot();
+        clockSnapshot->set_primary_trace_clock(protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
+
+        auto* clock1 = clockSnapshot->add_clocks();
+        clock1->set_clock_id(3); // MONOTONIC
+        clock1->set_timestamp(firstTimestamp);
+
+        auto* clock2 = clockSnapshot->add_clocks();
+        clock2->set_clock_id(1); // REALTIME
+        clock2->set_timestamp(firstTimestamp + offset);
+
+        writePacket(outStream, packetWriter.SerializeAsString());
+    }
+
+    // Pass a callback that serializes to outStream
+    auto fileCallback = [&outStream](protos::LayersSnapshotProto&& snapshot) {
+        protozero::HeapBuffered<protos::pbzero::TracePacket> packetWriter;
+        packetWriter->set_timestamp(static_cast<uint64_t>(snapshot.elapsed_realtime_nanos()));
+        packetWriter->set_timestamp_clock_id(3); // MONOTONIC
+        packetWriter->set_trusted_packet_sequence_id(1);
+
+        std::string snapshotBytes;
+        snapshot.SerializeToString(&snapshotBytes);
+        packetWriter
+                ->AppendBytes(protos::pbzero::TracePacket::kSurfaceflingerLayersSnapshotFieldNumber,
+                              reinterpret_cast<const uint8_t*>(snapshotBytes.data()),
+                              snapshotBytes.size());
+
+        writePacket(outStream, packetWriter.SerializeAsString());
+    };
+
+    ALOGD("generateFromFile: traceFile.entry_size()=%d onlyLastEntry=%d", traceFile.entry_size(),
+          onlyLastEntry);
+    return generateLayersFromTransactionProto(traceFile, traceFlags, fileCallback, onlyLastEntry);
 }
 
 } // namespace android
