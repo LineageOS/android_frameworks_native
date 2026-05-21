@@ -17,8 +17,7 @@
 #undef LOG_TAG
 #define LOG_TAG "SurfaceFlingerPowerHintTest"
 
-#include <common/test/FlagUtils.h>
-
+#include <chrono>
 #include "CommitAndCompositeTest.h"
 #include "DisplayHardware/Hal.h"
 #include "PowerAdvisor/Workload.h"
@@ -52,8 +51,6 @@ TEST_F(SurfaceFlingerPowerHintTest, sendDurationsIncludingHwcWaitTime) {
 }
 
 TEST_F(SurfaceFlingerPowerHintTest, inactiveOnDisplayDoze) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::align_adpf_with_sf_opt_policy,
-                      true);
     EXPECT_CALL(*mPowerAdvisor, setOptimizeForPerformance(true)).Times(1);
     mFlinger.applyOptimizationPolicy(__func__);
 

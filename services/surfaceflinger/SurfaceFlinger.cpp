@@ -3116,12 +3116,6 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
     // Determine if any displays, either physical or virtual, are on so that
     // power hints may be reported for performance boosts.
     bool shouldEnablePowerHintSession = true;
-    if (!FlagManager::getInstance().align_adpf_with_sf_opt_policy()) {
-        shouldEnablePowerHintSession =
-                FTL_FAKE_GUARD(mStateLock, hasDisplay([](const DisplayDevice& display) {
-                                   return display.getPowerMode() == hal::PowerMode::ON;
-                               }));
-    }
 
     // Save this once per commit + composite to ensure consistency.
     mPowerHintSessionEnabled = mPowerAdvisor->usePowerHintSession() && shouldEnablePowerHintSession;
@@ -6634,17 +6628,12 @@ void SurfaceFlinger::applyOptimizationPolicy(const char* whence) FTL_FAKE_GUARD(
     const bool optimizeForPerformance =
             std::any_of(mDisplays.begin(), mDisplays.end(), [](const auto& pair) {
                 const auto& display = pair.second;
-                const bool displayPoweredOn =
-                        FlagManager::getInstance().align_adpf_with_sf_opt_policy()
-                        ? display->getPowerMode() == hal::PowerMode::ON
-                        : display->isPoweredOn();
+                const bool displayPoweredOn = display->getPowerMode() == hal::PowerMode::ON;
                 return displayPoweredOn &&
                         display->getOptimizationPolicy() ==
                         OptimizationPolicy::optimizeForPerformance;
             });
-    if (FlagManager::getInstance().align_adpf_with_sf_opt_policy()) {
-        mPowerAdvisor->setOptimizeForPerformance(optimizeForPerformance);
-    }
+    mPowerAdvisor->setOptimizeForPerformance(optimizeForPerformance);
     optimizeThreadScheduling(whence,
                              optimizeForPerformance ? OptimizationPolicy::optimizeForPerformance
                                                     : OptimizationPolicy::optimizeForPower);
