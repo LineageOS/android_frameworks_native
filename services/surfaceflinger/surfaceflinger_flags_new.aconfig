@@ -325,14 +325,6 @@ flag {
 } # layer_caching_geometry_changes
 
 flag {
-  name: "local_tonemap_screenshots"
-  namespace: "core_graphics"
-  description: "Enables local tonemapping when capturing screenshots"
-  bug: "329464641"
-  is_fixed_read_only: true
-} # local_tonemap_screenshots
-
-flag {
   name: "lower_blur_fps"
   namespace: "core_graphics"
   description: "R/W flag to enable RenderEngine's capability to limit blur generation to the fps requested by the client."
@@ -340,6 +332,7 @@ flag {
 } # lower_blur_fps
 
 flag {
+
   name: "md_degrade_hdr"
   namespace: "core_graphics"
   description: "Degrades displays from HDR to SDR during multidisplay mirroring"
