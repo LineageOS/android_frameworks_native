@@ -45,13 +45,40 @@ filegroup {
         ":libgui_extra_aidl_files",
         "**/*.aidl",
     ],
-    exclude_srcs: [":libgui_unstructured_aidl_files"],
+    exclude_srcs: [
+        ":libgui_unstructured_aidl_files",
+        "android/gui/ARect.aidl",
+    ],
+}
+
+aidl_interface {
+    name: "android.gui.arect",
+    unstable: true,
+    host_supported: true,
+    srcs: [
+        "android/gui/ARect.aidl",
+    ],
+    backend: {
+        rust: {
+            enabled: true,
+        },
+        java: {
+            enabled: true,
+        },
+        cpp: {
+            enabled: false,
+        },
+        ndk: {
+            enabled: true,
+        },
+    },
 }
 
 aidl_interface {
     name: "android.gui",
     unstable: true,
     imports: [
+        "android.gui.arect",
         "inputconstants",
     ],
     srcs: [
