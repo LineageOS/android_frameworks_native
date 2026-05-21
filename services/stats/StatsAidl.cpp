@@ -173,13 +173,14 @@ AStatsManager_PullAtomCallbackReturn pullAtomCallback(int32_t atomTag, AStatsEve
     return state->pullResultCode;
 }
 
-bool enforcePermission(const char* permission, int32_t pid, int32_t uid) {
+static bool enforcePermission(const char* permission, int32_t uid) {
     int32_t result = PERMISSION_MANAGER_PERMISSION_DENIED;
     int32_t permissionCheckResult =
-            APermissionManager_checkPermission(permission, pid, uid, &result);
+            APermissionManager_checkPermission(permission, -1, uid, &result);
     if (permissionCheckResult != PERMISSION_MANAGER_STATUS_OK ||
         result != PERMISSION_MANAGER_PERMISSION_GRANTED) {
-        ALOGE("enforcePermission %s failed for uid(%d)", permission, uid);
+        ALOGE("enforcePermission %s failed for uid(%d). CheckResult %d Error: %d", permission, uid,
+              permissionCheckResult, result);
         return false;
     }
     return true;
@@ -198,9 +199,8 @@ ScopedAStatus StatsHal::setPullAtomCallback(
         }
 
         // check permission
-        int32_t pid = AIBinder_getCallingPid();
         int32_t uid = AIBinder_getCallingUid();
-        if (!enforcePermission(kRegisterStatsPullAtomPermission, pid, uid)) {
+        if (!enforcePermission(kRegisterStatsPullAtomPermission, uid)) {
             return ScopedAStatus::fromServiceSpecificErrorWithMessage(
                     1, "Missing permission: android.permission.REGISTER_STATS_PULL_ATOM");
         }
@@ -257,9 +257,8 @@ ScopedAStatus StatsHal::clearPullAtomCallback(int32_t atomTag) {
         }
 
         // check permission
-        int32_t pid = AIBinder_getCallingPid();
         int32_t uid = AIBinder_getCallingUid();
-        if (!enforcePermission(kRegisterStatsPullAtomPermission, pid, uid)) {
+        if (!enforcePermission(kRegisterStatsPullAtomPermission, uid)) {
             return ScopedAStatus::fromServiceSpecificErrorWithMessage(
                     1, "Missing permission: android.permission.REGISTER_STATS_PULL_ATOM");
         }
