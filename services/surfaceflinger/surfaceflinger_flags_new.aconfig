@@ -308,6 +308,16 @@ flag {
 } # hwc_buffer_override_skip
 
 flag {
+  name: "layer_caching_allow_excluded_protected_layers"
+  namespace: "core_graphics"
+  description: "Allow layer caching when protected layers exist but exclude them from the cache itself"
+  bug: "500751387"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # layer_caching_allow_excluded_protected_layers
+
+flag {
   name: "layer_caching_desktop_rollout"
   namespace: "core_graphics"
   description: "R/W flag to enable layer caching for Desktop devices, IF the debug.sf.layer_caching_desktop_rollout_optin sysprop is set to true."

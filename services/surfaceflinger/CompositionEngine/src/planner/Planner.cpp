@@ -71,6 +71,11 @@ Flattener::Tunables buildFlattenerTuneables() {
     const auto maxPoolSize =
             base::GetUintProperty<size_t>(std::string("debug.sf.layer_caching_max_pool_size"),
                                           Flattener::Tunables::kDefaultMaxPoolSize);
+
+    const auto enableExcludedProtectedLayers =
+             base::GetBoolProperty(
+                    std::string("debug.sf.layer_caching_enable_excluded_protected_layers"),
+                    Flattener::Tunables::kDefaultEnableExcludedProtectedLayers);
     return Flattener::Tunables{
             .mActiveLayerTimeout = activeLayerTimeout,
             .mActiveFpsThreshold = activeFpsThreshold,
@@ -78,6 +83,7 @@ Flattener::Tunables buildFlattenerTuneables() {
             .mEnableHolePunch = enableHolePunch,
             .mMinPoolSize = minPoolSize,
             .mMaxPoolSize = maxPoolSize,
+            .mEnableExcludedProtectedLayers = enableExcludedProtectedLayers,
     };
 }
 
