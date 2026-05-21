@@ -23,6 +23,7 @@
 #include <gui/SurfaceComposerClient.h>
 #include <ui/DisplayMode.h>
 #include <ui/DisplayState.h>
+#include <mutex>
 #include <tuple>
 #include <vector>
 
@@ -59,6 +60,7 @@ private:
     uint8_t getDisplayPort(const uint64_t id) { return (id & 0xF); }
 
     std::unordered_map<uint64_t, DisplayDesc> mDisplays;
+    std::recursive_mutex mLock;
 };
 
 }  // namespace implementation
