@@ -44,6 +44,20 @@ namespace compositionengine::impl::planner {
 // adb shell service call SurfaceFlinger 1040 i32 1
 class Planner {
 public:
+    // Collection of tunables which are backed by sysprops
+    struct Tunables {
+        static const constexpr std::chrono::milliseconds kDefaultNewLayerExclusionDuration = 0ms;
+
+        static const constexpr bool kDefaultNewLayerExcludeSystemBars = false;
+
+        // Duration to exclude a new layer from planner when it is drawn on top of the CachedSet.
+        const std::chrono::milliseconds mNewLayerExclusionDuration;
+
+        // Toggles excluding layers with CachingHint set to disabled for new top layer planning.
+        // This is intended for excluding always-on-top layers.
+        const bool mNewLayerExcludeSystemBars;
+    };
+
     Planner(renderengine::RenderEngine& renderengine);
 
     void setDisplaySize(ui::Size);
@@ -89,6 +103,7 @@ private:
 
     bool mPredictorEnabled = false;
     bool mCursorExempt = false;
+    const Tunables mTunables;
 };
 
 } // namespace compositionengine::impl::planner

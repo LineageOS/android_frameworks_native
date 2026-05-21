@@ -190,6 +190,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(graphite_renderengine);
     DUMP_ACONFIG_FLAG(layer_caching_allow_excluded_protected_layers);
     DUMP_ACONFIG_FLAG(layer_caching_geometry_changes);
+    DUMP_ACONFIG_FLAG(layer_caching_new_layer_exclusion);
 
     DUMP_ACONFIG_FLAG(modeset_multi_display);
     DUMP_ACONFIG_FLAG(no_vsyncs_on_screen_off);
@@ -303,6 +304,7 @@ FLAG_MANAGER_ACONFIG_FLAG(frame_rate_category_mrr, "debug.sf.frame_rate_category
 FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine, "debug.renderengine.graphite")
 FLAG_MANAGER_ACONFIG_FLAG(layer_caching_allow_excluded_protected_layers, "")
 FLAG_MANAGER_ACONFIG_FLAG(layer_caching_geometry_changes, "")
+FLAG_MANAGER_ACONFIG_FLAG(layer_caching_new_layer_exclusion, "")
 
 FLAG_MANAGER_ACONFIG_FLAG(modeset_multi_display, "");
 FLAG_MANAGER_ACONFIG_FLAG(no_vsyncs_on_screen_off, "debug.sf.no_vsyncs_on_screen_off")

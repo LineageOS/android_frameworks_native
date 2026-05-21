@@ -116,6 +116,7 @@ public:
     bool idle_screen_refresh_rate_timeout() const;
     bool layer_caching_allow_excluded_protected_layers() const;
     bool layer_caching_geometry_changes() const;
+    bool layer_caching_new_layer_exclusion() const;
 
     bool luts_api() const;
     bool modeset_multi_display() const;

@@ -52,7 +52,7 @@ bool isSameStack(const std::vector<const LayerState*>& incomingLayers,
             return false;
         }
 
-        if (incomingLayers[i]->isMoving()) {
+        if (incomingLayers[i]->isMoving() || incomingLayers[i]->isNewTopLayer()) {
             continue;
         }
 

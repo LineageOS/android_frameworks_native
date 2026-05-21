@@ -179,7 +179,7 @@ bool operator==(const LayerState& lhs, const LayerState& rhs) {
 NonBufferHash getNonBufferHash(const std::vector<const LayerState*>& layers) {
     size_t hash = 0;
     for (const auto layer : layers) {
-        if (layer->isMoving()) {
+        if (layer->isMoving() || layer->isNewTopLayer()) {
             android::hashCombineSingleHashed(hash, static_cast<size_t>(layer->getId()));
         } else {
             android::hashCombineSingleHashed(hash, layer->getHash());
