@@ -8920,8 +8920,7 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
                 layerFE->mSnapshot->geomLayerTransform.inverse();
     }
 
-    const bool enableLocalTonemapping =
-            FlagManager::getInstance().local_tonemap_screenshots() && !args.preserveDisplayColors;
+    const bool enableLocalTonemapping = !args.preserveDisplayColors;
 
     captureResults.capturedDataspace =
             pickBestDataspace(args.dataspace, args.colorMode, captureResults.capturedHdrLayers,
