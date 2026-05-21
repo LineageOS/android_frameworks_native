@@ -38,9 +38,6 @@
       "name": "CtsHardwareTestCases_cts_tests"
     },
     {
-      "name": "CtsInputTestCases"
-    },
-    {
       "name": "CtsViewTestCases_cts_input"
     },
     {
@@ -152,6 +149,11 @@
     },
     {
       "name": "CtsInputRootTestCases"
+    }
+  ],
+  "presubmit-large": [
+    {
+      "name": "CtsInputTestCases"
     }
   ],
   "platinum-postsubmit": [
