@@ -28,7 +28,9 @@ pub enum HidError {
     DeviceNotFound(String),
 
     /// The device was found but vendor/product ID did not match.
-    #[error("Device info mismatch for {path}: expected {expected_vendor:04x}:{expected_product:04x}, found {found_vendor:04x}:{found_product:04x}")]
+    #[error(
+        "Device info mismatch for {path}: expected {expected_vendor:04x}:{expected_product:04x}, found {found_vendor:04x}:{found_product:04x}"
+    )]
     DeviceMismatch {
         /// The path of the device.
         path: String,
