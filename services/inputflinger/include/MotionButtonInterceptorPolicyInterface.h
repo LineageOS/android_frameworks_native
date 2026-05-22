@@ -30,6 +30,7 @@ public:
      * This callback is fired synchronously on the InputReader thread.
      * The policy must offload any heavy system shortcut processing to an
      * asynchronous handler thread to prevent blocking the InputReader thread.
+     * TODO(b/515115106): Make MotionButtonInterceptor asynchronous.
      */
     virtual void notifyButtonIntercepted(DeviceId deviceId, int32_t button, int32_t action) = 0;
 };

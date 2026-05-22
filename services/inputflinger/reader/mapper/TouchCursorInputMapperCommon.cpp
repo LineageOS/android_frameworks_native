@@ -82,11 +82,6 @@ void rotateDelta(ui::Rotation orientation, float* deltaX, float* deltaY) {
     }
 }
 
-bool isPointerDown(int32_t buttonState) {
-    return buttonState &
-            (AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_SECONDARY |
-             AMOTION_EVENT_BUTTON_TERTIARY);
-}
 
 [[nodiscard]] std::list<NotifyArgs> synthesizeButtonKeyEvents(
         InputReaderContext* context, int32_t action, nsecs_t when, nsecs_t readTime,

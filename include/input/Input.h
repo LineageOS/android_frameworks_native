@@ -355,6 +355,10 @@ bool isHoverAction(int32_t action);
 
 bool isMouseOrTouchpad(uint32_t sources);
 
+// Returns true if the pointer should be reported as being down given the specified
+// button states. This determines whether the event is reported as a touch event.
+bool isPointerDown(int32_t buttonState);
+
 /*
  * Flags that flow alongside events in the input dispatch system to help with certain
  * policy decisions such as waking from device sleep.

@@ -37,6 +37,7 @@
 #include <android/input.h>
 #include <com_android_input_flags.h>
 #include <ftl/enum.h>
+#include <input/Input.h>
 #include <input/PrintTools.h>
 #include <input/PropertyMap.h>
 #include <input/VirtualKeyMap.h>
