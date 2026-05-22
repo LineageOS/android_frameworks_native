@@ -31,8 +31,11 @@
 #include <vector>
 
 #include "TestInputListener.h"
+#include "TestEventMatchers.h"
 
 namespace android {
+
+using testing::AllOf;
 
 class MockMotionButtonInterceptorPolicy : public MotionButtonInterceptorPolicyInterface {
 public:
@@ -49,12 +52,24 @@ Visitor(V...) -> Visitor<V...>;
 
 class MotionButtonInterceptorTest : public testing::Test {
 protected:
+    static constexpr DeviceId DEVICE_ID = 3;
+
     TestInputListener mTestListener;
     MockMotionButtonInterceptorPolicy mPolicy;
     std::unique_ptr<MotionButtonInterceptor> mInterceptor;
 
     void SetUp() override {
         mInterceptor = std::make_unique<MotionButtonInterceptor>(mTestListener, mPolicy);
+    }
+
+    NotifyMotionArgs createMouseEvent(int32_t action, int32_t buttonState,
+                                      int32_t actionButton = 0, DeviceId deviceId = DEVICE_ID) {
+        return MotionArgsBuilder(action, AINPUT_SOURCE_MOUSE)
+                .deviceId(deviceId)
+                .buttonState(buttonState)
+                .actionButton(actionButton)
+                .pointer(PointerBuilder(0, ToolType::MOUSE).x(100.f).y(200.f))
+                .build();
     }
 };
 
@@ -67,11 +82,7 @@ TEST_F(MotionButtonInterceptorTest, ForwardsArgsToInnerListener) {
                     .keyCode(AKEYCODE_A)
                     .eventTime(1000)
                     .build(),
-            MotionArgsBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_MOUSE)
-                    .deviceId(3)
-                    .eventTime(2000)
-                    .pointer(PointerBuilder(0, ToolType::MOUSE).x(100.f).y(200.f))
-                    .build(),
+            createMouseEvent(AMOTION_EVENT_ACTION_DOWN, 0),
             NotifySwitchArgs{},
             NotifySensorArgs{},
             NotifyVibratorStateArgs{},
@@ -116,6 +127,536 @@ TEST_F(MotionButtonInterceptorTest, ForwardsArgsToInnerListener) {
                    },
                    notifyArgs);
     }
+}
+
+/*
+ * Verify that remapped button click transactions are suppressed and notify the policy.
+ *
+ * | Action       | Action button | Button state | Result  |
+ * |--------------|---------------|--------------|---------|
+ * | BUTTON_PRESS | BACK          | BACK         | Dropped |
+ */
+TEST_F(MotionButtonInterceptorTest, DropsInterceptedButtons) {
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_BACK);
+
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_BACK,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1);
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                                                AMOTION_EVENT_BUTTON_BACK,
+                                                AMOTION_EVENT_BUTTON_BACK));
+    mTestListener.assertNotifyMotionWasNotCalled();
+}
+
+/*
+ * Verify that relative mouse drags are converted to hover moves when custom buttons are held.
+ *
+ * | Action       | Action button | Button state | Result               |
+ * |--------------|---------------|--------------|----------------------|
+ * | BUTTON_PRESS | TERTIARY      | TERTIARY     | Dropped              |
+ * | MOVE         | -             | TERTIARY     | HOVER_MOVE (scrubbed)|
+ */
+TEST_F(MotionButtonInterceptorTest, ConvertsMoveToHoverMoveDuringInterception) {
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
+
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1);
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                                                AMOTION_EVENT_BUTTON_TERTIARY,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    NotifyMotionArgs moveArgs =
+            createMouseEvent(AMOTION_EVENT_ACTION_MOVE, AMOTION_EVENT_BUTTON_TERTIARY);
+    mInterceptor->notifyMotion(moveArgs);
+
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasNotCalled();
+}
+
+/*
+ * Verify that synthetic DOWN events are generated during simultaneous presses.
+ *
+ * | Action       | Action button | Button state        | Result           |
+ * |--------------|---------------|---------------------|------------------|
+ * | DOWN         | -             | TERTIARY            | Dropped          |
+ * | BUTTON_PRESS | TERTIARY      | TERTIARY            | Dropped          |
+ * | BUTTON_PRESS | PRIMARY       | PRIMARY or TERTIARY | DOWN synthesized |
+ */
+TEST_F(MotionButtonInterceptorTest, SynthesizesDownAndUpDuringInterception) {
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
+
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1);
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_DOWN,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                                                AMOTION_EVENT_BUTTON_TERTIARY,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    NotifyMotionArgs primaryPress =
+            createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                             AMOTION_EVENT_BUTTON_TERTIARY | AMOTION_EVENT_BUTTON_PRIMARY,
+                             AMOTION_EVENT_BUTTON_PRIMARY);
+    mInterceptor->notifyMotion(primaryPress);
+
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
+                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasNotCalled();
+}
+
+/*
+ * Verify that a full physical remapped button sequence is dropped completely.
+ *
+ * | Action         | Action button | Button state | Result               |
+ * |----------------|---------------|--------------|----------------------|
+ * | DOWN           | -             | TERTIARY     | Dropped              |
+ * | BUTTON_PRESS   | TERTIARY      | TERTIARY     | Dropped              |
+ * | MOVE           | -             | TERTIARY     | HOVER_MOVE (scrubbed)|
+ * | BUTTON_RELEASE | TERTIARY      | -            | Dropped              |
+ * | UP             | -             | -            | Dropped              |
+ */
+TEST_F(MotionButtonInterceptorTest, DropsCustomButtonPressSequences) {
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
+
+    testing::Sequence s;
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1)
+            .InSequence(s);
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+            .Times(1)
+            .InSequence(s);
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_DOWN, AMOTION_EVENT_BUTTON_TERTIARY));
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                                                AMOTION_EVENT_BUTTON_TERTIARY,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_MOVE, AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                                0,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_UP, 0));
+
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasNotCalled();
+}
+
+/*
+ * Verify that click stream consistency is maintained when standard and custom keys are pressed.
+ *
+ * | Action         | Action button | Button state        | Result               |
+ * |----------------|---------------|---------------------|----------------------|
+ * | DOWN           | -             | TERTIARY            | Dropped              |
+ * | BUTTON_PRESS   | TERTIARY      | TERTIARY            | Dropped              |
+ * | BUTTON_PRESS   | PRIMARY       | PRIMARY or TERTIARY | DOWN synthesized     |
+ * | BUTTON_RELEASE | TERTIARY      | PRIMARY             | Dropped              |
+ * | BUTTON_RELEASE | PRIMARY       | -                   | Passed               |
+ * | UP             | -             | -                   | Passed               |
+ * | HOVER_MOVE     | -             | -                   | Passed               |
+ */
+TEST_F(MotionButtonInterceptorTest, HandlesSimultaneousButtonPressSequences) {
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
+
+    testing::Sequence s;
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1)
+            .InSequence(s);
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+            .Times(1)
+            .InSequence(s);
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_DOWN, AMOTION_EVENT_BUTTON_TERTIARY));
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                                                AMOTION_EVENT_BUTTON_TERTIARY,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY,
+                             AMOTION_EVENT_BUTTON_PRIMARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                                AMOTION_EVENT_BUTTON_PRIMARY,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                                0,
+                                                AMOTION_EVENT_BUTTON_PRIMARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_UP, 0));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_HOVER_MOVE, 0));
+
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
+                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_RELEASE),
+                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                  WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_UP), WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasNotCalled();
+}
+
+/*
+ * Verify that standard drag gestures terminate cleanly during simultaneous button releases.
+ *
+ * | Action         | Action button | Button state        | Result               |
+ * |----------------|---------------|---------------------|----------------------|
+ * | DOWN           | -             | TERTIARY            | Dropped              |
+ * | BUTTON_PRESS   | TERTIARY      | TERTIARY            | Dropped              |
+ * | BUTTON_PRESS   | PRIMARY       | PRIMARY | TERTIARY  | DOWN synthesized     |
+ * | BUTTON_RELEASE | PRIMARY       | TERTIARY            | Passed & UP synth    |
+ * | BUTTON_RELEASE | TERTIARY      | -                   | Dropped              |
+ * | UP             | -             | -                   | Dropped              |
+ */
+TEST_F(MotionButtonInterceptorTest, HandlesTransitionToUpDuringSimultaneousReleases) {
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
+
+    testing::Sequence s;
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1)
+            .InSequence(s);
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+            .Times(1)
+            .InSequence(s);
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_DOWN, AMOTION_EVENT_BUTTON_TERTIARY));
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                                                AMOTION_EVENT_BUTTON_TERTIARY,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY,
+                             AMOTION_EVENT_BUTTON_PRIMARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                                AMOTION_EVENT_BUTTON_TERTIARY,
+                                                AMOTION_EVENT_BUTTON_PRIMARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                                0,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_UP, 0));
+
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
+                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_RELEASE),
+                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                  WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_UP), WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasNotCalled();
+}
+
+/*
+ * Verify that standard drag gestures are initiated correctly during simultaneous DOWN states.
+ *
+ * | Action         | Action button | Button state        | Result            |
+ * |----------------|---------------|---------------------|-------------------|
+ * | DOWN           | -             | PRIMARY | TERTIARY  | Passed (scrubbed) |
+ * | BUTTON_PRESS   | PRIMARY       | PRIMARY | TERTIARY  | Passed (scrubbed) |
+ * | BUTTON_PRESS   | TERTIARY      | PRIMARY | TERTIARY  | Dropped           |
+ * | MOVE           | -             | PRIMARY | TERTIARY  | Passed (scrubbed) |
+ * | BUTTON_RELEASE | TERTIARY      | PRIMARY             | Dropped           |
+ * | BUTTON_RELEASE | PRIMARY       | -                   | Passed            |
+ * | UP             | -             | -                   | Passed            |
+ * | HOVER_MOVE     | -             | -                   | Passed            |
+ */
+TEST_F(MotionButtonInterceptorTest, HandlesSimultaneousFirstDownSequences) {
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
+
+    testing::Sequence s;
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1)
+            .InSequence(s);
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+            .Times(1)
+            .InSequence(s);
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_DOWN,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY));
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY,
+                             AMOTION_EVENT_BUTTON_PRIMARY));
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY,
+                             AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_MOVE,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                                AMOTION_EVENT_BUTTON_PRIMARY,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                                0,
+                                                AMOTION_EVENT_BUTTON_PRIMARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_UP, 0));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_HOVER_MOVE, 0));
+
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
+                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_MOVE),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_RELEASE),
+                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                  WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_UP), WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasNotCalled();
+}
+
+/*
+ * Verify that simultaneous DOWN gestures are terminated correctly when standard buttons
+ * are released first.
+ *
+ * | Action         | Action button | Button state        | Result               |
+ * |----------------|---------------|---------------------|----------------------|
+ * | DOWN           | -             | PRIMARY | TERTIARY  | Passed (scrubbed)    |
+ * | BUTTON_PRESS   | PRIMARY       | PRIMARY | TERTIARY  | Passed (scrubbed)    |
+ * | BUTTON_PRESS   | TERTIARY      | PRIMARY | TERTIARY  | Dropped              |
+ * | MOVE           | -             | PRIMARY | TERTIARY  | Passed (scrubbed)    |
+ * | BUTTON_RELEASE | PRIMARY       | TERTIARY            | Passed & UP synth    |
+ * | BUTTON_RELEASE | TERTIARY      | -                   | Dropped              |
+ * | UP             | -             | -                   | Dropped              |
+ * | HOVER_MOVE     | -             | -                   | Passed               |
+ */
+TEST_F(MotionButtonInterceptorTest, HandlesSimultaneousFirstDownSequencesWithInversedRelease) {
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
+
+    testing::Sequence s;
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1)
+            .InSequence(s);
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+            .Times(1)
+            .InSequence(s);
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_DOWN,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY));
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY,
+                             AMOTION_EVENT_BUTTON_PRIMARY));
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY,
+                             AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_MOVE,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                                AMOTION_EVENT_BUTTON_TERTIARY,
+                                                AMOTION_EVENT_BUTTON_PRIMARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                                0,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_UP, 0));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_HOVER_MOVE, 0));
+
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
+                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_MOVE),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_RELEASE),
+                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                  WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_UP), WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithButtonState(0)));
+    mTestListener.assertNotifyMotionWasNotCalled();
+}
+
+/*
+ * Verify that stream remains consistent when requestPolicyInterceptionForButtons
+ * is called while one or more buttons are held down.
+ *
+ * | Action         | Action button | Button state        | Result               |
+ * |----------------|---------------|---------------------|----------------------|
+ * | DOWN           | -             | TERTIARY            | Dropped              |
+ * | BUTTON_PRESS   | TERTIARY      | TERTIARY            | Dropped              |
+ * | CFG_CHANGE     | -             | -                   | Interception removed |
+ * | BUTTON_RELEASE | TERTIARY      | -                   | Dropped              |
+ * | UP             | -             | -                   | Dropped              |
+ */
+TEST_F(MotionButtonInterceptorTest, ConfigChangeDuringActiveInterceptionIsConsistent) {
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
+
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1);
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_DOWN,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                                                AMOTION_EVENT_BUTTON_TERTIARY,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    // Clear the config mask while the button is still physically held
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, 0);
+
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+            .Times(1);
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                                0,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_UP, 0));
+    mTestListener.assertNotifyMotionWasNotCalled();
+}
+
+/*
+ * Verify that requesting policy button interception for PRIMARY and SECONDARY keys is rejected.
+ */
+TEST_F(MotionButtonInterceptorTest, RejectsForbiddenButtons) {
+    ASSERT_DEATH(mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID,
+                                                                   AMOTION_EVENT_BUTTON_PRIMARY),
+                 "Should not be requesting interception for PRIMARY or SECONDARY mouse "
+                 "buttons");
+    ASSERT_DEATH(mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID,
+                                                                   AMOTION_EVENT_BUTTON_SECONDARY),
+                 "Should not be requesting interception for PRIMARY or SECONDARY mouse "
+                 "buttons");
+    ASSERT_DEATH(mInterceptor->requestPolicyInterceptionForButtons(
+                         DEVICE_ID, AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_BACK),
+                 "Should not be requesting interception for PRIMARY or SECONDARY mouse "
+                 "buttons");
+
+    EXPECT_NO_FATAL_FAILURE(mInterceptor->requestPolicyInterceptionForButtons(
+            DEVICE_ID, AMOTION_EVENT_BUTTON_BACK));
+}
+
+/*
+ * Verify that multiple registered buttons are handled and scrubbed from buttonState concurrently.
+ *
+ * | Action         | Action button | Button state            | Result            |
+ * |----------------|---------------|-------------------------|-------------------|
+ * | DOWN           | -             | PRIMARY                 | Passed            |
+ * | BUTTON_PRESS   | PRIMARY       | PRIMARY                 | Passed            |
+ * | BUTTON_PRESS   | TERTIARY      | PRI | TER               | Dropped           |
+ * | BUTTON_PRESS   | BACK          | PRI | TER | BACK        | Dropped           |
+ * | MOVE           | -             | PRI | TER | BACK        | Passed (scrubbed) |
+ */
+TEST_F(MotionButtonInterceptorTest, ScrubsMultipleInterceptedButtons) {
+    mInterceptor->requestPolicyInterceptionForButtons(
+            DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY | AMOTION_EVENT_BUTTON_BACK);
+
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1);
+    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_BACK,
+                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+            .Times(1);
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_DOWN,
+                                                AMOTION_EVENT_BUTTON_PRIMARY));
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                                                AMOTION_EVENT_BUTTON_PRIMARY,
+                                                AMOTION_EVENT_BUTTON_PRIMARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                                                AMOTION_EVENT_BUTTON_PRIMARY |
+                                                        AMOTION_EVENT_BUTTON_TERTIARY,
+                                                AMOTION_EVENT_BUTTON_TERTIARY));
+
+    mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
+                                                AMOTION_EVENT_BUTTON_PRIMARY |
+                                                        AMOTION_EVENT_BUTTON_TERTIARY |
+                                                        AMOTION_EVENT_BUTTON_BACK,
+                                                AMOTION_EVENT_BUTTON_BACK));
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_MOVE,
+                             AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_TERTIARY |
+                                     AMOTION_EVENT_BUTTON_BACK));
+
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
+                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasCalled(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_MOVE),
+                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasNotCalled();
 }
 
 } // namespace android

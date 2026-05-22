@@ -255,6 +255,10 @@ InteractionReporterInterface& InputManager::getInteractionReporter() {
     return *mInteractionReporter;
 }
 
+void InputManager::requestPolicyInterceptionForButtons(DeviceId deviceId, int32_t buttonMask) {
+    return mMotionButtonInterceptor->requestPolicyInterceptionForButtons(deviceId, buttonMask);
+}
+
 void InputManager::monitor() {
     mReader->monitor();
     mBlocker->monitor();

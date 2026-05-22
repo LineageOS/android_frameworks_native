@@ -269,6 +269,12 @@ bool isFromSource(uint32_t source, uint32_t test) {
     return (source & test) == test;
 }
 
+bool isPointerDown(int32_t buttonState) {
+    return buttonState &
+            (AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_SECONDARY |
+             AMOTION_EVENT_BUTTON_TERTIARY);
+}
+
 bool isStylusToolType(ToolType toolType) {
     return toolType == ToolType::STYLUS || toolType == ToolType::ERASER;
 }

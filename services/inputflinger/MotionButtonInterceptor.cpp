@@ -18,27 +18,209 @@
 
 #include "MotionButtonInterceptor.h"
 
+#include <android-base/logging.h>
+#include <android-base/stringprintf.h>
+#include <android/input.h>
 #include <InputListener.h>
+#include <input/Input.h>
+#include <log/log.h>
 #include <MotionButtonInterceptorPolicyInterface.h>
 #include <NotifyArgs.h>
-#include <log/log.h>
 
 #include <string>
 
 namespace android {
 
-MotionButtonInterceptor::MotionButtonInterceptor(
-        InputListenerInterface& nextListener,
-        MotionButtonInterceptorPolicyInterface& policy)
+namespace {
+/**
+ * Log detailed debug messages about each motion event notification and its processing.
+ * Enable this via "adb shell setprop log.tag.MotionButtonInterceptorEvents DEBUG"
+ * (requires restart)
+ */
+const bool DEBUG_BUTTON_INTERCEPTOR =
+        __android_log_is_loggable(ANDROID_LOG_DEBUG, LOG_TAG "Events", ANDROID_LOG_INFO);
+
+constexpr int32_t FORBIDDEN_BUTTONS =
+        AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_SECONDARY;
+} // namespace
+
+// --- MotionButtonInterceptor ---
+
+MotionButtonInterceptor::MotionButtonInterceptor(InputListenerInterface& nextListener,
+                                                 MotionButtonInterceptorPolicyInterface& policy)
       : mNextListener(nextListener), mPolicy(policy) {}
 
 void MotionButtonInterceptor::notifyMotion(const NotifyMotionArgs& args) {
-    // TODO: b/496909866 - Add button interception logic.
-    mNextListener.notify(args);
+    LOG_IF(INFO, DEBUG_BUTTON_INTERCEPTOR) << __func__ << " [Inbound event]: " << args.dump();
+
+    if (!isFromMouse(args.source, args.pointerProperties[0].toolType)) {
+        mNextListener.notify(args);
+        return;
+    }
+
+    std::optional<NotifyMotionArgs> processedArgs = processMotionArgs(args);
+
+    if (processedArgs.has_value()) {
+        LOG_IF(INFO, DEBUG_BUTTON_INTERCEPTOR)
+                << __func__ << " [Outbound event]: " << processedArgs->dump();
+        mNextListener.notify(*processedArgs);
+    }
 }
 
 void MotionButtonInterceptor::dump(std::string& dump) const {
+    std::scoped_lock lock(mLock);
     dump += "MotionButtonInterceptor:\n";
+    if (mInterceptedButtons.empty()) {
+        dump += "  Intercepted Buttons: <none>\n";
+        return;
+    }
+    dump += "  Intercepted Buttons:\n";
+    for (const auto& [deviceId, buttonMask] : mInterceptedButtons) {
+        // TODO: b/515115579 - Stringify button state instead of hex.
+        dump += android::base::StringPrintf("    Device %d: 0x%08x\n", deviceId, buttonMask);
+    }
+}
+
+void MotionButtonInterceptor::requestPolicyInterceptionForButtons(DeviceId deviceId,
+                                                                  int32_t buttonMask) {
+    LOG_ALWAYS_FATAL_IF((buttonMask & FORBIDDEN_BUTTONS) != 0,
+                        "Should not be requesting interception for PRIMARY or "
+                        "SECONDARY mouse buttons");
+
+    { // acquire lock
+        std::scoped_lock lock(mLock);
+        if (buttonMask == 0) {
+            mInterceptedButtons.erase(deviceId);
+        } else {
+            mInterceptedButtons[deviceId] = buttonMask;
+        }
+    } // release lock
+}
+
+std::optional<NotifyMotionArgs> MotionButtonInterceptor::processMotionArgs(
+        const NotifyMotionArgs& args) {
+    // Process incoming mouse events by intercepting customized button clicks.
+    // The processing flow is divided into three stages:
+    // 1. Verify mappings and return early for standard mouse pointer movements.
+    // 2. Intercept physical button press/release events and notify the policy.
+    // 3. Scrub remapped keys from states and synthesize synthetic Down/Up transitions.
+
+    int32_t interceptedMask = 0;
+    int32_t activeInterceptions = 0;
+    { // acquire lock
+        std::scoped_lock lock(mLock);
+        if (auto it = mInterceptedButtons.find(args.deviceId); it != mInterceptedButtons.end()) {
+            interceptedMask = it->second;
+        }
+
+        if (auto activeIt = mActiveInterceptions.find(args.deviceId);
+            activeIt != mActiveInterceptions.end()) {
+            activeInterceptions = activeIt->second;
+        }
+
+        if (interceptedMask == 0 && activeInterceptions == 0 &&
+            !mPendingUpSuppression.contains(args.deviceId)) {
+            return args;
+        }
+    } // release lock
+
+    // Update interceptedMask in case mInterceptedButtons was updated when a button is held down.
+    interceptedMask |= activeInterceptions;
+    const int32_t actionMasked = args.action & AMOTION_EVENT_ACTION_MASK;
+
+    // Return early for mouse movements with no active interceptions.
+    const bool isMoveAction = actionMasked == AMOTION_EVENT_ACTION_MOVE ||
+                              actionMasked == AMOTION_EVENT_ACTION_HOVER_MOVE;
+    if (isMoveAction && activeInterceptions == 0 && args.buttonState == 0) {
+        return args;
+    }
+
+    const int32_t button = args.actionButton;
+    const int32_t uninterceptedButtonState = args.buttonState & ~interceptedMask;
+    if ((interceptedMask & button) != 0) {
+        if (actionMasked == AMOTION_EVENT_ACTION_BUTTON_PRESS) {
+            // Intercept button press and notify the policy.
+            { // acquire lock
+                std::scoped_lock lock(mLock);
+                mActiveInterceptions[args.deviceId] |= button;
+            } // release lock
+            activeInterceptions |= button;
+            mPolicy.notifyButtonIntercepted(args.deviceId, button,
+                                            AMOTION_EVENT_ACTION_BUTTON_PRESS);
+            return std::nullopt;
+        } else if (actionMasked == AMOTION_EVENT_ACTION_BUTTON_RELEASE) {
+            // Intercept button release and notify the policy.
+            { // acquire lock
+                std::scoped_lock lock(mLock);
+                mActiveInterceptions[args.deviceId] &= ~button;
+                if (mActiveInterceptions[args.deviceId] == 0) {
+                    mActiveInterceptions.erase(args.deviceId);
+                    // Suppress subsequent UP action if this released the last intercepted button.
+                    if (uninterceptedButtonState == 0 && isPointerDown(button)) {
+                        mPendingUpSuppression.insert(args.deviceId);
+                    }
+                }
+            } // release lock
+            activeInterceptions &= ~button;
+            mPolicy.notifyButtonIntercepted(args.deviceId, button,
+                                            AMOTION_EVENT_ACTION_BUTTON_RELEASE);
+            return std::nullopt;
+        }
+    }
+
+    // Synthesize DOWN or UP events for simultaneous button presses.
+    if (isPointerDown(button) && isPointerDown(activeInterceptions)) {
+        if (actionMasked == AMOTION_EVENT_ACTION_BUTTON_PRESS &&
+            uninterceptedButtonState == button) {
+            NotifyMotionArgs syntheticDown = args;
+            syntheticDown.action = AMOTION_EVENT_ACTION_DOWN;
+            syntheticDown.actionButton = 0;
+            syntheticDown.buttonState = button;
+            LOG_IF(INFO, DEBUG_BUTTON_INTERCEPTOR)
+                    << __func__ << " [Synthesized DOWN event]: " << syntheticDown.dump();
+            mNextListener.notify(syntheticDown);
+        } else if (actionMasked == AMOTION_EVENT_ACTION_BUTTON_RELEASE &&
+                   uninterceptedButtonState == 0) {
+            NotifyMotionArgs cleanRelease = args;
+            cleanRelease.buttonState = 0;
+            LOG_IF(INFO, DEBUG_BUTTON_INTERCEPTOR)
+                    << __func__ << " [ButtonStateScrubbed event]: " << cleanRelease.dump();
+            mNextListener.notify(cleanRelease);
+
+            NotifyMotionArgs syntheticUp = args;
+            syntheticUp.action = AMOTION_EVENT_ACTION_UP;
+            syntheticUp.actionButton = 0;
+            syntheticUp.buttonState = 0;
+            return syntheticUp;
+        }
+    }
+
+    // Update the buttonState.
+    NotifyMotionArgs mutatedArgs = args;
+    mutatedArgs.buttonState = uninterceptedButtonState;
+
+    if (actionMasked == AMOTION_EVENT_ACTION_DOWN) {
+        // Drop DOWN caused solely by intercepted buttons.
+        if (uninterceptedButtonState == 0) {
+            return std::nullopt;
+        }
+    } else if (actionMasked == AMOTION_EVENT_ACTION_UP) {
+        // Drop UP caused solely by intercepted buttons.
+        { // acquire lock
+            std::scoped_lock lock(mLock);
+            if (mPendingUpSuppression.contains(args.deviceId)) {
+                mPendingUpSuppression.erase(args.deviceId);
+                return std::nullopt;
+            }
+        } // release lock
+    } else if (actionMasked == AMOTION_EVENT_ACTION_MOVE) {
+        // Convert MOVE to HOVER_MOVE if only intercepted buttons are held.
+        if (uninterceptedButtonState == 0 && activeInterceptions != 0) {
+            mutatedArgs.action = AMOTION_EVENT_ACTION_HOVER_MOVE;
+        }
+    }
+
+    return mutatedArgs;
 }
 
 } // namespace android

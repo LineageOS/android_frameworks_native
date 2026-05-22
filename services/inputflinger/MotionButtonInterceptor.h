@@ -16,14 +16,33 @@
 
 #pragma once
 
+#include <android-base/thread_annotations.h>
 #include <InputListener.h>
 #include <MotionButtonInterceptorPolicyInterface.h>
 #include <NotifyArgs.h>
 
+#include <flat_map>
+#include <flat_set>
+#include <mutex>
+#include <optional>
 #include <string>
+
 
 namespace android {
 
+/**
+ * An InputListener stage that intercepts remapped mouse button events.
+ *
+ * Communicates remapped button actions to the policy, and suppresses active
+ * button states from downstream motion event streams. Button interception is
+ * currently supported only for mouse-source motion events.
+ *
+ * TODO(b/515117642): Remove mouse-only restriction and handle hover events.
+ * Note that CursorInputMapper does not send HOVER_EXIT or HOVER_ENTER events,
+ * which do not have an actionButton and buttonState (and are thus difficult to
+ * handle). Since the current implementation is only for mouse, the handling of
+ * HOVER_ENTER and HOVER_EXIT is skipped.
+ */
 class MotionButtonInterceptor : public InputListenerInterface {
 public:
     explicit MotionButtonInterceptor(InputListenerInterface& nextListener,
@@ -58,9 +77,28 @@ public:
 
     void dump(std::string& dump) const;
 
+    /**
+     * Sets the customized button interception bitmask for the specified device.
+     * The buttonMask parameter is a bitmask of mouse buttons to be intercepted.
+     * Calling this overrides any existing remapped buttons for the device.
+     */
+    void requestPolicyInterceptionForButtons(DeviceId deviceId, int32_t buttonMask);
+
 private:
     InputListenerInterface& mNextListener;
-    [[maybe_unused]] MotionButtonInterceptorPolicyInterface& mPolicy;
+    MotionButtonInterceptorPolicyInterface& mPolicy;
+
+    mutable std::mutex mLock;
+
+    // The bitmask of customized buttons configured by policy to be intercepted.
+    std::flat_map<DeviceId, int32_t> mInterceptedButtons GUARDED_BY(mLock);
+    // The bitmask of customized buttons currently held down.
+    std::flat_map<DeviceId, int32_t> mActiveInterceptions GUARDED_BY(mLock);
+    // Tracks if an UP action should be suppressed for a device after releasing the
+    // last custom button.
+    std::flat_set<DeviceId> mPendingUpSuppression GUARDED_BY(mLock);
+
+    std::optional<NotifyMotionArgs> processMotionArgs(const NotifyMotionArgs& args);
 };
 
 } // namespace android

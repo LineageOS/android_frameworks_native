@@ -112,6 +112,13 @@ public:
     /* Gets the interaction reporter */
     virtual InteractionReporterInterface& getInteractionReporter() = 0;
 
+    /**
+     * Sets the customized button interception bitmask for the specified device.
+     * The buttonMask parameter is a bitmask of mouse buttons to be intercepted by policy.
+     * Calling this overrides any existing remapped buttons for the device.
+     */
+    virtual void requestPolicyInterceptionForButtons(DeviceId deviceId, int32_t buttonMask) = 0;
+
     /* Check that the input stages have not deadlocked. */
     virtual void monitor() = 0;
 
@@ -141,6 +148,7 @@ public:
     InputDispatcherInterface& getDispatcher() override;
     InputFilterInterface& getInputFilter() override;
     InteractionReporterInterface& getInteractionReporter() override;
+    void requestPolicyInterceptionForButtons(DeviceId deviceId, int32_t buttonMask) override;
     void monitor() override;
     void dump(std::string& dump) override;
 

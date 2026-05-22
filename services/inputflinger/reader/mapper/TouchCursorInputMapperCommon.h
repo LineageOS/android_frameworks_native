@@ -31,9 +31,7 @@ ui::Rotation getInverseRotation(ui::Rotation orientation);
 
 void rotateDelta(ui::Rotation orientation, float* deltaX, float* deltaY);
 
-// Returns true if the pointer should be reported as being down given the specified
-// button states.  This determines whether the event is reported as a touch event.
-bool isPointerDown(int32_t buttonState);
+
 
 [[nodiscard]] std::list<NotifyArgs> synthesizeButtonKeyEvents(
         InputReaderContext* context, int32_t action, nsecs_t when, nsecs_t readTime,
