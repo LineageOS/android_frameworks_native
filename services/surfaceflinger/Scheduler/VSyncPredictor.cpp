@@ -193,12 +193,17 @@ bool VSyncPredictor::addVsyncTimestamp(nsecs_t timestamp) {
 
     std::lock_guard lock(mMutex);
 
-    return (FlagManager::getInstance().use_last_vsync_predict() && kHistorySize == 1)
+    return ((FlagManager::getInstance().use_last_vsync_predict() ||
+             FlagManager::getInstance().use_last_vsync_predict_v2()) &&
+            kHistorySize <= 2)
             ? updateOneSampleModel(timestamp)
             : updateRegressionModel(timestamp);
 }
 
 bool VSyncPredictor::updateOneSampleModel(nsecs_t timestamp) {
+    // The first hardware vsync pulse after idle can drift. We collect a second pulse
+    // to establish a stable baseline before allowing hardware vsync to be disabled,
+    // though predictions remain anchored only to the latest pulse.
     const auto status = validateLastVsync(timestamp);
     if (status != LastVsyncStatus::Accepted) {
         if (status == LastVsyncStatus::Duplicated) {
@@ -209,19 +214,16 @@ bool VSyncPredictor::updateOneSampleModel(nsecs_t timestamp) {
         return false;
     }
 
-    // TODO(b/362803698): Simplify this once use_last_vsync_predict is fully launched.
-    // In this mode, mTimestamps and mLastTimestampIndex are redundant and can be
-    // replaced with a single nsecs_t timestamp.
-    if (mTimestamps.empty()) {
+    if (mTimestamps.size() != kHistorySize) {
         mTimestamps.push_back(timestamp);
+        mLastTimestampIndex = next(mLastTimestampIndex);
     } else {
-        mTimestamps[0] = timestamp;
+        mLastTimestampIndex = next(mLastTimestampIndex);
+        mTimestamps[mLastTimestampIndex] = timestamp;
     }
 
-    // Since kHistorySize is 1, the latest timestamp is always at index 0.
-    mLastTimestampIndex = 0;
-
     traceInt64If("VSP-ts", timestamp);
+    traceInt64("VSP-numSamples", static_cast<int64_t>(mTimestamps.size()));
     mOldestVsync = timestamp;
 
     // Anchor the model to the latest pulse and trust that hardware is running at the ideal period.
