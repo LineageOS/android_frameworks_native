@@ -130,13 +130,15 @@ bool BinderObserver::isFlushRequired(int64_t nowSec) {
 
 void BinderObserver::addStatMaybeFlush(const std::shared_ptr<BinderStatsSpscQueue>& queue,
                                        const BinderCallData& stat) {
+    mPusher.incrementTotalSeenCount();
     // If write fails, then buffer is full.
     int64_t nowSec = stat.endTimeNanos / kNanoSecondsPerSec;
     if (!queue->push(stat)) {
         flushStats(nowSec);
         // If write fails again, we drop the stat.
-        // TODO(b/299356196): Track dropped stats separately.
-        queue->push(stat);
+        if (!queue->push(stat)) {
+            mPusher.incrementDroppedQueueFullCount();
+        }
         return;
     }
     if (isFlushRequired(nowSec)) {
@@ -155,4 +157,5 @@ void BinderObserver::flushStats(int64_t nowSec) {
     mBinderStatsCollector.consumeData(mPusher.getAddCallDataToBufferLockedFunction());
     mPusher.pushLocked(nowSec);
 }
+
 } // namespace android

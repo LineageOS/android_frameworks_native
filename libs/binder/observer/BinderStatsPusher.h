@@ -65,7 +65,8 @@ public:
         void operator()(BinderCallData&& b) const {
 #if defined(LIBBINDER_BINDER_OBSERVER_V2)
             mPusher->mCallsAggregation.addCallStatsLocked(std::move(b),
-                                                          AggregateStatsFunctor(mPusher));
+                                                          AggregateStatsFunctor(mPusher),
+                                                          &mPusher->mDroppedStats);
 #else
             mPusher->mCallsAggregation.addCallStatsLocked(std::move(b));
 #endif
@@ -81,6 +82,20 @@ public:
      * Get a function which adds the BinderCallData to the internal Buffer.
      */
     AddCallDataFunctor getAddCallDataToBufferLockedFunction();
+
+    /**
+     * Populates dropped binder stats deltas.
+     */
+    os::binder::DroppedBinderStats populateDroppedStatsLocked();
+
+    __attribute__((no_sanitize("unsigned-integer-overflow"))) void
+    incrementDroppedQueueFullCount() {
+        mDroppedStats.queueFullCount.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    __attribute__((no_sanitize("unsigned-integer-overflow"))) void incrementTotalSeenCount() {
+        mDroppedStats.totalSeenCount.fetch_add(1, std::memory_order_relaxed);
+    }
 
 private:
     /**
@@ -123,6 +138,8 @@ private:
      */
 #if defined(LIBBINDER_BINDER_OBSERVER_V2)
     void sortAndAggregateStatsLocked(int64_t nowSec, std::vector<BinderCallData>& data);
+    void aggregateSingleCallDataLocked(const BinderCallData& datum,
+                                       os::binder::SingleSecondBinderStats& stat);
 #else // !defined(LIBBINDER_BINDER_OBSERVER_V2)
     void aggregateStatsLocked(int64_t nowSec);
 #endif
@@ -167,6 +184,10 @@ private:
      * Flag indicating if the last check for the binder stats consumer service was successful.
      */
     bool mLastServiceCheckSucceeded = true;
+
+    // Counters for dropped stats
+    BinderDroppedStats mDroppedStats;
+    BinderDroppedStats mLastReportedStats;
 };
 
 } // namespace android
