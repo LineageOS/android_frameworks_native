@@ -1773,6 +1773,11 @@ void FrameTimeline::DisplayFrame::classifyJank(nsecs_t& deadlineDelta,
                 // of the vsyncPeriod. Example: 0-2ms and 9-11ms are both within the threshold
                 // of the vsyncPeriod if the threshold was 2ms and the vsyncPeriod was 11ms.
                 mJankType.experimental() = JankType::DisplayHAL;
+            } else if (previousActualPresentTime != 0 &&
+                       !delayMatchVsyncCadence(mActualPresentDelta, mRefreshRate,
+                                               presentThreshold)) {
+                // HW vsync drifted
+                mJankType.experimental() = JankType::DisplayHAL;
             } else {
                 // Delta is not a factor of vsync
                 mJankType.experimental() = JankType::PredictionError;
