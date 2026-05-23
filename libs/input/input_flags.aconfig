@@ -69,13 +69,6 @@ flag {
 }
 
 flag {
-  name: "rate_limit_user_activity_poke_in_dispatcher"
-  namespace: "input"
-  description: "Move user-activity poke rate-limiting from PowerManagerService to InputDispatcher."
-  bug: "320499729"
-}
-
-flag {
   name: "input_device_primary_directional_motion_axis_api"
   is_exported: true
   namespace: "input"
