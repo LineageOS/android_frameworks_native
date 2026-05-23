@@ -17,6 +17,7 @@
 #pragma once
 
 #include <input/Input.h>
+#include <ui/DisplayId.h>
 
 #include <cstdint>
 
@@ -32,7 +33,8 @@ public:
      * asynchronous handler thread to prevent blocking the InputReader thread.
      * TODO(b/515115106): Make MotionButtonInterceptor asynchronous.
      */
-    virtual void notifyButtonIntercepted(DeviceId deviceId, int32_t button, int32_t action) = 0;
+    virtual void notifyButtonIntercepted(DeviceId deviceId, int32_t button, int32_t action,
+                                         ui::LogicalDisplayId displayId) = 0;
 };
 
 } // namespace android

@@ -39,7 +39,8 @@ using testing::AllOf;
 
 class MockMotionButtonInterceptorPolicy : public MotionButtonInterceptorPolicyInterface {
 public:
-    MOCK_METHOD(void, notifyButtonIntercepted, (DeviceId deviceId, int32_t button, int32_t action),
+    MOCK_METHOD(void, notifyButtonIntercepted,
+                (DeviceId deviceId, int32_t button, int32_t action, ui::LogicalDisplayId displayId),
                 (override));
 };
 
@@ -62,10 +63,13 @@ protected:
         mInterceptor = std::make_unique<MotionButtonInterceptor>(mTestListener, mPolicy);
     }
 
-    NotifyMotionArgs createMouseEvent(int32_t action, int32_t buttonState,
-                                      int32_t actionButton = 0, DeviceId deviceId = DEVICE_ID) {
+    NotifyMotionArgs createMouseEvent(
+            int32_t action, int32_t buttonState, int32_t actionButton = 0,
+            DeviceId deviceId = DEVICE_ID,
+            ui::LogicalDisplayId displayId = ui::LogicalDisplayId::DEFAULT) {
         return MotionArgsBuilder(action, AINPUT_SOURCE_MOUSE)
                 .deviceId(deviceId)
+                .displayId(displayId)
                 .buttonState(buttonState)
                 .actionButton(actionButton)
                 .pointer(PointerBuilder(0, ToolType::MOUSE).x(100.f).y(200.f))
@@ -139,8 +143,9 @@ TEST_F(MotionButtonInterceptorTest, ForwardsArgsToInnerListener) {
 TEST_F(MotionButtonInterceptorTest, DropsInterceptedButtons) {
     mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_BACK);
 
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_BACK,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_BACK,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1);
 
     mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
@@ -160,8 +165,9 @@ TEST_F(MotionButtonInterceptorTest, DropsInterceptedButtons) {
 TEST_F(MotionButtonInterceptorTest, ConvertsMoveToHoverMoveDuringInterception) {
     mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
 
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1);
 
     mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS,
@@ -189,8 +195,9 @@ TEST_F(MotionButtonInterceptorTest, ConvertsMoveToHoverMoveDuringInterception) {
 TEST_F(MotionButtonInterceptorTest, SynthesizesDownAndUpDuringInterception) {
     mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
 
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1);
 
     mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_DOWN,
@@ -231,12 +238,15 @@ TEST_F(MotionButtonInterceptorTest, DropsCustomButtonPressSequences) {
     mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
 
     testing::Sequence s;
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1)
             .InSequence(s);
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                        ui::LogicalDisplayId{0}))
             .Times(1)
             .InSequence(s);
 
@@ -276,12 +286,15 @@ TEST_F(MotionButtonInterceptorTest, HandlesSimultaneousButtonPressSequences) {
     mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
 
     testing::Sequence s;
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1)
             .InSequence(s);
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                        ui::LogicalDisplayId{0}))
             .Times(1)
             .InSequence(s);
 
@@ -342,12 +355,15 @@ TEST_F(MotionButtonInterceptorTest, HandlesTransitionToUpDuringSimultaneousRelea
     mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
 
     testing::Sequence s;
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1)
             .InSequence(s);
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                        ui::LogicalDisplayId{0}))
             .Times(1)
             .InSequence(s);
 
@@ -405,12 +421,15 @@ TEST_F(MotionButtonInterceptorTest, HandlesSimultaneousFirstDownSequences) {
     mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
 
     testing::Sequence s;
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1)
             .InSequence(s);
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                        ui::LogicalDisplayId{0}))
             .Times(1)
             .InSequence(s);
 
@@ -482,12 +501,15 @@ TEST_F(MotionButtonInterceptorTest, HandlesSimultaneousFirstDownSequencesWithInv
     mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
 
     testing::Sequence s;
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1)
             .InSequence(s);
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                        ui::LogicalDisplayId{0}))
             .Times(1)
             .InSequence(s);
 
@@ -555,8 +577,9 @@ TEST_F(MotionButtonInterceptorTest, HandlesSimultaneousFirstDownSequencesWithInv
 TEST_F(MotionButtonInterceptorTest, ConfigChangeDuringActiveInterceptionIsConsistent) {
     mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY);
 
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1);
 
     mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_DOWN,
@@ -569,8 +592,10 @@ TEST_F(MotionButtonInterceptorTest, ConfigChangeDuringActiveInterceptionIsConsis
     // Clear the config mask while the button is still physically held
     mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, 0);
 
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_RELEASE))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_RELEASE,
+                                        ui::LogicalDisplayId{0}))
             .Times(1);
 
     mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_RELEASE,
@@ -617,11 +642,13 @@ TEST_F(MotionButtonInterceptorTest, ScrubsMultipleInterceptedButtons) {
     mInterceptor->requestPolicyInterceptionForButtons(
             DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY | AMOTION_EVENT_BUTTON_BACK);
 
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_TERTIARY,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1);
-    EXPECT_CALL(mPolicy, notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_BACK,
-                                                 AMOTION_EVENT_ACTION_BUTTON_PRESS))
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_BACK,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, ui::LogicalDisplayId{0}))
             .Times(1);
 
     mInterceptor->notifyMotion(createMouseEvent(AMOTION_EVENT_ACTION_DOWN,
@@ -656,6 +683,22 @@ TEST_F(MotionButtonInterceptorTest, ScrubsMultipleInterceptedButtons) {
     mTestListener.assertNotifyMotionWasCalled(
             AllOf(WithMotionAction(AMOTION_EVENT_ACTION_MOVE),
                   WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mTestListener.assertNotifyMotionWasNotCalled();
+}
+
+TEST_F(MotionButtonInterceptorTest, RoutesDisplayIdCorrectly) {
+    constexpr ui::LogicalDisplayId CUSTOM_DISPLAY_ID = ui::LogicalDisplayId{1};
+    mInterceptor->requestPolicyInterceptionForButtons(DEVICE_ID, AMOTION_EVENT_BUTTON_BACK);
+
+    EXPECT_CALL(mPolicy,
+                notifyButtonIntercepted(DEVICE_ID, AMOTION_EVENT_BUTTON_BACK,
+                                        AMOTION_EVENT_ACTION_BUTTON_PRESS, CUSTOM_DISPLAY_ID))
+            .Times(1);
+
+    mInterceptor->notifyMotion(
+            createMouseEvent(AMOTION_EVENT_ACTION_BUTTON_PRESS, AMOTION_EVENT_BUTTON_BACK,
+                             AMOTION_EVENT_BUTTON_BACK, DEVICE_ID, CUSTOM_DISPLAY_ID));
+
     mTestListener.assertNotifyMotionWasNotCalled();
 }
 

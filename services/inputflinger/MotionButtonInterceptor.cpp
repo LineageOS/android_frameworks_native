@@ -146,7 +146,7 @@ std::optional<NotifyMotionArgs> MotionButtonInterceptor::processMotionArgs(
             } // release lock
             activeInterceptions |= button;
             mPolicy.notifyButtonIntercepted(args.deviceId, button,
-                                            AMOTION_EVENT_ACTION_BUTTON_PRESS);
+                                            AMOTION_EVENT_ACTION_BUTTON_PRESS, args.displayId);
             return std::nullopt;
         } else if (actionMasked == AMOTION_EVENT_ACTION_BUTTON_RELEASE) {
             // Intercept button release and notify the policy.
@@ -163,7 +163,7 @@ std::optional<NotifyMotionArgs> MotionButtonInterceptor::processMotionArgs(
             } // release lock
             activeInterceptions &= ~button;
             mPolicy.notifyButtonIntercepted(args.deviceId, button,
-                                            AMOTION_EVENT_ACTION_BUTTON_RELEASE);
+                                            AMOTION_EVENT_ACTION_BUTTON_RELEASE, args.displayId);
             return std::nullopt;
         }
     }
