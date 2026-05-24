@@ -95,11 +95,20 @@ uint32_t CursorButtonAccumulator::getButtonState() const {
     if (mBtnMiddle) {
         result |= AMOTION_EVENT_BUTTON_TERTIARY;
     }
-    if (mBtnBack || mBtnSide) {
+    if (mBtnBack) {
         result |= AMOTION_EVENT_BUTTON_BACK;
     }
-    if (mBtnForward || mBtnExtra) {
+    if (mBtnSide) {
+        result |= AMOTION_EVENT_BUTTON_SIDE;
+    }
+    if (mBtnForward) {
         result |= AMOTION_EVENT_BUTTON_FORWARD;
+    }
+    if (mBtnExtra) {
+        result |= AMOTION_EVENT_BUTTON_EXTRA;
+    }
+    if (mBtnTask) {
+        result |= AMOTION_EVENT_BUTTON_TASK;
     }
     return result;
 }

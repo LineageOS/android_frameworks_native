@@ -148,6 +148,29 @@ constexpr size_t RECENT_QUEUE_MAX_SIZE = 10;
 // LatencyAggregatorWithHistograms
 constexpr nsecs_t LATENCY_STATISTICS_PUSH_INTERVAL = 6 * 3600 * 1000000000LL; // 6 hours
 
+int32_t foldButtonState(int32_t buttonState) {
+    int32_t resolvedButtonState = buttonState & ~AMOTION_EVENT_BUTTON_TASK;
+    if (resolvedButtonState & AMOTION_EVENT_BUTTON_SIDE) {
+        resolvedButtonState &= ~AMOTION_EVENT_BUTTON_SIDE;
+        resolvedButtonState |= AMOTION_EVENT_BUTTON_BACK;
+    }
+    if (resolvedButtonState & AMOTION_EVENT_BUTTON_EXTRA) {
+        resolvedButtonState &= ~AMOTION_EVENT_BUTTON_EXTRA;
+        resolvedButtonState |= AMOTION_EVENT_BUTTON_FORWARD;
+    }
+    return resolvedButtonState;
+}
+
+int32_t foldActionButton(int32_t actionButton) {
+    if (actionButton == AMOTION_EVENT_BUTTON_SIDE) {
+        return AMOTION_EVENT_BUTTON_BACK;
+    }
+    if (actionButton == AMOTION_EVENT_BUTTON_EXTRA) {
+        return AMOTION_EVENT_BUTTON_FORWARD;
+    }
+    return actionButton;
+}
+
 // Event log tags. See EventLogTags.logtags for reference.
 constexpr int LOGTAG_INPUT_INTERACTION = 62000;
 constexpr int LOGTAG_INPUT_FOCUS = 62001;
@@ -3707,6 +3730,23 @@ void InputDispatcher::enqueueDispatchEntryLocked(const std::shared_ptr<Connectio
                 int32_t resolvedAction = motionEntry.action;
                 ftl::Flags<MotionFlag> resolvedFlags = motionEntry.flags;
 
+                const int32_t resolvedButtonState = foldButtonState(motionEntry.buttonState);
+                const int32_t resolvedActionButton = foldActionButton(motionEntry.actionButton);
+
+                if (resolvedAction == AMOTION_EVENT_ACTION_BUTTON_PRESS ||
+                    resolvedAction == AMOTION_EVENT_ACTION_BUTTON_RELEASE) {
+                    const int32_t oldButtonState =
+                            (resolvedAction == AMOTION_EVENT_ACTION_BUTTON_PRESS)
+                            ? (motionEntry.buttonState & ~motionEntry.actionButton)
+                            : (motionEntry.buttonState | motionEntry.actionButton);
+
+                    if (foldButtonState(oldButtonState) == resolvedButtonState) {
+                        LOG(INFO) << "Dropping " << motionEntry.getDescription()
+                                  << " because the button folding resulted in no state change";
+                        return; // Drop the event
+                    }
+                }
+
                 if (inputTarget.dispatchMode == InputTarget::DispatchMode::OUTSIDE) {
                     resolvedAction = AMOTION_EVENT_ACTION_OUTSIDE;
                 } else if (inputTarget.dispatchMode == InputTarget::DispatchMode::HOVER_EXIT) {
@@ -3743,7 +3783,9 @@ void InputDispatcher::enqueueDispatchEntryLocked(const std::shared_ptr<Connectio
                 }
 
                 dispatchEntry->resolvedMotionFlags = resolvedFlags;
-                bool shouldCreateNewMotionEntry = resolvedAction != motionEntry.action;
+                bool shouldCreateNewMotionEntry = resolvedAction != motionEntry.action ||
+                        resolvedButtonState != motionEntry.buttonState ||
+                        resolvedActionButton != motionEntry.actionButton;
 
                 ui::LogicalDisplayId resolvedDisplayId = motionEntry.displayId;
                 if (!connection->isFocusMonitor) {
@@ -3785,8 +3827,8 @@ void InputDispatcher::enqueueDispatchEntryLocked(const std::shared_ptr<Connectio
                                              motionEntry.eventTime, motionEntry.deviceId,
                                              motionEntry.source, resolvedDisplayId,
                                              motionEntry.policyFlags, resolvedAction,
-                                             motionEntry.actionButton, resolvedFlags,
-                                             motionEntry.metaState, motionEntry.buttonState,
+                                             resolvedActionButton, resolvedFlags,
+                                             motionEntry.metaState, resolvedButtonState,
                                              motionEntry.classification, motionEntry.xPrecision,
                                              motionEntry.yPrecision, motionEntry.xCursorPosition,
                                              motionEntry.yCursorPosition, motionEntry.downTime,

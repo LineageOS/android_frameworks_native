@@ -509,7 +509,7 @@ TEST_F(CursorInputMapperUnitTest, ProcessPointerCaptureWithButtonKeyPressed) {
 
     // Check that the corresponding key event is also emitted before the device resets.
     mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_RELEASE),
-                                     WithActionButton(AMOTION_EVENT_BUTTON_BACK),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_SIDE),
                                      WithButtonState(0), WithFlags(MotionFlag::CANCELED),
                                      WithSource(AINPUT_SOURCE_MOUSE)));
     mFakeListener.expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_BACK),
@@ -871,8 +871,8 @@ TEST_P(CursorInputMapperButtonKeyTest, ProcessShouldHandleButtonKeyWithZeroCoord
 
 INSTANTIATE_TEST_SUITE_P(
         SideExtraBackAndForward, CursorInputMapperButtonKeyTest,
-        testing::Values(std::make_tuple(BTN_SIDE, AMOTION_EVENT_BUTTON_BACK, AKEYCODE_BACK),
-                        std::make_tuple(BTN_EXTRA, AMOTION_EVENT_BUTTON_FORWARD, AKEYCODE_FORWARD),
+        testing::Values(std::make_tuple(BTN_SIDE, AMOTION_EVENT_BUTTON_SIDE, AKEYCODE_BACK),
+                        std::make_tuple(BTN_EXTRA, AMOTION_EVENT_BUTTON_EXTRA, AKEYCODE_FORWARD),
                         std::make_tuple(BTN_BACK, AMOTION_EVENT_BUTTON_BACK, AKEYCODE_BACK),
                         std::make_tuple(BTN_FORWARD, AMOTION_EVENT_BUTTON_FORWARD,
                                         AKEYCODE_FORWARD)));
