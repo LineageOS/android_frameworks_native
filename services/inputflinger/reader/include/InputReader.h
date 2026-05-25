@@ -23,6 +23,7 @@
 #include <jni.h>
 
 #include <atomic>
+#include <bitset>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -89,6 +90,8 @@ public:
 
     bool hasKeys(DeviceId deviceId, uint32_t sourceMask, const std::vector<int32_t>& keyCodes,
                  uint8_t* outFlags) override;
+
+    std::bitset<32> getSupportedButtons(DeviceId deviceId, uint32_t sourceMask) const override;
 
     void requestRefreshConfiguration(ConfigurationChanges changes) override;
 

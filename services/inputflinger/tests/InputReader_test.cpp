@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <bitset>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -858,6 +859,41 @@ TEST_F(InputReaderTest, GetKeyCodeForKeyLocation_NoKeyboardMapper) {
 
     ASSERT_EQ(AKEYCODE_UNKNOWN, mReader->getKeyCodeForKeyLocation(deviceId, AKEYCODE_Y))
             << "Should return unknown when the device id is valid but there is no keyboard mapper";
+}
+
+TEST_F(InputReaderTest, GetSupportedButtons_ReturnsZeroIfDeviceNotFound) {
+    ASSERT_EQ(std::bitset<32>(0), mReader->getSupportedButtons(0, AINPUT_SOURCE_MOUSE));
+}
+
+TEST_F(InputReaderTest, GetSupportedButtons_ReturnsBitmaskIfButtonsSupported) {
+    constexpr int32_t deviceId = END_RESERVED_ID + 1000;
+    constexpr int32_t eventHubId = 1;
+
+    addDeviceWithFakeInputMapper(deviceId, eventHubId, "mouse",
+                                 InputDeviceClass::CURSOR, AINPUT_SOURCE_MOUSE);
+    mFakeEventHub->addKey(eventHubId, BTN_LEFT, 0, AKEYCODE_UNKNOWN, {});
+    mFakeEventHub->addKey(eventHubId, BTN_FORWARD, 0, AKEYCODE_UNKNOWN, {});
+    mFakeEventHub->addKey(eventHubId, BTN_EXTRA, 0, AKEYCODE_UNKNOWN, {});
+    mFakeEventHub->addKey(eventHubId, BTN_SIDE, 0, AKEYCODE_UNKNOWN, {});
+    mFakeEventHub->addKey(eventHubId, BTN_TASK, 0, AKEYCODE_UNKNOWN, {});
+
+    std::bitset<32> mask = mReader->getSupportedButtons(deviceId, AINPUT_SOURCE_MOUSE);
+    ASSERT_EQ(std::bitset<32>(AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_FORWARD |
+                              AMOTION_EVENT_BUTTON_EXTRA | AMOTION_EVENT_BUTTON_SIDE |
+                              AMOTION_EVENT_BUTTON_TASK),
+              mask);
+}
+
+TEST_F(InputReaderTest, GetSupportedButtons_ReturnsZeroIfSourceMismatched) {
+    constexpr int32_t deviceId = END_RESERVED_ID + 1000;
+    constexpr int32_t eventHubId = 1;
+
+    addDeviceWithFakeInputMapper(deviceId, eventHubId, "mouse",
+                                 InputDeviceClass::CURSOR, AINPUT_SOURCE_MOUSE);
+    mFakeEventHub->addKey(eventHubId, BTN_LEFT, 0, AKEYCODE_UNKNOWN, {});
+
+    std::bitset<32> mask = mReader->getSupportedButtons(deviceId, AINPUT_SOURCE_GAMEPAD);
+    ASSERT_EQ(std::bitset<32>(0), mask);
 }
 
 TEST_F(InputReaderTest, GetScanCodeState_ForwardsRequestsToMappers) {

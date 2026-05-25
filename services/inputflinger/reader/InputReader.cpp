@@ -667,6 +667,16 @@ bool InputReader::hasKeys(DeviceId deviceId, uint32_t sourceMask,
     return markSupportedKeyCodesLocked(deviceId, sourceMask, keyCodes, outFlags);
 }
 
+std::bitset<32> InputReader::getSupportedButtons(DeviceId deviceId, uint32_t sourceMask) const {
+    std::scoped_lock _l(mLock);
+
+    InputDevice* device = findInputDeviceLocked(deviceId);
+    if (!device || device->isIgnored() || !sourcesMatchMask(device->getSources(), sourceMask)) {
+        return {};
+    }
+    return device->getSupportedButtons(sourceMask);
+}
+
 bool InputReader::markSupportedKeyCodesLocked(DeviceId deviceId, uint32_t sourceMask,
                                               const std::vector<int32_t>& keyCodes,
                                               uint8_t* outFlags) {
