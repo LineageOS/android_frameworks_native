@@ -40,6 +40,7 @@
 #include <gui/IProducerListener.h>
 #include <gui/Surface.h>
 #include <gui/TraceUtils.h>
+#include <utils/Errors.h>
 #include <utils/Singleton.h>
 #include <utils/Trace.h>
 
@@ -902,8 +903,8 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
                      bufferItem.mGraphicBuffer->getHeight());
         }
         LOG_ALWAYS_FATAL_IF(status != OK,
-                            "[%s] acquireNextBufferLocked failed to apply transaction. status=%d",
-                            mName.c_str(), status);
+                            "[%s] acquireNextBufferLocked failed to apply transaction. status=%s",
+                            mName.c_str(), statusToString(status).c_str());
         mLastAppliedFrameNumber = bufferItem.mFrameNumber;
         mState.setBufferHasBarrier = true;
     } else {
