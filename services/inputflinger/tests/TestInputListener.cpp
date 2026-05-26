@@ -46,6 +46,13 @@ void TestInputListener::assertNotifyWindowInfosWasCalled() {
                                            "Expected notifyWindowInfos() to have been called."));
 }
 
+void TestInputListener::assertNotifyDisplayTopologyWasCalled() {
+    ASSERT_NO_FATAL_FAILURE(
+            assertCalled<NotifyDisplayTopologyArgs>(nullptr,
+                                                    "Expected notifyDisplayTopology() to have been "
+                                                    "called."));
+}
+
 void TestInputListener::assertNotifyDeviceResetWasCalled(NotifyDeviceResetArgs* outEventArgs) {
     if (input_flags::stop_sending_device_reset()) {
         return;
@@ -200,6 +207,10 @@ void TestInputListener::notifyInputDevicesChanged(const NotifyInputDevicesChange
 
 void TestInputListener::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
     addToQueue<NotifyWindowInfosArgs>(args);
+}
+
+void TestInputListener::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    addToQueue<NotifyDisplayTopologyArgs>(std::move(args));
 }
 
 void TestInputListener::notifyDeviceReset(const NotifyDeviceResetArgs& args) {

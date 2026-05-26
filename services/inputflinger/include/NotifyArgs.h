@@ -256,10 +256,10 @@ struct NotifyDisplayTopologyArgs {
     NotifyDisplayTopologyArgs& operator=(const NotifyDisplayTopologyArgs&) = default;
 };
 
-using NotifyArgs =
-        std::variant<NotifyInputDevicesChangedArgs, NotifyWindowInfosArgs, NotifyKeyArgs,
-                     NotifyMotionArgs, NotifySensorArgs, NotifySwitchArgs, NotifyDeviceResetArgs,
-                     NotifyPointerCaptureChangedArgs, NotifyVibratorStateArgs>;
+using NotifyArgs = std::variant<NotifyInputDevicesChangedArgs, NotifyWindowInfosArgs, NotifyKeyArgs,
+                                NotifyMotionArgs, NotifySensorArgs, NotifySwitchArgs,
+                                NotifyDeviceResetArgs, NotifyPointerCaptureChangedArgs,
+                                NotifyVibratorStateArgs, NotifyDisplayTopologyArgs>;
 
 const std::string toString(const NotifyArgs& args);
 

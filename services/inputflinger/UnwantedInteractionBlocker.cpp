@@ -435,6 +435,11 @@ void UnwantedInteractionBlocker::notifyWindowInfos(const NotifyWindowInfosArgs& 
     mQueuedListener.flush();
 }
 
+void UnwantedInteractionBlocker::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    mQueuedListener.notify(std::move(args));
+    mQueuedListener.flush();
+}
+
 void UnwantedInteractionBlocker::onInputDevicesChanged(
         const std::vector<InputDeviceInfo>& inputDevices) {
     std::scoped_lock lock(mLock);

@@ -131,6 +131,10 @@ void PointerChoreographer::notifyWindowInfos(const NotifyWindowInfosArgs& args) 
     mNextListener.notify(args);
 }
 
+void PointerChoreographer::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    mNextListener.notify(std::move(args));
+}
+
 void PointerChoreographer::notifyKey(const NotifyKeyArgs& args) {
     fadeMouseCursorOnKeyPress(args);
     mNextListener.notify(args);

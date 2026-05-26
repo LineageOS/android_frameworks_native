@@ -142,6 +142,10 @@ void InputDeviceMetricsCollector::notifyWindowInfos(const NotifyWindowInfosArgs&
     mNextListener.notify(args);
 }
 
+void InputDeviceMetricsCollector::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    mNextListener.notify(std::move(args));
+}
+
 void InputDeviceMetricsCollector::notifyKey(const NotifyKeyArgs& args) {
     {
         std::scoped_lock lock(mLock);

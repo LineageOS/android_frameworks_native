@@ -51,6 +51,9 @@ void InputListenerInterface::notify(const NotifyArgs& generalArgs) {
     Visitor v{
             [&](const NotifyInputDevicesChangedArgs& args) { notifyInputDevicesChanged(args); },
             [&](const NotifyWindowInfosArgs& args) { notifyWindowInfos(args); },
+            [&](const NotifyDisplayTopologyArgs& args) {
+                notifyDisplayTopology(NotifyDisplayTopologyArgs(args));
+            },
             [&](const NotifyKeyArgs& args) { notifyKey(args); },
             [&](const NotifyMotionArgs& args) { notifyMotion(args); },
             [&](const NotifySwitchArgs& args) { notifySwitch(args); },
@@ -60,6 +63,26 @@ void InputListenerInterface::notify(const NotifyArgs& generalArgs) {
             [&](const NotifyPointerCaptureChangedArgs& args) { notifyPointerCaptureChanged(args); },
     };
     std::visit(v, generalArgs);
+}
+
+void InputListenerInterface::notify(NotifyArgs&& generalArgs) {
+    Visitor v{
+            [&](NotifyInputDevicesChangedArgs&& args) {
+                notifyInputDevicesChanged(std::move(args));
+            },
+            [&](NotifyWindowInfosArgs&& args) { notifyWindowInfos(std::move(args)); },
+            [&](NotifyDisplayTopologyArgs&& args) { notifyDisplayTopology(std::move(args)); },
+            [&](NotifyKeyArgs&& args) { notifyKey(std::move(args)); },
+            [&](NotifyMotionArgs&& args) { notifyMotion(std::move(args)); },
+            [&](NotifySwitchArgs&& args) { notifySwitch(std::move(args)); },
+            [&](NotifySensorArgs&& args) { notifySensor(std::move(args)); },
+            [&](NotifyVibratorStateArgs&& args) { notifyVibratorState(std::move(args)); },
+            [&](NotifyDeviceResetArgs&& args) { notifyDeviceReset(std::move(args)); },
+            [&](NotifyPointerCaptureChangedArgs&& args) {
+                notifyPointerCaptureChanged(std::move(args));
+            },
+    };
+    std::visit(v, std::move(generalArgs));
 }
 
 // --- QueuedInputListener ---
@@ -73,6 +96,10 @@ void QueuedInputListener::notifyInputDevicesChanged(const NotifyInputDevicesChan
 
 void QueuedInputListener::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
     mArgsQueue.emplace_back(args);
+}
+
+void QueuedInputListener::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    mArgsQueue.emplace_back(std::move(args));
 }
 
 void QueuedInputListener::notifyKey(const NotifyKeyArgs& args) {
@@ -126,6 +153,13 @@ void TracedInputListener::notifyInputDevicesChanged(const NotifyInputDevicesChan
 }
 
 void TracedInputListener::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
+    constexpr static auto& fnName = __func__;
+    ATRACE_NAME_IF(ATRACE_ENABLED(),
+                   StringPrintf("%s::%s(id=0x%" PRIx32 ")", mName, fnName, args.id));
+    mInnerListener.notify(args);
+}
+
+void TracedInputListener::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
     constexpr static auto& fnName = __func__;
     ATRACE_NAME_IF(ATRACE_ENABLED(),
                    StringPrintf("%s::%s(id=0x%" PRIx32 ")", mName, fnName, args.id));
