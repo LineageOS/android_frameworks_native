@@ -24,7 +24,7 @@
 #include <cstdio>
 #endif
 #include <vulkan/vk_layer.h>
-#include <vulkan/vulkan.h>
+#include <vulkan/vulkan.hpp>
 
 #define LAYER_NAME "VK_LAYER_ANDROID_device_memory_report"
 #define LAYER_DESCRIPTION "Android Vulkan Device Memory Report Layer"
@@ -60,6 +60,7 @@ struct InstanceData {
     PFN_vkGetInstanceProcAddr getInstanceProcAddr;
     PFN_vkDestroyInstance destroyInstance;
     PFN_vkEnumerateDeviceExtensionProperties enumerateDeviceExtensionProperties;
+    PFN_vkEnumeratePhysicalDevices enumeratePhysicalDevices;
 };
 
 struct DeviceData {
@@ -70,11 +71,107 @@ struct DeviceData {
 static std::mutex g_lock;
 static std::unordered_map<void*, InstanceData> g_instance_data;
 static std::unordered_map<void*, DeviceData> g_device_data;
+static std::unordered_map<void*, void*> g_phys_device_to_instance;
 
 // Helper to get the dispatch key from a Vulkan object
 template <typename T>
 void* GetKey(T object) {
     return *reinterpret_cast<void**>(object);
+}
+
+// Callback for VK_EXT_device_memory_report
+static void VKAPI_PTR DeviceMemoryReportCallback(
+    const VkDeviceMemoryReportCallbackDataEXT* pCallbackData,
+    void* /*pUserData*/) {
+    auto reportType =
+        static_cast<vk::DeviceMemoryReportEventTypeEXT>(pCallbackData->type);
+    auto objectType = static_cast<vk::ObjectType>(pCallbackData->objectType);
+
+    switch (reportType) {
+        case vk::DeviceMemoryReportEventTypeEXT::eAllocate:
+        case vk::DeviceMemoryReportEventTypeEXT::eFree:
+        case vk::DeviceMemoryReportEventTypeEXT::eImport:
+        case vk::DeviceMemoryReportEventTypeEXT::eUnimport:
+        case vk::DeviceMemoryReportEventTypeEXT::eAllocationFailed:
+            break;
+        default:
+            LOGE("Unknown event: %d", reportType);
+            return;
+    }
+
+    std::string reportTypeName = vk::to_string(reportType);
+    std::string objectTypeName = vk::to_string(objectType);
+
+    LOGI("Event: %s, Size: %llu, ObjectType: %s, MemoryObjectId: %llu",
+         reportTypeName.c_str(),
+         static_cast<unsigned long long>(pCallbackData->size),
+         objectTypeName.c_str(),
+         static_cast<unsigned long long>(pCallbackData->memoryObjectId));
+}
+
+bool supportsRequiredExtensions(VkPhysicalDevice physicalDevice,
+                                PFN_vkGetInstanceProcAddr gipa) {
+    std::vector<const char*> requiredExtensions;
+    // VK_EXT_device_memory_report required on new 64-bit, non-Go devices with
+    // new chipsets starting with Android 12 (API level 31)
+    requiredExtensions.push_back(vk::EXTDeviceMemoryReportExtensionName);
+
+    LOGI("Required extensions:");
+    for (const auto& requiredExtension : requiredExtensions) {
+        LOGI("\t%s", requiredExtension);
+    }
+
+    VkInstance instance = VK_NULL_HANDLE;
+    {
+        std::scoped_lock lock(g_lock);
+        if (const auto it_phys =
+                g_phys_device_to_instance.find(GetKey(physicalDevice));
+            it_phys != g_phys_device_to_instance.end()) {
+            instance = reinterpret_cast<VkInstance>(it_phys->second);
+        } else {
+            LOGE("Failed to get instance for physical device!");
+            return false;
+        }
+    }
+
+    auto enumDeviceExts =
+        reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(
+            gipa(instance, "vkEnumerateDeviceExtensionProperties"));
+    if (!enumDeviceExts) {
+        LOGE("Failed to get vkEnumerateDeviceExtensionProperties() address!");
+        return false;
+    }
+
+    uint32_t extCount = 0;
+    VkResult result =
+        enumDeviceExts(physicalDevice, nullptr, &extCount, nullptr);
+    if (result != VK_SUCCESS) {
+        LOGE("vkEnumerateDeviceExtensionProperties() error: %d", result);
+        return false;
+    }
+    std::vector<VkExtensionProperties> availableExts(extCount);
+    result = enumDeviceExts(physicalDevice, nullptr, &extCount,
+                            availableExts.data());
+    if (result != VK_SUCCESS) {
+        LOGE("vkEnumerateDeviceExtensionProperties() error: %d", result);
+        return false;
+    }
+
+    const auto unsupportedPropertyIt = std::ranges::find_if(
+        requiredExtensions, [&availableExts](auto const& requiredExtension) {
+            return std::ranges::none_of(
+                availableExts,
+                [requiredExtension](auto const& extensionProperty) {
+                    return strcmp(extensionProperty.extensionName,
+                                  requiredExtension) == 0;
+                });
+        });
+    if (unsupportedPropertyIt != requiredExtensions.end()) {
+        LOGI("Required extension not supported: '%s'", *unsupportedPropertyIt);
+        return false;
+    }
+
+    return true;
 }
 
 VK_LAYER_EXPORT VKAPI_ATTR VkResult VKAPI_CALL
@@ -115,13 +212,89 @@ vkCreateDevice(VkPhysicalDevice physicalDevice,
         return VK_ERROR_INITIALIZATION_FAILED;
     }
 
+    if (!supportsRequiredExtensions(physicalDevice, gipa)) {
+        LOGE("Required extensions not supported by the device!");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+    VkDeviceCreateInfo modifiedCreateInfo = *pCreateInfo;
+    std::vector<const char*> enabledExtensions;
+    bool extEnabled = false;
+    for (uint32_t i = 0; i < pCreateInfo->enabledExtensionCount; ++i) {
+        enabledExtensions.push_back(pCreateInfo->ppEnabledExtensionNames[i]);
+        if (std::strcmp(pCreateInfo->ppEnabledExtensionNames[i],
+                        vk::EXTDeviceMemoryReportExtensionName) == 0) {
+            extEnabled = true;
+            break;
+        }
+    }
+
+    if (!extEnabled) {
+        enabledExtensions.push_back(vk::EXTDeviceMemoryReportExtensionName);
+        modifiedCreateInfo.enabledExtensionCount =
+            static_cast<uint32_t>(enabledExtensions.size());
+        modifiedCreateInfo.ppEnabledExtensionNames = enabledExtensions.data();
+    }
+
+    vk::DeviceDeviceMemoryReportCreateInfoEXT reportCreateInfo;
+    // This layer's callback won't interfere with the app's callback (if it
+    // registers one as well), because multiple
+    // VkDeviceDeviceMemoryReportCreateInfoEXT structs can be included in the
+    // pNext chain of the VkDeviceCreateInfo struct.
+    reportCreateInfo.setPfnUserCallback(
+        reinterpret_cast<vk::PFN_DeviceMemoryReportCallbackEXT>(
+            DeviceMemoryReportCallback));
+    reportCreateInfo.setPUserData(nullptr);
+    reportCreateInfo.setPNext(modifiedCreateInfo.pNext);
+    modifiedCreateInfo.pNext = &reportCreateInfo;
+
+    // Enable the device memory report feature, if it's not already. We cannot
+    // unconditionally add a new instance of the
+    // PhysicalDeviceDeviceMemoryReportFeaturesEXT structure due to:
+    // • VUID-VkDeviceCreateInfo-sType-unique
+    //   The sType value of each structure in the pNext chain must be unique,
+    //   with the exception of structures of type
+    //   VkDeviceDeviceMemoryReportCreateInfoEXT or
+    //   VkDevicePrivateDataCreateInfo
+    bool featureEnabled = false;
+    const auto* current =
+        static_cast<const VkBaseInStructure*>(modifiedCreateInfo.pNext);
+    while (
+        current != nullptr &&
+        current->sType !=
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_MEMORY_REPORT_FEATURES_EXT) {
+        current = current->pNext;
+    }
+    if (current != nullptr) {
+        const auto* pddmrf = reinterpret_cast<
+            const VkPhysicalDeviceDeviceMemoryReportFeaturesEXT*>(current);
+        if (pddmrf->deviceMemoryReport == true) {
+            featureEnabled = true;
+        } else {
+            LOGE("Device memory report feature disabled!");
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+    }
+    vk::PhysicalDeviceDeviceMemoryReportFeaturesEXT reportFeatures;
+    if (!featureEnabled) {
+        reportFeatures.setDeviceMemoryReport(VK_TRUE);
+        // The Vulkan spec declares
+        // VkPhysicalDeviceDeviceMemoryReportFeaturesEXT.pNext as non-const, so
+        // we need to drop the const-qualifier to add it to the chain.
+        reportFeatures.setPNext(const_cast<void*>(modifiedCreateInfo.pNext));
+        modifiedCreateInfo.pNext = &reportFeatures;
+    }
+
+    LOGI("Enabling VK_EXT_device_memory_report and feature for device");
+
     auto createDevice = reinterpret_cast<PFN_vkCreateDevice>(
         gipa(VK_NULL_HANDLE, "vkCreateDevice"));
     VkResult result =
-        createDevice(physicalDevice, pCreateInfo, pAllocator, pDevice);
+        createDevice(physicalDevice, &modifiedCreateInfo, pAllocator, pDevice);
 
     if (result != VK_SUCCESS) {
-        LOGE("createDevice() error: %d", result);
+        LOGE("createDevice() error: %s",
+             vk::to_string(vk::Result(result)).c_str());
         return result;
     }
 
@@ -140,7 +313,7 @@ vkCreateDevice(VkPhysicalDevice physicalDevice,
     return result;
 }
 
-VK_LAYER_EXPORT VKAPI_ATTR void VKAPI_CALL
+VKAPI_ATTR void VKAPI_CALL
 VkDevMemReportLayer_DestroyDevice(VkDevice device,
                                   const VkAllocationCallbacks* pAllocator) {
     PFN_vkDestroyDevice destroyDevice = nullptr;
@@ -155,6 +328,29 @@ VkDevMemReportLayer_DestroyDevice(VkDevice device,
     if (destroyDevice) {
         destroyDevice(device, pAllocator);
     }
+}
+
+VK_LAYER_EXPORT VKAPI_ATTR VkResult VKAPI_CALL
+VkDevMemReportLayer_EnumeratePhysicalDevices(
+    VkInstance instance,
+    uint32_t* pPhysicalDeviceCount,
+    VkPhysicalDevice* pPhysicalDevices) {
+    PFN_vkEnumeratePhysicalDevices enumPhys = nullptr;
+    {
+        std::scoped_lock lock(g_lock);
+        enumPhys = g_instance_data[GetKey(instance)].enumeratePhysicalDevices;
+    }
+
+    VkResult result =
+        enumPhys(instance, pPhysicalDeviceCount, pPhysicalDevices);
+
+    if (result >= VK_SUCCESS && pPhysicalDevices && pPhysicalDeviceCount) {
+        std::scoped_lock lock(g_lock);
+        for (uint32_t i = 0; i < *pPhysicalDeviceCount; ++i) {
+            g_phys_device_to_instance[GetKey(pPhysicalDevices[i])] = instance;
+        }
+    }
+    return result;
 }
 
 VK_LAYER_EXPORT VKAPI_ATTR VkResult VKAPI_CALL
@@ -192,6 +388,9 @@ vkCreateInstance(const VkInstanceCreateInfo* pCreateInfo,
         data.enumerateDeviceExtensionProperties =
             reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(
                 gipa(*pInstance, "vkEnumerateDeviceExtensionProperties"));
+        data.enumeratePhysicalDevices =
+            reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+                gipa(*pInstance, "vkEnumeratePhysicalDevices"));
 
         {
             std::scoped_lock lock(g_lock);
@@ -199,7 +398,8 @@ vkCreateInstance(const VkInstanceCreateInfo* pCreateInfo,
         }
         LOGI("Instance initialized successfully.");
     } else {
-        LOGE("createInstance() error: %d", result);
+        LOGE("createInstance() error: %s",
+             vk::to_string(vk::Result(result)).c_str());
     }
 
     return result;
@@ -215,6 +415,14 @@ VkDevMemReportLayer_DestroyInstance(VkInstance instance,
         if (it != g_instance_data.end()) {
             destroyInstance = it->second.destroyInstance;
             g_instance_data.erase(it);
+        }
+        auto pit = g_phys_device_to_instance.begin();
+        while (pit != g_phys_device_to_instance.end()) {
+            if (pit->second == instance) {
+                pit = g_phys_device_to_instance.erase(pit);
+            } else {
+                ++pit;
+            }
         }
     }
     if (destroyInstance) {
@@ -318,6 +526,7 @@ vkGetInstanceProcAddr(VkInstance instance, const char* pName) {
     GETPROCADDR(EnumerateInstanceExtensionProperties);
     GETLAYERPROCADDR(DestroyInstance);
     GETLAYERPROCADDR(DestroyDevice);
+    GETLAYERPROCADDR(EnumeratePhysicalDevices);
 
     if (instance == VK_NULL_HANDLE)
         return nullptr;

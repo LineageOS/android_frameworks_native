@@ -23,6 +23,9 @@ cc_library_shared {
         "devmemreport_layer.cpp",
     ],
     cflags: [
+        "-DVULKAN_HPP_NO_EXCEPTIONS",
+        // Disable C++20 `<=>` (spaceship) operator to help reduce compile times.
+        "-DVULKAN_HPP_NO_SPACESHIP_OPERATOR",
         "-Wno-defaulted-function-deleted",
         // Prevent leaking internal symbols.
         "-fvisibility=hidden",

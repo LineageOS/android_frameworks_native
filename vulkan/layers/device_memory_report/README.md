@@ -122,3 +122,19 @@ Selected GPU 0: AMD Radeon Pro WX 3200 Series (RADV POLARIS12), type: DiscreteGp
 VkDevMemReportLayer [INFO]: Enabling VK_EXT_device_memory_report and feature for device
 VkDevMemReportLayer [INFO]: Device initialized successfully. Layer initialization complete.
 ```
+
+---
+
+## C++20 Vulkan Header Workarounds
+
+Due to compatibility issues in the standard `vulkan.hpp` headers in C++20 mode on some Android
+branches, this sample includes two workarounds to ensure it builds out-of-the-box:
+
+1. **Disabled Spaceship Operator**: Defined `VULKAN_HPP_NO_SPACESHIP_OPERATOR` in `devmemreport_layer.cpp`
+   to disable the buggy C++20 comparison operator generation for Vulkan handles in the headers, as
+   well as to speed up compilation times.
+2. **Compiler Warnings Bypass**: Added `-Wno-defaulted-function-deleted` to `cflags` in `Android.bp`
+   to prevent compiler errors related to deleted comparison operators in the headers.
+
+These can be removed if your target branch uses a newer version of Vulkan headers where these issues
+are resolved.
