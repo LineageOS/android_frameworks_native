@@ -55,7 +55,9 @@ public:
     MOCK_METHOD(binder::Status, reportCallStats, (const std::vector<BinderCallsStats>&),
                 (override));
     MOCK_METHOD(binder::Status, reportSecondGranularityStats,
-                (const std::vector<os::binder::SingleSecondBinderStats>&), (override));
+                (const std::vector<os::binder::SingleSecondBinderStats>&,
+                 const os::binder::DroppedBinderStats&),
+                (override));
     MOCK_METHOD(BBinder*, localBinder, (), (override));
 };
 
@@ -248,6 +250,7 @@ public:
                        const int64_t nowSec) {
         auto addCallDataFn = pusher.getAddCallDataToBufferLockedFunction();
         for (auto& datum : data) {
+            pusher.incrementTotalSeenCount();
             addCallDataFn(std::move(datum));
         }
 #if defined(LIBBINDER_BINDER_OBSERVER_V2)
@@ -271,8 +274,10 @@ public:
         }
 
         BinderCallData flush_datum1 = {.endTimeNanos = (maxEndTimeSec + 1) * 1000'000'000LL};
+        pusher.incrementTotalSeenCount();
         addCallDataFn(std::move(flush_datum1));
         BinderCallData flush_datum2 = {.endTimeNanos = (maxEndTimeSec + 2) * 1000'000'000LL};
+        pusher.incrementTotalSeenCount();
         addCallDataFn(std::move(flush_datum2));
 
 #else
@@ -464,8 +469,9 @@ TEST_F(BinderStatsPusherTest, AggregateSpamSecondWatermark) {
                  .callCount = totalCalls,
                  .rawLatencies = rawLatencies});
         EXPECT_CALL(*mockStatsService,
-                    reportSecondGranularityStats(
-                            UnorderedElementsAre(SingleSecondBinderStatsEq(expectedStats))))
+                    reportSecondGranularityStats(UnorderedElementsAre(
+                                                         SingleSecondBinderStatsEq(expectedStats)),
+                                                 _))
                 .Times(1);
         EXPECT_CALL(*mockStatsService, reportCallStats(_)).Times(0);
         EXPECT_CALL(*mockStatsService, localBinder()).Times(1);
@@ -661,9 +667,11 @@ TEST_F(BinderStatsPusherTest, AggregateSpamForDifferentMethodsSimultaneously) {
                  .callDurationSumSquaredMicros = durationSumSquaredMicros2,
                  .rawLatencies = rawLatencies2});
         EXPECT_CALL(*mockStatsService,
-                    reportSecondGranularityStats(
-                            UnorderedElementsAre(SingleSecondBinderStatsEq(expectedStats1),
-                                                 SingleSecondBinderStatsEq(expectedStats2))))
+                    reportSecondGranularityStats(UnorderedElementsAre(SingleSecondBinderStatsEq(
+                                                                              expectedStats1),
+                                                                      SingleSecondBinderStatsEq(
+                                                                              expectedStats2)),
+                                                 _))
                 .Times(1);
     } else {
         auto expectedStats1 =
@@ -714,6 +722,67 @@ TEST_F(BinderStatsPusherTest, SkipPushForLocalBinderWithoutJvm) {
     BinderStatsPusherHelper::doPush(pusher, data, currentTimeSec);
 }
 
+MATCHER_P(DroppedBinderStatsEq, expectedStats, "") {
+    return arg.totalSeenCount == expectedStats.totalSeenCount &&
+            arg.queueFullCount == expectedStats.queueFullCount &&
+            arg.bufferFullCount == expectedStats.bufferFullCount &&
+            arg.delayedStatCount == expectedStats.delayedStatCount &&
+            arg.integerOverflowCount == expectedStats.integerOverflowCount &&
+            arg.serviceNotFoundCount == expectedStats.serviceNotFoundCount &&
+            arg.jvmErrorCount == expectedStats.jvmErrorCount &&
+            arg.reportingFailedCount == expectedStats.reportingFailedCount;
+}
+
+TEST_F(BinderStatsPusherTest, ReportDroppedStats) {
+    std::vector<BinderCallData> data;
+    int64_t currentTimeSec = 14;
+
+    // Simulate service being unavailable to trigger dropped stats
+    ON_CALL(*mockServiceManager, checkService(String16("binder_stats_consumer")))
+            .WillByDefault(Return(nullptr));
+
+    // Push data that will be dropped
+    data.push_back(BinderCallData{
+            .startTimeNanos = (currentTimeSec - 5) * 1000'000'000LL,
+            .endTimeNanos = (currentTimeSec - 4) * 1000'000'000LL,
+            .interfaceDescriptor = String16("IFoo"),
+            .aidlMethodName = String16("MethodName1"),
+            .transactionCode = 1,
+            .senderUid = 1001,
+    });
+
+    // Service is null, won't report yet
+    EXPECT_CALL(*mockStatsService, reportSecondGranularityStats(_, _)).Times(0);
+
+    BinderStatsPusherHelper::doPush(pusher, data, currentTimeSec);
+
+    // Now make service available
+    EXPECT_CALL(*mockServiceManager, checkService(String16("binder_stats_consumer")))
+            .WillRepeatedly(Return(IInterface::asBinder(mockStatsService)));
+
+    // Push more data to trigger reporting of dropped stats from previous run
+    std::vector<BinderCallData> data2;
+    data2.push_back(BinderCallData{
+            .startTimeNanos = (currentTimeSec + 1) * 1000'000'000LL,
+            .endTimeNanos = (currentTimeSec + 2) * 1000'000'000LL,
+            .interfaceDescriptor = String16("IFoo"),
+            .aidlMethodName = String16("MethodName1"),
+            .transactionCode = 1,
+            .senderUid = 1001,
+    });
+
+    os::binder::DroppedBinderStats expectedStats;
+    // In V2, doPush adds 2 flush datums, so total items = 3
+    expectedStats.serviceNotFoundCount = kBinderObserverV2Enabled ? 3 : 1;
+    expectedStats.totalSeenCount = kBinderObserverV2Enabled ? 6 : 2;
+
+    EXPECT_CALL(*mockStatsService,
+                reportSecondGranularityStats(_, DroppedBinderStatsEq(expectedStats)))
+            .Times(1);
+
+    BinderStatsPusherHelper::doPush(pusher, data2, currentTimeSec + 5);
+}
+
 TEST_F(BinderStatsPusherTest, DataNotDroppedWhenPushIsSkippedThenSucceeds) {
     if (kBinderObserverV2Enabled) {
         GTEST_SKIP() << "Not supported for Binder Observer V2";
@@ -753,7 +822,7 @@ TEST_F(BinderStatsPusherTest, DataNotDroppedWhenPushIsSkippedThenSucceeds) {
     EXPECT_CALL(*mockStatsService, localBinder()).Times(0);
     EXPECT_CALL(*mockStatsService, reportSpamStats(_)).Times(0);
     EXPECT_CALL(*mockStatsService, reportCallStats(_)).Times(0);
-    EXPECT_CALL(*mockStatsService, reportSecondGranularityStats(_)).Times(0);
+    EXPECT_CALL(*mockStatsService, reportSecondGranularityStats(_, _)).Times(0);
 
     BinderStatsPusherHelper::doPush(pusher, latencyCallData1, timeSec1);
 
@@ -774,8 +843,9 @@ TEST_F(BinderStatsPusherTest, DataNotDroppedWhenPushIsSkippedThenSucceeds) {
                 .WillOnce(Return(IInterface::asBinder(mockStatsService)));
         EXPECT_CALL(*mockStatsService, localBinder()).Times(1);
         EXPECT_CALL(*mockStatsService,
-                    reportSecondGranularityStats(
-                            UnorderedElementsAre(SingleSecondBinderStatsEq(expectedV2Stats))))
+                    reportSecondGranularityStats(UnorderedElementsAre(SingleSecondBinderStatsEq(
+                                                         expectedV2Stats)),
+                                                 _))
                 .Times(1);
         BinderStatsPusherHelper::doPush(pusher, {}, timeSec2);
     } else {
@@ -860,8 +930,9 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyOneSecondLatency) {
                  .callDurationSumSquaredMicros = durationSumSquaredMicros,
                  .rawLatencies = rawLatencies});
         EXPECT_CALL(*mockStatsService,
-                    reportSecondGranularityStats(
-                            UnorderedElementsAre(SingleSecondBinderStatsEq(expectedStats))))
+                    reportSecondGranularityStats(UnorderedElementsAre(
+                                                         SingleSecondBinderStatsEq(expectedStats)),
+                                                 _))
                 .Times(1);
     } else {
         auto expectedStats =
@@ -998,8 +1069,9 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyWithCpu) {
                  .cpuTimeSumSquaredMicros = totalcpuTimeSumSquaredMicros,
                  .rawLatencies = rawLatencies});
         EXPECT_CALL(*mockStatsService,
-                    reportSecondGranularityStats(
-                            UnorderedElementsAre(SingleSecondBinderStatsEq(expectedStats))))
+                    reportSecondGranularityStats(UnorderedElementsAre(
+                                                         SingleSecondBinderStatsEq(expectedStats)),
+                                                 _))
                 .Times(1);
     } else {
         auto expectedStats =
@@ -1083,9 +1155,11 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyMultipleSeconds) {
                  .durationSumMicros = totalDurationMicros2,
                  .callDurationSumSquaredMicros = durationSumSquaredMicros2});
         EXPECT_CALL(*mockStatsService,
-                    reportSecondGranularityStats(
-                            UnorderedElementsAre(SingleSecondBinderStatsEq(expectedStats1),
-                                                 SingleSecondBinderStatsEq(expectedStats2))))
+                    reportSecondGranularityStats(UnorderedElementsAre(SingleSecondBinderStatsEq(
+                                                                              expectedStats1),
+                                                                      SingleSecondBinderStatsEq(
+                                                                              expectedStats2)),
+                                                 _))
                 .Times(1);
         EXPECT_CALL(*mockStatsService, reportSpamStats(_)).Times(0);
         EXPECT_CALL(*mockStatsService, localBinder()).Times(2);
@@ -1183,11 +1257,13 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyMultipleSecondsV2) {
              .rawLatencies = rawLatencies2});
 
     EXPECT_CALL(*mockStatsService,
-                reportSecondGranularityStats(
-                        UnorderedElementsAre(SingleSecondBinderStatsEq(expectedStats1))));
+                reportSecondGranularityStats(UnorderedElementsAre(
+                                                     SingleSecondBinderStatsEq(expectedStats1)),
+                                             _));
     EXPECT_CALL(*mockStatsService,
-                reportSecondGranularityStats(
-                        UnorderedElementsAre(SingleSecondBinderStatsEq(expectedStats2))));
+                reportSecondGranularityStats(UnorderedElementsAre(
+                                                     SingleSecondBinderStatsEq(expectedStats2)),
+                                             _));
 
     EXPECT_CALL(*mockStatsService, reportCallStats(_)).Times(0);
     EXPECT_CALL(*mockStatsService, reportSpamStats(_)).Times(0);
@@ -1248,8 +1324,9 @@ TEST_F(BinderStatsPusherTest, AggregateLatencyWithHistogramV2) {
              .rawLatencies = rawLatencies});
 
     EXPECT_CALL(*mockStatsService,
-                reportSecondGranularityStats(
-                        UnorderedElementsAre(SingleSecondBinderStatsEq(expectedStats))))
+                reportSecondGranularityStats(UnorderedElementsAre(
+                                                     SingleSecondBinderStatsEq(expectedStats)),
+                                             _))
             .Times(1);
     EXPECT_CALL(*mockStatsService, reportSpamStats(_)).Times(0);
     EXPECT_CALL(*mockStatsService, localBinder()).Times(1);

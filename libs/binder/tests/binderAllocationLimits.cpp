@@ -473,8 +473,8 @@ TEST(BinderAllocation, BinderStatsPusher_aggregateStatsLocked) {
         EXPECT_EQ(mallocs, 29u);
         EXPECT_EQ(totalBytes, 3654u);
     } else {
-        EXPECT_EQ(mallocs, 9u);
-        EXPECT_EQ(totalBytes, 1162u);
+        EXPECT_EQ(mallocs, 10u);
+        EXPECT_EQ(totalBytes, 1636u);
     }
 #else // !defined(LIBBINDER_BINDER_OBSERVER_V2)
     EXPECT_EQ(mallocs, 22u);

@@ -432,3 +432,40 @@ TEST_F(BinderCallsVectorAggregationTest, TimeJumpDropsOldData) {
     ASSERT_EQ(processedData.size(), 1);
     EXPECT_EQ(processedData[0].endTimeNanos, 3500'000'000);
 }
+
+TEST_F(BinderCallsVectorAggregationTest, ReturnsBufferFull) {
+    BinderCallsVectorAggregation buffer;
+    auto callback = [](int64_t, auto&) {};
+    BinderDroppedStats droppedStats;
+
+    // Fill current buffer
+    for (size_t i = 0; i < BinderCallsVectorAggregation::kMaxBinderCallsBufferSize; ++i) {
+        buffer.addCallStatsLocked({.endTimeNanos = 1500'000'000}, callback, &droppedStats);
+    }
+    EXPECT_EQ(droppedStats.bufferFullCount, 0u);
+
+    // Next call to same second should increment bufferFullCount
+    buffer.addCallStatsLocked({.endTimeNanos = 1600'000'000}, callback, &droppedStats);
+    EXPECT_EQ(droppedStats.bufferFullCount, 1u);
+
+    // Move to next second to swap buffers
+    buffer.addCallStatsLocked({.endTimeNanos = 2500'000'000}, callback, &droppedStats);
+
+    // Fill previous buffer (which was full) should increment bufferFullCount again
+    buffer.addCallStatsLocked({.endTimeNanos = 1500'000'000}, callback, &droppedStats);
+    EXPECT_EQ(droppedStats.bufferFullCount, 2u);
+}
+
+TEST_F(BinderCallsVectorAggregationTest, ReturnsDelayedStat) {
+    BinderCallsVectorAggregation buffer;
+    auto callback = [](int64_t, auto&) {};
+    BinderDroppedStats droppedStats;
+
+    // Set current second to 3 (endTimeNanos = 3500'000'000)
+    buffer.addCallStatsLocked({.endTimeNanos = 3500'000'000}, callback, &droppedStats);
+    EXPECT_EQ(droppedStats.delayedStatCount, 0u);
+
+    // Data for 1.5s is too old (currentSecond = 3, so allowed is >= 2)
+    buffer.addCallStatsLocked({.endTimeNanos = 1500'000'000}, callback, &droppedStats);
+    EXPECT_EQ(droppedStats.delayedStatCount, 1u);
+}
