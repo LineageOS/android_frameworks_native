@@ -26,6 +26,7 @@
 #include <gui/SurfaceComposerClient.h>
 #endif
 #include <gui/WindowInfosUpdate.h>
+#include <input/DisplayTopologyGraph.h>
 #include <input/Input.h>
 #include <input/Keyboard.h>
 #include <input/VirtualKeyMap.h>
@@ -1040,6 +1041,13 @@ void InputReader::onWindowInfosChanged(const gui::WindowInfosUpdate& update) {
     mEventHub->wake();
 }
 
+void InputReader::onDisplayTopologyChanged(DisplayTopologyGraph&& topology) {
+    std::scoped_lock _l(mLock);
+    mPendingArgs.emplace_back(NotifyDisplayTopologyArgs{mContext.getNextId(),
+                                                        systemTime(SYSTEM_TIME_MONOTONIC),
+                                                        std::move(topology)});
+    mEventHub->wake();
+}
 void InputReader::dump(std::string& dump) {
     std::scoped_lock _l(mLock);
     dumpLocked(dump);

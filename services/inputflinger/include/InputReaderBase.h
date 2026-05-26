@@ -17,6 +17,7 @@
 #pragma once
 
 #include <android/os/IInputConstants.h>
+#include <input/DisplayTopologyGraph.h>
 #include <input/DisplayViewport.h>
 #include <input/Input.h>
 #include <input/InputDevice.h>
@@ -414,6 +415,9 @@ public:
 
     /* Notifies that mouse cursor faded due to typing. */
     virtual void notifyMouseCursorFadedOnTyping() = 0;
+
+    /* Notifies the reader of display topology changes. */
+    virtual void onDisplayTopologyChanged(DisplayTopologyGraph&& topology) = 0;
 
     /* Notifies the reader that the input method editor connection state has changed. */
     virtual void setInputMethodConnectionIsActive(bool isActive) = 0;

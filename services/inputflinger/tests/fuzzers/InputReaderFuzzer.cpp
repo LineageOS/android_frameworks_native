@@ -199,6 +199,10 @@ public:
         return reader->getKernelWakeupEventCount(deviceId);
     }
 
+    void onDisplayTopologyChanged(DisplayTopologyGraph&& topology) override {
+        reader->onDisplayTopologyChanged(std::move(topology));
+    }
+
 private:
     std::unique_ptr<InputReaderInterface> reader;
 };

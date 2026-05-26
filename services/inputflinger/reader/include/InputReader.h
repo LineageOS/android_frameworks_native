@@ -19,6 +19,7 @@
 #include <android-base/thread_annotations.h>
 #include <gui/WindowInfosListener.h>
 #include <gui/WindowInfosUpdate.h>
+#include <input/DisplayTopologyGraph.h>
 #include <input/Input.h>
 #include <jni.h>
 
@@ -152,6 +153,7 @@ public:
     std::optional<int64_t> getKernelWakeupEventCount(DeviceId deviceId) const override;
 
     void onWindowInfosChanged(const gui::WindowInfosUpdate& update);
+    void onDisplayTopologyChanged(DisplayTopologyGraph&& topology) override;
 
 protected:
     // These members are protected so they can be instrumented by test cases.
