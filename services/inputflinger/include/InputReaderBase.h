@@ -30,6 +30,7 @@
 #include <utils/Errors.h>
 #include <utils/RefBase.h>
 
+#include <bitset>
 #include <map>
 #include <optional>
 #include <set>
@@ -341,6 +342,9 @@ public:
     /* Determine whether physical keys exist for the given framework-domain key codes. */
     virtual bool hasKeys(DeviceId deviceId, uint32_t sourceMask,
                          const std::vector<int32_t>& keyCodes, uint8_t* outFlags) = 0;
+
+    /* Return a bitmask of all supported motion event buttons. */
+    virtual std::bitset<32> getSupportedButtons(DeviceId deviceId, uint32_t sourceMask) const = 0;
 
     /* Requests that a reconfiguration of all input devices.
      * The changes flag is a bitfield that indicates what has changed and whether

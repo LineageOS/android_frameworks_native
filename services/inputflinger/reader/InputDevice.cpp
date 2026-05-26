@@ -18,6 +18,8 @@
 
 #include "InputDevice.h"
 
+#include <algorithm>
+#include <array>
 #include <string>
 
 #include <android-base/logging.h>
@@ -43,6 +45,26 @@
 namespace android {
 
 namespace input_flags = com::android::input::flags;
+
+namespace {
+
+struct ButtonMapping {
+    int32_t motionEventButton;
+    int32_t evdevButton;
+};
+
+constexpr std::array<ButtonMapping, 8> BUTTON_MAPPINGS = {
+        ButtonMapping{AMOTION_EVENT_BUTTON_PRIMARY, BTN_LEFT},
+        ButtonMapping{AMOTION_EVENT_BUTTON_SECONDARY, BTN_RIGHT},
+        ButtonMapping{AMOTION_EVENT_BUTTON_TERTIARY, BTN_MIDDLE},
+        ButtonMapping{AMOTION_EVENT_BUTTON_BACK, BTN_BACK},
+        ButtonMapping{AMOTION_EVENT_BUTTON_FORWARD, BTN_FORWARD},
+        ButtonMapping{AMOTION_EVENT_BUTTON_EXTRA, BTN_EXTRA},
+        ButtonMapping{AMOTION_EVENT_BUTTON_SIDE, BTN_SIDE},
+        ButtonMapping{AMOTION_EVENT_BUTTON_TASK, BTN_TASK},
+};
+
+} // namespace
 
 InputDevice::InputDevice(InputReaderContext* context, DeviceId id, int32_t generation,
                          const InputDeviceIdentifier& identifier)
@@ -706,6 +728,26 @@ bool InputDevice::markSupportedKeyCodes(uint32_t sourceMask, const std::vector<i
         }
     });
     return result;
+}
+
+std::bitset<32> InputDevice::getSupportedButtons(uint32_t sourceMask) const {
+    std::bitset<32> buttonMask{};
+    for (const auto& [_, devicePair] : mDevices) {
+        const auto& [contextPtr, mappers] = devicePair;
+        const bool sourceSupported = std::any_of(mappers.cbegin(), mappers.cend(),
+                [sourceMask](const auto& mapperPtr) {
+                    return sourcesMatchMask(mapperPtr->getSources(), sourceMask);
+                });
+        if (!sourceSupported) {
+            continue;
+        }
+        for (const auto& [motionEventButton, evdevButton] : BUTTON_MAPPINGS) {
+            if (contextPtr->hasScanCode(evdevButton)) {
+                buttonMask |= motionEventButton;
+            }
+        }
+    }
+    return buttonMask;
 }
 
 int32_t InputDevice::getKeyCodeForKeyLocation(int32_t locationKeyCode) const {
