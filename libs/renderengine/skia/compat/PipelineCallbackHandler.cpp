@@ -159,8 +159,6 @@ void PipelineCallbackHandler::add(skgpu::graphite::ContextOptions::PipelineCache
 //    There should be nothing in the cache.
 void PipelineCallbackHandler::prepopulate(const std::string& label, uint32_t uniqueKeyHash,
                                           sk_sp<SkData> serializedKey, uint32_t lastUsageEpoch) {
-    std::lock_guard<std::mutex> guard(mMutex);
-
     if (!mStoreSerializedKeys || mInWarmup || !serializedKey || lastUsageEpoch > mCurrentEpoch) {
         ALOGW("Invalid state in prepopulate: %s, %s, %s, epoch %u, mCurrentEpoch %u",
               mStoreSerializedKeys ? "storing" : "not-storing",
@@ -306,7 +304,6 @@ bool PipelineCallbackHandler::maybeSaveCache() {
 
     uint32_t epochDelta = mCurrentEpoch - mEpochOfLastSave;
 
-    // TODO: we also need to ensure that no saves occur during warmup and or precompile.
     bool saveForNew = mPipelineAddedSinceLastSave && epochDelta > kNumEpochsBetweenNewPipelineSaves;
     bool saveForUses = epochDelta > kNumEpochsBetweenUsesSaves;
 
@@ -332,6 +329,8 @@ void PipelineCallbackHandler::reset() {
 
 void PipelineCallbackHandler::prepopulate(
         std::unique_ptr<skgpu::graphite::PrecompileContext> precompileContext) {
+    std::lock_guard<std::mutex> guard(mMutex);
+
     for (const auto& key : mKeysFromFile) {
         uint32_t uniqueKeyHash = 0;
         std::string label = precompileContext->getPipelineLabel(key.mSerializedKey, &uniqueKeyHash);

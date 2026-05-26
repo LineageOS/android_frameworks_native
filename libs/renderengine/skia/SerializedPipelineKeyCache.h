@@ -51,17 +51,19 @@ public:
     static bool Store(bool isProtected, uint32_t epochOfSave,
                       std::vector<PipelineCallbackHandler::SerializedKeyInfo>&& pipelinesToSave);
 
+    static bool RemoveSerializedKeyCacheFile();
+
 private:
     // Creation and (the lack of) destruction is handled internally.
     SerializedPipelineKeyCache();
 
     friend class SerializedPipelineKeyCacheTestUtils;
-    static void OverrideFilename(const std::string& filename); // for testing only
-    static void DisableSaves();                                // for testing only
-    static void EnableSaves();                                 // for testing only
-    static uint32_t NumSaves();                                // for testing only
-    static void ResetNumSaves();                               // for testing only
-    static void Reset();                                       // for testing only
+    static void OverrideKeysFilename(const std::string& filename); // for testing only
+    static void DisableSaves();                                    // for testing only
+    static void EnableSaves();                                     // for testing only
+    static uint32_t NumSaves();                                    // for testing only
+    static void ResetNumSaves();                                   // for testing only
+    static void Reset();                                           // for testing only
 
     /**
      * The singleton SerializedPipelineKeyCache object.

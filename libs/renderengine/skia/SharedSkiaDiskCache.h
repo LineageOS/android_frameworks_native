@@ -69,6 +69,8 @@ public:
                std::vector<PipelineCallbackHandler::SerializedKeyInfo>&& pipelineKeysToSave)
             NO_THREAD_SAFETY_ANALYSIS;
 
+    bool removeSerializedKeyCacheFile() EXCLUDES(mMutex);
+
 protected:
     // Creation and (the lack of) destruction is handled internally.
     SharedSkiaDiskCache(const char* filename);

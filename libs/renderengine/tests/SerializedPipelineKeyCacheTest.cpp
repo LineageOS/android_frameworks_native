@@ -33,8 +33,8 @@ namespace android::renderengine::skia {
 
 class SerializedPipelineKeyCacheTestUtils {
 public:
-    static void OverrideFilename(const std::string& filename) {
-        SerializedPipelineKeyCache::OverrideFilename(filename);
+    static void OverrideKeysFilename(const std::string& filename) {
+        SerializedPipelineKeyCache::OverrideKeysFilename(filename);
     }
 
     static uint32_t NumSaves() { return SerializedPipelineKeyCache::NumSaves(); }
@@ -101,6 +101,8 @@ public:
     // so we can't use PrecompileContext::getPipelineLabel to recreate the label
     // and uniqueKey hash value from the data.
     static void Prepopulate(PipelineCallbackHandler* handler) {
+        std::lock_guard<std::mutex> guard(handler->mMutex);
+
         std::span<const PipelineCallbackHandlerTestUtils::SerializedKeyInfo> keys =
                 handler->serializedKeysFromDisk();
 
@@ -122,7 +124,7 @@ using android::renderengine::skia::SerializedPipelineKeyCacheTestUtils;
 
 namespace {
 
-static const char* kTestFilename = "/skia_graphite_serialized_keys_test";
+static const char* kTestKeysFilename = "/skia_graphite_serialized_keys_test";
 
 void add(PipelineCallbackHandler* handler, uint32_t id) {
     using skgpu::graphite::ContextOptions::PipelineCacheOp::kAddingPipeline;
@@ -178,11 +180,11 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
     constexpr uint32_t kAddWait =
             PipelineCallbackHandlerTestUtils::kNumEpochsBetweenNewPipelineSaves + 1;
 
-    AutoTestCleaner cleaner(kTestFilename);
+    AutoTestCleaner keyCleaner(kTestKeysFilename);
 
-    ASSERT_TRUE(cleaner.cleanUpTestDir());
+    ASSERT_TRUE(keyCleaner.cleanUpTestDir());
 
-    SerializedPipelineKeyCacheTestUtils::OverrideFilename(cleaner.getFullName());
+    SerializedPipelineKeyCacheTestUtils::OverrideKeysFilename(keyCleaner.getFullName());
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
     SerializedPipelineKeyCache::Enable();
 
@@ -264,11 +266,11 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
     constexpr uint32_t kAddWait =
             PipelineCallbackHandlerTestUtils::kNumEpochsBetweenNewPipelineSaves + 1;
 
-    AutoTestCleaner cleaner(kTestFilename);
+    AutoTestCleaner keyCleaner(kTestKeysFilename);
 
-    ASSERT_TRUE(cleaner.cleanUpTestDir());
+    ASSERT_TRUE(keyCleaner.cleanUpTestDir());
 
-    SerializedPipelineKeyCacheTestUtils::OverrideFilename(cleaner.getFullName());
+    SerializedPipelineKeyCacheTestUtils::OverrideKeysFilename(keyCleaner.getFullName());
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
     SerializedPipelineKeyCache::Enable();
 
@@ -289,7 +291,7 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
         // This will trigger the save
         add(&handler, 1);
 
-        // We've shortened the save delay to 1ms so this should be plenty of time.
+        // This should be plenty of time.
         std::this_thread::sleep_for(100ms);
 
         check_epochs(handler, /* expectedEpoch= */ kAddWait,

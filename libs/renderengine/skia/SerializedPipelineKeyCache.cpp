@@ -34,7 +34,7 @@ void SerializedPipelineKeyCache::Enable() {
     sGraphiteSerializedPipelineKeyCache.enable();
 }
 
-void SerializedPipelineKeyCache::OverrideFilename(const std::string& filename) {
+void SerializedPipelineKeyCache::OverrideKeysFilename(const std::string& filename) {
     std::lock_guard lock(sGraphiteSerializedPipelineKeyCache.mMutex);
     sGraphiteSerializedPipelineKeyCache.mFilename = filename;
 }
@@ -85,6 +85,10 @@ bool SerializedPipelineKeyCache::Store(bool isProtected, uint32_t epochOfSave,
                                        std::vector<SerializedKeyInfo>&& pipelinesToSave) {
     return sGraphiteSerializedPipelineKeyCache.store(isProtected, epochOfSave,
                                                      std::move(pipelinesToSave));
+}
+
+bool SerializedPipelineKeyCache::RemoveSerializedKeyCacheFile() {
+    return sGraphiteSerializedPipelineKeyCache.removeSerializedKeyCacheFile();
 }
 
 } /* namespace android::renderengine::skia */

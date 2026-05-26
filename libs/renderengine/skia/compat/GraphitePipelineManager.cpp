@@ -1514,6 +1514,47 @@ void GraphitePipelineManager::PrecompilePipelines(
     ALOGD("Pipeline precompilation finished in %.4fms", (after - before) / 1000000.0f);
 }
 
+std::string GraphitePipelineManager::sSentinelFilename(
+        "/data/misc/surfaceflinger/skia_graphite_precompile_sentinel");
+bool GraphitePipelineManager::sAbortKeyBasedPrecompile = false; // for testing only
+
+bool GraphitePipelineManager::CreateSentinelFile() {
+    int fd = open(sSentinelFilename.c_str(), O_CREAT | O_EXCL | O_WRONLY,
+                  S_IRUSR | S_IWUSR); // -rw-------
+    if (fd == -1) {
+        int err = errno;
+        ALOGE("error creating sentinel file %s: %s (%d)", sSentinelFilename.c_str(), strerror(err),
+              err);
+        return false;
+    }
+
+    close(fd);
+    return true;
+}
+
+bool GraphitePipelineManager::SentinelFileExists() {
+    return access(sSentinelFilename.c_str(), F_OK) == 0;
+}
+
+bool GraphitePipelineManager::RemoveSentinelFile() {
+    if (unlink(sSentinelFilename.c_str()) != 0) {
+        int err = errno;
+        ALOGE("error unlinking sentinel file %s: %s (%d)", sSentinelFilename.c_str(), strerror(err),
+              err);
+        return err == ENOENT;
+    }
+
+    return true;
+}
+
+void GraphitePipelineManager::OverrideSentinelFilename(const std::string& filename) {
+    sSentinelFilename = filename;
+}
+
+void GraphitePipelineManager::SetAbortKeyBasedPrecompile(bool abortKeyBasedPrecompile) {
+    sAbortKeyBasedPrecompile = abortKeyBasedPrecompile;
+}
+
 void GraphitePipelineManager::PrecompileSerializedKeys(
         std::unique_ptr<graphite::PrecompileContext> unprotectedPrecompileContext,
         std::span<const PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys,
@@ -1522,19 +1563,44 @@ void GraphitePipelineManager::PrecompileSerializedKeys(
     pthread_setname_np(pthread_self(), "PrecompileKeys"); // Limited to 15 characters
     SFTRACE_CALL();
 
-    ALOGD("Precompiling %zu unprotected serialized keys", unprotectedKeys.size());
+    if (!CreateSentinelFile()) {
+        ALOGE("GraphitePipelineManager::PrecompileSerializedKeys: Failed to create precompilation "
+              "sentinel file %s",
+              sSentinelFilename.c_str());
+        return;
+    }
+
+    if (sAbortKeyBasedPrecompile) {
+        // For testing, exit without cleaning up the sentinel file
+        return;
+    }
+
+    ALOGD("GraphitePipelineManager::PrecompileSerializedKeys: Precompiling %zu unprotected "
+          "serialized keys",
+          unprotectedKeys.size());
 
     for (const auto& k : unprotectedKeys) {
         /*bool result =*/unprotectedPrecompileContext->precompile(k.mSerializedKey);
     }
 
-    ALOGD("Precompiling %zu protected serialized keys", protectedKeys.size());
+    ALOGD("GraphitePipelineManager::PrecompileSerializedKeys: Precompiling %zu protected "
+          "serialized keys",
+          protectedKeys.size());
 
     for (const auto& k : protectedKeys) {
         /*bool result =*/protectedPrecompileContext->precompile(k.mSerializedKey);
     }
 
-    ALOGD("Serialized Key precompilation finished");
+    // If we can't remove the sentinel file serialized-key-precompilation will, essentially,
+    // become disabled on reboot and we will fallback to prewarming and
+    // PaintOption-based-precompilation.
+    if (!RemoveSentinelFile()) {
+        ALOGE("GraphitePipelineManager::PrecompileSerializedKeys: Failed to remove precompilation "
+              "sentinel file %s",
+              sSentinelFilename.c_str());
+    }
+    ALOGD("GraphitePipelineManager::PrecompileSerializedKeys: Serialized Key precompilation "
+          "finished");
 }
 
 } // namespace android::renderengine::skia
