@@ -18,7 +18,7 @@ use crate::config::AiSealConfig;
 use android_system_virtualizationservice::aidl::android::system::virtualizationservice::{
     IVirtualizationService::IVirtualizationService, PartitionType::PartitionType,
 };
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use binder::ParcelFileDescriptor;
 use log::warn;
 use serde::{Deserialize, Serialize};

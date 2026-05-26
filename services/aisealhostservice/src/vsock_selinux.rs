@@ -14,7 +14,7 @@
 
 //! Helpers for managing vsock SELinux context
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use binder::ParcelFileDescriptor;
 use std::ffi::{CStr, CString};
 use std::fs::File;
@@ -31,11 +31,7 @@ fn validate_vsock_port(port: u32) -> Result<()> {
 
     let is_unprivileged = port >= VSOCK_PRIV_PORT_MAX;
 
-    if is_unprivileged {
-        Ok(())
-    } else {
-        bail!("Can't connect to privileged port {port}")
-    }
+    if is_unprivileged { Ok(()) } else { bail!("Can't connect to privileged port {port}") }
 }
 
 fn vsock_stream_to_pfd(stream: VsockStream) -> ParcelFileDescriptor {

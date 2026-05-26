@@ -22,7 +22,7 @@ mod vsock_selinux;
 
 use crate::config::{AiSealConfig, ExportedServiceWithOwner};
 use crate::instance_data::{
-    invalidate_current_vm, read_boot_history, reset_boot_history, write_boot_history, InstanceData,
+    InstanceData, invalidate_current_vm, read_boot_history, reset_boot_history, write_boot_history,
 };
 use crate::package_manager::PackageManager;
 use crate::payload::VmPayload;
@@ -50,10 +50,10 @@ use android_system_virtualizationservice::aidl::android::system::virtualizations
     },
     VirtualMachineConfig::VirtualMachineConfig,
 };
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use binder::{
-    add_service, BinderFeatures, ExceptionCode, Interface, IntoBinderResult, ParcelFileDescriptor,
-    ProcessState, Strong, ThreadState,
+    BinderFeatures, ExceptionCode, Interface, IntoBinderResult, ParcelFileDescriptor, ProcessState,
+    Strong, ThreadState, add_service,
 };
 use log::{error, info, warn};
 use rustutils::android::system_properties::PropertyWatcher;
