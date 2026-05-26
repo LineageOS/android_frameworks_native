@@ -20,6 +20,7 @@
 #include <vector>
 
 #include <gui/WindowInfosUpdate.h>
+#include <input/DisplayTopologyGraph.h>
 #include <input/Input.h>
 #include <input/InputDevice.h>
 #include <input/TouchVideoFrame.h>
@@ -233,6 +234,26 @@ struct NotifyVibratorStateArgs {
 
     NotifyVibratorStateArgs(const NotifyVibratorStateArgs& other) = default;
     NotifyVibratorStateArgs& operator=(const NotifyVibratorStateArgs&) = default;
+};
+
+/*
+ * Describes a display topology change. The order of this event relative to a potentially
+ * corresponding NotifyWindowInfosArgs is not guaranteed.
+ */
+struct NotifyDisplayTopologyArgs {
+    int32_t id;
+    nsecs_t eventTime;
+
+    DisplayTopologyGraph topologyGraph;
+
+    inline NotifyDisplayTopologyArgs() {}
+
+    NotifyDisplayTopologyArgs(int32_t id, nsecs_t eventTime, DisplayTopologyGraph topologyGraph);
+
+    bool operator==(const NotifyDisplayTopologyArgs& rhs) const = default;
+
+    NotifyDisplayTopologyArgs(const NotifyDisplayTopologyArgs& other) = default;
+    NotifyDisplayTopologyArgs& operator=(const NotifyDisplayTopologyArgs&) = default;
 };
 
 using NotifyArgs =

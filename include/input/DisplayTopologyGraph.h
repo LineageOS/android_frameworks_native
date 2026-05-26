@@ -51,6 +51,7 @@ struct DisplayTopologyAdjacentDisplay {
     // The offset in DP of the adjacent display, relative to the source display.
     float offsetDp;
 
+    bool operator==(const DisplayTopologyAdjacentDisplay& rhs) const = default;
     std::string dump() const;
 };
 
@@ -62,6 +63,8 @@ struct DisplayTopologyGraph {
         std::vector<DisplayTopologyAdjacentDisplay> adjacentDisplays;
         int32_t density;
         FloatRect boundsInGlobalDp;
+
+        bool operator==(const Properties& rhs) const = default;
     };
 
     ui::LogicalDisplayId primaryDisplayId = ui::LogicalDisplayId::INVALID;
@@ -71,6 +74,8 @@ struct DisplayTopologyGraph {
     ui::Transform globalDpToLocalPxTransform(ui::LogicalDisplayId displayId) const;
 
     DisplayTopologyGraph() = default;
+
+    bool operator==(const DisplayTopologyGraph& rhs) const = default;
     std::string dump() const;
 
     // Builds the topology graph from components.
