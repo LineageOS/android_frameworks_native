@@ -302,11 +302,6 @@ void LatencyAggregatorWithHistograms::processSlowEvent(const InputEventTimeline&
         const nsecs_t consumeToGpuComplete = gpuCompletedTime - connectionTimeline.consumeTime;
         const nsecs_t gpuCompleteToPresent = presentTime - gpuCompletedTime;
 
-        std::vector<int32_t> sourcesVector = {};
-        for (auto& elem : timeline.sources) {
-            sourcesVector.push_back(static_cast<int32_t>(elem));
-        }
-
         android::inputflinger::stats::
                 stats_write(android::inputflinger::stats::SLOW_INPUT_EVENT_REPORTED,
                             timeline.inputEventActionType ==
@@ -319,8 +314,7 @@ void LatencyAggregatorWithHistograms::processSlowEvent(const InputEventTimeline&
                             static_cast<int32_t>(ns2us(gpuCompleteToPresent)),
                             static_cast<int32_t>(ns2us(endToEndLatency.count())),
                             static_cast<int32_t>(mNumEventsSinceLastSlowEventReport),
-                            static_cast<int32_t>(mNumSkippedSlowEvents), sourcesVector,
-                            InputEventTypeEnumToAtomEnum(timeline.inputEventActionType));
+                            static_cast<int32_t>(mNumSkippedSlowEvents));
         mNumEventsSinceLastSlowEventReport = 0;
         mNumSkippedSlowEvents = 0;
         mLastSlowEventTime = timeline.readTime;
