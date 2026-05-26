@@ -113,7 +113,8 @@ bool WriteToFile(const std::string& path, uint32_t driverVersion, uint32_t unpro
                                key.mSerializedKey->size()); // Copying!!!
     }
 
-    FileDescriptor fd{open(path.c_str(), O_CREAT | O_WRONLY | O_TRUNC, S_IRUSR)}; // -r--------
+    FileDescriptor fd{
+            open(path.c_str(), O_CREAT | O_WRONLY | O_TRUNC, S_IRUSR | S_IWUSR)}; // -rw-------
 
     if (!fd.valid()) {
         int err = errno;
