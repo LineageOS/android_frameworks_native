@@ -94,13 +94,21 @@ class OverrideLayerNames {
         if (arr.result != VK_SUCCESS)
             return arr.result;
 
-        // No need to override when there are no implicit layers nor OPLs
+        // Get the count of how many layers to load, and exit if count is 0
         uint32_t oemAndPlatformLayerCount = GetOemAndPlatformLayerCount();
-        uint32_t layersToAdd = arr.count + oemAndPlatformLayerCount;
+        // There are counts of 3 different types of layers that get combined
+        // into layersToAdd:
+        //
+        // - arr.count is the number of implicit layers
+        // - count is the number of explicit layers
+        // - oemAndPlatformLayerCount is the number of OPLs
+        //
+        // A future, refactored version of the layer code will make this simpler
+        uint32_t layersToAdd = arr.count + count + oemAndPlatformLayerCount;
         if (!layersToAdd)
             return VK_SUCCESS;
 
-        // Allocate memory for implicit layer names
+        // Allocate memory for all of the layer names
         names_ = AllocateNameArray(layersToAdd + count);
         if (!names_)
             return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -123,7 +131,8 @@ class OverrideLayerNames {
 
         // Add platform and OEM layer names
         uint32_t oplStartIdx = GetEnumeratedLayerCount();
-        for (uint32_t i = oplStartIdx; i < layersToAdd; i++) {
+        for (uint32_t i = oplStartIdx, j = 0; j < oemAndPlatformLayerCount;
+             i++, j++) {
             names_[name_count_++] = GetLayerProperties(GetLayer(i)).layerName;
         }
 
