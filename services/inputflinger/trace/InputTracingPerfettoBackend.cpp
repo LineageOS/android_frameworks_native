@@ -308,10 +308,9 @@ void PerfettoBackend::traceWindowDispatch(const WindowDispatchArgs& dispatchArgs
 void PerfettoBackend::traceRawEvent(const RawEvent& event, const TracedEventMetadata& metadata) {
     InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
         auto dataSource = ctx.GetDataSourceLocked();
-        if (!dataSource.valid()) {
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
             return;
         }
-        // TODO(b/394861376): check whether evdev tracing is enabled in the trace configuration.
         if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
             return;
         }
@@ -327,10 +326,9 @@ void PerfettoBackend::traceEvdevDeviceAddition(const TracedEvdevDevice& device,
                                                const TracedEventMetadata& metadata) {
     InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
         auto dataSource = ctx.GetDataSourceLocked();
-        if (!dataSource.valid()) {
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
             return;
         }
-        // TODO(b/394861376): check whether evdev tracing is enabled in the trace configuration.
         if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
             return;
         }

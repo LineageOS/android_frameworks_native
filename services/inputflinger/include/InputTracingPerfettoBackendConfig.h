@@ -29,8 +29,11 @@ enum class TraceFlag : uint32_t {
     TRACE_DISPATCHER_INPUT_EVENTS = 0x1,
     // Trace details about an event being sent to a window by InputDispatcher.
     TRACE_DISPATCHER_WINDOW_DISPATCH = 0x2,
+    // Trace evdev events that are received by InputReader from the kernel, including device
+    // additions and removals.
+    TRACE_EVDEV_EVENTS = 0x4,
 
-    ftl_last = TRACE_DISPATCHER_WINDOW_DISPATCH,
+    ftl_last = TRACE_EVDEV_EVENTS,
 };
 
 /** Representation of AndroidInputEventConfig::TraceLevel. */

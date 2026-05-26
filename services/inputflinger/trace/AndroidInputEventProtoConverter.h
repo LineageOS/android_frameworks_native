@@ -36,7 +36,8 @@ using namespace ftl::flag_operators;
 // The trace config to use for maximal tracing.
 const impl::TraceConfig CONFIG_TRACE_ALL{
         .flags = impl::TraceFlag::TRACE_DISPATCHER_INPUT_EVENTS |
-                impl::TraceFlag::TRACE_DISPATCHER_WINDOW_DISPATCH,
+                impl::TraceFlag::TRACE_DISPATCHER_WINDOW_DISPATCH |
+                impl::TraceFlag::TRACE_EVDEV_EVENTS,
         .rules = {impl::TraceRule{.level = impl::TraceLevel::TRACE_LEVEL_COMPLETE,
                                   .matchAllPackages = {},
                                   .matchAnyPackages = {},
@@ -278,6 +279,9 @@ public:
         if (protoConfig.has_trace_dispatcher_window_dispatch() &&
             protoConfig.trace_dispatcher_window_dispatch()) {
             config.flags |= impl::TraceFlag::TRACE_DISPATCHER_WINDOW_DISPATCH;
+        }
+        if (protoConfig.has_trace_evdev_events() && protoConfig.trace_evdev_events()) {
+            config.flags |= impl::TraceFlag::TRACE_EVDEV_EVENTS;
         }
 
         // Parse trace rules
