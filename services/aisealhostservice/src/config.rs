@@ -15,7 +15,7 @@
 //! AiSeal specific configuration
 
 use crate::package_manager::PackageManager;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use log::info;
 use microdroid_payload_config::VmPayloadConfig;
 use rustutils::android::system_properties;
@@ -152,18 +152,24 @@ impl AiSealConfig {
         ))
         .with_context(|| format!("Failed to unzip config APK: {config_apk_path}"))?;
 
-        let vm_payload_config: VmPayloadConfig =
-            get_config(&mut config_apk_zip, &vm_payload_config_path).with_context(|| {
-                format!(
+        let vm_payload_config: VmPayloadConfig = get_config(
+            &mut config_apk_zip,
+            &vm_payload_config_path,
+        )
+        .with_context(|| {
+            format!(
                 "Failed to load VM payload config from {config_package}:{vm_payload_config_path}",
             )
-            })?;
-        let aiseal_payload_config: AiSealPayloadConfig =
-            get_config(&mut config_apk_zip, &aiseal_payload_config_path).with_context(|| {
-                format!(
+        })?;
+        let aiseal_payload_config: AiSealPayloadConfig = get_config(
+            &mut config_apk_zip,
+            &aiseal_payload_config_path,
+        )
+        .with_context(|| {
+            format!(
                 "Failed to load AiSeal config from {config_package}:{aiseal_payload_config_path}",
             )
-            })?;
+        })?;
 
         Ok(AiSealConfig {
             debuggable,
