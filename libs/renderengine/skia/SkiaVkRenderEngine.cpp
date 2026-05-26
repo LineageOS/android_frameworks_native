@@ -208,7 +208,8 @@ int SkiaVkRenderEngine::getContextPriority() {
     }
 }
 
-void SkiaVkRenderEngine::appendBackendSpecificInfoToDump(std::string& result) {
+void SkiaVkRenderEngine::appendBackendSpecificInfoToDump(
+        std::string& result, const ftl::Flags<DumpOptions> /*options*/) {
     // Subclasses will prepend a backend-specific name / section header
     StringAppendF(&result, "Vulkan device initialized: %d\n", sVulkanInterface.isInitialized());
     StringAppendF(&result, "Vulkan protected device initialized: %d\n",

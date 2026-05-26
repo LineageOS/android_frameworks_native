@@ -558,7 +558,8 @@ int SkiaGLRenderEngine::getContextPriority() {
     return value;
 }
 
-void SkiaGLRenderEngine::appendBackendSpecificInfoToDump(std::string& result) {
+void SkiaGLRenderEngine::appendBackendSpecificInfoToDump(
+        std::string& result, const ftl::Flags<DumpOptions> /*options*/) {
     const GLExtensions& extensions = GLExtensions::getInstance();
     StringAppendF(&result, "\n ------------RE GLES (Ganesh)------------\n");
     StringAppendF(&result, "EGL implementation : %s\n", extensions.getEGLVersion());

@@ -426,19 +426,23 @@ PipelineCallbackHandler* GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCa
                        : mUnprotectedPipelineCallbackHandler.get();
 }
 
-void GraphiteVkRenderEngine::appendBackendSpecificInfoToDump(std::string& result) {
+void GraphiteVkRenderEngine::appendBackendSpecificInfoToDump(
+        std::string& result, const ftl::Flags<DumpOptions> options) {
     StringAppendF(&result, "\n ------------RE Vulkan (Graphite)----------\n");
-    SkiaVkRenderEngine::appendBackendSpecificInfoToDump(result);
-    mUnprotectedPipelineCallbackHandler->report("Unprotected", result);
-    mProtectedPipelineCallbackHandler->report("Protected", result);
+    SkiaVkRenderEngine::appendBackendSpecificInfoToDump(result, options);
 
-    if (mUnprotectedPersistentPipelineStorage) {
-        static_cast<GraphitePipelineDiskStorage*>(mUnprotectedPersistentPipelineStorage.get())
-                ->report(result);
-    }
-    if (mProtectedPersistentPipelineStorage) {
-        static_cast<GraphitePipelineDiskStorage*>(mProtectedPersistentPipelineStorage.get())
-                ->report(result);
+    if (!options.test(DumpOptions::Succinct)) {
+        mUnprotectedPipelineCallbackHandler->report("Unprotected", result);
+        mProtectedPipelineCallbackHandler->report("Protected", result);
+
+        if (mUnprotectedPersistentPipelineStorage) {
+            static_cast<GraphitePipelineDiskStorage*>(mUnprotectedPersistentPipelineStorage.get())
+                    ->report(result);
+        }
+        if (mProtectedPersistentPipelineStorage) {
+            static_cast<GraphitePipelineDiskStorage*>(mProtectedPersistentPipelineStorage.get())
+                    ->report(result);
+        }
     }
 }
 

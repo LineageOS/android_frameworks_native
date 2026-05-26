@@ -123,9 +123,10 @@ base::expected<base::unique_fd, status_t> GaneshVkRenderEngine::flushAndSubmit(
     return res;
 }
 
-void GaneshVkRenderEngine::appendBackendSpecificInfoToDump(std::string& result) {
+void GaneshVkRenderEngine::appendBackendSpecificInfoToDump(std::string& result,
+                                                           const ftl::Flags<DumpOptions> options) {
     StringAppendF(&result, "\n ------------RE Vulkan (Ganesh)----------\n");
-    SkiaVkRenderEngine::appendBackendSpecificInfoToDump(result);
+    SkiaVkRenderEngine::appendBackendSpecificInfoToDump(result, options);
 }
 
 } // namespace android::renderengine::skia
