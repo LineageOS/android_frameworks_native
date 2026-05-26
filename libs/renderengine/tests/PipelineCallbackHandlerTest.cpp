@@ -24,6 +24,7 @@ namespace android::renderengine::skia {
 class SerializedPipelineKeyCacheTestUtils {
 public:
     static void DisableSaves() { SerializedPipelineKeyCache::DisableSaves(); }
+    static void EnableSaves() { SerializedPipelineKeyCache::EnableSaves(); }
 };
 
 } // namespace android::renderengine::skia
@@ -53,13 +54,13 @@ public:
     using skia::PipelineCallbackHandler::SerializedKeyInfo;
 
     // methods
-    using skia::PipelineCallbackHandler::CreateBlob;
     using skia::PipelineCallbackHandler::Gather;
-    using skia::PipelineCallbackHandler::UnpackBlob;
 
     PipelineCallbackHandlerTest()
           : skia::PipelineCallbackHandler(/* isProtected= */ false,
-                                          /* storeSerializedKeys= */ true) {}
+                                          /* storeSerializedKeys= */ true,
+                                          /* epochOfSave= */ 0,
+                                          /* keysFromDisk= */ {}) {}
 
     // This method plays a game with 'mLastEpochUpdateTime' in order to move the
     // PipelineCallbackHandler's current epoch forward. There is ~10s of leeway where the result of
@@ -282,6 +283,8 @@ void run_test(SkSpan<const Action> actions) {
     for (const Action& action : actions) {
         action.execute(&handler, log);
     }
+
+    SerializedPipelineKeyCacheTestUtils::EnableSaves();
 }
 
 } // anonymous namespace
@@ -474,140 +477,6 @@ using SerializedKeyInfo = PipelineCallbackHandlerTest::SerializedKeyInfo;
 
 namespace {
 
-void create_keys(std::vector<SerializedKeyInfo>* keys, uint32_t numKeys) {
-    constexpr std::chrono::milliseconds kCreationTimeMS{0};
-
-    for (uint32_t i = 0; i < numKeys; ++i) {
-        sk_sp<SkData> data = SkData::MakeWithCopy(&i, sizeof(i));
-        keys->push_back({/* mLastUsageEpoch= */ i, std::move(data)});
-    }
-}
-
-void check_keys(const std::vector<SerializedKeyInfo>& orig,
-                const std::vector<SerializedKeyInfo>& readBack) {
-    if (orig.size() != readBack.size()) {
-        return;
-    }
-
-    for (size_t i = 0; i < orig.size(); ++i) {
-        ASSERT_EQ(orig[i].mLastUsageEpoch, readBack[i].mLastUsageEpoch);
-        ASSERT_EQ(*orig[i].mSerializedKey, *readBack[i].mSerializedKey);
-    }
-}
-
-void run_serialize_keys_test(sk_sp<SkData> blob, const std::vector<SerializedKeyInfo>& orig,
-                             bool expectedToSucceed, uint32_t expectedEpoch) {
-    // Usually the test creates the blob from 'orig'. When testing blob truncation however
-    // a munged blob is passed in.
-    if (!blob) {
-        blob = PipelineCallbackHandlerTest::CreateBlob(orig, expectedEpoch);
-        EXPECT_TRUE(blob != nullptr);
-    }
-
-    std::vector<SerializedKeyInfo> readBack;
-    uint32_t readBackEpochOfSave = 0;
-    bool result =
-            PipelineCallbackHandlerTest::UnpackBlob(blob.get(), &readBack, &readBackEpochOfSave);
-    ASSERT_EQ(result, expectedToSucceed);
-
-    if (!expectedToSucceed) {
-        return;
-    }
-
-    ASSERT_EQ(expectedEpoch, readBackEpochOfSave);
-    ASSERT_EQ(orig.size(), readBack.size());
-    check_keys(orig, readBack);
-}
-
-} // anonymous namespace
-
-// Basic test to ensure data round trips through serialization
-TEST(PipelineCallbackHandlerTest, blobCreationRoundTrip) {
-    std::vector<SerializedKeyInfo> orig;
-    constexpr uint32_t kEpochOfSave = 77;
-
-    create_keys(&orig, 7);
-    ASSERT_EQ(orig.size(), 7ul);
-
-    run_serialize_keys_test(nullptr, orig, /* expectedToSucceed= */ true, kEpochOfSave);
-}
-
-// Test out handling of a missing serializedKey. Even though such Pipelines should be
-// filtered out during the gathering stage the blob serialization can deal with them.
-TEST(PipelineCallbackHandlerTest, blobCreationMissingKey) {
-    std::vector<SerializedKeyInfo> orig;
-    constexpr uint32_t kEpochOfSave = 77;
-
-    create_keys(&orig, 3);
-    ASSERT_EQ(orig.size(), 3ul);
-
-    // Remove the serialized key from the second pipeline
-    const_cast<sk_sp<SkData>*>(&orig[1].mSerializedKey)->reset();
-
-    run_serialize_keys_test(nullptr, orig, /* expectedToSucceed= */ true, kEpochOfSave);
-}
-
-// Test out handling of too large of a serialized key. In this case we suspect some sort
-// of corruption of the file since the gathering phase should eliminate such keys.
-TEST(PipelineCallbackHandlerTest, blobCreationKeyTooLarge) {
-    std::vector<SerializedKeyInfo> orig;
-    constexpr uint32_t kEpochOfSave = 77;
-
-    create_keys(&orig, 3);
-    ASSERT_EQ(orig.size(), 3ul);
-
-    // Overwrite the second serialized key with an invalidly large one
-    sk_sp<SkData> tooBig = SkData::MakeZeroInitialized(
-            2 * PipelineCallbackHandlerTest::kMaxSerializedKeySizeInBytes);
-    const_cast<sk_sp<SkData>*>(&orig[1].mSerializedKey)->swap(tooBig);
-
-    run_serialize_keys_test(nullptr, orig, /* expectedToSucceed= */ false, kEpochOfSave);
-}
-
-// Test out handling of too many keys. In this case we suspect some sort
-// of corruption of the file since the gathering phase should limit the number of keys.
-TEST(PipelineCallbackHandlerTest, blobCreationTooManyKeys) {
-    std::vector<SerializedKeyInfo> orig;
-    constexpr uint32_t kEpochOfSave = 77;
-
-    create_keys(&orig, PipelineCallbackHandlerTest::kMaxNumSerializedPipelineKeys + 1);
-    ASSERT_EQ(orig.size(), PipelineCallbackHandlerTest::kMaxNumSerializedPipelineKeys + 1);
-
-    run_serialize_keys_test(nullptr, orig, /* expectedToSucceed= */ false, kEpochOfSave);
-}
-
-// Test out creating a blob with no keys. This should never happen but shouldn't crash.
-TEST(PipelineCallbackHandlerTest, blobCreationNoKeys) {
-    std::vector<SerializedKeyInfo> orig;
-    constexpr uint32_t kEpochOfSave = 77;
-
-    ASSERT_EQ(orig.size(), 0ul);
-
-    run_serialize_keys_test(nullptr, orig, /* expectedToSucceed= */ true, kEpochOfSave);
-}
-
-// Test out truncated blobs. These should all be detected and fail unpacking since
-// we suspect corruption of the file.
-TEST(PipelineCallbackHandlerTest, blobCreationTruncatedBlobs) {
-    std::vector<SerializedKeyInfo> orig;
-    constexpr uint32_t kEpochOfSave = 77;
-
-    create_keys(&orig, 1);
-    ASSERT_EQ(orig.size(), 1ul);
-
-    sk_sp<SkData> blob = PipelineCallbackHandlerTest::CreateBlob(orig, kEpochOfSave);
-    EXPECT_TRUE(blob != nullptr);
-
-    size_t numSlices = blob->size() / sizeof(uint32_t);
-
-    for (size_t i = 0; i < numSlices; i++) {
-        sk_sp<SkData> tmp = blob->shareSubset(0, i * sizeof(uint32_t));
-        run_serialize_keys_test(std::move(tmp), orig, /* expectedToSucceed= */ false, kEpochOfSave);
-    }
-}
-
-namespace {
-
 void add(PipelineCallbackHandlerTest::PipelineMap* map, uint32_t uniqueKeyHash,
          size_t dataSizeInBytes, uint32_t epoch) {
     std::string label = std::to_string(uniqueKeyHash);
@@ -655,13 +524,6 @@ void check_limits(const std::vector<SerializedKeyInfo>& keys, uint32_t epochOfSa
             uint32_t epochDelta = epochOfSave - key.mLastUsageEpoch;
             ASSERT_TRUE(epochDelta <= PipelineCallbackHandlerTest::kTooOldInEpochs);
         }
-    }
-
-    sk_sp<SkData> blob = PipelineCallbackHandlerTest::CreateBlob(keys, epochOfSave);
-    ASSERT_NE(blob, nullptr);
-
-    if (blob) {
-        ASSERT_TRUE(blob->size() <= PipelineCallbackHandlerTest::kMaxBlobSizeInBytes);
     }
 }
 
@@ -782,20 +644,6 @@ TEST(PipelineCallbackHandlerTest, gatherTooOld) {
     ASSERT_EQ(epochOfSave, 3u);
     check_limits(keys, epochOfSave);
     check_result(keys, {2, 0});
-
-    sk_sp<SkData> blob = PipelineCallbackHandlerTest::CreateBlob(keys, epochOfSave);
-    ASSERT_NE(blob, nullptr);
-
-    std::vector<SerializedKeyInfo> readBack;
-    uint32_t readBackEpochOfSave = 0;
-    bool result =
-            PipelineCallbackHandlerTest::UnpackBlob(blob.get(), &readBack, &readBackEpochOfSave);
-    ASSERT_EQ(result, true);
-
-    ASSERT_EQ(readBackEpochOfSave, 3u);
-    ASSERT_EQ(readBack.size(), 2u);
-    ASSERT_EQ(readBack[0].mLastUsageEpoch, 2u);
-    ASSERT_EQ(readBack[1].mLastUsageEpoch, 0u);
 }
 
 } // namespace android::renderengine

@@ -37,10 +37,6 @@ public:
         SerializedPipelineKeyCache::OverrideFilename(filename);
     }
 
-    static void OverrideSaveDelay(uint32_t delayMS) {
-        SerializedPipelineKeyCache::OverrideSaveDelay(delayMS);
-    }
-
     static uint32_t NumSaves() { return SerializedPipelineKeyCache::NumSaves(); }
 
     static void ResetNumSaves() { SerializedPipelineKeyCache::ResetNumSaves(); }
@@ -105,8 +101,6 @@ public:
     // so we can't use PrecompileContext::getPipelineLabel to recreate the label
     // and uniqueKey hash value from the data.
     static void Prepopulate(PipelineCallbackHandler* handler) {
-        handler->initFromDisk();
-
         std::span<const PipelineCallbackHandlerTestUtils::SerializedKeyInfo> keys =
                 handler->serializedKeysFromDisk();
 
@@ -189,7 +183,6 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     SerializedPipelineKeyCacheTestUtils::OverrideFilename(cleaner.getFullName());
-    SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(1u /* ms */);
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
     SerializedPipelineKeyCache::Enable();
 
@@ -199,8 +192,10 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
     {
         SerializedPipelineKeyCache::SetDriverVersion(kDriverVersion);
 
-        PipelineCallbackHandler handler1(/* isProtected= */ false, /* storeSerializedKeys= */ true);
-        PipelineCallbackHandler handler2(/* isProtected= */ true, /* storeSerializedKeys= */ true);
+        PipelineCallbackHandler handler1(/* isProtected= */ false, /* storeSerializedKeys= */ true,
+                                         /* epochOfSave= */ 0, /* keysFromDisk= */ {});
+        PipelineCallbackHandler handler2(/* isProtected= */ true, /* storeSerializedKeys= */ true,
+                                         /* epochOfSave= */ 0, /* keysFromDisk= */ {});
 
         check_epochs(handler1, /* expectedEpoch= */ 0, /* expectedEpochOfLastSave= */ 0);
         check_epochs(handler2, /* expectedEpoch= */ 0, /* expectedEpochOfLastSave= */ 0);
@@ -221,7 +216,6 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
         SerializedPipelineKeyCacheTestUtils::EnableSaves();
         add(&handler2, 4);
 
-        // We've shortened the save delay to 1ms so this should be plenty of time.
         std::this_thread::sleep_for(100ms);
 
         check_epochs(handler1, /* expectedEpoch= */ kAddWait,
@@ -232,13 +226,22 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
 
         SerializedPipelineKeyCacheTestUtils::Reset();
     }
-
     // read it back in
     {
         SerializedPipelineKeyCache::SetDriverVersion(kDriverVersion);
 
-        PipelineCallbackHandler handler1(/* isProtected= */ false, /* storeSerializedKeys= */ true);
-        PipelineCallbackHandler handler2(/* isProtected= */ true, /* storeSerializedKeys= */ true);
+        uint32_t unprotectedEpochOfSave = 0;
+        std::vector<PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys;
+        uint32_t protectedEpochOfSave = 0;
+        std::vector<PipelineCallbackHandler::SerializedKeyInfo> protectedKeys;
+
+        SerializedPipelineKeyCache::Load(&unprotectedEpochOfSave, &unprotectedKeys,
+                                         &protectedEpochOfSave, &protectedKeys);
+
+        PipelineCallbackHandler handler1(/* isProtected= */ false, /* storeSerializedKeys= */ true,
+                                         unprotectedEpochOfSave, std::move(unprotectedKeys));
+        PipelineCallbackHandler handler2(/* isProtected= */ true, /* storeSerializedKeys= */ true,
+                                         protectedEpochOfSave, std::move(protectedKeys));
 
         PipelineCallbackHandlerTestUtils::Prepopulate(&handler1);
         PipelineCallbackHandlerTestUtils::Prepopulate(&handler2);
@@ -266,7 +269,6 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
     ASSERT_TRUE(cleaner.cleanUpTestDir());
 
     SerializedPipelineKeyCacheTestUtils::OverrideFilename(cleaner.getFullName());
-    SerializedPipelineKeyCacheTestUtils::OverrideSaveDelay(1u /* ms */);
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
     SerializedPipelineKeyCache::Enable();
 
@@ -276,7 +278,8 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
     {
         SerializedPipelineKeyCache::SetDriverVersion(kDriverVersion);
 
-        PipelineCallbackHandler handler(/* isProtected= */ false, /* storeSerializedKeys= */ true);
+        PipelineCallbackHandler handler(/* isProtected= */ false, /* storeSerializedKeys= */ true,
+                                        /* epochOfSave= */ 0, /* keysFromDisk= */ {});
 
         PipelineCallbackHandlerTestUtils::FastForward(&handler, kAddWait);
 
@@ -302,7 +305,16 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
     {
         SerializedPipelineKeyCache::SetDriverVersion(kDriverVersion);
 
-        PipelineCallbackHandler handler(/* isProtected= */ false, /* storeSerializedKeys= */ true);
+        uint32_t unprotectedEpochOfSave = 0;
+        std::vector<PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys;
+        uint32_t protectedEpochOfSave = 0;
+        std::vector<PipelineCallbackHandler::SerializedKeyInfo> protectedKeys;
+
+        SerializedPipelineKeyCache::Load(&unprotectedEpochOfSave, &unprotectedKeys,
+                                         &protectedEpochOfSave, &protectedKeys);
+
+        PipelineCallbackHandler handler(/* isProtected= */ false, /* storeSerializedKeys= */ true,
+                                        unprotectedEpochOfSave, std::move(unprotectedKeys));
 
         PipelineCallbackHandlerTestUtils::Prepopulate(&handler);
 

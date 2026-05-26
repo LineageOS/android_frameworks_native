@@ -46,7 +46,8 @@ public:
         handler->add(op, label, uniqueKeyHash, fromPrecompile, std::move(androidStyleKey));
     }
 
-    PipelineCallbackHandler(bool isProtected, bool storeSerializedKeys);
+    PipelineCallbackHandler(bool isProtected, bool storeSerializedKeys, uint32_t epochOfSave,
+                            std::vector<SerializedKeyInfo>&& keysFromDisk);
 
     void beginWarmup() EXCLUDES(mMutex);
     void endWarmup() EXCLUDES(mMutex);
@@ -62,14 +63,10 @@ public:
 
     void report(const char* label, std::string& result) const EXCLUDES(mMutex);
 
-    bool initFromDisk() EXCLUDES(mMutex);
-
     void reset() EXCLUDES(mMutex);
     void prepopulate(std::unique_ptr<skgpu::graphite::PrecompileContext>);
 
-    // The serialized keys are set in 'initFromDisk' and then never altered.
-    // Given this class' usage in GraphiteVkRenderEngine this makes them constant
-    // for each RenderEngine instance after createContext().
+    // The serialized keys are set in the constructor and then never altered.
     bool hasSerializedKeysFromDisk() const { return !mKeysFromFile.empty(); }
     std::span<const SerializedKeyInfo> serializedKeysFromDisk() const { return mKeysFromFile; }
 
@@ -110,11 +107,6 @@ protected:
     static constexpr uint32_t kMaxNumSerializedPipelineKeys = 512;
     static constexpr uint32_t kMaxSerializedKeySizeInBytes = 1024;
     static constexpr uint32_t kMaxBlobSizeInBytes = 32768;
-
-    static sk_sp<SkData> CreateBlob(const std::vector<SerializedKeyInfo>& keys,
-                                    uint32_t epochOfSave);
-    static bool UnpackBlob(SkData* src, std::vector<SerializedKeyInfo>* keysOut,
-                           uint32_t* epochOfSave);
 
     // 'mLabel' will either point to: a temporary search label for find()
     //                                or PipelineData::mLabel for emplace()
@@ -157,10 +149,10 @@ protected:
     uint32_t mEpochOfLastSave GUARDED_BY(mMutex) = 0;
     std::chrono::time_point<std::chrono::steady_clock> mLastEpochUpdateTime GUARDED_BY(mMutex);
 
-    // This is filled in only once ever when RenderEngine is being initialized (in initFromDisk)
-    // and then never changed. For that reason it isn't guarded by the mutex.
-    std::vector<SerializedKeyInfo> mKeysFromFile;
-    std::chrono::time_point<std::chrono::steady_clock> mStartTime;
+    // These two are set in the constructor and then never changed. For that reason they aren't
+    // guarded by the mutex.
+    const std::vector<SerializedKeyInfo> mKeysFromFile;
+    const std::chrono::time_point<std::chrono::steady_clock> mStartTime;
 
     // Even when 'mPipelineAddedSinceLastSave' is true the next constant will be used to space out
     // saves to reduce disk thrashing.

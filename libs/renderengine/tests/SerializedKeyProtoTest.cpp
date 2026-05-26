@@ -106,3 +106,39 @@ TEST(SerializedKeyProtoTest, readWrite) {
                                                        &readProtectedKeys));
     }
 }
+
+// This isn't expected to ever happen but it shouldn't crash.
+TEST(SerializedKeyProtoTest, readWriteEmpty) {
+    AutoTestCleaner cleaner(kTestFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
+
+    static const uint32_t kDriverVersion = 1;
+
+    // Write the file
+    ASSERT_TRUE(SerializedKeysProtoUtils::WriteToFile(cleaner.getFullName(), kDriverVersion,
+                                                      /* unprotectedEpochOfSave= */ 0,
+                                                      /* unprotectedKeys= */ {},
+                                                      /* protectedEpochOfSave= */ 0,
+                                                      /* protectedKeys= */ {}));
+
+    // Read the file back in and check its contents
+    {
+        uint32_t unprotectedEpochOfSave = 0;
+        std::vector<SerializedKeyInfo> readUnprotectedKeys;
+        uint32_t protectedEpochOfSave = 0;
+        std::vector<SerializedKeyInfo> readProtectedKeys;
+
+        ASSERT_TRUE(SerializedKeysProtoUtils::ReadFromFile(cleaner.getFullName(), kDriverVersion,
+                                                           &unprotectedEpochOfSave,
+                                                           &readUnprotectedKeys,
+                                                           &protectedEpochOfSave,
+                                                           &readProtectedKeys));
+
+        EXPECT_EQ(unprotectedEpochOfSave, 0u);
+        EXPECT_EQ(readUnprotectedKeys.size(), 0u);
+
+        EXPECT_EQ(protectedEpochOfSave, 0u);
+        EXPECT_EQ(readProtectedKeys.size(), 0u);
+    }
+}

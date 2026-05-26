@@ -400,15 +400,24 @@ PipelineCallbackHandler* GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCa
 
         SerializedPipelineKeyCache::SetDriverVersion(driverVersion);
 
+        uint32_t unprotectedEpochOfSave = 0, protectedEpochOfSave = 0;
+        std::vector<PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys, protectedKeys;
+
+        if (storeSerializedKeys) {
+            SerializedPipelineKeyCache::Load(&unprotectedEpochOfSave, &unprotectedKeys,
+                                             &protectedEpochOfSave, &protectedKeys);
+        }
+
         mUnprotectedPipelineCallbackHandler =
                 std::make_unique<PipelineCallbackHandler>(/* isProtected= */ false,
-                                                          storeSerializedKeys);
-        mUnprotectedPipelineCallbackHandler->initFromDisk();
+                                                          storeSerializedKeys,
+                                                          unprotectedEpochOfSave,
+                                                          std::move(unprotectedKeys));
 
         mProtectedPipelineCallbackHandler =
                 std::make_unique<PipelineCallbackHandler>(/* isProtected= */ true,
-                                                          storeSerializedKeys);
-        mProtectedPipelineCallbackHandler->initFromDisk();
+                                                          storeSerializedKeys, protectedEpochOfSave,
+                                                          std::move(protectedKeys));
 
         mInitializedGraphiteSerializedPipelineKeyCache = true;
     }
