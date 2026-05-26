@@ -258,11 +258,6 @@ public:
      */
     virtual void setInputMethodConnectionIsActive(bool isActive) = 0;
 
-    /*
-     * Notify the dispatcher of the latest DisplayTopology.
-     */
-    virtual void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph) = 0;
-
     virtual void setNonInteractiveDisplays(
             const std::flat_set<ui::LogicalDisplayId>& displayIds) = 0;
 };
