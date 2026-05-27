@@ -173,12 +173,7 @@ void CachedSet::render(renderengine::RenderEngine& renderEngine, TexturePool& te
     const ui::Transform::RotationFlags orientation =
             ui::Transform::toRotationFlags(outputState.framebufferSpace.getOrientation());
 
-    mat4 colorTransform;
-    if (FlagManager::getInstance().bugfix_layer_caching_color_inversion_flickering()) {
-        colorTransform = deviceHandlesColorTransform ? outputState.colorTransformMatrix : mat4();
-    } else {
-        colorTransform = outputState.colorTransformMatrix;
-    }
+    mat4 colorTransform = deviceHandlesColorTransform ? outputState.colorTransformMatrix : mat4();
 
     renderengine::DisplaySettings displaySettings{
             .physicalDisplay = outputState.framebufferSpace.getContent(),
