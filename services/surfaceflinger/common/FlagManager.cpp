@@ -200,7 +200,6 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(small_blur_region_improvements);
     DUMP_ACONFIG_FLAG(skip_invisible_windows_in_input);
     DUMP_ACONFIG_FLAG(synced_resolution_switch);
-    DUMP_ACONFIG_FLAG(true_hdr_screenshots);
     DUMP_ACONFIG_FLAG(virtual_display_content_filtering);
     DUMP_ACONFIG_FLAG(vulkan_renderengine);
     DUMP_ACONFIG_FLAG(wb_framebuffersurface2);
@@ -315,7 +314,6 @@ FLAG_MANAGER_ACONFIG_FLAG(shader_disk_cache, "");
 FLAG_MANAGER_ACONFIG_FLAG(small_blur_region_improvements, "");
 FLAG_MANAGER_ACONFIG_FLAG(skip_invisible_windows_in_input, "");
 FLAG_MANAGER_ACONFIG_FLAG(synced_resolution_switch, "");
-FLAG_MANAGER_ACONFIG_FLAG(true_hdr_screenshots, "debug.sf.true_hdr_screenshots");
 FLAG_MANAGER_ACONFIG_FLAG(virtual_display_content_filtering, "");
 FLAG_MANAGER_ACONFIG_FLAG(vulkan_renderengine, "debug.renderengine.vulkan")
 FLAG_MANAGER_ACONFIG_FLAG(wb_framebuffersurface2, "");
