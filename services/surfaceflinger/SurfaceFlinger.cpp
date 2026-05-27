@@ -3970,62 +3970,7 @@ void SurfaceFlinger::onCompositionPresented(PhysicalDisplayId pacesetterId,
     }
 
     if (haveNewHdrInfoListeners || mHdrLayerInfoChanged) {
-        if (FlagManager::getInstance().md_degrade_hdr()) {
-            updateHdrInfos(hdrInfoListeners);
-        } else {
-            for (auto& [compositionDisplay, listener] : hdrInfoListeners) {
-                HdrLayerInfoReporter::HdrLayerInfo info;
-                int32_t maxArea = 0;
-
-                auto updateInfoFn = [&](compositionengine::Display* compositionDisplay,
-                                        const frontend::LayerSnapshot& snapshot,
-                                        const sp<LayerFE>& layerFe) {
-                    if (snapshot.isVisible &&
-                        compositionDisplay->includesLayer(snapshot.outputFilter)) {
-                        if (isHdrLayer(snapshot)) {
-                            const auto* outputLayer =
-                                    compositionDisplay->getOutputLayerForLayer(layerFe);
-                            if (outputLayer) {
-                                const float desiredHdrSdrRatio = snapshot.desiredHdrSdrRatio < 1.f
-                                        ? std::numeric_limits<float>::infinity()
-                                        : snapshot.desiredHdrSdrRatio;
-
-                                float desiredRatio = desiredHdrSdrRatio;
-                                if (desiredHdrSdrRatio == std::numeric_limits<float>::infinity()) {
-                                    desiredRatio = getIdealizedMaxHeadroom(snapshot.dataspace);
-                                }
-
-                                info.mergeDesiredRatio(desiredRatio);
-                                info.numberOfHdrLayers++;
-                                const auto displayFrame = outputLayer->getState().displayFrame;
-                                const int32_t area = displayFrame.width() * displayFrame.height();
-                                if (area > maxArea) {
-                                    maxArea = area;
-                                    info.maxW = displayFrame.width();
-                                    info.maxH = displayFrame.height();
-                                }
-                            }
-                        }
-                    }
-                };
-
-                mLayerSnapshotBuilder.forEachVisibleSnapshot(
-                        [&, compositionDisplay = compositionDisplay](
-                                std::unique_ptr<frontend::LayerSnapshot>&
-                                        snapshot) FTL_FAKE_GUARD(kMainThreadContext) {
-                            auto it = mLegacyLayers.find(snapshot->sequence);
-                            LLOG_ALWAYS_FATAL_WITH_TRACE_IF(it == mLegacyLayers.end(),
-                                                            "Couldnt find layer object for %s",
-                                                            snapshot->getDebugString().c_str());
-                            auto& legacyLayer = it->second;
-                            sp<LayerFE> layerFe =
-                                    legacyLayer->getCompositionEngineLayerFE(snapshot->path);
-
-                            updateInfoFn(compositionDisplay, *snapshot, layerFe);
-                        });
-                listener->dispatchHdrLayerInfo(info);
-            }
-        }
+        updateHdrInfos(hdrInfoListeners);
     }
     mHdrLayerInfoChanged = false;
 

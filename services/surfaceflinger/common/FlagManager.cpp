@@ -148,7 +148,6 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(layer_caching_desktop_rollout);
     DUMP_ACONFIG_FLAG(lower_blur_fps);
     DUMP_ACONFIG_FLAG(luts_api);
-    DUMP_ACONFIG_FLAG(md_degrade_hdr);
     DUMP_ACONFIG_FLAG(mirror_uid_filtering);
     DUMP_ACONFIG_FLAG(mirror_with_crop);
     DUMP_ACONFIG_FLAG(monitor_buffer_fences);
@@ -348,7 +347,6 @@ FLAG_MANAGER_ACONFIG_FLAG(hwc_buffer_override_skip, "");
 FLAG_MANAGER_ACONFIG_FLAG(improve_color_correction_non_desktop, "");
 FLAG_MANAGER_ACONFIG_FLAG(layer_caching_desktop_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(lower_blur_fps, "");
-FLAG_MANAGER_ACONFIG_FLAG(md_degrade_hdr, "");
 FLAG_MANAGER_ACONFIG_FLAG(mirror_uid_filtering, "");
 FLAG_MANAGER_ACONFIG_FLAG(mirror_with_crop, "");
 FLAG_MANAGER_ACONFIG_FLAG(monitor_buffer_fences, "");
