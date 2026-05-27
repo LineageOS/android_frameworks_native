@@ -1151,4 +1151,10 @@ cc_aconfig_library {
 java_aconfig_library {
     name: "android.os.binder.flags-aconfig-java",
     aconfig_declarations: "android.os.binder.flags-aconfig",
+    sdk_version: "core_platform",
+    host_supported: true,
+    system_modules: "none",
+    static_libs: [
+        "aconfig-annotations-lib",
+    ],
 }

@@ -113,6 +113,7 @@ struct BinderCallData {
     String16 aidlMethodName;
     uint32_t transactionCode;
     uint32_t senderUid;
+    bool isBlockingMainThread;
 
     bool hasLatencyData() const {
         if (kBinderObserverV2Enabled) {

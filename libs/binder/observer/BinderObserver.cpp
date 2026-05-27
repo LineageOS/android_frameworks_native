@@ -18,11 +18,13 @@
 #include "BinderObserver.h"
 #include <mutex>
 
+#include <android_os_binder_flags.h>
+#include <binder/IPCThreadState.h>
 #include <binder/IServiceManager.h>
-#include <binder/internal/JavaBBinderBase.h>
-#include <utils/SystemClock.h>
 #include <binder/Trace.h>
+#include <binder/internal/JavaBBinderBase.h>
 #include <utils/String8.h>
+#include <utils/SystemClock.h>
 #include "../BuildFlags.h"
 #include "BinderStatsUtils.h"
 
@@ -32,6 +34,7 @@ constexpr int kSendIntervalSec = 5;
 #endif
 
 constexpr int64_t kNanoSecondsPerSec = 1000'000'000LL;
+constexpr bool kEnableMainThreadDetection = android::os::binder::flags::binder_stats_v3();
 
 BinderObserver::BinderObserver(std::unique_ptr<BinderObserverConfig> config)
       : mConfig(std::move(config)) {}
@@ -94,6 +97,13 @@ void BinderObserver::onEndTransaction(std::shared_ptr<BinderStatsSpscQueue>& que
         queue = std::make_shared<BinderStatsSpscQueue>();
         mBinderStatsCollector.registerQueue(queue);
     }
+
+    bool isBlockingMainThread = false;
+    if (kEnableMainThreadDetection) {
+        int32_t policy = IPCThreadState::self()->getClientStrictModePolicy();
+        isBlockingMainThread = (policy & IPCThreadState::STRICT_MODE_BINDER_HINT_MAIN_THREAD) != 0;
+    }
+
     // For V2, the aggregation strategy requires an end time for every transaction. For V1, we
     // only record an end time if we are tracking latency.
     bool shouldRecordEndTime = kBinderObserverV2Enabled || callInfo.trackingInfo.trackLatency;
@@ -108,6 +118,7 @@ void BinderObserver::onEndTransaction(std::shared_ptr<BinderStatsSpscQueue>& que
             .aidlMethodName = callInfo.aidlMethodName,
             .transactionCode = callInfo.code,
             .senderUid = callInfo.callingUid,
+            .isBlockingMainThread = isBlockingMainThread,
     };
     addStatMaybeFlush(queue, observerData);
 }

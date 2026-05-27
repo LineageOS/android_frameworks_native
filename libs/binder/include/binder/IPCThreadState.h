@@ -217,10 +217,32 @@ public:
     // successfully, false otherwise.
     LIBBINDER_EXPORTED static bool logPccTransaction(BBinder* binder, uint32_t code,
                                                      uid_t callingUid);
+    /**
+     * Non-public penalty mode which overrides all the other penalty bits and signals that we're in
+     * a Binder call and we should ignore the other penalty bits and instead serialize back all our
+     * offending stack traces to the caller to ultimately handle in the originating process.
+     *
+     * This must be kept in sync with PENALTY_GATHER in
+     * frameworks/base/core/java/android/os/StrictMode.java
+     */
+    static constexpr int32_t STRICT_MODE_PENALTY_GATHER = 1 << 31;
+
+    /**
+     * Non-public binder hint which indicates the call is blocking the main thread.
+     *
+     * This must be kept in sync with DETECT_THREAD_BLOCKING_BINDER_CALL in
+     * frameworks/base/core/java/android/os/StrictMode.java
+     */
+    static constexpr int32_t STRICT_MODE_BINDER_HINT_MAIN_THREAD = 1 << 22;
+
+    inline void setClientStrictModePolicy(int32_t policy) { mClientStrictModePolicy = policy; }
+    inline int32_t getClientStrictModePolicy() const { return mClientStrictModePolicy; }
 
 private:
     IPCThreadState();
     ~IPCThreadState();
+
+    inline void resetClientStrictModePolicy() { mClientStrictModePolicy = 0; }
 
     [[nodiscard]] status_t sendReply(const Parcel& reply, uint32_t flags);
     [[nodiscard]] status_t waitForResponse(Parcel* reply, status_t* acquireResult = nullptr);
@@ -273,6 +295,7 @@ private:
             // This is used and managed by BinderObserver
             std::shared_ptr<BinderStatsSpscQueue> mBinderStatsQueue;
 #endif
+            int32_t mClientStrictModePolicy;
 };
 
 } // namespace android
