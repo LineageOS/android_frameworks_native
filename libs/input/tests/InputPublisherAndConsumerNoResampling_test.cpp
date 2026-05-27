@@ -391,6 +391,8 @@ protected:
 
     // The sequence number to use when publishing the next event
     uint32_t mSeq = 1;
+    std::function<void()> mOnMotionEventCallback = nullptr;
+    bool mConsumerStopped = false;
 
     std::unique_ptr<MotionEvent> assertReceivedMotionEvent(const Matcher<MotionEvent>& matcher);
 
@@ -415,7 +417,13 @@ private:
     }
     std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event, uint32_t seq) {
         mMotionEvents.push(std::move(event));
-        mConsumer->finishInputEvent(seq, true);
+        if (mOnMotionEventCallback) {
+            mOnMotionEventCallback();
+        }
+
+        if (mConsumer != nullptr && !mConsumerStopped) {
+            mConsumer->finishInputEvent(seq, true);
+        }
         return {/* OK */};
     }
     std::expected<void, status_t> onBatchedInputEventPending(int32_t pendingBatchSource) {
@@ -1133,6 +1141,28 @@ TEST_F(InputPublisherAndConsumerNoResamplingTest, StopProcessingFlushesPendingBa
         EXPECT_EQ(seq, finish.seq);
         EXPECT_FALSE(finish.handled);
     }
+}
+
+TEST_F(InputPublisherAndConsumerNoResamplingTest, DisposeConsumerDuringCallbackDoesNotCrash) {
+    testing::GTEST_FLAG(death_test_style) = "threadsafe";
+    EXPECT_EXIT(([this]() {
+                    mOnMotionEventCallback = [this]() {
+                        mConsumer->stopProcessing();
+                        mConsumerStopped = true;
+                    };
+
+                    const nsecs_t downTime = systemTime(SYSTEM_TIME_MONOTONIC);
+                    uint32_t seq = mSeq++;
+                    const std::vector<Pointer> pointers = {Pointer{.id = 0, .x = 20, .y = 30}};
+                    PublishMotionArgs args(AMOTION_EVENT_ACTION_DOWN, downTime, pointers, seq);
+                    publishMotionEvent(*mPublisher, args);
+
+                    assertReceivedMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_DOWN));
+
+                    TearDown();
+                    exit(0);
+                }()),
+                testing::ExitedWithCode(0), "");
 }
 
 } // namespace android
