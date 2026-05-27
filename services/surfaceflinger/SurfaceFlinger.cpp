@@ -6689,8 +6689,11 @@ void SurfaceFlinger::setPowerMode(const sp<IBinder>& displayToken, int mode) {
         } else if (display->isVirtual()) {
             setVirtualDisplayPowerMode(display, powerMode);
         } else {
+            const auto currentMode = display->getPowerMode();
             if (FlagManager::getInstance().set_power_mode_async() &&
-                display->getCompositionDisplay()->supportsOffloadPresent()) {
+                display->getCompositionDisplay()->supportsOffloadPresent() &&
+                (powerMode == hal::PowerMode::OFF ||
+                 (powerMode == hal::PowerMode::ON && currentMode == hal::PowerMode::OFF))) {
                 ALOGD("Setting power mode %d asynchronously for a physical display with token %p",
                       mode, displayToken.get());
                 return setPhysicalDisplayPowerModeAsync(display, powerMode);
