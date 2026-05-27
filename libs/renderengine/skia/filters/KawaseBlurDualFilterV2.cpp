@@ -34,7 +34,6 @@
 #include <SkString.h>
 #include <SkSurface.h>
 #include <SkTileMode.h>
-#include <common/FlagManager.h>
 #include <common/ThreadStateCrashLogger.h>
 #include <common/trace.h>
 #include <include/gpu/GpuTypes.h>
@@ -234,7 +233,6 @@ sk_sp<SkImage> KawaseBlurDualFilterV2::generateTemporaryImage(SkiaGpuContext* co
 
     const bool isProtected = context->supportsProtectedContent();
     bool usesPreallocatedTextures =
-            FlagManager::getInstance().window_blur_kawase2_preallocate_buffers() &&
             (isProtected ||
              context->getBackend_onlyUseForCriticalWorkarounds() ==
                      RenderEngine::SkiaBackend::Graphite);

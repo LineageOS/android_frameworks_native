@@ -1125,8 +1125,7 @@ void SkiaRenderEngine::drawLayersInternal(
                 break;
             }
         }
-        if (FlagManager::getInstance().window_blur_kawase2_preallocate_buffers() && hasBlur &&
-            !display.physicalDisplay.isEmpty() &&
+        if (hasBlur && !display.physicalDisplay.isEmpty() &&
             !mBlurFilter->areBuffersPreallocated(getActiveContext(),
                                                  display.physicalDisplay.getSize())) {
             ALOGE("Allocating %s blur surfaces during draw! Preallocation failed, or destination "
@@ -1922,7 +1921,6 @@ void SkiaRenderEngine::onActiveDisplaySizeChanged(ui::Size size) {
     getActiveContext()->setResourceCacheLimit(skiaCacheLimit);
 
     const bool shouldPreallocateBlurBuffers =
-            FlagManager::getInstance().window_blur_kawase2_preallocate_buffers() &&
             mBlurFilter != nullptr &&
             !mBlurFilter->areBuffersPreallocated(getActiveContext(), size);
     if (shouldPreallocateBlurBuffers) {
