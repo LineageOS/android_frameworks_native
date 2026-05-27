@@ -63,12 +63,18 @@ struct StopCallbackInfo {
     int id;
     OnTracingStopCallback cb;
 };
+struct StateChangedCallbackInfo {
+    int id;
+    OnProtoLogStateChangedCallback cb;
+};
 std::vector<StartCallbackInfo> g_start_callbacks;
 std::vector<StopCallbackInfo> g_stop_callbacks;
+std::vector<StateChangedCallbackInfo> g_state_changed_callbacks;
 std::mutex g_callback_mutex;
 std::vector<datasource::InstanceContext> g_active_instances;
 
 typedef int CallbackHandle;
+std::vector<uint8_t> MergeActiveConfigurationsLocked();
 
 CallbackHandle RegisterOnTracingInstanceStartCallback(OnTracingStartCallback cb) {
     std::lock_guard<std::mutex> lock(g_callback_mutex);
@@ -103,6 +109,113 @@ void UnregisterOnTracingInstanceStopCallback(CallbackHandle handle) {
     std::erase_if(vec, [handle](const auto& info) { return info.id == handle; });
 }
 
+CallbackHandle RegisterOnProtoLogStateChangedCallback(OnProtoLogStateChangedCallback cb) {
+    std::lock_guard<std::mutex> lock(g_callback_mutex);
+    CallbackHandle id = g_next_callback_id++;
+    g_state_changed_callbacks.push_back({id, cb});
+
+    auto merged_config = MergeActiveConfigurationsLocked();
+    cb(merged_config.data(), merged_config.size());
+
+    return id;
+}
+
+void UnregisterOnProtoLogStateChangedCallback(CallbackHandle handle) {
+    std::lock_guard<std::mutex> lock(g_callback_mutex);
+    auto& vec = g_state_changed_callbacks;
+    std::erase_if(vec, [handle](const auto& info) { return info.id == handle; });
+}
+
+perfetto_protos_ProtoLogLevel GetProtoLogLevel(ProtoLogLevel level) {
+    switch (level) {
+        case ProtoLogLevel::UNDEFINED:
+            return perfetto_protos_PROTOLOG_LEVEL_UNDEFINED;
+        case ProtoLogLevel::VERBOSE:
+            return perfetto_protos_PROTOLOG_LEVEL_VERBOSE;
+        case ProtoLogLevel::DEBUG:
+            return perfetto_protos_PROTOLOG_LEVEL_DEBUG;
+        case ProtoLogLevel::INFO:
+            return perfetto_protos_PROTOLOG_LEVEL_INFO;
+        case ProtoLogLevel::WARN:
+            return perfetto_protos_PROTOLOG_LEVEL_WARN;
+        case ProtoLogLevel::ERROR:
+            return perfetto_protos_PROTOLOG_LEVEL_ERROR;
+        case ProtoLogLevel::WTF:
+            return perfetto_protos_PROTOLOG_LEVEL_WTF;
+        default:
+            return perfetto_protos_PROTOLOG_LEVEL_UNDEFINED;
+    }
+}
+
+std::vector<uint8_t> MergeActiveConfigurationsLocked() {
+    struct PerfettoPbMsgWriter writer;
+    struct PerfettoHeapBuffer* hb = PerfettoHeapBufferCreate(&writer.writer);
+
+    struct perfetto_protos_DataSourceConfig ds_cfg;
+    PerfettoPbMsgInit(&ds_cfg.msg, &writer);
+
+    struct perfetto_protos_ProtoLogConfig pl_cfg;
+    perfetto_protos_DataSourceConfig_begin_protolog_config(&ds_cfg, &pl_cfg);
+
+    TracingMode merged_mode = TracingMode::DEFAULT;
+    ProtoLogLevel merged_default_level =
+            (ProtoLogLevel)(static_cast<uint32_t>(ProtoLogLevel::WTF) + 1);
+    std::unordered_map<std::string, ProtoLogGroupConfig> merged_groups;
+
+    for (const auto& inst : g_active_instances) {
+        if (inst.config) {
+            if (inst.config->tracing_mode == TracingMode::ENABLE_ALL) {
+                merged_mode = TracingMode::ENABLE_ALL;
+            }
+            if (static_cast<uint32_t>(inst.config->default_log_from_level) <
+                static_cast<uint32_t>(merged_default_level)) {
+                merged_default_level = inst.config->default_log_from_level;
+            }
+            for (const auto& [group_name, group_cfg] : inst.config->group_configs) {
+                auto& merged_grp = merged_groups[group_name];
+                if (static_cast<uint32_t>(group_cfg.log_from) <
+                    static_cast<uint32_t>(merged_grp.log_from)) {
+                    merged_grp.log_from = group_cfg.log_from;
+                }
+                if (group_cfg.collect_stacktrace) {
+                    merged_grp.collect_stacktrace = true;
+                }
+            }
+        }
+    }
+
+    perfetto_protos_ProtoLogConfig_set_tracing_mode(
+            &pl_cfg, static_cast<perfetto_protos_ProtoLogConfig_TracingMode>(merged_mode));
+    if (merged_default_level <= ProtoLogLevel::WTF) {
+        perfetto_protos_ProtoLogConfig_set_default_log_from_level(&pl_cfg,
+                                                                  GetProtoLogLevel(
+                                                                          merged_default_level));
+    }
+
+    for (const auto& [group_name, group_cfg] : merged_groups) {
+        struct perfetto_protos_ProtoLogGroup pl_grp;
+        perfetto_protos_ProtoLogConfig_begin_group_overrides(&pl_cfg, &pl_grp);
+        perfetto_protos_ProtoLogGroup_set_cstr_group_name(&pl_grp, group_name.c_str());
+        if (group_cfg.log_from <= ProtoLogLevel::WTF) {
+            perfetto_protos_ProtoLogGroup_set_log_from(&pl_grp,
+                                                       GetProtoLogLevel(group_cfg.log_from));
+        }
+        if (group_cfg.collect_stacktrace) {
+            perfetto_protos_ProtoLogGroup_set_collect_stacktrace(&pl_grp, true);
+        }
+        perfetto_protos_ProtoLogConfig_end_group_overrides(&pl_cfg, &pl_grp);
+    }
+
+    perfetto_protos_DataSourceConfig_end_protolog_config(&ds_cfg, &pl_cfg);
+
+    size_t cfg_size = PerfettoStreamWriterGetWrittenSize(&writer.writer);
+    std::vector<uint8_t> res(cfg_size);
+    PerfettoHeapBufferCopyInto(hb, &writer.writer, res.data(), cfg_size);
+    PerfettoHeapBufferDestroy(hb, &writer.writer);
+
+    return res;
+}
+
 namespace datasource {
 
 struct PerfettoDs gDataSource = PERFETTO_DS_INIT();
@@ -127,14 +240,22 @@ static void* OnSetupCb(struct PerfettoDsImpl* ds, PerfettoDsInstanceIndex inst_i
     // Copy callbacks to run outside the lock. This avoids calling foreign JNI code
     // while holding a native lock (preventing deadlocks), but means a callback might
     // fire shortly after being unregistered.
-    std::vector<StartCallbackInfo> callbacks_copy;
+    std::vector<StartCallbackInfo> start_callbacks_copy;
+    std::vector<StateChangedCallbackInfo> state_change_callbacks_copy;
+    std::vector<uint8_t> merged_config;
     {
         std::lock_guard<std::mutex> lock(g_callback_mutex);
-        g_active_instances.push_back({inst_id, context->config_bytes});
-        callbacks_copy = g_start_callbacks;
+        g_active_instances.push_back(*context);
+        start_callbacks_copy = g_start_callbacks;
+        merged_config = MergeActiveConfigurationsLocked();
+        state_change_callbacks_copy = g_state_changed_callbacks;
     }
 
-    for (const auto& info : callbacks_copy) {
+    for (const auto& info : state_change_callbacks_copy) {
+        info.cb(merged_config.data(), merged_config.size());
+    }
+
+    for (const auto& info : start_callbacks_copy) {
         info.cb(inst_id, ds_config, ds_config_size);
     }
 
@@ -149,16 +270,24 @@ static void OnDestroyCb(struct PerfettoDsImpl*, void* user_arg, void* instance_s
     // Copy callbacks to run outside the lock. This avoids calling foreign JNI code
     // while holding a native lock (preventing deadlocks), but means a callback might
     // fire shortly after being unregistered.
-    std::vector<StopCallbackInfo> callbacks_copy;
+    std::vector<StopCallbackInfo> stop_callbacks_copy;
+    std::vector<StateChangedCallbackInfo> state_change_callbacks_copy;
+    std::vector<uint8_t> merged_config;
     {
         std::lock_guard<std::mutex> lock(g_callback_mutex);
         std::erase_if(g_active_instances,
                       [inst_id](const auto& inst) { return inst.inst_id == inst_id; });
-        callbacks_copy = g_stop_callbacks;
+        stop_callbacks_copy = g_stop_callbacks;
+        merged_config = MergeActiveConfigurationsLocked();
+        state_change_callbacks_copy = g_state_changed_callbacks;
     }
 
-    for (const auto& info : callbacks_copy) {
+    for (const auto& info : stop_callbacks_copy) {
         info.cb(inst_id, context->config_bytes.data(), context->config_bytes.size());
+    }
+
+    for (const auto& info : state_change_callbacks_copy) {
+        info.cb(merged_config.data(), merged_config.size());
     }
 
     delete context;

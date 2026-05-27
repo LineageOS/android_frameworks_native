@@ -115,6 +115,9 @@ void UnregisterOnTracingInstanceStartCallback(CallbackHandle handle);
 CallbackHandle RegisterOnTracingInstanceStopCallback(OnTracingStopCallback cb);
 void UnregisterOnTracingInstanceStopCallback(CallbackHandle handle);
 
+CallbackHandle RegisterOnProtoLogStateChangedCallback(OnProtoLogStateChangedCallback cb);
+void UnregisterOnProtoLogStateChangedCallback(CallbackHandle handle);
+
 /**
  * The core logging function. Called by the macros.
  */

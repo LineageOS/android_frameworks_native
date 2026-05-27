@@ -61,6 +61,76 @@ public:
 
 const std::string DATASOURCE_NAME = "android.protolog";
 
+namespace {
+
+perfetto::protos::ProtoLogConfig CreateProtoLogConfig(
+        perfetto::protos::ProtoLogConfig_TracingMode mode,
+        perfetto::protos::ProtoLogLevel default_level,
+        const std::vector<std::tuple<std::string, perfetto::protos::ProtoLogLevel, bool>>&
+                overrides = {}) {
+    perfetto::protos::ProtoLogConfig config;
+    config.set_tracing_mode(mode);
+    config.set_default_log_from_level(default_level);
+    for (const auto& [group, level, stacktrace] : overrides) {
+        auto* o = config.add_group_overrides();
+        o->set_group_name(group);
+        o->set_log_from(level);
+        o->set_collect_stacktrace(stacktrace);
+    }
+    return config;
+}
+
+perfetto::TraceConfig CreateTraceConfig(const perfetto::protos::ProtoLogConfig& protolog_cfg) {
+    perfetto::TraceConfig cfg;
+    cfg.add_buffers()->set_size_kb(1024);
+    auto* ds_cfg = cfg.add_data_sources()->mutable_config();
+    ds_cfg->set_name("android.protolog");
+    ds_cfg->set_protolog_config_raw(protolog_cfg.SerializeAsString());
+    return cfg;
+}
+
+class ConfigWatcher {
+public:
+    ConfigWatcher() {
+        handle_ = RegisterOnProtoLogStateChangedCallback(
+                [this](const void* config, size_t config_size) {
+                    std::lock_guard<std::mutex> lock(config_mutex_);
+                    last_config_.assign(static_cast<const uint8_t*>(config),
+                                        static_cast<const uint8_t*>(config) + config_size);
+                });
+    }
+
+    ~ConfigWatcher() { UnregisterOnProtoLogStateChangedCallback(handle_); }
+
+    void Verify(perfetto::protos::ProtoLogConfig_TracingMode expected_mode,
+                perfetto::protos::ProtoLogLevel expected_level,
+                const std::vector<std::tuple<std::string, perfetto::protos::ProtoLogLevel, bool>>&
+                        expected_overrides) {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        perfetto::protos::DataSourceConfig parsed_cfg;
+        ASSERT_TRUE(parsed_cfg.ParseFromArray(last_config_.data(), last_config_.size()));
+        ASSERT_TRUE(parsed_cfg.has_protolog_config());
+        const auto& merged_pl_cfg = parsed_cfg.protolog_config();
+
+        EXPECT_EQ(merged_pl_cfg.tracing_mode(), expected_mode);
+        EXPECT_EQ(merged_pl_cfg.default_log_from_level(), expected_level);
+        ASSERT_EQ(merged_pl_cfg.group_overrides_size(), expected_overrides.size());
+        for (size_t i = 0; i < expected_overrides.size(); ++i) {
+            const auto& [group, level, stacktrace] = expected_overrides[i];
+            EXPECT_EQ(merged_pl_cfg.group_overrides(i).group_name(), group);
+            EXPECT_EQ(merged_pl_cfg.group_overrides(i).log_from(), level);
+            EXPECT_EQ(merged_pl_cfg.group_overrides(i).collect_stacktrace(), stacktrace);
+        }
+    }
+
+private:
+    std::vector<uint8_t> last_config_;
+    std::mutex config_mutex_;
+    CallbackHandle handle_;
+};
+
+} // namespace
+
 class ProtoLogTest : public ::testing::Test {
 protected:
     void SetUp() override { android::protolog::Initialize(perfetto::kInProcessBackend); }
@@ -559,6 +629,92 @@ TEST_F_WITH_FLAGS(ProtoLogTest, InvalidFormatStringUnsupportedSpecifier,
     EXPECT_EQ(provider.errors[0],
               "Unknown format specifier 'q' in format string 'Invalid format string with "
               "unsupported %q specifier'");
+}
+
+TEST_F_WITH_FLAGS(ProtoLogTest, MergeConfigurationsCorrectly_SingleSession,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+    ConfigWatcher watcher;
+
+    auto pl_cfg =
+            CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                                 perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN,
+                                 {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO,
+                                   false}});
+
+    auto session = perfetto::Tracing::NewTrace();
+    session->Setup(CreateTraceConfig(pl_cfg));
+    session->StartBlocking();
+
+    watcher.Verify(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                   perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN,
+                   {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO, false}});
+
+    session->StopBlocking();
+}
+
+TEST_F_WITH_FLAGS(ProtoLogTest, MergeConfigurationsCorrectly_TwoSessionsMerged,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+    ConfigWatcher watcher;
+
+    auto pl_cfg1 =
+            CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                                 perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN,
+                                 {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO,
+                                   false}});
+
+    auto session1 = perfetto::Tracing::NewTrace();
+    session1->Setup(CreateTraceConfig(pl_cfg1));
+    session1->StartBlocking();
+
+    auto pl_cfg2 =
+            CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_ENABLE_ALL,
+                                 perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_DEBUG,
+                                 {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_ERROR,
+                                   true}});
+
+    auto session2 = perfetto::Tracing::NewTrace();
+    session2->Setup(CreateTraceConfig(pl_cfg2));
+    session2->StartBlocking();
+
+    watcher.Verify(perfetto::protos::ProtoLogConfig_TracingMode_ENABLE_ALL,
+                   perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_DEBUG,
+                   {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO, true}});
+
+    session2->StopBlocking();
+    session1->StopBlocking();
+}
+
+TEST_F_WITH_FLAGS(ProtoLogTest, MergeConfigurationsCorrectly_SessionStopped,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+    ConfigWatcher watcher;
+
+    auto pl_cfg1 =
+            CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                                 perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN,
+                                 {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO,
+                                   false}});
+
+    auto session1 = perfetto::Tracing::NewTrace();
+    session1->Setup(CreateTraceConfig(pl_cfg1));
+    session1->StartBlocking();
+
+    auto pl_cfg2 =
+            CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_ENABLE_ALL,
+                                 perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_DEBUG,
+                                 {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_ERROR,
+                                   true}});
+
+    auto session2 = perfetto::Tracing::NewTrace();
+    session2->Setup(CreateTraceConfig(pl_cfg2));
+    session2->StartBlocking();
+
+    session2->StopBlocking();
+
+    watcher.Verify(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                   perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN,
+                   {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO, false}});
+
+    session1->StopBlocking();
 }
 
 } // namespace protolog
