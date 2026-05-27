@@ -246,9 +246,45 @@ private:
     std::function<void(const Message&)> mFunction;
 };
 
-class InputPublisherAndConsumerNoResamplingTest : public testing::Test,
-                                                  public InputConsumerCallbacks {
+class InputPublisherAndConsumerNoResamplingTest : public testing::Test {
 protected:
+    class TestCallbacks : public InputConsumerCallbacks {
+    public:
+        TestCallbacks(InputPublisherAndConsumerNoResamplingTest& fixture) : mFixture(fixture) {}
+        std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event,
+                                                 uint32_t seq) override {
+            return mFixture.onKeyEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event,
+                                                    uint32_t seq) override {
+            return mFixture.onMotionEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onBatchedInputEventPending(
+                int32_t pendingBatchSource) override {
+            return mFixture.onBatchedInputEventPending(pendingBatchSource);
+        }
+        std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event,
+                                                   uint32_t seq) override {
+            return mFixture.onFocusEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onCaptureEvent(std::unique_ptr<CaptureEvent> event,
+                                                     uint32_t seq) override {
+            return mFixture.onCaptureEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event,
+                                                  uint32_t seq) override {
+            return mFixture.onDragEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onTouchModeEvent(std::unique_ptr<TouchModeEvent> event,
+                                                       uint32_t seq) override {
+            return mFixture.onTouchModeEvent(std::move(event), seq);
+        }
+
+    private:
+        InputPublisherAndConsumerNoResamplingTest& mFixture;
+    };
+
+    sp<TestCallbacks> mTestCallbacks;
     std::unique_ptr<InputChannel> mClientChannel;
     int mClientFd = -1;
     std::unique_ptr<InputPublisher> mPublisher;
@@ -292,6 +328,7 @@ protected:
         mMessageHandler = sp<InputConsumerMessageHandler>::make(
                 [this](const Message& message) { handleMessage(message); });
         mLooperThread = std::thread([this] { runLooper(); });
+        mTestCallbacks = sp<TestCallbacks>::make(*this);
         sendMessage(LooperMessage::CREATE_CONSUMER);
     }
 
@@ -371,19 +408,17 @@ private:
     BlockingQueue<std::unique_ptr<TouchModeEvent>> mTouchModeEvents;
 
     // InputConsumerCallbacks interface
-    std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event,
-                                             uint32_t seq) override {
+    std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event, uint32_t seq) {
         mKeyEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
         return {/* OK */};
     }
-    std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event,
-                                                uint32_t seq) override {
+    std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event, uint32_t seq) {
         mMotionEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
         return {/* OK */};
     }
-    std::expected<void, status_t> onBatchedInputEventPending(int32_t pendingBatchSource) override {
+    std::expected<void, status_t> onBatchedInputEventPending(int32_t pendingBatchSource) {
         mBatchedInputPendingNotifications.push(true);
         if (!mAutoConsumeBatches) {
             return {/* OK */};
@@ -393,31 +428,29 @@ private:
         }
         mConsumer->consumeBatchedInputEvents(/*frameTime=*/std::nullopt);
         return {/* OK */};
-    };
-    std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event,
-                                               uint32_t seq) override {
+    }
+    std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event, uint32_t seq) {
         mFocusEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
         return {/* OK */};
-    };
+    }
     std::expected<void, status_t> onCaptureEvent(std::unique_ptr<CaptureEvent> event,
-                                                 uint32_t seq) override {
+                                                 uint32_t seq) {
         mCaptureEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
         return {/* OK */};
-    };
-    std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event,
-                                              uint32_t seq) override {
+    }
+    std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event, uint32_t seq) {
         mDragEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
         return {/* OK */};
     }
     std::expected<void, status_t> onTouchModeEvent(std::unique_ptr<TouchModeEvent> event,
-                                                   uint32_t seq) override {
+                                                   uint32_t seq) {
         mTouchModeEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, true);
         return {/* OK */};
-    };
+    }
 };
 
 void InputPublisherAndConsumerNoResamplingTest::blockLooper() {
@@ -466,9 +499,9 @@ void InputPublisherAndConsumerNoResamplingTest::handleMessage(const Message& mes
             break;
         }
         case LooperMessage::CREATE_CONSUMER: {
-            mConsumer =
-                    std::make_unique<InputConsumerNoResampling>(std::move(mClientChannel), mLooper,
-                                                                *this, /*resampler=*/nullptr);
+            mConsumer = std::make_unique<InputConsumerNoResampling>(std::move(mClientChannel),
+                                                                    mLooper, mTestCallbacks,
+                                                                    /*resamplerCreator=*/nullptr);
             break;
         }
         case LooperMessage::DESTROY_CONSUMER: {
@@ -519,7 +552,7 @@ void InputPublisherAndConsumerNoResamplingTest::handleMessage(const Message& mes
             std::optional<std::unique_ptr<InputChannel>> channel = mHandoverChannel.pop();
             LOG_ALWAYS_FATAL_IF(!channel.has_value(), "No channel for handover!");
             mConsumer = std::make_unique<InputConsumerNoResampling>(std::move(*channel), mLooper,
-                                                                    *this, nullptr);
+                                                                    mTestCallbacks, nullptr);
             break;
         }
     }
