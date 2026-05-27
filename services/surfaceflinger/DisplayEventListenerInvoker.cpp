@@ -28,7 +28,9 @@ namespace android {
 using gui::IDisplayEventListener;
 
 void DisplayEventListenerInvoker::addDisplayEventListener(sp<IDisplayEventListener> listener) {
-    BackgroundExecutor::getInstance().sendCallbacks({[this, listener = std::move(listener)]() {
+    BackgroundExecutor::getInstance().sendCallbacks(
+            {[this, self = sp<DisplayEventListenerInvoker>::fromExisting(this),
+              listener = std::move(listener)]() {
         SFTRACE_NAME("DisplayEventListenerInvoker::addDisplayEventListener");
         sp<IBinder> asBinder = IInterface::asBinder(listener);
         asBinder->linkToDeath(sp<DeathRecipient>::fromExisting(this));
@@ -38,7 +40,8 @@ void DisplayEventListenerInvoker::addDisplayEventListener(sp<IDisplayEventListen
 
 void DisplayEventListenerInvoker::removeDisplayEventListener(
         const sp<IDisplayEventListener>& listener) {
-    BackgroundExecutor::getInstance().sendCallbacks({[this, listener]() {
+    BackgroundExecutor::getInstance().sendCallbacks(
+            {[this, self = sp<DisplayEventListenerInvoker>::fromExisting(this), listener]() {
         SFTRACE_NAME("DisplayEventListenerInvoker::removeDisplayEventListener");
         sp<IBinder> asBinder = IInterface::asBinder(listener);
         asBinder->unlinkToDeath(sp<DeathRecipient>::fromExisting(this));
@@ -48,7 +51,9 @@ void DisplayEventListenerInvoker::removeDisplayEventListener(
 
 void DisplayEventListenerInvoker::onDisplayModeChange(
         const sp<IBinder>& displaySyncToken, gui::IDisplayEventListener::ModeChangeResult result) {
-    BackgroundExecutor::getInstance().sendCallbacks({[displaySyncToken, this, result]() mutable {
+    BackgroundExecutor::getInstance().sendCallbacks(
+            {[displaySyncToken, this, self = sp<DisplayEventListenerInvoker>::fromExisting(this),
+              result]() mutable {
         SFTRACE_NAME("DisplayEventListenerInvoker::onDisplayModeChange");
         for (const auto& [_, listener] : mDisplayEventListeners) {
             listener->onDisplayModeChange(displaySyncToken, result);
@@ -57,7 +62,8 @@ void DisplayEventListenerInvoker::onDisplayModeChange(
 }
 
 void DisplayEventListenerInvoker::binderDied(const wp<IBinder>& binder) {
-    BackgroundExecutor::getInstance().sendCallbacks({[this, binder]() {
+    BackgroundExecutor::getInstance().sendCallbacks(
+            {[this, self = sp<DisplayEventListenerInvoker>::fromExisting(this), binder]() {
         SFTRACE_NAME("DisplayEventListenerInvoker::binderDied");
         mDisplayEventListeners.erase(binder);
     }});
