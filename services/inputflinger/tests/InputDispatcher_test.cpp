@@ -17182,4 +17182,198 @@ TEST_F(WaitForWindowTests, WaitForWindow_ReturnsImmediatelyIfWindowExists) {
     ASSERT_TRUE(mDispatcher->waitForWindow(window->getToken(), 0ms));
 }
 
+/**
+ * Test mouse button folding.
+ * Physical buttons BTN_SIDE and BTN_EXTRA are folded to AMOTION_EVENT_BUTTON_BACK and
+ * AMOTION_EVENT_BUTTON_FORWARD respectively for application consumption.
+ * Long term, the goal is to remove this folding behavior and allow applications to
+ * receive the exact physical button states.
+ */
+TEST_F(InputDispatcherTest, MouseButtonFolding) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+    window->setFrame(Rect(0, 0, 100, 100));
+
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+
+    // Notify ACTION_DOWN
+    mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_MOUSE)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
+                                      .build());
+    window->consumeMotionDown();
+
+    // Notify SIDE button press
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(AMOTION_EVENT_ACTION_BUTTON_PRESS, AINPUT_SOURCE_MOUSE)
+                    .buttonState(AMOTION_EVENT_BUTTON_SIDE)
+                    .actionButton(AMOTION_EVENT_BUTTON_SIDE)
+                    .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
+                    .build());
+
+    // Window should receive BUTTON_PRESS with BUTTON_BACK (folded from SIDE)
+    window->consumeMotionEvent(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
+                                     WithButtonState(AMOTION_EVENT_BUTTON_BACK),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_BACK)));
+
+    // Notify EXTRA button press
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(AMOTION_EVENT_ACTION_BUTTON_PRESS, AINPUT_SOURCE_MOUSE)
+                    .buttonState(AMOTION_EVENT_BUTTON_BACK | AMOTION_EVENT_BUTTON_EXTRA)
+                    .actionButton(AMOTION_EVENT_BUTTON_EXTRA)
+                    .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
+                    .build());
+
+    // Window should receive BUTTON_PRESS with BACK | FORWARD (folded from BACK | EXTRA)
+    window->consumeMotionEvent(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
+                  WithButtonState(AMOTION_EVENT_BUTTON_BACK | AMOTION_EVENT_BUTTON_FORWARD),
+                  WithActionButton(AMOTION_EVENT_BUTTON_FORWARD)));
+}
+
+/**
+ * Test mouse with duplicate physical buttons.
+ * If the mouse has both a physical BACK button and a physical SIDE button, and the user
+ * presses both, the app should only receive a single ACTION_BUTTON_PRESS and
+ * ACTION_BUTTON_RELEASE event for AMOTION_EVENT_BUTTON_BACK.
+ */
+TEST_F(InputDispatcherTest, MouseWithDuplicateBackButtons) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
+                                                             ui::LogicalDisplayId::DEFAULT);
+    window->setFocusable(true);
+
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    setFocusedWindow(window);
+    window->consumeFocusEvent(true);
+
+    const int32_t deviceId = 6; // Mouse
+    const int32_t source = AINPUT_SOURCE_MOUSE;
+
+    // 1. Hover enter
+    mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, source)
+                                      .deviceId(deviceId)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(100))
+                                      .build());
+    window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_ENTER));
+
+    // 2. Press physical BACK button (InputReader sends it as BACK)
+    mDispatcher->notifyKey(
+            KeyArgsBuilder(ACTION_DOWN, source).deviceId(deviceId).keyCode(AKEYCODE_BACK).build());
+    window->consumeKeyEvent(AllOf(WithKeyAction(ACTION_DOWN), WithKeyCode(AKEYCODE_BACK)));
+
+    mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, source)
+                                      .deviceId(deviceId)
+                                      .buttonState(AMOTION_EVENT_BUTTON_BACK)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(100))
+                                      .build());
+    window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
+    window->consumeMotionEvent(WithMotionAction(ACTION_DOWN));
+
+    mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_BUTTON_PRESS, source)
+                                      .deviceId(deviceId)
+                                      .buttonState(AMOTION_EVENT_BUTTON_BACK)
+                                      .actionButton(AMOTION_EVENT_BUTTON_BACK)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(100))
+                                      .build());
+    window->consumeMotionEvent(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_BACK)));
+
+    // 3. Press physical SIDE button (InputReader sends it as SIDE)
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(AMOTION_EVENT_ACTION_BUTTON_PRESS, source)
+                    .deviceId(deviceId)
+                    .buttonState(AMOTION_EVENT_BUTTON_BACK | AMOTION_EVENT_BUTTON_SIDE)
+                    .actionButton(AMOTION_EVENT_BUTTON_SIDE)
+                    .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(100))
+                    .build());
+
+    // Duplicate press should be dropped.
+    window->assertNoEvents();
+
+    // 4. Release physical BACK button
+    mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_BUTTON_RELEASE, source)
+                                      .deviceId(deviceId)
+                                      .buttonState(AMOTION_EVENT_BUTTON_SIDE)
+                                      .actionButton(AMOTION_EVENT_BUTTON_BACK)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(100))
+                                      .build());
+
+    // This duplicate release should be dropped since logical BACK is still held via SIDE.
+    window->assertNoEvents();
+
+    // 5. Release physical SIDE button
+    mDispatcher->notifyKey(
+            KeyArgsBuilder(ACTION_UP, source).deviceId(deviceId).keyCode(AKEYCODE_BACK).build());
+    window->consumeKeyEvent(AllOf(WithKeyAction(ACTION_UP), WithKeyCode(AKEYCODE_BACK)));
+
+    mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_BUTTON_RELEASE, source)
+                                      .deviceId(deviceId)
+                                      .buttonState(0)
+                                      .actionButton(AMOTION_EVENT_BUTTON_SIDE)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(100))
+                                      .build());
+    window->consumeMotionEvent(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_RELEASE),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_BACK)));
+
+    mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_UP, source)
+                                      .deviceId(deviceId)
+                                      .buttonState(0)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(100))
+                                      .build());
+    window->consumeMotionEvent(WithMotionAction(ACTION_UP));
+}
+
+/**
+ * Test task button dropping.
+ * Physical button BTN_TASK is dropped in InputDispatcher and should not be sent to applications.
+ */
+TEST_F(InputDispatcherTest, TaskButtonDropped) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
+                                                             ui::LogicalDisplayId::DEFAULT);
+    window->setFrame(Rect(0, 0, 100, 100));
+
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+
+    // 1. Notify ACTION_DOWN
+    mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_MOUSE)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
+                                      .build());
+    window->consumeMotionDown();
+
+    // 2. Notify TASK button press
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(AMOTION_EVENT_ACTION_BUTTON_PRESS, AINPUT_SOURCE_MOUSE)
+                    .buttonState(AMOTION_EVENT_BUTTON_TASK)
+                    .actionButton(AMOTION_EVENT_BUTTON_TASK)
+                    .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
+                    .build());
+
+    // Window should not receive any event for TASK button press
+    window->assertNoEvents();
+
+    // 3. Notify MOVE while TASK is held
+    mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_MOVE, AINPUT_SOURCE_MOUSE)
+                                      .buttonState(AMOTION_EVENT_BUTTON_TASK)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(60).y(60))
+                                      .build());
+
+    // Window should receive MOVE with buttonState = 0 (TASK masked out)
+    window->consumeMotionEvent(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_MOVE), WithButtonState(0)));
+
+    // 4. Notify TASK button release
+    mDispatcher->notifyMotion(
+            MotionArgsBuilder(AMOTION_EVENT_ACTION_BUTTON_RELEASE, AINPUT_SOURCE_MOUSE)
+                    .buttonState(0)
+                    .actionButton(AMOTION_EVENT_BUTTON_TASK)
+                    .pointer(PointerBuilder(0, ToolType::MOUSE).x(60).y(60))
+                    .build());
+
+    // Window should not receive any event for TASK button release
+    window->assertNoEvents();
+}
+
 } // namespace android::inputdispatcher

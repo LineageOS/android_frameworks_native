@@ -1069,9 +1069,17 @@ MATCHER_P(WithMotionClassification, classification,
     return arg.classification == classification;
 }
 
+inline int32_t getButtonState(const NotifyMotionArgs& args) {
+    return args.buttonState;
+}
+inline int32_t getButtonState(const MotionEvent& event) {
+    return event.getButtonState();
+}
+
 MATCHER_P(WithButtonState, buttons, "InputEvent with specified button state") {
-    *result_listener << "expected button state " << buttons << ", but got " << arg.buttonState;
-    return arg.buttonState == buttons;
+    const int32_t buttonState = getButtonState(arg);
+    *result_listener << "expected button state " << buttons << ", but got " << buttonState;
+    return buttonState == buttons;
 }
 
 MATCHER_P(WithMetaState, metaState, "InputEvent with specified meta state") {
@@ -1080,10 +1088,18 @@ MATCHER_P(WithMetaState, metaState, "InputEvent with specified meta state") {
     return arg.metaState == metaState;
 }
 
+inline int32_t getActionButton(const NotifyMotionArgs& args) {
+    return args.actionButton;
+}
+inline int32_t getActionButton(const MotionEvent& event) {
+    return event.getActionButton();
+}
+
 MATCHER_P(WithActionButton, actionButton, "InputEvent with specified action button") {
+    const int32_t argActionButton = getActionButton(arg);
     *result_listener << "expected action button " << actionButton << ", but got "
-                     << arg.actionButton;
-    return arg.actionButton == actionButton;
+                     << argActionButton;
+    return argActionButton == actionButton;
 }
 
 MATCHER_P(WithEventTime, eventTime, "InputEvent with specified eventTime") {

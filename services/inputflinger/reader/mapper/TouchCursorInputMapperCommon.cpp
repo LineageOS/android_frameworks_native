@@ -29,14 +29,15 @@ namespace {
 
 [[nodiscard]] std::list<NotifyArgs> synthesizeButtonKey(
         InputReaderContext* context, int32_t action, nsecs_t when, nsecs_t readTime,
-        int32_t deviceId, uint32_t source, ui::LogicalDisplayId displayId,
+        DeviceId deviceId, uint32_t source, ui::LogicalDisplayId displayId,
         ftl::Flags<PolicyFlag> policyFlags, int32_t flags, int32_t lastButtonState,
-        int32_t currentButtonState, int32_t buttonState, int32_t keyCode) {
+        int32_t currentButtonState, int32_t buttonStateMask, int32_t keyCode) {
     std::list<NotifyArgs> out;
-    if ((action == AKEY_EVENT_ACTION_DOWN && !(lastButtonState & buttonState) &&
-         (currentButtonState & buttonState)) ||
-        (action == AKEY_EVENT_ACTION_UP && (lastButtonState & buttonState) &&
-         !(currentButtonState & buttonState))) {
+    const bool wasDown = (lastButtonState & buttonStateMask) != 0;
+    const bool isDown = (currentButtonState & buttonStateMask) != 0;
+
+    if ((action == AKEY_EVENT_ACTION_DOWN && !wasDown && isDown) ||
+        (action == AKEY_EVENT_ACTION_UP && wasDown && !isDown)) {
         out.push_back(NotifyKeyArgs(context->getNextId(), when, readTime, deviceId, source,
                                     displayId, policyFlags, action, flags, keyCode,
                                     /*scanCode=*/0, context->getGlobalMetaState(), when));
@@ -91,10 +92,12 @@ void rotateDelta(ui::Rotation orientation, float* deltaX, float* deltaY) {
     std::list<NotifyArgs> out;
     out += synthesizeButtonKey(context, action, when, readTime, deviceId, source, displayId,
                                policyFlags, flags, lastButtonState, currentButtonState,
-                               AMOTION_EVENT_BUTTON_BACK, AKEYCODE_BACK);
+                               AMOTION_EVENT_BUTTON_BACK | AMOTION_EVENT_BUTTON_SIDE,
+                               AKEYCODE_BACK);
     out += synthesizeButtonKey(context, action, when, readTime, deviceId, source, displayId,
                                policyFlags, flags, lastButtonState, currentButtonState,
-                               AMOTION_EVENT_BUTTON_FORWARD, AKEYCODE_FORWARD);
+                               AMOTION_EVENT_BUTTON_FORWARD | AMOTION_EVENT_BUTTON_EXTRA,
+                               AKEYCODE_FORWARD);
     return out;
 }
 
