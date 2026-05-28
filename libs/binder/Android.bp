@@ -318,11 +318,7 @@ cc_defaults {
         // the code knows to export them.
         "-fvisibility=hidden",
         "-DBUILDING_LIBBINDER",
-    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER"), {
-        true: ["-DLIBBINDER_BINDER_OBSERVER"],
-        false: ["-DNO_LIBBINDER_BINDER_OBSERVER"],
-        default: ["-DNO_LIBBINDER_BINDER_OBSERVER"],
-    }) + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
+    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
         true: ["-DLIBBINDER_BINDER_OBSERVER_V2"],
         false: [],
         default: [],
@@ -621,11 +617,7 @@ cc_defaults {
     },
     cflags: [
         "-DBINDER_WITH_KERNEL_IPC",
-    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER"), {
-        true: ["-DLIBBINDER_BINDER_OBSERVER"],
-        false: ["-DNO_LIBBINDER_BINDER_OBSERVER"],
-        default: ["-DNO_LIBBINDER_BINDER_OBSERVER"],
-    }) + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
+    ] + select(release_flag("RELEASE_LIBBINDER_BINDER_OBSERVER_V2"), {
         true: ["-DLIBBINDER_BINDER_OBSERVER_V2"],
         false: [],
         default: [],
