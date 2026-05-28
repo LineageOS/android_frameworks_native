@@ -35,7 +35,6 @@ genrule {
     ],
     srcs: [
         "frameworks_native_track_event.proto",
-        ":frameworks-base-tracing-protos",
         ":perfetto_protos_perfetto_trace_track_event_cpp",
     ],
     out: ["android/tracing/frameworks_native_track_event.pzc.h"],
