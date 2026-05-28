@@ -17,6 +17,7 @@
 //! Wrappers for the Linux evdev APIs.
 
 use std::convert::TryFrom;
+use std::fmt;
 use std::fs::File;
 use std::io;
 use std::mem;
@@ -143,6 +144,48 @@ pub struct AbsoluteAxisInfo {
     pub resolution: i32,
 }
 
+impl fmt::Display for AbsoluteAxisInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "value {}, range {}–{}", self.value, self.minimum, self.maximum)?;
+        if self.fuzz != 0 {
+            write!(f, ", fuzz {}", self.fuzz)?;
+        }
+        if self.flat != 0 {
+            write!(f, ", flat {}", self.flat)?;
+        }
+        if self.resolution != 0 {
+            write!(f, ", resolution {}", self.resolution)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn prop_str(prop: u16) -> Option<&'static str> {
+    constants::INPUT_PROP_LABELS.get(&prop).copied()
+}
+
+pub fn type_str(type_: EventType) -> Option<&'static str> {
+    constants::EV_LABELS.get(&(type_ as u16)).copied()
+}
+
+pub fn code_str(type_: EventType, code: u16) -> Option<&'static str> {
+    match type_ {
+        EventType::SYN => constants::SYN_LABELS.get(&code),
+        EventType::KEY => constants::KEY_LABELS.get(&code),
+        EventType::REL => constants::REL_LABELS.get(&code),
+        EventType::ABS => constants::ABS_LABELS.get(&code),
+        EventType::MSC => constants::MSC_LABELS.get(&code),
+        EventType::SW => constants::SW_LABELS.get(&code),
+        EventType::LED => constants::LED_LABELS.get(&code),
+        EventType::SND => constants::SND_LABELS.get(&code),
+        EventType::REP => constants::REP_LABELS.get(&code),
+        EventType::FF => constants::FF_LABELS.get(&code),
+        EventType::FF_STATUS => constants::FF_STATUS_LABELS.get(&code),
+        EventType::PWR => None,
+    }
+    .copied()
+}
+
 #[repr(C)]
 pub struct InputEvent {
     pub time: TimeVal,
@@ -157,25 +200,17 @@ impl InputEvent {
     }
 
     pub fn type_str(&self) -> Option<&str> {
-        constants::EV_LABELS.get(&self.type_).copied()
+        match self.type_.try_into() {
+            Ok(type_as_enum) => type_str(type_as_enum),
+            Err(_) => None,
+        }
     }
 
     pub fn code_str(&self) -> Option<&str> {
         match self.type_.try_into() {
-            Ok(EventType::SYN) => constants::SYN_LABELS.get(&self.code),
-            Ok(EventType::KEY) => constants::KEY_LABELS.get(&self.code),
-            Ok(EventType::REL) => constants::REL_LABELS.get(&self.code),
-            Ok(EventType::ABS) => constants::ABS_LABELS.get(&self.code),
-            Ok(EventType::MSC) => constants::MSC_LABELS.get(&self.code),
-            Ok(EventType::SW) => constants::SW_LABELS.get(&self.code),
-            Ok(EventType::LED) => constants::LED_LABELS.get(&self.code),
-            Ok(EventType::SND) => constants::SND_LABELS.get(&self.code),
-            Ok(EventType::REP) => constants::REP_LABELS.get(&self.code),
-            Ok(EventType::FF) => constants::FF_LABELS.get(&self.code),
-            Ok(EventType::FF_STATUS) => constants::FF_STATUS_LABELS.get(&self.code),
-            Ok(EventType::PWR) | Err(_) => None,
+            Ok(type_as_enum) => code_str(type_as_enum, self.code),
+            Err(_) => None,
         }
-        .copied()
     }
 
     pub fn value_str(&self) -> String {
@@ -299,20 +334,6 @@ impl Device {
             }
             Err(err) => Err(err),
         }
-    }
-
-    pub fn supported_axes_of_type(&self, event_type: EventType) -> nix::Result<Vec<u16>> {
-        let mut axes = Vec::new();
-        for (i, byte_ref) in self.bitmap_for_event_type(event_type)?.iter().enumerate() {
-            let mut byte = *byte_ref;
-            for j in 0..8 {
-                if byte & 1 == 1 {
-                    axes.push((i * 8 + j) as u16);
-                }
-                byte >>= 1;
-            }
-        }
-        Ok(axes)
     }
 
     pub fn absolute_axis_info(&self, axis: u16) -> nix::Result<AbsoluteAxisInfo> {

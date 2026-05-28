@@ -31,6 +31,7 @@ manually:
 import re
 import sys
 
+prop_map = {}
 ev_map = {}
 mt_tool_map = {}
 key_map = {}
@@ -61,7 +62,9 @@ for arg in sys.argv[1:]:
 
             name = m.group(1)
             value = m.group(2)
-            if name.startswith('EV_'):
+            if name.startswith('INPUT_PROP_'):
+                prop_map[name] = value
+            elif name.startswith('EV_'):
                 # EV_VERSION isn't an event type and doesn't fit in u16.
                 if name != 'EV_VERSION':
                     ev_map[name] = value
@@ -91,6 +94,7 @@ pub const SYN_DROPPED: u16 = {axis_maps['SYN']['SYN_DROPPED']};
 pub const ABS_MT_TOOL_TYPE: u16 = {axis_maps['ABS']['ABS_MT_TOOL_TYPE']};
 
 lazy_static! {{
+    {dump_labels('INPUT_PROP', prop_map)}
     {dump_labels('EV', ev_map)}
     {dump_labels('SYN', axis_maps['SYN'])}
     {dump_labels('KEY', axis_maps['KEY'])}
