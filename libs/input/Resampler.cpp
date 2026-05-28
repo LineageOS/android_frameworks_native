@@ -448,11 +448,9 @@ void LegacyResampler::overwritePointerSamples(MotionEvent& motionEvent, size_t p
     }
 }
 
-void LegacyResampler::resampleMotionEvent(nanoseconds frameTime, MotionEvent& motionEvent,
-                                          const InputMessage* futureSample) {
+void LegacyResampler::resampleWithFrameTime(nanoseconds frameTime, MotionEvent& motionEvent,
+                                            const InputMessage* futureSample) {
     const nanoseconds resampleTime = frameTime - RESAMPLE_LATENCY;
-
-    updateLatestSamples(motionEvent);
 
     if (mPreviousPrediction.has_value()) {
         overwriteMotionEventSamples(motionEvent);
@@ -475,6 +473,16 @@ void LegacyResampler::resampleMotionEvent(nanoseconds frameTime, MotionEvent& mo
             mResampleValidPointers.set(pointer.properties.id);
         }
     }
+}
+
+void LegacyResampler::resampleMotionEvent(std::optional<nanoseconds> frameTime,
+                                          MotionEvent& motionEvent,
+                                          const InputMessage* futureSample) {
+    updateLatestSamples(motionEvent);
+
+    if (frameTime.has_value()) {
+        resampleWithFrameTime(*frameTime, motionEvent, futureSample);
+    }
     LOG_IF(FATAL, mLatestSamples.empty()) << "mLatestSamples must contain at least one sample.";
     mLastRealSample = *(mLatestSamples.end() - 1);
 }
@@ -485,9 +493,9 @@ FilteredLegacyResampler::FilteredLegacyResampler(const InputMessage& initialMsg,
                                                  float minCutoffFreq, float beta)
       : mResampler(initialMsg), mMinCutoffFreq(minCutoffFreq), mBeta(beta) {}
 
-void FilteredLegacyResampler::resampleMotionEvent(std::chrono::nanoseconds requestedFrameTime,
-                                                  MotionEvent& motionEvent,
-                                                  const InputMessage* futureSample) {
+void FilteredLegacyResampler::resampleMotionEvent(
+        std::optional<std::chrono::nanoseconds> requestedFrameTime, MotionEvent& motionEvent,
+        const InputMessage* futureSample) {
     mResampler.resampleMotionEvent(requestedFrameTime, motionEvent, futureSample);
     const size_t numSamples = motionEvent.getHistorySize() + 1;
     for (size_t sampleIndex = 0; sampleIndex < numSamples; ++sampleIndex) {

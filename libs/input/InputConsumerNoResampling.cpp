@@ -662,10 +662,14 @@ InputConsumerNoResampling::createBatchedMotionEvent(const std::optional<nsecs_t>
     if (!messages.empty()) {
         futureSample = &messages.front();
     }
-    if ((motionEvent != nullptr) && (resampler != mResamplers.cend()) &&
-        (requestedFrameTime.has_value())) {
-        resampler->second->resampleMotionEvent(nanoseconds{*requestedFrameTime}, *motionEvent,
-                                               futureSample);
+    // Unconditionally try to resample the MotionEvent. If `requestedFrameTime` is std::nullopt
+    // (e.g. when VSync-aligned batching is disabled or during a terminal event flush), the
+    // resampler receives std::nullopt, triggering flush/history-smoothing logic.
+    if ((motionEvent != nullptr) && (resampler != mResamplers.cend())) {
+        const std::optional<nanoseconds> frameTime = requestedFrameTime
+                ? std::make_optional(nanoseconds{*requestedFrameTime})
+                : std::nullopt;
+        resampler->second->resampleMotionEvent(frameTime, *motionEvent, futureSample);
     }
 
     return std::make_pair(std::move(motionEvent), firstSeqForBatch);
