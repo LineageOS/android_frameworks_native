@@ -690,13 +690,13 @@ void Output::ensureOutputLayerIfVisible(sp<compositionengine::LayerFE>& layerFE,
 
     // compute the opaque region
     const auto layerOrientation = tr.getOrientation();
-    if (layerFEState->isOpaque && ((layerOrientation & ui::Transform::ROT_INVALID) == 0)) {
+    if ((layerOrientation & ui::Transform::ROT_INVALID) == 0) {
         // If we one of the simple category of transforms (0/90/180/270 rotation
         // + any flip), then the opaque region is the layer's footprint.
         // Otherwise we don't try and compute the opaque region since there may
         // be errors at the edges, and we treat the entire layer as
         // translucent.
-        opaqueRegion.set(geomRect);
+        opaqueRegion = tr.transform(layerFEState->getOpaqueRegion());
     }
 
     // Clip the covered region to the visible region
