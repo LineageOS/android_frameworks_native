@@ -16,8 +16,12 @@
 
 #include "LayerDataSource.h"
 
+#include <common/FlagManager.h>
 #include <log/log.h>
 #include <perfetto/config/android/surfaceflinger_layers_config.pbzero.h>
+#include <perfetto/protovm/vm_program.gen.h>
+#include "ProtoVmProgramBytecode.h"
+#include "log/log_main.h"
 
 namespace android {
 
@@ -34,6 +38,7 @@ void LayerDataSource::Initialize(LayerTracing& layerTracing) {
 
     perfetto::DataSourceDescriptor descriptor;
     descriptor.set_name(android::LayerDataSource::kName);
+    descriptor.mutable_protovm_program()->ParseFromArray(program_pb, program_pb_len);
     LayerDataSource::Register(descriptor);
 }
 

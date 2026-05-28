@@ -1060,6 +1060,17 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
                                 }));
             });
 
+    mLayerTracing.setTakeInitialLayersPatchProtoFunction(
+            [&](uint32_t traceFlags, const LayerTracing::OnLayersPatchCallback& onLayersPatch) {
+                static_cast<void>(mScheduler->schedule(
+                        [&, traceFlags, onLayersPatch]() FTL_FAKE_GUARD(mStateLock) FTL_FAKE_GUARD(
+                                kMainThreadContext) {
+                            auto patch = takeInitialLayersPatchProto(traceFlags, TimePoint::now(),
+                                                                     mLastCommittedVsyncId, true);
+                            onLayersPatch(std::move(patch));
+                        }));
+            });
+
     // Commit secondary display(s).
     processDisplayChangesLocked();
 
@@ -9928,6 +9939,26 @@ perfetto::protos::LayersSnapshotProto SurfaceFlinger::takeLayersSnapshotProto(
     *snapshot.mutable_displays() = dumpDisplayProto();
 
     return snapshot;
+}
+
+perfetto::protos::LayersPatchProto SurfaceFlinger::takeInitialLayersPatchProto(
+        uint32_t traceFlags, TimePoint time, VsyncId vsyncId, bool visibleRegionDirty) {
+    SFTRACE_CALL();
+    perfetto::protos::LayersPatchProto patch;
+    patch.set_elapsed_realtime_nanos(time.ns());
+    patch.set_vsync_id(ftl::to_underlying(vsyncId));
+    patch.set_where(visibleRegionDirty ? "visibleRegionsDirty" : "bufferLatched");
+
+    auto layersProto = LayerProtoFromSnapshotGenerator(mLayerSnapshotBuilder, mFrontEndDisplayInfos,
+                                                       {}, traceFlags)
+                               .with(mLayerHierarchyBuilder.getHierarchy())
+                               .withOffscreenLayers(mLayerHierarchyBuilder.getOffscreenHierarchy())
+                               .generate();
+    patch.mutable_layers()->Swap(layersProto.mutable_layers());
+
+    auto displayProtos = LayerProtoHelper::writeDisplayInfoToProto(mFrontEndDisplayInfos);
+    *patch.mutable_displays() = std::move(displayProtos);
+    return patch;
 }
 
 // sfdo functions

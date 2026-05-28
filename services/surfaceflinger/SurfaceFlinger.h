@@ -1357,6 +1357,9 @@ private:
     perfetto::protos::LayersSnapshotProto takeLayersSnapshotProto(uint32_t flags, TimePoint,
                                                                   VsyncId, bool visibleRegionDirty)
             REQUIRES(kMainThreadContext);
+    perfetto::protos::LayersPatchProto takeInitialLayersPatchProto(uint32_t flags, TimePoint,
+                                                                   VsyncId, bool visibleRegionDirty)
+            REQUIRES(kMainThreadContext);
 
     // Dumps state from HW Composer
     void dumpHwc(std::string& result) const;
