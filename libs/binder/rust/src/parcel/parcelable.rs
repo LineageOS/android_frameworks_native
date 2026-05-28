@@ -332,7 +332,10 @@ unsafe extern "C" fn allocate_vec<T: Deserialize>(data: *mut c_void, len: i32) -
 
     // Assert at compile time that `T` and `T::UninitType` have the same size and alignment.
     let _ = T::ASSERT_UNINIT_SIZE_AND_ALIGNMENT;
-    let mut new_vec: Vec<T::UninitType> = Vec::with_capacity(len as usize);
+    let mut new_vec: Vec<T::UninitType> = Vec::new();
+    if new_vec.try_reserve_exact(len as usize).is_err() {
+        return false;
+    }
     new_vec.resize_with(len as usize, T::uninit);
 
     // Safety: The caller guarantees that vec is a valid mutable pointer to the appropriate type.
