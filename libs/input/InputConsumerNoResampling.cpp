@@ -492,8 +492,16 @@ std::expected<void, status_t> InputConsumerNoResampling::consumeMessage(const In
             }
             if (canResample &&
                 (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL)) {
+                std::unique_ptr<MotionEvent> motionEvent = createMotionEvent(msg);
+                if (auto resamplerIter = mResamplers.find(deviceId);
+                    resamplerIter != mResamplers.cend()) {
+                    resamplerIter->second->resampleMotionEvent(std::nullopt, *motionEvent, nullptr);
+                }
                 const size_t erased = mResamplers.erase(deviceId);
                 LOG_IF(INFO, erased == 0) << deviceId << " does not exist in mResamplers";
+                return invokeCallback([&](sp<InputConsumerCallbacks> callbacks) {
+                    return callbacks->onMotionEvent(std::move(motionEvent), msg.header.seq);
+                });
             }
             return handleMessage(msg);
         }

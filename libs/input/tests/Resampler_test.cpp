@@ -22,9 +22,11 @@
 #include <memory>
 #include <vector>
 
+#include <com_android_input_flags.h>
 #include <input/Input.h>
 #include <input/InputEventBuilders.h>
 #include <input/InputTransport.h>
+#include <input/ScopedFlagOverride.h>
 #include <utils/Timers.h>
 
 namespace android {
@@ -437,6 +439,38 @@ TEST_F(ResamplerTest, NulloptFrameTimeUpdatesStateForFutureExtrapolation) {
                                                        .x = 2.2f,
                                                        .y = 4.4f,
                                                        .isResampled = true}});
+}
+
+TEST_F(ResamplerTest, ActionUpRewrittenToMatchLastPrediction) {
+    SCOPED_FLAG_OVERRIDE(fix_action_up_resampling, true);
+
+    MotionEvent moveEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 2.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0, .x = 2.0f, .y = 3.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const InputMessage futureSample =
+            InputSample{15ms, {{.id = 0, .x = 3.0f, .y = 5.0f, .isResampled = false}}};
+
+    const MotionEvent originalMoveEvent = moveEvent;
+    mResampler->resampleMotionEvent(16ms, moveEvent, &futureSample);
+
+    assertMotionEventIsResampledAndCoordsNear(originalMoveEvent, moveEvent,
+                                              {Pointer{.id = 0,
+                                                       .x = 2.2f,
+                                                       .y = 3.4f,
+                                                       .isResampled = true}});
+
+    MotionEvent upEvent =
+            InputStream{{InputSample{12ms,
+                                     {{.id = 0, .x = 5.0f, .y = 5.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_UP};
+
+    mResampler->resampleMotionEvent(std::nullopt, upEvent, nullptr);
+
+    EXPECT_NEAR(upEvent.getX(0), moveEvent.getX(0), EPSILON);
+    EXPECT_NEAR(upEvent.getY(0), moveEvent.getY(0), EPSILON);
 }
 
 TEST_F(ResamplerTest, SinglePointerSingleSampleInterpolation) {

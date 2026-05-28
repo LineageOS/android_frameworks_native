@@ -26,6 +26,7 @@
 #include <android-base/properties.h>
 #include <ftl/enum.h>
 
+#include <com_android_input_flags.h>
 #include <input/Resampler.h>
 #include <utils/Timers.h>
 
@@ -475,6 +476,42 @@ void LegacyResampler::resampleWithFrameTime(nanoseconds frameTime, MotionEvent& 
     }
 }
 
+void LegacyResampler::resampleWithoutFrameTime(MotionEvent& motionEvent) {
+    LOG_IF(INFO, debugResampling())
+            << "resampleMotionEvent (flush) called: action=" << motionEvent.getAction();
+    if (!mPreviousPrediction.has_value()) {
+        return;
+    }
+
+    const int32_t action = motionEvent.getAction() & AMOTION_EVENT_ACTION_MASK;
+    const bool isUpEvent = (action == AMOTION_EVENT_ACTION_UP);
+    const bool isPointerUpEvent = (action == AMOTION_EVENT_ACTION_POINTER_UP);
+
+    // Rewrite terminal UP coordinates to align with the last prediction under flag.
+    bool shouldFixUp = com::android::input::flags::fix_action_up_resampling() &&
+            (isUpEvent || isPointerUpEvent);
+
+    LOG_IF(INFO, debugResampling())
+            << "shouldFixUp=" << shouldFixUp
+            << ", mPreviousPrediction time=" << mPreviousPrediction->eventTime.count();
+
+    if (shouldFixUp) {
+        for (size_t i = 0; i < motionEvent.getPointerCount(); ++i) {
+            const uint32_t id = motionEvent.getPointerId(i);
+            const auto previousPointer = mPreviousPrediction->pointerMap.find(
+                    PointerMap::PointerId{static_cast<int32_t>(id)});
+            if (previousPointer.has_value()) {
+                LOG_IF(INFO, debugResampling()) << "Rewriting ACTION_UP pointer " << id << " to ("
+                                                << previousPointer->coords.getX() << ", "
+                                                << previousPointer->coords.getY() << ")";
+                setMotionEventPointerCoords(motionEvent, 0, i, previousPointer->coords);
+            }
+        }
+    } else {
+        overwriteMotionEventSamples(motionEvent);
+    }
+}
+
 void LegacyResampler::resampleMotionEvent(std::optional<nanoseconds> frameTime,
                                           MotionEvent& motionEvent,
                                           const InputMessage* futureSample) {
@@ -482,6 +519,8 @@ void LegacyResampler::resampleMotionEvent(std::optional<nanoseconds> frameTime,
 
     if (frameTime.has_value()) {
         resampleWithFrameTime(*frameTime, motionEvent, futureSample);
+    } else {
+        resampleWithoutFrameTime(motionEvent);
     }
     LOG_IF(FATAL, mLatestSamples.empty()) << "mLatestSamples must contain at least one sample.";
     mLastRealSample = *(mLatestSamples.end() - 1);

@@ -325,6 +325,11 @@ private:
     inline static void addSampleToMotionEvent(const Sample& sample, MotionEvent& motionEvent);
     void resampleWithFrameTime(std::chrono::nanoseconds frameTime, MotionEvent& motionEvent,
                                const InputMessage* futureSample);
+
+    /**
+     * Handle flush/terminal events (e.g. ACTION_UP/CANCEL) without frame time.
+     */
+    void resampleWithoutFrameTime(MotionEvent& motionEvent);
 };
 
 /**
