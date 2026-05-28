@@ -52,6 +52,8 @@ protected:
     virtual EGLSurface createWindowSurface(EGLDisplay display, EGLConfig config,
                                            sp<ANativeWindow>& window) const;
 
+    void dumpPixels(std::string baseFilename, int width, int height);
+
     ::testing::AssertionResult checkPixel(int x, int y,
             int r, int g, int b, int a, int tolerance = 2);
     ::testing::AssertionResult assertRectEq(const Rect &r1, const Rect &r2,
