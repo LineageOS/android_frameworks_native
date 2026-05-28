@@ -151,6 +151,7 @@ struct RequestedLayerState : layer_state_t {
     ftl::Flags<RequestedLayerState::Changes> changes;
     bool bgColorLayer = false;
     nsecs_t lastUpdateTime = 0;
+    bool fenceSignaled = false;
 };
 
 } // namespace android::surfaceflinger::frontend

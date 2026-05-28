@@ -521,11 +521,20 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
     }
 
     if (forceUpdate || requested.what & layer_state_t::eBufferChanged) {
-        acquireFence =
-                (requested.externalTexture &&
-                 requested.bufferData->flags.test(BufferData::BufferDataChange::fenceChanged))
-                ? requested.bufferData->acquireFence
-                : Fence::NO_FENCE;
+        if (FlagManager::getInstance().optimize_signaled_fence() && requested.fenceSignaled) {
+            // TODO(b/505721421): Remove this check before ramping flag to nextfood
+            if (requested.bufferData && requested.bufferData->acquireFence &&
+                requested.bufferData->acquireFence->getStatus() == Fence::Status::Unsignaled) {
+                LOG_ALWAYS_FATAL("optimize_fence: fenceSignaled is true but fence is unsignaled!");
+            }
+            acquireFence = Fence::NO_FENCE;
+        } else {
+            acquireFence =
+                    (requested.externalTexture &&
+                     requested.bufferData->flags.test(BufferData::BufferDataChange::fenceChanged))
+                    ? requested.bufferData->acquireFence
+                    : Fence::NO_FENCE;
+        }
         buffer = requested.externalTexture ? requested.externalTexture->getBuffer() : nullptr;
         externalTexture = requested.externalTexture;
         frameNumber = (requested.bufferData) ? requested.bufferData->frameNumber : 0;

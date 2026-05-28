@@ -2750,4 +2750,106 @@ TEST_F(LayerSnapshotTest, ExclusionMaskInheritance) {
     EXPECT_EQ(getSnapshot(111)->outputFilter.filterMask, 1u << 2);
 }
 
+TEST_F(LayerSnapshotTest, signaledAcquireFenceIsNoFence) {
+    SET_FLAG_FOR_TEST(flags::optimize_signaled_fence, true);
+
+    std::vector<QueuedTransactionState> transactions;
+    transactions.emplace_back();
+    transactions.back().states.push_back({});
+
+    auto& state = transactions.back().states.front();
+    state.state.what = layer_state_t::eBufferChanged;
+    state.layerId = 1;
+
+    sp<Fence> fence = sp<Fence>::make();
+
+    state.externalTexture =
+            std::make_shared<renderengine::mock::FakeExternalTexture>(1U /*width*/, 1U /*height*/,
+                                                                      1ULL /* bufferId */,
+                                                                      HAL_PIXEL_FORMAT_RGBA_8888,
+                                                                      0 /*usage*/);
+
+    auto bufferData =
+            std::make_shared<fake::BufferData>(1ULL /* bufferId */, 1U /*width*/, 1U /*height*/,
+                                               HAL_PIXEL_FORMAT_RGBA_8888, 0 /*usage*/);
+    bufferData->flags |= BufferData::BufferDataChange::fenceChanged;
+    bufferData->acquireFence = fence;
+    state.state.bufferData = bufferData;
+
+    transactions.back().latchedFenceState = LatchedFenceState::LatchedSignaled;
+
+    mLifecycleManager.applyTransactions(transactions);
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+
+    EXPECT_EQ(getSnapshot({.id = 1})->acquireFence, Fence::NO_FENCE);
+}
+
+TEST_F(LayerSnapshotTest, signaledAcquireFenceIsPreservedIfFlagDisabled) {
+    SET_FLAG_FOR_TEST(flags::optimize_signaled_fence, false);
+
+    std::vector<QueuedTransactionState> transactions;
+    transactions.emplace_back();
+    transactions.back().states.push_back({});
+
+    auto& state = transactions.back().states.front();
+    state.state.what = layer_state_t::eBufferChanged;
+    state.layerId = 1;
+
+    sp<Fence> fence = sp<Fence>::make();
+
+    state.externalTexture =
+            std::make_shared<renderengine::mock::FakeExternalTexture>(1U /*width*/, 1U /*height*/,
+                                                                      1ULL /* bufferId */,
+                                                                      HAL_PIXEL_FORMAT_RGBA_8888,
+                                                                      0 /*usage*/);
+
+    auto bufferData =
+            std::make_shared<fake::BufferData>(1ULL /* bufferId */, 1U /*width*/, 1U /*height*/,
+                                               HAL_PIXEL_FORMAT_RGBA_8888, 0 /*usage*/);
+    bufferData->flags |= BufferData::BufferDataChange::fenceChanged;
+    bufferData->acquireFence = fence;
+    state.state.bufferData = bufferData;
+
+    transactions.back().latchedFenceState = LatchedFenceState::LatchedSignaled;
+
+    mLifecycleManager.applyTransactions(transactions);
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+
+    EXPECT_EQ(getSnapshot({.id = 1})->acquireFence, fence);
+}
+
+TEST_F(LayerSnapshotTest, unsignaledAcquireFenceIsPreserved) {
+    SET_FLAG_FOR_TEST(flags::optimize_signaled_fence, true);
+
+    std::vector<QueuedTransactionState> transactions;
+    transactions.emplace_back();
+    transactions.back().states.push_back({});
+
+    auto& state = transactions.back().states.front();
+    state.state.what = layer_state_t::eBufferChanged;
+    state.layerId = 1;
+
+    sp<Fence> fence = sp<Fence>::make();
+
+    state.externalTexture =
+            std::make_shared<renderengine::mock::FakeExternalTexture>(1U /*width*/, 1U /*height*/,
+                                                                      1ULL /* bufferId */,
+                                                                      HAL_PIXEL_FORMAT_RGBA_8888,
+                                                                      0 /*usage*/);
+
+    auto bufferData =
+            std::make_shared<fake::BufferData>(1ULL /* bufferId */, 1U /*width*/, 1U /*height*/,
+                                               HAL_PIXEL_FORMAT_RGBA_8888, 0 /*usage*/);
+    bufferData->flags |= BufferData::BufferDataChange::fenceChanged;
+    bufferData->acquireFence = fence;
+    state.state.bufferData = bufferData;
+
+    transactions.back().latchedFenceState = LatchedFenceState::LatchedUnsignaled;
+
+    mLifecycleManager.applyTransactions(transactions);
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+
+    EXPECT_EQ(getSnapshot({.id = 1})->acquireFence, fence);
+}
+
 } // namespace android::surfaceflinger::frontend
