@@ -84,6 +84,8 @@ static inline perfetto_protos_ProtoLogLevel GetLogLevelProtoValue(ProtoLogLevel 
             return perfetto_protos_PROTOLOG_LEVEL_ERROR;
         case ProtoLogLevel::WTF:
             return perfetto_protos_PROTOLOG_LEVEL_WTF;
+        case ProtoLogLevel::NONE:
+            return perfetto_protos_PROTOLOG_LEVEL_UNDEFINED;
     }
 }
 

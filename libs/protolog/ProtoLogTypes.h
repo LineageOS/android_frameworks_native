@@ -30,6 +30,7 @@ enum class ProtoLogLevel : uint32_t {
     WARN = 4,
     ERROR = 5,
     WTF = 6,
+    NONE = 7,
 };
 
 enum class TracingMode : uint32_t {
