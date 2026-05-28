@@ -180,6 +180,12 @@ NotifyVibratorStateArgs::NotifyVibratorStateArgs(int32_t id, nsecs_t eventTime, 
                                                  bool isOn)
       : id(id), eventTime(eventTime), deviceId(deviceId), isOn(isOn) {}
 
+// --- NotifyDisplayTopologyArgs ---
+
+NotifyDisplayTopologyArgs::NotifyDisplayTopologyArgs(int32_t id, nsecs_t eventTime,
+                                                     DisplayTopologyGraph topologyGraph)
+      : id(id), eventTime(eventTime), topologyGraph(std::move(topologyGraph)) {}
+
 // --- NotifyDeviceResetArgs ---
 
 NotifyDeviceResetArgs::NotifyDeviceResetArgs(int32_t id, nsecs_t eventTime, DeviceId deviceId)
