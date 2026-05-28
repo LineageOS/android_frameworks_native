@@ -189,6 +189,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     bool hasBorderSettings() const;
     bool hasSomethingToDraw() const;
     bool isContentOpaque() const;
+    Region getOpaqueRegion() const override;
     bool isHiddenByPolicy() const;
     std::string getDebugString() const;
     std::string getIsVisibleReason() const;

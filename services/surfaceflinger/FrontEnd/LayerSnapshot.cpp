@@ -234,6 +234,10 @@ bool LayerSnapshot::isContentOpaque() const {
     return fillsColor() && color.a == 1.0_hf;
 }
 
+Region LayerSnapshot::getOpaqueRegion() const {
+    return isOpaque ? Region(Rect(geomLayerBounds)) : Region();
+}
+
 bool LayerSnapshot::isHiddenByPolicy() const {
     return invalidTransform || isHiddenByPolicyFromParent || isHiddenByPolicyFromRelativeParent;
 }
@@ -312,8 +316,12 @@ std::string LayerSnapshot::getDebugString() const {
           << getIsVisibleReason() << "} changes=" << changes.string()
           << " layerStack=" << outputFilter.layerStack.id
           << " geomLayerBounds=" << geomLayerBounds.toString()
-          << " geomLayerCrop=" << geomLayerCrop.toString()
-          << " geomLayerTransform={tx=" << geomLayerTransform.tx()
+          << " geomLayerCrop=" << geomLayerCrop.toString() << " opaqueRegion=";
+    for (const auto& rect : getOpaqueRegion()) {
+        debug << "{" << rect.left << "," << rect.top << "," << rect.bottom << "," << rect.right
+              << "} ";
+    }
+    debug << " geomLayerTransform={tx=" << geomLayerTransform.tx()
           << ",ty=" << geomLayerTransform.ty() << "}"
           << "}";
     if (hasInputInfo()) {
@@ -347,6 +355,14 @@ std::ostream& operator<<(std::ostream& out, const LayerSnapshot& obj) {
     if (!obj.geomLayerBounds.toFloatRect().isEmpty()) {
         out << "\n    bounds={" << obj.transformedBounds.left << "," << obj.transformedBounds.top
                 << "," << obj.transformedBounds.bottom << "," << obj.transformedBounds.right << "}";
+    }
+
+    if (!obj.getOpaqueRegion().isEmpty()) {
+        out << "\n    opaqueRegion=";
+        for (const auto& rect : obj.getOpaqueRegion()) {
+            out << "{" << rect.left << "," << rect.top << "," << rect.bottom << "," << rect.right
+                << "} ";
+        }
     }
 
     if (obj.geomLayerTransform.getType() != ui::Transform::IDENTITY) {

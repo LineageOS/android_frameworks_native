@@ -52,6 +52,10 @@ std::string GenericLayerMetadataEntry::dumpAsString() const {
 
 LayerFECompositionState::~LayerFECompositionState() = default;
 
+Region LayerFECompositionState::getOpaqueRegion() const {
+    return isOpaque ? Region(Rect(geomLayerBounds)) : Region();
+}
+
 void LayerFECompositionState::dump(std::string& out) const {
     out.append("      ");
     dumpVal(out, "isSecure", isSecure);
@@ -67,6 +71,7 @@ void LayerFECompositionState::dump(std::string& out) const {
 
     out.append("\n      ");
     dumpVal(out, "transparentRegionHint", transparentRegionHint);
+    dumpVal(out, "opaqueRegion", getOpaqueRegion());
 
     out.append("      ");
     dumpVal(out, "geomLayerBounds", geomLayerBounds);
