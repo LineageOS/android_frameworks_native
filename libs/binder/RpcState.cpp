@@ -192,15 +192,26 @@ status_t RpcState::onBinderEntering(RpcSession& session, uint64_t address, sp<IB
         return BAD_VALUE;
     }
 
-    RpcMutexLockGuard _l(mNodeMutex);
-    if (mTerminated) return DEAD_OBJECT;
+    RpcMutexUniqueLock _l(mNodeMutex);
+    for (;;) {
+        if (mTerminated) return DEAD_OBJECT;
 
-    if (auto it = mNodeForAddress.find(address); it != mNodeForAddress.end()) {
-        *out = it->second.binder.promote();
+        auto it = mNodeForAddress.find(address);
+        if (it == mNodeForAddress.end()) {
+            break;
+        }
 
-        // implicitly have strong RPC refcount, since we received this binder
-        it->second.timesRecd++;
-        return OK;
+        sp<IBinder> binder = it->second.binder.promote();
+        if (binder != nullptr) {
+            *out = std::move(binder);
+            // implicitly have strong RPC refcount, since we received this binder
+            it->second.timesRecd++;
+            return OK;
+        }
+
+        // Someone dropped the last strong ref for this binder in this process
+        // but they haven't cleaned it up yet. Wait and retry.
+        mNodeCond.wait(_l);
     }
 
     // we don't know about this binder, so the other side of the connection
@@ -322,6 +333,7 @@ void RpcState::clear(RpcMutexUniqueLock nodeLock) {
     mNodeForAddress.clear(); // RpcState isn't reusable, but for future/explicit
 
     nodeLock.unlock();
+    mNodeCond.notify_all();
     temp.clear(); // explicit
 }
 
@@ -1504,6 +1516,7 @@ status_t RpcState::validateParcel(RpcSession& session, const Parcel& parcel,
 sp<IBinder> RpcState::tryEraseNode(RpcSession& session, RpcMutexUniqueLock nodeLock,
                                    std::map<uint64_t, BinderNode>::iterator& it) {
     bool shouldShutdown = false;
+    bool erasedNode = false;
 
     sp<IBinder> ref;
 
@@ -1514,6 +1527,7 @@ sp<IBinder> RpcState::tryEraseNode(RpcSession& session, RpcMutexUniqueLock nodeL
             LOG_ALWAYS_FATAL_IF(!it->second.asyncTodo.empty(),
                                 "Can't delete binder w/ pending async transactions");
             mNodeForAddress.erase(it);
+            erasedNode = true;
 
             if (mNodeForAddress.size() == 0) {
                 shouldShutdown = true;
@@ -1527,6 +1541,9 @@ sp<IBinder> RpcState::tryEraseNode(RpcSession& session, RpcMutexUniqueLock nodeL
         clear(std::move(nodeLock));
     } else {
         nodeLock.unlock(); // explicit
+        if (erasedNode) {
+            mNodeCond.notify_all();
+        }
     }
     // LOCK IS RELEASED
 

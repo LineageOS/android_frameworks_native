@@ -302,6 +302,8 @@ private:
     [[nodiscard]] bool nodeProgressAsyncNumber(BinderNode* node);
 
     RpcMutex mNodeMutex;
+    // Notified only when entries are removed from mNodeForAddress.
+    RpcConditionVariable mNodeCond;
     bool mTerminated = false;
     uint32_t mNextId = 0;
     // binders known by both sides of a session
