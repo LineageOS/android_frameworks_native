@@ -538,6 +538,13 @@ flag {
 } # use_last_vsync_predict
 
 flag {
+    name: "use_last_vsync_predict_v2"
+    namespace: "core_graphics"
+    description: "Optimized VSync prediction model with improved stability logic."
+    bug: "515850160"
+} # use_last_vsync_predict_v2
+
+flag {
   name: "vd_aware_scheduler"
   namespace: "core_graphics"
   description: "Extend scheduler with support for virtual displays"

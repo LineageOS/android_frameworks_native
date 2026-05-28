@@ -165,6 +165,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(use_content_priority_for_jank_classification);
     DUMP_ACONFIG_FLAG(use_experimental_jank_classification);
     DUMP_ACONFIG_FLAG(use_last_vsync_predict);
+    DUMP_ACONFIG_FLAG(use_last_vsync_predict_v2);
     DUMP_ACONFIG_FLAG(vd_aware_scheduler);
     DUMP_ACONFIG_FLAG(recompute_vsync_before_dispatch);
     DUMP_ACONFIG_FLAG(workload_hints_disabled);
@@ -365,6 +366,7 @@ FLAG_MANAGER_ACONFIG_FLAG(set_power_mode_async, "");
 FLAG_MANAGER_ACONFIG_FLAG(use_content_priority_for_jank_classification, "");
 FLAG_MANAGER_ACONFIG_FLAG(use_experimental_jank_classification, "");
 FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict, "debug.sf.use_last_vsync_predict");
+FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict_v2, "debug.sf.use_last_vsync_predict_v2");
 FLAG_MANAGER_ACONFIG_FLAG(vd_aware_scheduler, "");
 FLAG_MANAGER_ACONFIG_FLAG(recompute_vsync_before_dispatch,
                           "debug.sf.recompute_vsync_before_dispatch");

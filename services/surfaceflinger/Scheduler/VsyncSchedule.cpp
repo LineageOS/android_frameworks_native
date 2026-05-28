@@ -117,15 +117,23 @@ VsyncSchedule::TrackerPtr VsyncSchedule::createTracker(ftl::NonNull<DisplayModeP
     size_t minSamples = 6;
     const bool isVrr = modePtr->getVrrConfig().has_value();
     const bool hasPresentFences = features.test(Feature::kPresentFences);
-    if (FlagManager::getInstance().use_last_vsync_predict() && isVrr && hasPresentFences) {
-        ALOGI("%s: Using one sample prediction mode for display %s", __func__,
-              to_string(modePtr->getPhysicalDisplayId()).c_str());
-        historySize = 1;
-        minSamples = 1;
-    } else {
-        ALOGI("%s: Using default prediction mode for display %s", __func__,
-              to_string(modePtr->getPhysicalDisplayId()).c_str());
+
+    if (isVrr && hasPresentFences) {
+        if (FlagManager::getInstance().use_last_vsync_predict_v2()) {
+            // Establish a stable baseline by requiring at least 2 samples, handling potential
+            // drift from idle while maintaining the one-sample prediction algorithm.
+            historySize = 2;
+            minSamples = 2;
+        } else if (FlagManager::getInstance().use_last_vsync_predict()) {
+            historySize = 1;
+            minSamples = 1;
+        }
     }
+
+    const bool isOneSampleMode = historySize <= 2;
+    ALOGI("%s: Using %s prediction mode for display %s", __func__,
+          isOneSampleMode ? "one sample" : "default",
+          to_string(modePtr->getPhysicalDisplayId()).c_str());
 
     constexpr uint32_t kDiscardOutlierPercent = 20;
 
