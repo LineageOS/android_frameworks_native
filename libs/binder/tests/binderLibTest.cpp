@@ -2349,8 +2349,7 @@ TEST_F(BinderLibTest, BinderNetlinkFrozenReply) {
 
     EXPECT_EQ(NO_ERROR, IPCThreadState::self()->freeze(pid, true, 1000));
     binderNetlink.expect(getpid(), pid, BINDER_LIB_TEST_NOP_TRANSACTION, BR_FROZEN_REPLY);
-    EXPECT_EQ(FAILED_TRANSACTION,
-              m_server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
+    EXPECT_EQ(FROZEN_OBJECT, m_server->transact(BINDER_LIB_TEST_NOP_TRANSACTION, data, &reply));
     binderNetlink.waitEvent(10);
     EXPECT_EQ(TestBinderNetlink::FOUND, binderNetlink.getResult());
     EXPECT_EQ(NO_ERROR, IPCThreadState::self()->freeze(pid, false, 0));
