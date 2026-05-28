@@ -38,7 +38,8 @@ using OnTracingStartCallback =
         std::function<void(int inst_id, const void* config, size_t config_size)>;
 using OnTracingStopCallback =
         std::function<void(int inst_id, const void* config, size_t config_size)>;
-using OnProtoLogStateChangedCallback = std::function<void(const void* config, size_t config_size)>;
+using OnProtoLogStateChangedCallback =
+        std::function<void(const void* config, size_t config_size, uint64_t generation)>;
 
 namespace datasource {
 

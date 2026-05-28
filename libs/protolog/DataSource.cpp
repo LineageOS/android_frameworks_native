@@ -70,6 +70,7 @@ struct StateChangedCallbackInfo {
 std::vector<StartCallbackInfo> g_start_callbacks;
 std::vector<StopCallbackInfo> g_stop_callbacks;
 std::vector<StateChangedCallbackInfo> g_state_changed_callbacks;
+uint64_t g_config_generation{0};
 std::mutex g_callback_mutex;
 std::vector<datasource::InstanceContext> g_active_instances;
 
@@ -110,12 +111,22 @@ void UnregisterOnTracingInstanceStopCallback(CallbackHandle handle) {
 }
 
 CallbackHandle RegisterOnProtoLogStateChangedCallback(OnProtoLogStateChangedCallback cb) {
-    std::lock_guard<std::mutex> lock(g_callback_mutex);
-    CallbackHandle id = g_next_callback_id++;
-    g_state_changed_callbacks.push_back({id, cb});
+    CallbackHandle id;
+    std::vector<uint8_t> merged_config;
+    uint64_t generation;
+    {
+        std::lock_guard<std::mutex> lock(g_callback_mutex);
+        id = g_next_callback_id++;
+        g_state_changed_callbacks.push_back({id, cb});
+        merged_config = MergeActiveConfigurationsLocked();
+        generation = ++g_config_generation;
+    }
 
-    auto merged_config = MergeActiveConfigurationsLocked();
-    cb(merged_config.data(), merged_config.size());
+    // Drop the lock before invoking the callback to prevent JNI deadlocks.
+    // Pass the captured generation ID to allow the Java client to discard out-of-order stale
+    // configurations that might arise due to race conditions between registration and background
+    // lifecycle events.
+    cb(merged_config.data(), merged_config.size(), generation);
 
     return id;
 }
@@ -167,14 +178,12 @@ std::vector<uint8_t> MergeActiveConfigurationsLocked() {
             if (inst.config->tracing_mode == TracingMode::ENABLE_ALL) {
                 merged_mode = TracingMode::ENABLE_ALL;
             }
-            if (static_cast<uint32_t>(inst.config->default_log_from_level) <
-                static_cast<uint32_t>(merged_default_level)) {
+            if (inst.config->default_log_from_level < merged_default_level) {
                 merged_default_level = inst.config->default_log_from_level;
             }
             for (const auto& [group_name, group_cfg] : inst.config->group_configs) {
                 auto& merged_grp = merged_groups[group_name];
-                if (static_cast<uint32_t>(group_cfg.log_from) <
-                    static_cast<uint32_t>(merged_grp.log_from)) {
+                if (group_cfg.log_from < merged_grp.log_from) {
                     merged_grp.log_from = group_cfg.log_from;
                 }
                 if (group_cfg.collect_stacktrace) {
@@ -243,16 +252,18 @@ static void* OnSetupCb(struct PerfettoDsImpl* ds, PerfettoDsInstanceIndex inst_i
     std::vector<StartCallbackInfo> start_callbacks_copy;
     std::vector<StateChangedCallbackInfo> state_change_callbacks_copy;
     std::vector<uint8_t> merged_config;
+    uint64_t generation;
     {
         std::lock_guard<std::mutex> lock(g_callback_mutex);
         g_active_instances.push_back(*context);
         start_callbacks_copy = g_start_callbacks;
         merged_config = MergeActiveConfigurationsLocked();
         state_change_callbacks_copy = g_state_changed_callbacks;
+        generation = ++g_config_generation;
     }
 
     for (const auto& info : state_change_callbacks_copy) {
-        info.cb(merged_config.data(), merged_config.size());
+        info.cb(merged_config.data(), merged_config.size(), generation);
     }
 
     for (const auto& info : start_callbacks_copy) {
@@ -273,6 +284,7 @@ static void OnDestroyCb(struct PerfettoDsImpl*, void* user_arg, void* instance_s
     std::vector<StopCallbackInfo> stop_callbacks_copy;
     std::vector<StateChangedCallbackInfo> state_change_callbacks_copy;
     std::vector<uint8_t> merged_config;
+    uint64_t generation;
     {
         std::lock_guard<std::mutex> lock(g_callback_mutex);
         std::erase_if(g_active_instances,
@@ -280,6 +292,7 @@ static void OnDestroyCb(struct PerfettoDsImpl*, void* user_arg, void* instance_s
         stop_callbacks_copy = g_stop_callbacks;
         merged_config = MergeActiveConfigurationsLocked();
         state_change_callbacks_copy = g_state_changed_callbacks;
+        generation = ++g_config_generation;
     }
 
     for (const auto& info : stop_callbacks_copy) {
@@ -287,7 +300,7 @@ static void OnDestroyCb(struct PerfettoDsImpl*, void* user_arg, void* instance_s
     }
 
     for (const auto& info : state_change_callbacks_copy) {
-        info.cb(merged_config.data(), merged_config.size());
+        info.cb(merged_config.data(), merged_config.size(), generation);
     }
 
     delete context;

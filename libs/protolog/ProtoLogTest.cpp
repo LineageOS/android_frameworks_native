@@ -93,7 +93,7 @@ class ConfigWatcher {
 public:
     ConfigWatcher() {
         handle_ = RegisterOnProtoLogStateChangedCallback(
-                [this](const void* config, size_t config_size) {
+                [this](const void* config, size_t config_size, uint64_t /* generation */) {
                     std::lock_guard<std::mutex> lock(config_mutex_);
                     last_config_.assign(static_cast<const uint8_t*>(config),
                                         static_cast<const uint8_t*>(config) + config_size);
@@ -715,6 +715,34 @@ TEST_F_WITH_FLAGS(ProtoLogTest, MergeConfigurationsCorrectly_SessionStopped,
                    {{"Group1", perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_INFO, false}});
 
     session1->StopBlocking();
+}
+
+TEST_F_WITH_FLAGS(ProtoLogTest, StateChangeCallbackGenerationIncrements,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+    std::mutex mtx;
+    std::vector<uint64_t> generations;
+
+    CallbackHandle handle = RegisterOnProtoLogStateChangedCallback(
+            [&](const void* /* config */, size_t /* config_size */, uint64_t generation) {
+                std::lock_guard<std::mutex> lock(mtx);
+                generations.push_back(generation);
+            });
+
+    auto pl_cfg1 = CreateProtoLogConfig(perfetto::protos::ProtoLogConfig_TracingMode_DEFAULT,
+                                        perfetto::protos::ProtoLogLevel::PROTOLOG_LEVEL_WARN);
+    auto session1 = perfetto::Tracing::NewTrace();
+    session1->Setup(CreateTraceConfig(pl_cfg1));
+    session1->StartBlocking();
+
+    session1->StopBlocking();
+
+    UnregisterOnProtoLogStateChangedCallback(handle);
+
+    std::lock_guard<std::mutex> lock(mtx);
+    ASSERT_GE(generations.size(), 3U);
+    for (size_t i = 1; i < generations.size(); ++i) {
+        EXPECT_GT(generations[i], generations[i - 1]);
+    }
 }
 
 } // namespace protolog
