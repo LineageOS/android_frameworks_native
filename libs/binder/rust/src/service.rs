@@ -15,9 +15,9 @@
  */
 
 use crate::binder::{AsNative, FromIBinder, Strong};
-use crate::binder_impl::panic_if_poisoned;
 use crate::binder_impl::Mutex;
-use crate::error::{status_result, Result, StatusCode};
+use crate::binder_impl::panic_if_poisoned;
+use crate::error::{Result, StatusCode, status_result};
 use crate::proxy::SpIBinder;
 use crate::sys;
 // TODO(b/402766978) Add this back into vendor variants when the LLNDK symbols are supported
@@ -28,7 +28,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 #[cfg(not(feature = "std"))]
 use core::ffi::c_char;
-use core::ffi::{c_void, CStr};
+use core::ffi::{CStr, c_void};
 #[cfg(not(any(trusty, android_ndk, android_vendor, android_vndk)))]
 use libc::{pid_t, uid_t};
 #[cfg(feature = "std")]

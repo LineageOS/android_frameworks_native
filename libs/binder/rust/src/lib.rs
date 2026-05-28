@@ -121,7 +121,7 @@ use binder_ndk_sys as sys;
 
 pub use crate::binder_async::{BinderAsyncPool, BoxFuture};
 #[cfg(all(feature = "std", not(any(android_ndk, trusty))))]
-pub use accessor::{delegate_accessor, Accessor, AccessorProvider, ConnectionInfo};
+pub use accessor::{Accessor, AccessorProvider, ConnectionInfo, delegate_accessor};
 pub use binder::{BinderFeatures, FromIBinder, IBinder, Interface, Strong, Weak};
 pub use error::{ExceptionCode, IntoBinderResult, Status, StatusCode};
 pub use parcel::{ParcelFileDescriptor, Parcelable, ParcelableHolder};
@@ -130,16 +130,16 @@ pub use persistable_bundle::{PersistableBundle, ValueType};
 pub use proxy::{DeathRecipient, SpIBinder, WpIBinder};
 #[cfg(all(feature = "kernel_ipc", not(android_ndk)))]
 pub use service::{
-    add_service, check_interface, check_service, force_lazy_services_persist,
+    LazyServiceGuard, add_service, check_interface, check_service, force_lazy_services_persist,
     get_declared_instances, is_declared, is_handling_transaction, register_lazy_service,
-    wait_for_interface, wait_for_service, LazyServiceGuard,
+    wait_for_interface, wait_for_service,
 };
 // TODO(b/402766978) Once LLDNK symbols are supported in rust, this can be along with the rest
 // of the service symbols in vendor variants.
 #[cfg(all(feature = "kernel_ipc", not(any(android_ndk, android_vendor, android_vndk))))]
 pub use service::{
-    check_service_access, CHECK_ACCESS_PERMISSION_ADD, CHECK_ACCESS_PERMISSION_FIND,
-    CHECK_ACCESS_PERMISSION_LIST,
+    CHECK_ACCESS_PERMISSION_ADD, CHECK_ACCESS_PERMISSION_FIND, CHECK_ACCESS_PERMISSION_LIST,
+    check_service_access,
 };
 
 #[cfg(all(feature = "kernel_ipc", not(android_ndk)))]
@@ -157,9 +157,9 @@ pub type Result<T> = core::result::Result<T, Status>;
 /// without AIDL.
 pub mod binder_impl {
     pub use crate::binder::{
-        FunctionNames, IBinderInternal, InterfaceClass, LocalStabilityType, Remotable, Stability,
-        StabilityType, ToAsyncInterface, ToSyncInterface, TransactionCode, TransactionFlags,
-        VintfStabilityType, FIRST_CALL_TRANSACTION, FLAG_ONEWAY, LAST_CALL_TRANSACTION,
+        FIRST_CALL_TRANSACTION, FLAG_ONEWAY, FunctionNames, IBinderInternal, InterfaceClass,
+        LAST_CALL_TRANSACTION, LocalStabilityType, Remotable, Stability, StabilityType,
+        ToAsyncInterface, ToSyncInterface, TransactionCode, TransactionFlags, VintfStabilityType,
     };
     #[cfg(not(android_ndk))]
     pub use crate::binder::{FLAG_CLEAR_BUF, FLAG_PRIVATE_LOCAL};
@@ -167,9 +167,9 @@ pub mod binder_impl {
     pub use crate::error::status_t;
     pub use crate::native::Binder;
     pub use crate::parcel::{
-        BorrowedParcel, Deserialize, DeserializeArray, DeserializeOption, Parcel,
-        ParcelableMetadata, Serialize, SerializeArray, SerializeOption, UnstructuredParcelable,
-        NON_NULL_PARCELABLE_FLAG, NULL_PARCELABLE_FLAG,
+        BorrowedParcel, Deserialize, DeserializeArray, DeserializeOption, NON_NULL_PARCELABLE_FLAG,
+        NULL_PARCELABLE_FLAG, Parcel, ParcelableMetadata, Serialize, SerializeArray,
+        SerializeOption, UnstructuredParcelable,
     };
     pub use crate::proxy::{AssociateClass, Proxy};
 

@@ -16,12 +16,12 @@
 
 use crate::binder::Stability;
 use crate::binder::StabilityType;
-use crate::binder_impl::panic_if_poisoned;
 use crate::binder_impl::Mutex;
+use crate::binder_impl::panic_if_poisoned;
 use crate::error::StatusCode;
 use crate::parcel::{
-    BorrowedParcel, Deserialize, Parcel, Parcelable, Serialize, NON_NULL_PARCELABLE_FLAG,
-    NULL_PARCELABLE_FLAG,
+    BorrowedParcel, Deserialize, NON_NULL_PARCELABLE_FLAG, NULL_PARCELABLE_FLAG, Parcel,
+    Parcelable, Serialize,
 };
 
 use alloc::string::String;
@@ -29,7 +29,7 @@ use alloc::sync::Arc;
 use core::any::Any;
 use core::fmt::Debug;
 use core::marker::PhantomData;
-use downcast_rs::{impl_downcast, DowncastSync};
+use downcast_rs::{DowncastSync, impl_downcast};
 
 /// Metadata that `ParcelableHolder` needs for all parcelables.
 ///
