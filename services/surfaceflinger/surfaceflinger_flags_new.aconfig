@@ -414,6 +414,13 @@ flag {
 } # offload_gpu_composition
 
 flag {
+  name: "optimize_signaled_fence"
+  namespace: "core_graphics"
+  description: "Optimize sending signaled fences to HWC"
+  bug: "505721421"
+} # optimize_signaled_fence
+
+flag {
   name: "parse_edid_version_and_input_type_v2"
   namespace: "serviceability"
   description: "Extends the display information parsed and provided by SurfaceFlinger to include EDID version and input type."

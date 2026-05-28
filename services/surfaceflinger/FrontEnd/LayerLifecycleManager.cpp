@@ -287,6 +287,12 @@ void LayerLifecycleManager::applyTransactions(
             uint32_t oldRelativeParentId = layer->relativeParentId;
             uint32_t oldTouchCropId = layer->touchCropId;
             layer->merge(resolvedComposerState);
+            if (clientState.what & layer_state_t::eBufferChanged) {
+                layer->fenceSignaled =
+                        (transaction.latchedFenceState == LatchedFenceState::LatchedSignaled ||
+                         transaction.latchedFenceState ==
+                                 LatchedFenceState::DelayLatchFenceUnsignaled);
+            }
             layer->lastUpdateTime = transaction.postTime;
 
             if (layer->what & layer_state_t::eBackgroundColorChanged) {
