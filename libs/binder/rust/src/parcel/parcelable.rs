@@ -15,7 +15,7 @@
  */
 
 use crate::binder::{AsNative, FromIBinder, Interface, Stability, Strong};
-use crate::error::{status_result, status_t, Result, Status, StatusCode};
+use crate::error::{Result, Status, StatusCode, status_result, status_t};
 use crate::parcel::BorrowedParcel;
 use crate::proxy::SpIBinder;
 use crate::sys;
@@ -273,11 +273,7 @@ pub trait DeserializeOption: Deserialize {
     /// Deserialize an Option of this type from the given parcel.
     fn deserialize_option(parcel: &BorrowedParcel<'_>) -> Result<Option<Self>> {
         let null: i32 = parcel.read()?;
-        if null == NULL_PARCELABLE_FLAG {
-            Ok(None)
-        } else {
-            parcel.read().map(Some)
-        }
+        if null == NULL_PARCELABLE_FLAG { Ok(None) } else { parcel.read().map(Some) }
     }
 
     /// Deserialize an Option of this type from the given parcel onto the

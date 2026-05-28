@@ -20,7 +20,7 @@ use crate::binder::{
     AsNative, FromIBinder, IBinder, IBinderInternal, Interface, InterfaceClass, Strong,
     TransactionCode, TransactionFlags,
 };
-use crate::error::{status_result, Result, StatusCode};
+use crate::error::{Result, StatusCode, status_result};
 use crate::parcel::{
     BorrowedParcel, Deserialize, DeserializeArray, DeserializeOption, Parcel, Serialize,
     SerializeArray, SerializeOption,
@@ -177,7 +177,7 @@ impl SpIBinder {
 }
 
 pub mod unstable_api {
-    use super::{sys, SpIBinder};
+    use super::{SpIBinder, sys};
 
     /// A temporary API to allow the client to create a `SpIBinder` from a `sys::AIBinder`. This is
     /// needed to bridge RPC binder, which doesn't have Rust API yet.

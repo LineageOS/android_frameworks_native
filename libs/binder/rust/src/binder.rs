@@ -16,7 +16,7 @@
 
 //! Trait definitions for binder objects
 
-use crate::error::{status_t, Result, StatusCode};
+use crate::error::{Result, StatusCode, status_t};
 use crate::parcel::{BorrowedParcel, Parcel};
 use crate::proxy::{DeathRecipient, SpIBinder, WpIBinder};
 use crate::sys;
@@ -27,12 +27,12 @@ use alloc::string::String;
 use core::borrow::Borrow;
 use core::cmp::Ordering;
 use core::convert::TryFrom;
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{CStr, c_char, c_void};
 use core::fmt;
 use core::marker::PhantomData;
 use core::ops::Deref;
 use core::ptr;
-use downcast_rs::{impl_downcast, DowncastSync};
+use downcast_rs::{DowncastSync, impl_downcast};
 
 #[cfg(feature = "std")]
 use std::io::{Read, Write};

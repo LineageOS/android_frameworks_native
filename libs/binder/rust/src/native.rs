@@ -17,7 +17,7 @@
 #[cfg(not(android_ndk))]
 use crate::binder::Stability;
 use crate::binder::{AsNative, Interface, InterfaceClassMethods, Remotable, TransactionCode};
-use crate::error::{status_result, status_t, Result, StatusCode};
+use crate::error::{Result, StatusCode, status_result, status_t};
 use crate::parcel::{BorrowedParcel, Serialize};
 use crate::proxy::SpIBinder;
 use crate::sys;
