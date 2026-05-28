@@ -1215,7 +1215,9 @@ void SkiaRenderEngine::drawLayersInternal(
 
         const auto [bounds, roundRectClip] =
                 getBoundsAndClip(layer.geometry.boundaries, layer.geometry.roundedCornersCrop,
-                                 layer.geometry.roundedCornersRadii);
+                                 layer.isOpaqueWithClientRoundedCorners
+                                         ? layer.geometry.clientDrawnCornersRadii
+                                         : layer.geometry.roundedCornersRadii);
         if (mBlurFilter && layerSamplesBehind(layer, ctModifiesAlpha)) {
             // rect to be blurred in the coordinate space of blurInput
             SkRect blurRect = canvas->getTotalMatrix().mapRect(bounds.rect());
@@ -1567,16 +1569,25 @@ void SkiaRenderEngine::drawLayersInternal(
             // https://developer.android.com/reference/android/view/SurfaceControl.Builder#setOpaque(boolean)
             // Signal this with kUnknown_SkAlphaType, since kOpaque_SkAlphaType is a promise that
             // the image's contents are already opaque.
-            const auto alphaType = item.isOpaque              ? kUnknown_SkAlphaType :
-                                   item.usePremultipliedAlpha ? kPremul_SkAlphaType
-                                                              : kUnpremul_SkAlphaType;
+            SkAlphaType alphaType;
+            if (layer.isOpaqueWithClientRoundedCorners) {
+                alphaType = kUnknown_SkAlphaType;
+            } else {
+                alphaType = item.isOpaque            ? kUnknown_SkAlphaType
+                        : item.usePremultipliedAlpha ? kPremul_SkAlphaType
+                                                     : kUnpremul_SkAlphaType;
+            }
             sk_sp<SkImage> image =
                     imageTextureRef->makeImage(layerDataspace, alphaType, colorSpaceOptions);
             // If the image could not be created in such a way to respect item.isOpaque, then we
             // need to use a workaround where we treat the image as premultiplied and apply
             // SkBlendMode::kPlus with opaque black.
-            const bool useIsOpaqueWorkaround =
-                    item.isOpaque && image->alphaType() != kOpaque_SkAlphaType;
+            bool useIsOpaqueWorkaround;
+            if (layer.isOpaqueWithClientRoundedCorners) {
+                useIsOpaqueWorkaround = image->alphaType() != kOpaque_SkAlphaType;
+            } else {
+                useIsOpaqueWorkaround = item.isOpaque && image->alphaType() != kOpaque_SkAlphaType;
+            }
 
             auto texMatrix = getSkM44(item.textureTransform).asM33();
             // textureTansform was intended to be passed directly into a shader, so when

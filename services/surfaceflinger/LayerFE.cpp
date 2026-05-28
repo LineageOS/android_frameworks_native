@@ -153,6 +153,8 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     const auto& roundedCornerState = mSnapshot->roundedCorner;
     layerSettings.geometry.roundedCornersRadii = roundedCornerState.sfDrawnRadii;
     layerSettings.geometry.roundedCornersCrop = roundedCornerState.cropRect;
+    layerSettings.isOpaqueWithClientRoundedCorners = roundedCornerState.wouldBeOpaque;
+    layerSettings.geometry.clientDrawnCornersRadii = roundedCornerState.clientDrawnRadii;
 
     layerSettings.alpha = mSnapshot->alpha;
     layerSettings.sourceDataspace = mSnapshot->dataspace;
