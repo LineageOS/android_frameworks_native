@@ -131,4 +131,36 @@ TEST_F(DisplayEventListenerInvokerTest, callsListenerOnlyWhenAdded) {
     EXPECT_EQ(callCount, 1);
 }
 
+// Test that destroying DisplayEventListenerInvoker with pending callbacks
+// does not cause a use-after-free crash.
+TEST_F(DisplayEventListenerInvokerTest, destructionWithPendingCallbackDoesNotCrash) {
+    sp<DisplayEventListenerInvoker> localInvoker = sp<DisplayEventListenerInvoker>::make();
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    int callCount = 0;
+
+    localInvoker->addDisplayEventListener(sp<TestDisplayEventListener>::make(
+            [&](const sp<IBinder>&, gui::IDisplayEventListener::ModeChangeResult) {
+                std::scoped_lock lock{mutex};
+                callCount++;
+                cv.notify_one();
+            }));
+
+    auto applyToken = sp<BBinder>::make();
+    localInvoker->onDisplayModeChange(applyToken,
+                                      gui::IDisplayEventListener::ModeChangeResult::REJECTED);
+
+    // Destroy the invoker immediately on the main thread while the callback is still pending
+    // in the BackgroundExecutor queue.
+    localInvoker = nullptr;
+
+    // Flush the queue to trigger execution of the pending callback
+    // on the background executor thread.
+    BackgroundExecutor::getInstance().flushQueue();
+
+    // Succeeded without crashing.
+    SUCCEED();
+}
+
 } // namespace android
