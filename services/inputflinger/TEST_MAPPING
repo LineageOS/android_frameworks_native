@@ -21,9 +21,6 @@
       "name": "libpalmrejection_test"
     },
     {
-      "name": "InputTests"
-    },
-    {
       "name": "libinputservice_test"
     },
     {
@@ -154,6 +151,9 @@
   "presubmit-large": [
     {
       "name": "CtsInputTestCases"
+    },
+    {
+      "name": "InputTests"
     }
   ],
   "platinum-postsubmit": [
