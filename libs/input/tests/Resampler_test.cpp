@@ -1104,4 +1104,80 @@ TEST_F(ResamplerTest, StationaryPointerReusesPreviousPrediction) {
                                                        .isResampled = true}});
 }
 
+/**
+ * Verifies that interpolation updates the previous prediction, which is then
+ * used for history smoothing in a subsequent call.
+ */
+TEST_F(ResamplerTest, InterpolationUpdatesPredictionUsedForSmoothing) {
+    MotionEvent firstEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 2.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0, .x = 2.0f, .y = 3.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const InputMessage futureSample =
+            InputSample{15ms, {{.id = 0, .x = 3.0f, .y = 5.0f, .isResampled = false}}};
+
+    mResampler->resampleMotionEvent(17ms, firstEvent, &futureSample);
+
+    EXPECT_NEAR(firstEvent.getX(/*pointerIndex=*/0), 2.4f, EPSILON);
+    EXPECT_NEAR(firstEvent.getY(/*pointerIndex=*/0), 3.8f, EPSILON);
+
+    MotionEvent secondEvent =
+            InputStream{{InputSample{20ms,
+                                     {{.id = 0, .x = 2.0f, .y = 3.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(25ms, secondEvent, nullptr);
+
+    EXPECT_NEAR(secondEvent.getX(/*pointerIndex=*/0), 2.4f, EPSILON);
+    EXPECT_NEAR(secondEvent.getY(/*pointerIndex=*/0), 3.8f, EPSILON);
+}
+
+/**
+ * Verifies that predictions are invalidated when the pointer moves again,
+ * preventing stale predictions from being reused.
+ */
+TEST_F(ResamplerTest, PredictionInvalidatedWhenPointerMoves) {
+    MotionEvent firstEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 0.0f, .y = 0.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(16ms, firstEvent, nullptr);
+
+    MotionEvent secondEvent =
+            InputStream{{InputSample{15ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}},
+                         InputSample{20ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(26ms, secondEvent, nullptr);
+    EXPECT_NEAR(secondEvent.getX(0), 12.0f, EPSILON);
+
+    MotionEvent thirdEvent =
+            InputStream{{InputSample{25ms,
+                                     {{.id = 0, .x = 20.0f, .y = 20.0f, .isResampled = false}}},
+                         InputSample{30ms,
+                                     {{.id = 0, .x = 30.0f, .y = 30.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(36ms, thirdEvent, nullptr);
+    EXPECT_NEAR(thirdEvent.getX(/*pointerIndex=*/0), 32.0f, EPSILON);
+    EXPECT_NEAR(thirdEvent.getY(/*pointerIndex=*/0), 32.0f, EPSILON);
+
+    MotionEvent fourthEvent =
+            InputStream{{InputSample{35ms,
+                                     {{.id = 0, .x = 30.0f, .y = 30.0f, .isResampled = false}}},
+                         InputSample{40ms,
+                                     {{.id = 0, .x = 30.0f, .y = 30.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(46ms, fourthEvent, nullptr);
+
+    EXPECT_NE(fourthEvent.getX(0), 12.0f);
+}
+
 } // namespace android

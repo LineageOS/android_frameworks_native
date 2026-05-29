@@ -17,6 +17,7 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <chrono>
 #include <iterator>
 #include <map>
@@ -230,6 +231,11 @@ private:
     std::optional<Sample> mPreviousPrediction;
 
     /**
+     * Pointers that have a valid prediction.
+     */
+    std::bitset<MAX_POINTER_ID + 1> mResampleValidPointers;
+
+    /**
      * Reuse the previous prediction coordinates for a pointer if it has been stationary.
      */
     std::optional<PointerCoords> getStationaryPrediction(int32_t id) const;
@@ -283,19 +289,30 @@ private:
      * Iterates through motion event samples, and replaces real coordinates with resampled
      * coordinates to avoid jerkiness in certain conditions.
      */
-    void overwriteMotionEventSamples(MotionEvent& motionEvent) const;
+    void overwriteMotionEventSamples(MotionEvent& motionEvent);
 
     /**
-     * Overwrites with resampled data the pointer coordinates that did not move between motion event
-     * samples, that is, both x and y values are identical to mLastRealSample.
+     * Overwrites the coordinates of all samples (history and current) for a specific pointer
+     * in the provided `MotionEvent` using the `previousCoords`.
+     *
+     * This method is used to smooth the input stream and prevent jumps by applying the
+     * previous prediction coordinates to samples that meet either of the following conditions:
+     * 1. The sample's event time is strictly older than the previous prediction's event time.
+     * 2. The pointer is determined to have been stationary (its coordinates match the raw
+     *    coordinates of the previous sample).
+     *
+     * `rawPrevCoords` should contain the raw coordinates of the pointer from the sample
+     * immediately preceding the first sample in `motionEvent`'s history. If it is `std::nullopt`,
+     * stillness detection is skipped at the boundary, and only the time-based rule is applied
+     * until a valid previous coordinate is established by iterating through the history.
+     *
+     * If a sample is not older than the prediction and the pointer is detected to have moved,
+     * the method stops overwriting for subsequent samples and clears the pointer's bit in
+     * `mResampleValidPointers`.
      */
-    void overwriteStillPointers(MotionEvent& motionEvent, size_t sampleIndex) const;
-
-    /**
-     * Overwrites the pointer coordinates of a sample with event time older than
-     * that of mPreviousPrediction.
-     */
-    void overwriteOldPointers(MotionEvent& motionEvent, size_t sampleIndex) const;
+    void overwritePointerSamples(MotionEvent& motionEvent, size_t pointerIndex, uint32_t id,
+                                 const PointerCoords& previousCoords,
+                                 std::optional<PointerCoords> rawPrevCoords);
 
     inline static void addSampleToMotionEvent(const Sample& sample, MotionEvent& motionEvent);
 };
