@@ -62,16 +62,6 @@ flag {
 } # bugfix_clear_present_fence_when_display_off
 
 flag {
-  name: "bugfix_layer_caching_color_inversion_flickering"
-  namespace: "core_graphics"
-  description: "Fixes the flickering when turning on color inversion and the layer caching"
-  bug: "404903019"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-} # bugfix_layer_caching_color_inversion_flickering
-
-flag {
   name: "bugfix_on_display_mode_changed_display_id"
   namespace: "core_graphics"
   description: "Fix a bug to send the correct display id from onDisplayModeAndFrameRateOverridesChanged"

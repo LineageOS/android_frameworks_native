@@ -173,7 +173,6 @@ void FlagManager::dump(std::string& result) const {
 
     /// Trunk stable readonly flags ///
     /// IMPORTANT - please keep alphabetize to reduce merge conflicts
-    DUMP_ACONFIG_FLAG(bugfix_layer_caching_color_inversion_flickering);
     DUMP_ACONFIG_FLAG(bugfix_resize_virtual_display_surfaces);
     DUMP_ACONFIG_FLAG(cache_when_source_crop_layer_only_moved);
     DUMP_ACONFIG_FLAG(connected_display_hdr_v2);
@@ -327,8 +326,6 @@ FLAG_MANAGER_ACONFIG_FLAG(align_adpf_with_sf_opt_policy, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_apply_selected_mode_on_hotplug, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_content_requirements, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off, "");
-FLAG_MANAGER_ACONFIG_FLAG(bugfix_layer_caching_color_inversion_flickering,
-                          "debug.sf.layer_caching_color_inversion_flickering_fix");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_resize_virtual_display_surfaces, "");
 FLAG_MANAGER_ACONFIG_FLAG(color_transform_box_shadows_and_border, "");
