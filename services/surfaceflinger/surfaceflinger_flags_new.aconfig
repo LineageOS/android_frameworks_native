@@ -306,6 +306,16 @@ flag {
 } # hwc_buffer_override_skip
 
 flag {
+  name: "kawase2_off_critical_path"
+  namespace: "core_graphics"
+  description: "Pipelining Kawase blur passes off the critical composition path"
+  bug: "407753603"
+  metadata {
+    purpose: PURPOSE_FEATURE
+  }
+} # kawase2_off_critical_path
+
+flag {
   name: "layer_caching_allow_excluded_protected_layers"
   namespace: "core_graphics"
   description: "Allow layer caching when protected layers exist but exclude them from the cache itself"
