@@ -1933,7 +1933,8 @@ std::list<NotifyArgs> TouchInputMapper::dispatchHoverExit(nsecs_t when, nsecs_t 
                                                           ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     if (mSentHoverEnter &&
-        (mCurrentCookedState.cookedPointerData.hoveringIdBits.isEmpty() ||
+        (mCurrentCookedState.cookedPointerData.hoveringIdBits !=
+                 mLastCookedState.cookedPointerData.hoveringIdBits ||
          !mCurrentCookedState.cookedPointerData.touchingIdBits.isEmpty())) {
         int32_t metaState = getContext()->getGlobalMetaState();
         out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
