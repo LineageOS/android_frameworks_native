@@ -60,13 +60,11 @@ void SerializedPipelineKeyCache::ResetNumSaves() {
 }
 
 void SerializedPipelineKeyCache::Reset() {
-    std::lock_guard lock(sGraphiteSerializedPipelineKeyCache.mMutex);
+    sGraphiteSerializedPipelineKeyCache.resetForTesting();
+}
 
-    sGraphiteSerializedPipelineKeyCache.mInitialized = false;
-    sGraphiteSerializedPipelineKeyCache.mUnprotectedEpochOfSave = 0;
-    sGraphiteSerializedPipelineKeyCache.mUnprotectedKeys.clear();
-    sGraphiteSerializedPipelineKeyCache.mProtectedEpochOfSave = 0;
-    sGraphiteSerializedPipelineKeyCache.mProtectedKeys.clear();
+void SerializedPipelineKeyCache::WaitForSaveThreadToFinish() {
+    sGraphiteSerializedPipelineKeyCache.waitForSaveThreadToFinish();
 }
 
 void SerializedPipelineKeyCache::SetDriverVersion(uint32_t driverVersion) {

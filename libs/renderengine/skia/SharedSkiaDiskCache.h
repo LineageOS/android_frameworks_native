@@ -23,6 +23,7 @@
 
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 class SkData;
@@ -68,6 +69,17 @@ public:
     bool store(bool isProtected, uint32_t epochOfSave,
                std::vector<PipelineCallbackHandler::SerializedKeyInfo>&& pipelineKeysToSave)
             NO_THREAD_SAFETY_ANALYSIS;
+    /**
+     * Resets the cache state for testing fixtures.
+     */
+    void resetForTesting() EXCLUDES(mMutex);
+
+    /**
+     * Blocks until active background disk writes finish.
+     * Note: In production, save threads join automatically upon destruction (RAII Rule of Zero).
+     * This explicit wait is exposed strictly for GTest verification fixtures.
+     */
+    void waitForSaveThreadToFinish();
 
     bool removeSerializedKeyCacheFile() EXCLUDES(mMutex);
 
@@ -134,8 +146,10 @@ private:
      */
     std::string mFilename GUARDED_BY(mMutex);
 
-    friend class SerializedPipelineKeyCache; // for unit testing
-    friend class SharedSkiaDiskCacheUtils;   // for unit testing
+    std::jthread mSaveThread;
+
+    friend class SerializedPipelineKeyCache; // for overrideFilename for testing
+    friend class SharedSkiaDiskCacheUtils;   // used for unit testing
 };
 
 } /* namespace android::renderengine::skia */

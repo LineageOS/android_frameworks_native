@@ -42,6 +42,9 @@ public:
     static void ResetNumSaves() { SerializedPipelineKeyCache::ResetNumSaves(); }
 
     static void Reset() { SerializedPipelineKeyCache::Reset(); }
+    static void WaitForSaveThreadToFinish() {
+        SerializedPipelineKeyCache::WaitForSaveThreadToFinish();
+    }
 
     static void DisableSaves() { SerializedPipelineKeyCache::DisableSaves(); }
     static void EnableSaves() { SerializedPipelineKeyCache::EnableSaves(); }
@@ -221,7 +224,7 @@ TEST(SerializedPipelineKeyCacheTest, testSimpleRoundtrip) {
         SerializedPipelineKeyCacheTestUtils::EnableSaves();
         add(&handler2, 4);
 
-        std::this_thread::sleep_for(100ms);
+        SerializedPipelineKeyCacheTestUtils::WaitForSaveThreadToFinish();
 
         check_epochs(handler1, /* expectedEpoch= */ kAddWait,
                      /* expectedEpochOfLastSave= */ kAddWait);
@@ -294,8 +297,7 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
         // This will trigger the save
         add(&handler, 1);
 
-        // This should be plenty of time.
-        std::this_thread::sleep_for(100ms);
+        SerializedPipelineKeyCacheTestUtils::WaitForSaveThreadToFinish();
 
         check_epochs(handler, /* expectedEpoch= */ kAddWait,
                      /* expectedEpochOfLastSave= */ kAddWait);
@@ -388,7 +390,7 @@ TEST(SerializedPipelineKeyCacheTest, testOverwriteFile) {
         PipelineCallbackHandlerTestUtils::FastForward(&handler1, kAddWait);
         add(&handler1, i);
 
-        std::this_thread::sleep_for(100ms);
+        SerializedPipelineKeyCacheTestUtils::WaitForSaveThreadToFinish();
 
         check_saves(/* expectedNumSaves= */ i + 1);
 

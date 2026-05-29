@@ -64,6 +64,7 @@ private:
     static uint32_t NumSaves();                                    // for testing only
     static void ResetNumSaves();                                   // for testing only
     static void Reset();                                           // for testing only
+    static void WaitForSaveThreadToFinish();                       // for testing only
 
     /**
      * The singleton SerializedPipelineKeyCache object.
