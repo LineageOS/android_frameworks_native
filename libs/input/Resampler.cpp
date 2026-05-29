@@ -198,6 +198,56 @@ bool LegacyResampler::canInterpolate(const InputMessage& message) const {
     return true;
 }
 
+/**
+ * Returns the coordinates from the previous prediction for a pointer if it has been
+ * stationary.
+ *
+ * A pointer is considered stationary if its X and Y coordinates are identical in the last two
+ * samples of `mLatestSamples`. If this condition is met, and the pointer exists in
+ * `mPreviousPrediction`, this function returns the coordinates from `mPreviousPrediction`.
+ *
+ * This helps prevent jumps when a pointer stops moving but extrapolation had already
+ * predicted it further.
+ *
+ * Returns `std::nullopt` if:
+ * - There is no `mPreviousPrediction`.
+ * - `mLatestSamples` has fewer than 2 samples.
+ * - The pointer is missing from either of the last two samples in `mLatestSamples` or from
+ *   `mPreviousPrediction`.
+ * - The pointer's coordinates differ between the last two samples in `mLatestSamples`.
+ */
+std::optional<PointerCoords> LegacyResampler::getStationaryPrediction(int32_t id) const {
+    if (!mPreviousPrediction.has_value()) {
+        return std::nullopt;
+    }
+    if (mLatestSamples.size() < 2) {
+        return std::nullopt;
+    }
+    const Sample& sample2 = *(mLatestSamples.end() - 2);
+    const Sample& sample1 = *(mLatestSamples.end() - 1);
+
+    const auto p2 = sample2.pointerMap.find(PointerMap::PointerId{id});
+    const auto p1 = sample1.pointerMap.find(PointerMap::PointerId{id});
+
+    if (!p2.has_value() || !p1.has_value()) {
+        return std::nullopt;
+    }
+
+    if (!equalXY(p2->coords, p1->coords)) {
+        return std::nullopt;
+    }
+
+    const auto predPointer = mPreviousPrediction->pointerMap.find(PointerMap::PointerId{id});
+    if (!predPointer.has_value()) {
+        return std::nullopt;
+    }
+
+    LOG_IF(INFO, debugResampling())
+            << "Pointer ID: " << id << " stationary. Reusing prediction: ("
+            << predPointer->coords.getX() << ", " << predPointer->coords.getY() << ")";
+    return predPointer->coords;
+}
+
 std::optional<LegacyResampler::Sample> LegacyResampler::attemptInterpolation(
         nanoseconds resampleTime, const InputMessage& futureMessage) const {
     if (!canInterpolate(futureMessage)) {
@@ -218,6 +268,13 @@ std::optional<LegacyResampler::Sample> LegacyResampler::attemptInterpolation(
         if (std::optional<Pointer> futureSamplePointer =
                     futureSample.pointerMap.find(PointerMap::PointerId{pointer.properties.id});
             futureSamplePointer.has_value()) {
+            if (const auto stationaryCoords = getStationaryPrediction(pointer.properties.id);
+                stationaryCoords.has_value()) {
+                // Reuse prediction for stationary pointers.
+                resampledPointerMap.insert(Pointer{pointer.properties, *stationaryCoords});
+                continue;
+            }
+
             const PointerCoords& resampledCoords =
                     calculateResampledCoords(pointer.coords, futureSamplePointer->coords, alpha);
             resampledPointerMap.insert(Pointer{pointer.properties, resampledCoords});
@@ -290,6 +347,13 @@ std::optional<LegacyResampler::Sample> LegacyResampler::attemptExtrapolation(
         if (std::optional<Pointer> pastSamplePointer =
                     pastSample.pointerMap.find(PointerMap::PointerId{pointer.properties.id});
             pastSamplePointer.has_value()) {
+            if (const auto stationaryCoords = getStationaryPrediction(pointer.properties.id);
+                stationaryCoords.has_value()) {
+                // Reuse prediction for stationary pointers.
+                resampledPointerMap.insert(Pointer{pointer.properties, *stationaryCoords});
+                continue;
+            }
+
             const PointerCoords& resampledCoords =
                     calculateResampledCoords(pastSamplePointer->coords, pointer.coords, alpha);
             resampledPointerMap.insert(Pointer{pointer.properties, resampledCoords});

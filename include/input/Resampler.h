@@ -230,6 +230,11 @@ private:
     std::optional<Sample> mPreviousPrediction;
 
     /**
+     * Reuse the previous prediction coordinates for a pointer if it has been stationary.
+     */
+    std::optional<PointerCoords> getStationaryPrediction(int32_t id) const;
+
+    /**
      * Adds up to mLatestSamples.capacity() of motionEvent's latest samples to mLatestSamples. If
      * motionEvent has fewer samples than mLatestSamples.capacity(), then the available samples are
      * added to mLatestSamples.

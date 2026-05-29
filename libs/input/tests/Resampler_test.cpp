@@ -1061,4 +1061,47 @@ TEST_F(ResamplerTest, OverwriteOldPointersKeepsRelativeAxes) {
                                                        {AMOTION_EVENT_AXIS_RELATIVE_Y, 4}}}});
 }
 
+TEST_F(ResamplerTest, StationaryPointerReusesPreviousPrediction) {
+    // Establish previous prediction by extrapolating a moving pointer.
+    MotionEvent firstMotionEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 0.0f, .y = 0.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const MotionEvent originalFirstMotionEvent = firstMotionEvent;
+    // Extrapolate for 11ms (frameTime = 16ms).
+    // alpha = (11 - 5)/(10 - 5) = 1.2
+    // Expected resampled coord: 0.0 + 1.2 * (10.0 - 0.0) = 12.0
+    mResampler->resampleMotionEvent(16ms, firstMotionEvent, nullptr);
+
+    // Verify first event is resampled to (12.0, 12.0)
+    assertMotionEventIsResampledAndCoordsNear(originalFirstMotionEvent, firstMotionEvent,
+                                              {Pointer{.id = 0,
+                                                       .x = 12.0f,
+                                                       .y = 12.0f,
+                                                       .isResampled = true}});
+
+    // Send a second motion event where the pointer is stationary between two samples.
+    MotionEvent secondMotionEvent =
+            InputStream{{InputSample{15ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}},
+                         InputSample{20ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const MotionEvent originalSecondMotionEvent = secondMotionEvent;
+    // Extrapolate for 21ms (frameTime = 26ms).
+    // Since the pointer was stationary between 15ms and 20ms,
+    // it should reuse the previous prediction of (12.0, 12.0) instead of staying at (10.0, 10.0).
+    mResampler->resampleMotionEvent(26ms, secondMotionEvent, nullptr);
+
+    // Verify second event is resampled to (12.0, 12.0)
+    assertMotionEventIsResampledAndCoordsNear(originalSecondMotionEvent, secondMotionEvent,
+                                              {Pointer{.id = 0,
+                                                       .x = 12.0f,
+                                                       .y = 12.0f,
+                                                       .isResampled = true}});
+}
+
 } // namespace android
