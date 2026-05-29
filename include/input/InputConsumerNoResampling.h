@@ -274,6 +274,32 @@ private:
      * @return {} on success, or an unexpected error code if dispatching to the callback fails.
      */
     std::expected<void, status_t> handleMessage(const InputMessage& msg) const;
+
+    /**
+     * Invokes a callback on the promoted `InputConsumerCallbacks`.
+     *
+     * This helper promotes the weak reference to the callbacks and ensures that the
+     * `InputChannel` is still valid before and after the callback is invoked.
+     *
+     * Checking `mChannel` after the callback is necessary because the callback itself
+     * may call `stopProcessing()`, which nullifies `mChannel`.
+     */
+    template <typename Func>
+    std::expected<void, status_t> invokeCallback(Func&& func) const {
+        if (mChannel == nullptr) {
+            return std::unexpected(DEAD_OBJECT);
+        }
+        sp<InputConsumerCallbacks> callbacks = mCallbacks.promote();
+        LOG_ALWAYS_FATAL_IF(!callbacks,
+                            "InputConsumerCallbacks was destroyed before "
+                            "InputConsumerNoResampling");
+        std::expected<void, status_t> callbackResult = func(callbacks);
+        // Check if the callback called "stopProcessing".
+        if (mChannel == nullptr) {
+            return std::unexpected(DEAD_OBJECT);
+        }
+        return callbackResult;
+    }
     /**
      * Batched InputMessages, per deviceId.
      * For each device, we are storing a queue of batched messages. These will all be collapsed into

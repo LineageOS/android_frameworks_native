@@ -303,6 +303,10 @@ int InputConsumerNoResampling::handleReceiveCallback(int events) {
         handledEvents |= ALOOPER_EVENT_INPUT;
     }
 
+    if (mChannel == nullptr) {
+        return REMOVE_CALLBACK;
+    }
+
     if (events & ALOOPER_EVENT_OUTPUT) {
         processOutboundEvents();
         handledEvents |= ALOOPER_EVENT_OUTPUT;
@@ -488,8 +492,8 @@ std::expected<void, status_t> InputConsumerNoResampling::consumeMessage(const In
             }
             if (canResample &&
                 (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL)) {
-                LOG_IF(INFO, mResamplers.erase(deviceId) == 0)
-                        << deviceId << "does not exist in mResamplers";
+                const size_t erased = mResamplers.erase(deviceId);
+                LOG_IF(INFO, erased == 0) << deviceId << " does not exist in mResamplers";
             }
             return handleMessage(msg);
         }
@@ -525,7 +529,7 @@ void InputConsumerNoResampling::consumeMessages() {
             break;
         }
 
-        auto consumeResult = consumeMessage(*result);
+        std::expected<void, status_t> consumeResult = consumeMessage(*result);
         if (!consumeResult.has_value()) {
             // Break the consumption loop and return early to allow JNI exception to propagate to
             // Java
@@ -537,9 +541,6 @@ void InputConsumerNoResampling::consumeMessages() {
 }
 
 void InputConsumerNoResampling::notifyBatchedInputPending() {
-    sp<InputConsumerCallbacks> callbacks = mCallbacks.promote();
-    LOG_ALWAYS_FATAL_IF(!callbacks,
-                        "InputConsumerCallbacks was destroyed before InputConsumerNoResampling");
     // We need to carefully notify the InputConsumerCallbacks about the pending batch. The receiver
     // could choose to consume all events when notified about the batch. That means that the
     // "mBatches" variable could change when 'InputConsumerCallbacks::onBatchedInputEventPending' is
@@ -556,7 +557,10 @@ void InputConsumerNoResampling::notifyBatchedInputPending() {
                     return pair.second.front().body.motion.source == source;
                 });
         if (sourceStillRemaining) {
-            std::expected<void, status_t> result = callbacks->onBatchedInputEventPending(source);
+            std::expected<void, status_t> result =
+                    invokeCallback([&](sp<InputConsumerCallbacks> callbacks) {
+                        return callbacks->onBatchedInputEventPending(source);
+                    });
             if (!result.has_value()) {
                 break;
             }
@@ -566,18 +570,19 @@ void InputConsumerNoResampling::notifyBatchedInputPending() {
 
 std::expected<void, status_t> InputConsumerNoResampling::handleMessage(
         const InputMessage& msg) const {
-    sp<InputConsumerCallbacks> callbacks = mCallbacks.promote();
-    LOG_ALWAYS_FATAL_IF(!callbacks,
-                        "InputConsumerCallbacks was destroyed before InputConsumerNoResampling");
     switch (msg.header.type) {
         case InputMessage::Type::KEY: {
             std::unique_ptr<KeyEvent> keyEvent = createKeyEvent(msg);
-            return callbacks->onKeyEvent(std::move(keyEvent), msg.header.seq);
+            return invokeCallback([&](sp<InputConsumerCallbacks> callbacks) {
+                return callbacks->onKeyEvent(std::move(keyEvent), msg.header.seq);
+            });
         }
 
         case InputMessage::Type::MOTION: {
             std::unique_ptr<MotionEvent> motionEvent = createMotionEvent(msg);
-            return callbacks->onMotionEvent(std::move(motionEvent), msg.header.seq);
+            return invokeCallback([&](sp<InputConsumerCallbacks> callbacks) {
+                return callbacks->onMotionEvent(std::move(motionEvent), msg.header.seq);
+            });
         }
 
         case InputMessage::Type::FINISHED:
@@ -590,22 +595,30 @@ std::expected<void, status_t> InputConsumerNoResampling::handleMessage(
 
         case InputMessage::Type::FOCUS: {
             std::unique_ptr<FocusEvent> focusEvent = createFocusEvent(msg);
-            return callbacks->onFocusEvent(std::move(focusEvent), msg.header.seq);
+            return invokeCallback([&](sp<InputConsumerCallbacks> callbacks) {
+                return callbacks->onFocusEvent(std::move(focusEvent), msg.header.seq);
+            });
         }
 
         case InputMessage::Type::CAPTURE: {
             std::unique_ptr<CaptureEvent> captureEvent = createCaptureEvent(msg);
-            return callbacks->onCaptureEvent(std::move(captureEvent), msg.header.seq);
+            return invokeCallback([&](sp<InputConsumerCallbacks> callbacks) {
+                return callbacks->onCaptureEvent(std::move(captureEvent), msg.header.seq);
+            });
         }
 
         case InputMessage::Type::DRAG: {
             std::unique_ptr<DragEvent> dragEvent = createDragEvent(msg);
-            return callbacks->onDragEvent(std::move(dragEvent), msg.header.seq);
+            return invokeCallback([&](sp<InputConsumerCallbacks> callbacks) {
+                return callbacks->onDragEvent(std::move(dragEvent), msg.header.seq);
+            });
         }
 
         case InputMessage::Type::TOUCH_MODE: {
             std::unique_ptr<TouchModeEvent> touchModeEvent = createTouchModeEvent(msg);
-            return callbacks->onTouchModeEvent(std::move(touchModeEvent), msg.header.seq);
+            return invokeCallback([&](sp<InputConsumerCallbacks> callbacks) {
+                return callbacks->onTouchModeEvent(std::move(touchModeEvent), msg.header.seq);
+            });
         }
     }
     return {/* OK */};
@@ -661,9 +674,6 @@ InputConsumerNoResampling::createBatchedMotionEvent(const std::optional<nsecs_t>
 std::expected<bool, status_t> InputConsumerNoResampling::consumeBatchedInputEvents(
         std::optional<DeviceId> deviceId, std::optional<nsecs_t> requestedFrameTime) {
     ensureCalledOnLooperThread(__func__);
-    sp<InputConsumerCallbacks> callbacks = mCallbacks.promote();
-    LOG_ALWAYS_FATAL_IF(!callbacks,
-                        "InputConsumerCallbacks was destroyed before InputConsumerNoResampling");
     bool producedEvents = false;
 
     for (auto deviceIdIter = (deviceId.has_value()) ? (mBatches.find(*deviceId))
@@ -674,7 +684,9 @@ std::expected<bool, status_t> InputConsumerNoResampling::consumeBatchedInputEven
         if (motion != nullptr) {
             LOG_ALWAYS_FATAL_IF(!firstSeqForBatch.has_value());
             std::expected<void, status_t> result =
-                    callbacks->onMotionEvent(std::move(motion), *firstSeqForBatch);
+                    invokeCallback([&](sp<InputConsumerCallbacks> callbacks) {
+                        return callbacks->onMotionEvent(std::move(motion), *firstSeqForBatch);
+                    });
             if (!result.has_value()) {
                 return std::unexpected(result.error());
             }
