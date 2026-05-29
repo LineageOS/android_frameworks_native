@@ -34,10 +34,13 @@
 #include <renderengine/RenderEngine.h>
 #include <sys/types.h>
 #include <utils/Errors.h>
+#include "AutoBackendTexture.h"
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "AutoBackendTexture.h"
 #include "BoxShadowUtils.h"
@@ -48,6 +51,7 @@
 #include "filters/BlurFilter.h"
 #include "filters/EdgeExtensionShaderFactory.h"
 #include "filters/GainmapFactory.h"
+#include "filters/LayerSwapChain.h"
 #include "filters/LutShader.h"
 #include "filters/MouriMap.h"
 #include "filters/RuntimeEffectManager.h"
@@ -83,6 +87,32 @@ struct BlurCacheKey {
     };
 };
 
+// BlurSwapChainKey uniquely identifies an active blur session.
+//
+// Since blurs can be rendered on multiple displays, by multiple layers,
+// and potentially within multiple sub-regions of a single layer, this key combines:
+// - displayId: The target display.
+// - uniqueLayerId: The SurfaceFlinger layer ID.
+// - regionIndex: The specific blur region (-1 for main background, 0+ for sub-regions).
+//
+// This ensures that each independent blur session maps to its own
+// isolated LayerSwapChain, preventing rendering artifacts and state corruption
+// during multi-threaded composition.
+struct BlurSwapChainKey {
+    std::string displayId;
+    std::optional<uint32_t> uniqueLayerId;
+    int32_t regionIndex; // -1 for main background, 0+ for sub-regions
+
+    bool operator==(const BlurSwapChainKey&) const = default;
+
+    struct Hash {
+        std::size_t operator()(const BlurSwapChainKey& key) const {
+            size_t optHash = std::hash<std::optional<uint32_t>>{}(key.uniqueLayerId);
+            return android::hashCombine(key.displayId, optHash, key.regionIndex);
+        }
+    };
+};
+
 struct CachedBlurData {
     nsecs_t lastUpdateTimestamp;
     sk_sp<SkImage> image;
@@ -90,6 +120,12 @@ struct CachedBlurData {
 };
 
 class SkiaRenderEngine : public RenderEngine {
+private:
+    // This must be declared first so it is destroyed last, outliving the GPU contexts
+    // and blur swapchains which register cleanup callbacks with mTextureCleanupMgr during
+    // destruction.
+    AutoBackendTexture::CleanupManager mTextureCleanupMgr;
+
 public:
     static std::unique_ptr<SkiaRenderEngine> create(const RenderEngineCreationArgs& args);
     SkiaRenderEngine(Threaded, PixelFormat pixelFormat, BlurAlgorithm);
@@ -283,8 +319,7 @@ private:
 
     const PixelFormat mDefaultPixelFormat;
 
-    // Identifier used for various mappings of layers to various
-    // textures or shaders
+    // Identifier used for various mappings of layers to various textures or shaders
     using GraphicBufferId = uint64_t;
 
     // Number of external holders of ExternalTexture references, per GraphicBuffer ID.
@@ -292,7 +327,6 @@ private:
             GUARDED_BY(mRenderingMutex);
     std::unordered_map<GraphicBufferId, std::shared_ptr<AutoBackendTexture::LocalRef>> mTextureCache
             GUARDED_BY(mRenderingMutex);
-    AutoBackendTexture::CleanupManager mTextureCleanupMgr GUARDED_BY(mRenderingMutex);
 
     // Object to capture commands sent to Skia.
     SkiaCapture mCapture;
@@ -307,7 +341,7 @@ private:
     StretchShaderFactory mStretchShaderFactory = StretchShaderFactory(mRuntimeEffectManager);
 
     sp<Fence> mLastDrawFence;
-    BlurFilter* mBlurFilter = nullptr;
+    std::unique_ptr<BlurFilter> mBlurFilter = nullptr;
 
     // Mutex guarding rendering operations, so that internal state related to
     // rendering that is potentially modified by multiple threads is guaranteed thread-safe.
@@ -325,6 +359,9 @@ private:
     // Persistent blur cache, which can be used to avoid generating blurs on every frame.
     std::unordered_map<BlurCacheKey, CachedBlurData, BlurCacheKey::Hash> mPersistentBlurCache;
 
+    std::unordered_map<BlurSwapChainKey, std::shared_ptr<LayerSwapChain>, BlurSwapChainKey::Hash>
+            mActiveBlurSwapChains;
+    std::unordered_map<std::string, uint64_t> mDisplayFrameNumbers;
     OoprRenderFuncs mOoprFuncs;
 };
 

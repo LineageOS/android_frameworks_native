@@ -24,6 +24,7 @@
 #include "../AutoBackendTexture.h"
 #include "../debug/SkiaCapture.h"
 #include "BlurFilter.h"
+#include "LayerSwapChain.h"
 #include "RuntimeEffectManager.h"
 
 namespace android {
@@ -41,33 +42,42 @@ using android::hardware::graphics::common::V1_2::BufferUsage;
  */
 class KawaseBlurDualFilterV2 : public BlurFilter {
 public:
-    static constexpr int kMaxSurfaces = 4;
+    static constexpr int kMaxDownscaleSurfaces = 4;
     static constexpr float kInverseInputScale = 1.0f / kInputScale;
     static constexpr float kScales[kMaxSurfaces] = {1 * kInverseInputScale, 2 * kInverseInputScale,
-                                                    4 * kInverseInputScale, 8 * kInverseInputScale};
+                                                    4 * kInverseInputScale, 8 * kInverseInputScale,
+                                                    1 * kInverseInputScale, 1 * kInverseInputScale};
 
-    explicit KawaseBlurDualFilterV2(RuntimeEffectManager& effectManager,
-                                    const SkiaCapture& capture);
+    explicit KawaseBlurDualFilterV2(RuntimeEffectManager& effectManager, const SkiaCapture& capture,
+                                    AutoBackendTexture::CleanupManager& cleanupMgr);
     virtual ~KawaseBlurDualFilterV2() {}
+
+    virtual bool swapChains(LayerSwapChain* swapChain = nullptr) override;
+    virtual void firstFrame(LayerSwapChain* swapChain = nullptr) override;
+    bool supportsPipelining() const override { return true; }
+
+    struct FilterParams {
+        int passes;
+        float depth;
+        float step;
+    };
+    static FilterParams calculateFilterParams(uint32_t blurRadius);
 
     // Execute blur, saving it to a texture
     sk_sp<SkImage> generateTemporaryImage(SkiaGpuContext* context, const DisplaySettings& display,
                                           const uint32_t radius, const sk_sp<SkImage> blurInput,
-                                          const SkRect& blurRect) const override;
+                                          const SkRect& blurRect,
+                                          LayerSwapChain* swapChain = nullptr) const override;
 
-    bool areBuffersPreallocated(const SkiaGpuContext* context, ui::Size displaySize) const override;
+    bool areBuffersPreallocated(const SkiaGpuContext* context, ui::Size displaySize,
+                                LayerSwapChain* chain = nullptr) const override;
     // Note: the buffer preallocation code path is never enabled for the unprotected context on
     // GaneshGL due to performance reasons (nuance around texture copying logic for wrapped AHBs).
     // It can be enabled for the protected context on GaneshGL for memory savings, as protected
     // memory is extremely limited.
-    void preallocateBuffers(SkiaGpuContext* context, ui::Size size) override;
-    void clearPreallocatedBuffers(SkiaGpuContext* context) override {
-        auto& preallocatedTextures =
-                context->supportsProtectedContent() ? mProtectedTextures : mUnprotectedTextures;
-        for (int i = 0; i < kMaxSurfaces; i++) {
-            preallocatedTextures[i] = nullptr;
-        }
-    }
+    std::vector<std::shared_ptr<AutoBackendTexture::LocalRef>> allocateBuffers(
+            SkiaGpuContext* context, ui::Size size, bool isProtected) override;
+    void clearPreallocatedBuffers(SkiaGpuContext* /* context */) override {}
 
 private:
     static constexpr uint64_t kUnprotectedUsageFlags =
@@ -79,15 +89,7 @@ private:
     sk_sp<SkRuntimeEffect> mHalfResDownSampleBlurEffect;
     sk_sp<SkRuntimeEffect> mUpSampleBlurEffect;
 
-    AutoBackendTexture::CleanupManager mTextureCleanupMgr GUARDED_BY(mRenderingMutex);
-    // Mutex guarding rendering operations, so that internal state related to
-    // rendering that is potentially modified by multiple threads is guaranteed thread-safe.
-    mutable std::mutex mRenderingMutex;
-    std::shared_ptr<AutoBackendTexture::LocalRef> mUnprotectedTextures[kMaxSurfaces];
-    std::shared_ptr<AutoBackendTexture::LocalRef> mProtectedTextures[kMaxSurfaces];
-    ui::Size mUnprotectedDisplaySize;
-    ui::Size mProtectedDisplaySize;
-
+    AutoBackendTexture::CleanupManager& mTextureCleanupMgr;
     const SkiaCapture& mCapture;
 
     void blurInto(const sk_sp<SkSurface>& drawSurface, const int destWidth,
@@ -99,6 +101,10 @@ private:
                   const SkIRect& srcRect, const SkMatrix& srcRectToInputMatrix,
                   const bool inputEdgesNeedClamp, const float radius, const float alpha,
                   const sk_sp<SkRuntimeEffect>&, const char* label) const;
+
+    void executeCascadeBlur(sk_sp<SkSurface> surfaces[], const SkImageInfo imageInfos[],
+                            const int filterPasses, const float filterDepth, const float step,
+                            const bool usesPreallocatedTextures) const;
 };
 
 } // namespace skia
