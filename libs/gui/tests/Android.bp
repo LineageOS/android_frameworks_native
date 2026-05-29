@@ -106,6 +106,7 @@ cc_test {
         "libgui",
         "libgui_test_server_aidl-cpp",
         "libinput",
+        "libjnigraphics",
         "libnativedisplay",
     ],
 

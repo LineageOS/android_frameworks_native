@@ -16,9 +16,15 @@
 
 #include "GLTest.h"
 
+#include <android/bitmap.h>
 #include <gui/Surface.h>
 
+#include <GLES/gl.h>
 #include <GLES2/gl2.h>
+#include <android-base/stringprintf.h>
+#include <android-base/unique_fd.h>
+#include <android/data_space.h>
+#include <ios>
 
 namespace android {
 
@@ -164,6 +170,51 @@ EGLint GLTest::getSurfaceHeight() {
 EGLSurface GLTest::createWindowSurface(EGLDisplay display, EGLConfig config,
                                        sp<ANativeWindow>& window) const {
     return eglCreateWindowSurface(display, config, window.get(), nullptr);
+}
+
+void GLTest::dumpPixels(std::string baseFilename, int width, int height) {
+    std::string fileName = base::StringPrintf("/data/local/tmp/libgui_test/DebugImages/%s.png",
+                                              baseFilename.c_str());
+
+    std::vector<GLubyte> pixels(width * height * 4);
+    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    GLenum err = glGetError();
+    if (err != GL_NO_ERROR) {
+        ADD_FAILURE() << "Error reading from GL while dumping pixels: " << std::hex << err;
+        return;
+    }
+
+    // Flip the rows of the image, since GL gives images where (0,0) is in the top right.
+    for (int h = 0; h < height / 2; h++) {
+        std::swap_ranges(pixels.data() + h * width * 4, pixels.data() + (h + 1) * width * 4,
+                         pixels.data() + (height - h - 1) * width * 4);
+    }
+
+    AndroidBitmapInfo info;
+    info.format = ANDROID_BITMAP_FORMAT_RGBA_8888;
+    info.width = width;
+    info.height = height;
+    info.stride = width * 4;
+    info.flags = ANDROID_BITMAP_FLAGS_ALPHA_UNPREMUL;
+
+    base::unique_fd fd(open(fileName.c_str(), O_WRONLY | O_CREAT, 0x644));
+    if (!fd.ok()) {
+        ADD_FAILURE() << "Unable to create pixel dump file: " << fileName;
+        return;
+    }
+    int result =
+            AndroidBitmap_compress(&info, ADATASPACE_STANDARD_BT709 | ADATASPACE_TRANSFER_GAMMA2_2,
+                                   pixels.data(), ANDROID_BITMAP_COMPRESS_FORMAT_PNG, 100, &fd,
+                                   [](void* fd, const void* data, size_t inSize) {
+                                       return ((int)inSize) ==
+                                               write(static_cast<base::unique_fd*>(fd)->get(), data,
+                                                     inSize);
+                                   });
+    if (result != NO_ERROR) {
+        ADD_FAILURE() << "Unable to output png, error: " << result;
+    } else {
+        ALOGD("Image file created: %s", fileName.c_str());
+    }
 }
 
 ::testing::AssertionResult GLTest::checkPixel(int x, int y,
