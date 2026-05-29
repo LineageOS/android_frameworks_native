@@ -228,3 +228,13 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 }
+
+flag {
+  name: "enforce_dispose_before_finalize"
+  namespace: "input"
+  description: "This enforces that dispose has been called on the InputEventReceiver prior to finalizing"
+  bug: "517962602"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
