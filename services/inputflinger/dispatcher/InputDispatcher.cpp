@@ -4762,6 +4762,10 @@ void InputDispatcher::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
     onWindowInfosChanged(args.update);
 }
 
+void InputDispatcher::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    // TODO(b/512872501): Replace setDisplayTopology with this.
+}
+
 void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
     LOG_IF(INFO, debugInboundEventDetails())
             << "notifyKey - id=" << args.id << ", eventTime=" << args.eventTime

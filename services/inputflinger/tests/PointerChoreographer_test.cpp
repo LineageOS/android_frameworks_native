@@ -236,7 +236,8 @@ TEST_F(PointerChoreographerTest, ForwardsArgsToInnerListener) {
                     NotifySwitchArgs{},
                     NotifyDeviceResetArgs{},
                     NotifyPointerCaptureChangedArgs{},
-                    NotifyVibratorStateArgs{}};
+                    NotifyVibratorStateArgs{},
+                    NotifyDisplayTopologyArgs{}};
 
     for (auto notifyArgs : allArgs) {
         mChoreographer.notify(notifyArgs);
@@ -268,6 +269,9 @@ TEST_F(PointerChoreographerTest, ForwardsArgsToInnerListener) {
                                    },
                                    [&](const NotifyVibratorStateArgs& args) {
                                        mTestListener.assertNotifyVibratorStateWasCalled();
+                                   },
+                                   [&](const NotifyDisplayTopologyArgs& args) {
+                                       mTestListener.assertNotifyDisplayTopologyWasCalled();
                                    },
                            },
                            notifyArgs));

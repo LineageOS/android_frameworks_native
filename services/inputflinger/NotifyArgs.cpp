@@ -227,6 +227,9 @@ const std::string toString(const NotifyArgs& args) {
             [&](const NotifyVibratorStateArgs&) -> std::string {
                 return "NotifyVibratorStateArgs";
             },
+            [&](const NotifyDisplayTopologyArgs&) -> std::string {
+                return "NotifyDisplayTopologyArgs";
+            },
     };
     return std::visit(toStringVisitor, args);
 }

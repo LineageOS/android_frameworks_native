@@ -74,6 +74,10 @@ void InputFilter::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
     mNextListener.notify(args);
 }
 
+void InputFilter::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    mNextListener.notify(std::move(args));
+}
+
 void InputFilter::notifyKey(const NotifyKeyArgs& args) {
     if (isFilterEnabled()) {
         LOG_ALWAYS_FATAL_IF(!mInputFilterRust->notifyKey(notifyKeyArgsToKeyEvent(args)).isOk());

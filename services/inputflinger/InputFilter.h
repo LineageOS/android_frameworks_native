@@ -56,6 +56,7 @@ public:
     ~InputFilter() override = default;
     void notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) override;
     void notifyWindowInfos(const NotifyWindowInfosArgs& args) override;
+    void notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) override;
     void notifyKey(const NotifyKeyArgs& args) override;
     void notifyMotion(const NotifyMotionArgs& args) override;
     void notifySwitch(const NotifySwitchArgs& args) override;

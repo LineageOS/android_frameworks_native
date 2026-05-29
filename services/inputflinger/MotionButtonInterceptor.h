@@ -55,6 +55,9 @@ public:
     void notifyWindowInfos(const NotifyWindowInfosArgs& args) override {
         mNextListener.notify(args);
     }
+    void notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) override {
+        mNextListener.notifyDisplayTopology(std::move(args));
+    }
     void notifyKey(const NotifyKeyArgs& args) override {
         mNextListener.notify(args);
     }

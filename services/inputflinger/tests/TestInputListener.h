@@ -39,6 +39,8 @@ public:
 
     void assertNotifyWindowInfosWasCalled();
 
+    void assertNotifyDisplayTopologyWasCalled();
+
     void clearNotifyDeviceResetCalls();
 
     void assertNotifyDeviceResetWasCalled(const ::testing::Matcher<NotifyDeviceResetArgs>& matcher);
@@ -88,6 +90,8 @@ private:
 
     virtual void notifyWindowInfos(const NotifyWindowInfosArgs& args) override;
 
+    virtual void notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) override;
+
     virtual void notifyDeviceReset(const NotifyDeviceResetArgs& args) override;
 
     virtual void notifyKey(const NotifyKeyArgs& args) override;
@@ -115,7 +119,8 @@ private:
                std::vector<NotifySwitchArgs>,                //
                std::vector<NotifySensorArgs>,                //
                std::vector<NotifyVibratorStateArgs>,         //
-               std::vector<NotifyPointerCaptureChangedArgs>> //
+               std::vector<NotifyPointerCaptureChangedArgs>, //
+               std::vector<NotifyDisplayTopologyArgs>>       //
             mQueues GUARDED_BY(mLock);
 };
 
