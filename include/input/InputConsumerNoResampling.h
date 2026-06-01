@@ -29,6 +29,7 @@
 #include <input/Resampler.h>
 #include <utils/Errors.h>
 #include <utils/Looper.h>
+#include <utils/RefBase.h>
 
 namespace android {
 
@@ -37,7 +38,7 @@ namespace android {
  * use this interface, and some of the events will be batched if your implementation is slow to
  * handle the incoming input. The events received by these callbacks are never null.
  */
-class InputConsumerCallbacks {
+class InputConsumerCallbacks : virtual public RefBase {
 public:
     virtual ~InputConsumerCallbacks(){};
     virtual std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event,
@@ -113,7 +114,8 @@ public:
     };
     /**
      * @param callbacks are used to interact with InputConsumerNoResampling. They're called whenever
-     * the event is ready to consume.
+     * the event is ready to consume. We hold a wp<> to ensure the lifetime of the receiver during
+     * callbacks
      * @param looper needs to be sp and not shared_ptr because it inherits from
      * RefBase
      * @param resamplerCreator callable that returns the resampling strategy to be used. If null, no
@@ -121,7 +123,7 @@ public:
      */
     explicit InputConsumerNoResampling(
             std::unique_ptr<InputChannel> channel, sp<Looper> looper,
-            InputConsumerCallbacks& callbacks,
+            wp<InputConsumerCallbacks> callbacks,
             std::function<std::unique_ptr<Resampler>()> resamplerCreator);
 
     ~InputConsumerNoResampling();
@@ -175,7 +177,7 @@ public:
 private:
     std::unique_ptr<InputChannel> mChannel;
     sp<Looper> mLooper;
-    InputConsumerCallbacks& mCallbacks;
+    wp<InputConsumerCallbacks> mCallbacks;
     const std::function<std::unique_ptr<Resampler>()> mResamplerCreator;
     std::string mProcessingTraceTag;
     std::string mLifetimeTraceTag;
@@ -272,6 +274,32 @@ private:
      * @return {} on success, or an unexpected error code if dispatching to the callback fails.
      */
     std::expected<void, status_t> handleMessage(const InputMessage& msg) const;
+
+    /**
+     * Invokes a callback on the promoted `InputConsumerCallbacks`.
+     *
+     * This helper promotes the weak reference to the callbacks and ensures that the
+     * `InputChannel` is still valid before and after the callback is invoked.
+     *
+     * Checking `mChannel` after the callback is necessary because the callback itself
+     * may call `stopProcessing()`, which nullifies `mChannel`.
+     */
+    template <typename Func>
+    std::expected<void, status_t> invokeCallback(Func&& func) const {
+        if (mChannel == nullptr) {
+            return std::unexpected(DEAD_OBJECT);
+        }
+        sp<InputConsumerCallbacks> callbacks = mCallbacks.promote();
+        LOG_ALWAYS_FATAL_IF(!callbacks,
+                            "InputConsumerCallbacks was destroyed before "
+                            "InputConsumerNoResampling");
+        std::expected<void, status_t> callbackResult = func(callbacks);
+        // Check if the callback called "stopProcessing".
+        if (mChannel == nullptr) {
+            return std::unexpected(DEAD_OBJECT);
+        }
+        return callbackResult;
+    }
     /**
      * Batched InputMessages, per deviceId.
      * For each device, we are storing a queue of batched messages. These will all be collapsed into

@@ -59,16 +59,55 @@ struct Pointer {
 
 } // namespace
 
-class InputConsumerFilteredResamplingTest : public ::testing::Test, public InputConsumerCallbacks {
+class InputConsumerFilteredResamplingTest : public ::testing::Test {
 protected:
+    class TestCallbacks : public InputConsumerCallbacks {
+    public:
+        TestCallbacks(InputConsumerFilteredResamplingTest& fixture) : mFixture(fixture) {}
+        std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event,
+                                                 uint32_t seq) override {
+            return mFixture.onKeyEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event,
+                                                    uint32_t seq) override {
+            return mFixture.onMotionEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onBatchedInputEventPending(
+                int32_t pendingBatchSource) override {
+            return mFixture.onBatchedInputEventPending(pendingBatchSource);
+        }
+        std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event,
+                                                   uint32_t seq) override {
+            return mFixture.onFocusEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onCaptureEvent(std::unique_ptr<CaptureEvent> event,
+                                                     uint32_t seq) override {
+            return mFixture.onCaptureEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event,
+                                                  uint32_t seq) override {
+            return mFixture.onDragEvent(std::move(event), seq);
+        }
+        std::expected<void, status_t> onTouchModeEvent(std::unique_ptr<TouchModeEvent> event,
+                                                       uint32_t seq) override {
+            return mFixture.onTouchModeEvent(std::move(event), seq);
+        }
+
+    private:
+        InputConsumerFilteredResamplingTest& mFixture;
+    };
+
+    sp<TestCallbacks> mTestCallbacks;
+
     InputConsumerFilteredResamplingTest()
-          : mClientTestChannel{std::make_shared<TestInputChannel>("TestChannel")},
+          : mTestCallbacks{sp<TestCallbacks>::make(*this)},
+            mClientTestChannel{std::make_shared<TestInputChannel>("TestChannel")},
             mLooper{sp<Looper>::make(/*allowNonCallbacks=*/false)} {
         Looper::setForThread(mLooper);
         mConsumer = std::make_unique<
                 InputConsumerNoResampling>(std::make_unique<DelegatedInputChannel>(
                                                    mClientTestChannel),
-                                           mLooper, *this, []() {
+                                           mLooper, mTestCallbacks, []() {
                                                return std::make_unique<
                                                        FilteredLegacyResampler>(/*minCutoffFreq=*/
                                                                                 4.7, /*beta=*/0.01);
@@ -113,21 +152,19 @@ protected:
 
 private:
     // InputConsumer callbacks
-    std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event,
-                                             uint32_t seq) override {
+    std::expected<void, status_t> onKeyEvent(std::unique_ptr<KeyEvent> event, uint32_t seq) {
         mKeyEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
         return {/* OK */};
     }
 
-    std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event,
-                                                uint32_t seq) override {
+    std::expected<void, status_t> onMotionEvent(std::unique_ptr<MotionEvent> event, uint32_t seq) {
         mMotionEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
         return {/* OK */};
     }
 
-    std::expected<void, status_t> onBatchedInputEventPending(int32_t pendingBatchSource) override {
+    std::expected<void, status_t> onBatchedInputEventPending(int32_t pendingBatchSource) {
         if (!mConsumer->probablyHasInput()) {
             ADD_FAILURE() << "Should deterministically have input because there is a batch";
         }
@@ -135,29 +172,27 @@ private:
         return {/* OK */};
     }
 
-    std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event,
-                                               uint32_t seq) override {
+    std::expected<void, status_t> onFocusEvent(std::unique_ptr<FocusEvent> event, uint32_t seq) {
         mFocusEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
         return {/* OK */};
     }
 
     std::expected<void, status_t> onCaptureEvent(std::unique_ptr<CaptureEvent> event,
-                                                 uint32_t seq) override {
+                                                 uint32_t seq) {
         mCaptureEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
         return {/* OK */};
     }
 
-    std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event,
-                                              uint32_t seq) override {
+    std::expected<void, status_t> onDragEvent(std::unique_ptr<DragEvent> event, uint32_t seq) {
         mDragEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
         return {/* OK */};
     }
 
     std::expected<void, status_t> onTouchModeEvent(std::unique_ptr<TouchModeEvent> event,
-                                                   uint32_t seq) override {
+                                                   uint32_t seq) {
         mTouchModeEvents.push(std::move(event));
         mConsumer->finishInputEvent(seq, /*handled=*/true);
         return {/* OK */};
