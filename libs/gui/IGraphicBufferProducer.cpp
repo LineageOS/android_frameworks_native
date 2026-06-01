@@ -1762,6 +1762,7 @@ status_t IGraphicBufferProducer::SurfaceConfig::writeToParcel(android::Parcel* p
     parcel->writeString8(consumerName);
     parcel->writeUint32(slotCount);
     parcel->writeBool(isSlotExpansionAllowed);
+    parcel->writeUint32(generationNumber);
     return NO_ERROR;
 }
 
@@ -1770,6 +1771,7 @@ status_t IGraphicBufferProducer::SurfaceConfig::readFromParcel(const android::Pa
     consumerName = parcel->readString8();
     slotCount = parcel->readUint32();
     isSlotExpansionAllowed = parcel->readBool();
+    generationNumber = parcel->readUint32();
     return NO_ERROR;
 }
 #endif

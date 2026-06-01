@@ -198,6 +198,7 @@ Surface::Surface(const sp<IGraphicBufferProducer>& bufferProducer, bool controll
               surfaceConfig->slotCount);
         mDebugName = surfaceConfig->consumerName;
         mIsSlotExpansionAllowed = surfaceConfig->isSlotExpansionAllowed;
+        mGenerationNumber = surfaceConfig->generationNumber;
         if (surfaceConfig->slotCount > mSlots.size()) {
             mSlots.resize(surfaceConfig->slotCount);
         }

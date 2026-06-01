@@ -136,12 +136,12 @@ sp<SurfaceType> mediaSurfaceToCameraSurfaceType(const sp<MediaSurfaceType>& mst,
 #endif
 }
 
-sp<Surface> surfaceTypeToSurface(const sp<MediaSurfaceType>& mst,
-                                 [[maybe_unused]] bool controlledByApp) {
+sp<Surface> surfaceTypeToSurface(const sp<MediaSurfaceType>& mst, bool controlledByApp) {
     if (mst == nullptr) {
         return nullptr;
     }
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_MEDIA_MIGRATION)
+    mst->setProducerControlledByApp(controlledByApp);
     return mst;
 #else
     return sp<Surface>::make(mst, controlledByApp);
