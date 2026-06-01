@@ -31,6 +31,7 @@
 #include <binder/RpcThreads.h>
 #include <binder/RpcTransport.h>
 #include <binder/RpcTransportRaw.h>
+#include <log/log.h>
 #include <unistd.h>
 #include <cinttypes>
 #include <string>
@@ -341,7 +342,7 @@ public:
     }
     Status pingMe(const sp<IBinder>& binder, int32_t* out) override {
         if (binder == nullptr) {
-            std::cout << "Received null binder!" << std::endl;
+            ALOGE("Received null binder!");
             return Status::fromExceptionCode(Status::EX_NULL_POINTER);
         }
         *out = binder->pingBinder();

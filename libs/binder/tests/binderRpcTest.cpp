@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#define LOG_TAG "BinderRpcTest"
+
 #ifndef __ANDROID_VENDOR__
 // only used on NDK tests outside of vendor
 #include <aidl/IBinderRpcTest.h>
@@ -27,12 +29,12 @@
 
 #include <chrono>
 #include <cstdlib>
-#include <iostream>
 #include <thread>
 #include <type_traits>
 
 #include <dirent.h>
 #include <dlfcn.h>
+#include <log/log.h>
 #include <poll.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
@@ -93,7 +95,7 @@ static std::string WaitStatusToString(int wstatus) {
 }
 
 static void debugBacktrace(pid_t pid) {
-    std::cerr << "TAKING BACKTRACE FOR PID " << pid << std::endl;
+    ALOGE("TAKING BACKTRACE FOR PID %d", pid);
     system((std::string("debuggerd -b ") + std::to_string(pid)).c_str());
 }
 
