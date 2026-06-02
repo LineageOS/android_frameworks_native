@@ -5273,13 +5273,13 @@ void SurfaceFlinger::buildWindowInfos(std::vector<WindowInfo>& outWindowInfos,
     outWindowInfos.reserve(sNumWindowInfos);
     outVisibleWindowIds.clear();
 
-    mLayerSnapshotBuilder.forEachInputSnapshot(
-            [&outWindowInfos, &outVisibleWindowIds](const frontend::LayerSnapshot& snapshot) {
-                outWindowInfos.push_back(snapshot.inputInfo);
-                if (!snapshot.inputInfo.inputConfig.test(WindowInfo::InputConfig::NOT_VISIBLE)) {
-                    outVisibleWindowIds.push_back(snapshot.inputInfo.id);
-                }
-            });
+    mLayerSnapshotBuilder.forEachInputSnapshot([&outWindowInfos, &outVisibleWindowIds](
+                                                       const frontend::LayerSnapshot& snapshot) {
+        outWindowInfos.push_back(snapshot.inputInfo.get());
+        if (!snapshot.inputInfo.get().inputConfig.test(WindowInfo::InputConfig::NOT_VISIBLE)) {
+            outVisibleWindowIds.push_back(snapshot.inputInfo.get().id);
+        }
+    });
 
     sNumWindowInfos = outWindowInfos.size();
 

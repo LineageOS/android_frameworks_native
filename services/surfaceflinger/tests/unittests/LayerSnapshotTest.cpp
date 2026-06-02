@@ -571,12 +571,13 @@ TEST_F(LayerSnapshotTest, CanCropTouchableRegion) {
     Region touch{Rect{0, 0, 1000, 1000}};
     setTouchableRegionCrop(111, touch, /*touchCropId=*/13, /*replaceTouchableRegionWithCrop=*/true);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 111})->inputInfo.touchableRegion.bounds(), touchCrop);
+    EXPECT_EQ(getSnapshot({.id = 111})->inputInfo.get().touchableRegion.bounds(), touchCrop);
 
     Rect modifiedTouchCrop{100, 300, 400, 700};
     setCrop(13, modifiedTouchCrop);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 111})->inputInfo.touchableRegion.bounds(), modifiedTouchCrop);
+    EXPECT_EQ(getSnapshot({.id = 111})->inputInfo.get().touchableRegion.bounds(),
+              modifiedTouchCrop);
 }
 
 TEST_F(LayerSnapshotTest, CanCropTouchableRegionWithDisplayTransform) {
@@ -593,7 +594,7 @@ TEST_F(LayerSnapshotTest, CanCropTouchableRegionWithDisplayTransform) {
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, {1, 11, 111, 12, 121, 122, 1221, 13, 2, 3});
     Rect rotatedCrop = {500, 300, 700, 400};
-    EXPECT_EQ(getSnapshot({.id = 3})->inputInfo.touchableRegion.bounds(), rotatedCrop);
+    EXPECT_EQ(getSnapshot({.id = 3})->inputInfo.get().touchableRegion.bounds(), rotatedCrop);
 }
 
 TEST_F(LayerSnapshotTest, blurUpdatesWhenAlphaChanges) {
@@ -699,10 +700,11 @@ TEST_F(LayerSnapshotTest, mirrorLayerTouchIsCroppedByMirrorRoot) {
     setTouchableRegion(111, touch);
     std::vector<uint32_t> expected = {1, 11, 111, 13, 2, 3, 1, 11, 111, 13, 2};
     UPDATE_AND_VERIFY(mSnapshotBuilder, expected);
-    EXPECT_TRUE(getSnapshot({.id = 111})->inputInfo.touchableRegion.hasSameRects(touch));
+    EXPECT_TRUE(getSnapshot({.id = 111})->inputInfo.get().touchableRegion.hasSameRects(touch));
     Region touchCroppedByMirrorRoot{Rect{0, 0, 50, 50}};
     EXPECT_TRUE(getSnapshot({.id = 111, .mirrorRootIds = 3u})
-                        ->inputInfo.touchableRegion.hasSameRects(touchCroppedByMirrorRoot));
+                        ->inputInfo.get()
+                        .touchableRegion.hasSameRects(touchCroppedByMirrorRoot));
 }
 
 TEST_F(LayerSnapshotTest, canRemoveDisplayMirror) {
@@ -2005,7 +2007,7 @@ TEST_F(LayerSnapshotTest, setTrustedOverlayForNonVisibleInput) {
     setTouchableRegion(1, touch);
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, {2});
-    EXPECT_TRUE(getSnapshot(1)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(1)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::TRUSTED_OVERLAY));
 }
 
@@ -2016,7 +2018,7 @@ TEST_F(LayerSnapshotTest, alphaChangesPropagateToInput) {
 
     setAlpha(1, 0.5f);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot(1)->inputInfo.alpha, 0.5f);
+    EXPECT_EQ(getSnapshot(1)->inputInfo.get().alpha, 0.5f);
 }
 
 TEST_F(LayerSnapshotTest, isFrontBuffered) {
@@ -2063,15 +2065,15 @@ TEST_F(LayerSnapshotTest, setSensitiveForTracingConfigForSecureLayers) {
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
 
-    EXPECT_TRUE(getSnapshot(11)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(11)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY));
-    EXPECT_TRUE(getSnapshot(111)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(111)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY));
-    EXPECT_FALSE(getSnapshot(1)->inputInfo.inputConfig.test(
+    EXPECT_FALSE(getSnapshot(1)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY));
-    EXPECT_FALSE(getSnapshot(12)->inputInfo.inputConfig.test(
+    EXPECT_FALSE(getSnapshot(12)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY));
-    EXPECT_FALSE(getSnapshot(2)->inputInfo.inputConfig.test(
+    EXPECT_FALSE(getSnapshot(2)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY));
 }
 
@@ -2082,15 +2084,15 @@ TEST_F(LayerSnapshotTest, setSensitiveForTracingFromInputWindowHandle) {
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
 
-    EXPECT_TRUE(getSnapshot(11)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(11)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY));
-    EXPECT_TRUE(getSnapshot(111)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(111)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY));
-    EXPECT_FALSE(getSnapshot(1)->inputInfo.inputConfig.test(
+    EXPECT_FALSE(getSnapshot(1)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY));
-    EXPECT_FALSE(getSnapshot(12)->inputInfo.inputConfig.test(
+    EXPECT_FALSE(getSnapshot(12)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY));
-    EXPECT_FALSE(getSnapshot(2)->inputInfo.inputConfig.test(
+    EXPECT_FALSE(getSnapshot(2)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY));
 }
 
@@ -2168,8 +2170,8 @@ TEST_F(LayerSnapshotTest, NonVisibleLayerWithInputShouldNotBeIncluded) {
     bool foundInputLayer = false;
     mSnapshotBuilder.forEachInputSnapshot([&](const frontend::LayerSnapshot& snapshot) {
         if (snapshot.uniqueSequence == 3) {
-            EXPECT_TRUE(
-                    snapshot.inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE));
+            EXPECT_TRUE(snapshot.inputInfo.get().inputConfig.test(
+                    gui::WindowInfo::InputConfig::NOT_VISIBLE));
             EXPECT_FALSE(snapshot.isVisible);
             foundInputLayer = true;
         }
@@ -2201,12 +2203,12 @@ TEST_F(LayerSnapshotTest, canOccludePresentation) {
                                     .genericLayerMetadataKeyMap = {}};
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
 
-    EXPECT_EQ(getSnapshot(1)->inputInfo.canOccludePresentation, false);
+    EXPECT_EQ(getSnapshot(1)->inputInfo.get().canOccludePresentation, false);
 
     // ensure we can set the property on the window info for layer and all its children
-    EXPECT_EQ(getSnapshot(12)->inputInfo.canOccludePresentation, true);
-    EXPECT_EQ(getSnapshot(121)->inputInfo.canOccludePresentation, true);
-    EXPECT_EQ(getSnapshot(1221)->inputInfo.canOccludePresentation, true);
+    EXPECT_EQ(getSnapshot(12)->inputInfo.get().canOccludePresentation, true);
+    EXPECT_EQ(getSnapshot(121)->inputInfo.get().canOccludePresentation, true);
+    EXPECT_EQ(getSnapshot(1221)->inputInfo.get().canOccludePresentation, true);
 }
 
 TEST_F(LayerSnapshotTest, mirroredHierarchyIgnoresLocalTransform) {
@@ -2247,32 +2249,32 @@ TEST_F(LayerSnapshotTest, overrideParentTrustedOverlayState) {
     setTouchableRegion(111, touch);
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, {2});
-    EXPECT_TRUE(getSnapshot(1)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(1)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::TRUSTED_OVERLAY));
-    EXPECT_TRUE(getSnapshot(11)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(11)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::TRUSTED_OVERLAY));
-    EXPECT_TRUE(getSnapshot(111)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(111)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::TRUSTED_OVERLAY));
 
     // disable trusted overlay and override parent state
     setTrustedOverlay(11, gui::TrustedOverlay::DISABLED);
     UPDATE_AND_VERIFY(mSnapshotBuilder, {2});
-    EXPECT_TRUE(getSnapshot(1)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(1)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::TRUSTED_OVERLAY));
-    EXPECT_FALSE(getSnapshot(11)->inputInfo.inputConfig.test(
+    EXPECT_FALSE(getSnapshot(11)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::TRUSTED_OVERLAY));
-    EXPECT_FALSE(getSnapshot(111)->inputInfo.inputConfig.test(
+    EXPECT_FALSE(getSnapshot(111)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::TRUSTED_OVERLAY));
 
     // unset state and go back to default behavior of inheriting
     // state
     setTrustedOverlay(11, gui::TrustedOverlay::UNSET);
     UPDATE_AND_VERIFY(mSnapshotBuilder, {2});
-    EXPECT_TRUE(getSnapshot(1)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(1)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::TRUSTED_OVERLAY));
-    EXPECT_TRUE(getSnapshot(11)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(11)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::TRUSTED_OVERLAY));
-    EXPECT_TRUE(getSnapshot(111)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(111)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::TRUSTED_OVERLAY));
 }
 
@@ -2471,7 +2473,7 @@ TEST_F(LayerSnapshotTest, shouldUpdateInputWhenNoInputInfo) {
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
 
     EXPECT_TRUE(getSnapshot(111)->hasInputInfo());
-    EXPECT_TRUE(getSnapshot(111)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(111)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL));
 }
 
@@ -2709,17 +2711,17 @@ TEST_F(LayerSnapshotTest, stopLayer_inputVisibilityCorrectAfterGeometryChange) {
     setStopLayer(1, 122);
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, {1, 11, 111, 12, 121, 2});
-    EXPECT_TRUE(getSnapshot(122)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(122)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::NOT_VISIBLE));
-    EXPECT_TRUE(
-            getSnapshot(13)->inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE));
+    EXPECT_TRUE(getSnapshot(13)->inputInfo.get().inputConfig.test(
+            gui::WindowInfo::InputConfig::NOT_VISIBLE));
 
     setPosition(1, 10, 20);
     UPDATE_AND_VERIFY(mSnapshotBuilder, {1, 11, 111, 12, 121, 2});
-    EXPECT_TRUE(getSnapshot(122)->inputInfo.inputConfig.test(
+    EXPECT_TRUE(getSnapshot(122)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::NOT_VISIBLE));
-    EXPECT_TRUE(
-            getSnapshot(13)->inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE));
+    EXPECT_TRUE(getSnapshot(13)->inputInfo.get().inputConfig.test(
+            gui::WindowInfo::InputConfig::NOT_VISIBLE));
 }
 
 // Test that the stop layer works on mirrored hierarchies.
@@ -2953,17 +2955,17 @@ TEST_F(LayerSnapshotTest, dropInputModeObscuredAllowParentCrop) {
     // but DROP_INPUT_IF_OBSCURED to be set.
     setPosition(11, 201.f, 0.f);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_FALSE(
-            getSnapshot(11)->inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::DROP_INPUT));
-    EXPECT_TRUE(getSnapshot(11)->inputInfo.inputConfig.test(
+    EXPECT_FALSE(getSnapshot(11)->inputInfo.get().inputConfig.test(
+            gui::WindowInfo::InputConfig::DROP_INPUT));
+    EXPECT_TRUE(getSnapshot(11)->inputInfo.get().inputConfig.test(
             gui::WindowInfo::InputConfig::DROP_INPUT_IF_OBSCURED));
 
     // Case 2: Parent alpha is set to not 1.0 (translucent).
     // We expect DROP_INPUT to be set unconditionally regardless of crop.
     setAlpha(1, 0.5f);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_TRUE(
-            getSnapshot(11)->inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::DROP_INPUT));
+    EXPECT_TRUE(getSnapshot(11)->inputInfo.get().inputConfig.test(
+            gui::WindowInfo::InputConfig::DROP_INPUT));
 }
 
 TEST_F(LayerSnapshotTest, ProtoVM_InitialCreationMarksAllDirty) {
@@ -3037,23 +3039,23 @@ TEST_F(LayerSnapshotTest, ProtoVM_SelectiveFieldChangesMarkDirty) {
 
 TEST_F(LayerSnapshotTest, defaultFocusGroupIsZero) {
     update(mSnapshotBuilder);
-    EXPECT_EQ(getSnapshot(1)->inputInfo.focusGroup, 0);
-    EXPECT_EQ(getSnapshot(11)->inputInfo.focusGroup, 0);
-    EXPECT_EQ(getSnapshot(111)->inputInfo.focusGroup, 0);
+    EXPECT_EQ(getSnapshot(1)->inputInfo.get().focusGroup, 0);
+    EXPECT_EQ(getSnapshot(11)->inputInfo.get().focusGroup, 0);
+    EXPECT_EQ(getSnapshot(111)->inputInfo.get().focusGroup, 0);
 }
 
 TEST_F(LayerSnapshotTest, propagateFocusGroup) {
     setFocusGroup(1, 42);
     update(mSnapshotBuilder);
-    EXPECT_EQ(getSnapshot(1)->inputInfo.focusGroup, 42);
+    EXPECT_EQ(getSnapshot(1)->inputInfo.get().focusGroup, 42);
 }
 
 TEST_F(LayerSnapshotTest, inheritFocusGroup) {
     setFocusGroup(1, 42);
     update(mSnapshotBuilder);
-    EXPECT_EQ(getSnapshot(11)->inputInfo.focusGroup, 42);
-    EXPECT_EQ(getSnapshot(12)->inputInfo.focusGroup, 42);
-    EXPECT_EQ(getSnapshot(111)->inputInfo.focusGroup, 42);
+    EXPECT_EQ(getSnapshot(11)->inputInfo.get().focusGroup, 42);
+    EXPECT_EQ(getSnapshot(12)->inputInfo.get().focusGroup, 42);
+    EXPECT_EQ(getSnapshot(111)->inputInfo.get().focusGroup, 42);
 }
 
 TEST_F(LayerSnapshotTest, overrideFocusGroup) {
@@ -3061,10 +3063,10 @@ TEST_F(LayerSnapshotTest, overrideFocusGroup) {
     setFocusGroup(11, 43);
     update(mSnapshotBuilder);
 
-    EXPECT_EQ(getSnapshot(1)->inputInfo.focusGroup, 42);
-    EXPECT_EQ(getSnapshot(11)->inputInfo.focusGroup, 43);
-    EXPECT_EQ(getSnapshot(111)->inputInfo.focusGroup, 43);
-    EXPECT_EQ(getSnapshot(12)->inputInfo.focusGroup, 42);
+    EXPECT_EQ(getSnapshot(1)->inputInfo.get().focusGroup, 42);
+    EXPECT_EQ(getSnapshot(11)->inputInfo.get().focusGroup, 43);
+    EXPECT_EQ(getSnapshot(111)->inputInfo.get().focusGroup, 43);
+    EXPECT_EQ(getSnapshot(12)->inputInfo.get().focusGroup, 42);
 }
 
 TEST_F(LayerSnapshotTest, ProtoVM_RequestedFieldsMarkDirty) {
@@ -3133,6 +3135,16 @@ TEST_F(LayerSnapshotTest, ProtoVM_ComplexFieldsMarkDirty) {
     setPosition(11, 50, 50);
     update(mSnapshotBuilder);
     EXPECT_TRUE(getSnapshot(11)->dirtyMask.test(static_cast<size_t>(TrackedField::kScreenBounds)));
+
+    mLifecycleManager.commitChanges();
+    mSnapshotBuilder.clearTracingState();
+
+    setInputInfo(/*id=*/11, [](gui::WindowInfo& info) {
+        info.layoutParamsFlags = gui::WindowInfo::Flag::NOT_FOCUSABLE;
+    });
+    update(mSnapshotBuilder);
+    EXPECT_TRUE(getSnapshot(/*layerId=*/11)
+                        ->dirtyMask.test(static_cast<size_t>(TrackedField::kInputWindowInfo)));
 }
 
 TEST_F(LayerSnapshotTest, ProtoVM_SerializationIncrementalVerification) {

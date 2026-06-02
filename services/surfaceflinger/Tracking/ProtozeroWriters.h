@@ -18,6 +18,7 @@
 
 #include <gui/CornerRadii.h>
 #include <gui/LayerMetadata.h>
+#include <gui/WindowInfo.h>
 #include <layerproto/LayerProtoHeader.h>
 #include <math/mat4.h>
 #include <renderengine/ExternalTexture.h>
@@ -103,6 +104,29 @@ inline void writeColorTransformProto(com::android::internal::pbzero::ColorTransf
                                      const mat4& colorTransform) {
     sub->AppendBytes(com::android::internal::pbzero::ColorTransformProto::kValFieldNumber,
                      &colorTransform[0][0], sizeof(float) * 16);
+}
+
+inline void writeInputWindowProto(com::android::internal::pbzero::InputWindowInfoProto* sub,
+                                  const gui::WindowInfo& info) {
+    sub->set_layout_params_flags(info.layoutParamsFlags.get());
+    sub->set_layout_params_type(static_cast<int32_t>(info.layoutParamsType));
+    auto* region = sub->BeginNestedMessage<com::android::internal::pbzero::RectProto>(
+            com::android::internal::pbzero::InputWindowInfoProto::kFrameFieldNumber);
+    writeRectProto(region, info.frame);
+    auto* touchableRegion = sub->BeginNestedMessage<com::android::internal::pbzero::RegionProto>(
+            com::android::internal::pbzero::InputWindowInfoProto::kTouchableRegionFieldNumber);
+    writeRegionProto(touchableRegion, info.touchableRegion);
+    sub->set_surface_inset(info.surfaceInset);
+    sub->set_global_scale_factor(info.globalScaleFactor);
+    sub->set_replace_touchable_region_with_crop(info.replaceTouchableRegionWithCrop);
+    auto* trans = sub->BeginNestedMessage<com::android::internal::pbzero::TransformProto>(
+            com::android::internal::pbzero::InputWindowInfoProto::kTransformFieldNumber);
+    writeTransformProto(trans, info.transform);
+    sub->set_input_config(info.inputConfig.get());
+    sub->set_visible(!info.inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE));
+    sub->set_focusable(!info.inputConfig.test(gui::WindowInfo::InputConfig::NOT_FOCUSABLE));
+    sub->set_has_wallpaper(
+            info.inputConfig.test(gui::WindowInfo::InputConfig::DUPLICATE_TOUCH_TO_WALLPAPER));
 }
 
 inline void writeSnapshotToPatch(com::android::internal::pbzero::LayersPatchProto* root,
@@ -212,6 +236,12 @@ inline void writeSnapshotToPatch(com::android::internal::pbzero::LayersPatchProt
         auto* damageMsg = msg->BeginNestedMessage<com::android::internal::pbzero::RegionProto>(
                 com::android::internal::pbzero::LayerProto::kDamageRegionFieldNumber);
         writeRegionProto(damageMsg, snapshot.surfaceDamage.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kInputWindowInfo)) &&
+        (traceFlags & LayerTracing::TRACE_INPUT) && snapshot.hasInputInfo()) {
+        auto* sub = msg->BeginNestedMessage<com::android::internal::pbzero::InputWindowInfoProto>(
+                com::android::internal::pbzero::LayerProto::kInputWindowInfoFieldNumber);
+        writeInputWindowProto(sub, snapshot.inputInfo.get());
     }
 
     // Write requested fields

@@ -524,7 +524,7 @@ void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* 
     layerInfo->set_owner_uid(requestedState.ownerUid.val());
 
     if ((traceFlags & LayerTracing::TRACE_INPUT) && snapshot.hasInputInfo()) {
-        LayerProtoHelper::writeToProto(snapshot.inputInfo,
+        LayerProtoHelper::writeToProto(snapshot.inputInfo.get(),
                                        [&]() { return layerInfo->mutable_input_window_info(); });
     }
 
