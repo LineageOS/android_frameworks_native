@@ -1498,5 +1498,122 @@ TEST_F(FlattenerTest, flattenLayers_includes_DISPLAY_DECORATION) {
     EXPECT_EQ(overrideBuffer1, overrideBuffer3);
 }
 
+TEST_F(FlattenerTest, flattenLayers_ooprSingleLayerNotDiscardedAndCacheUpdated) {
+    auto& layerState1 = mTestLayers[0]->layerState;
+    const auto& overrideBuffer1 = layerState1->getOutputLayer()->getState().overrideInfo.buffer;
+
+    // Setup layer 1 as OOPR layer with initial frame ID
+    mTestLayers[0]->layerFECompositionState.renderCommandBufferFrameId = 10;
+    mTestLayers[0]->layerFECompositionState.buffer = nullptr;
+    layerState1->update(&mTestLayers[0]->outputLayer);
+
+    const std::vector<const LayerState*> layers = {
+            layerState1.get(),
+    };
+
+    initializeFlattener(layers);
+
+    mTime += 200ms;
+
+    // Frame 1: Flatten the layer. Single-layer OOPR is not discarded.
+    initializeOverrideBuffer(layers);
+    EXPECT_EQ(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+
+    // It should be rendered to a CachedSet since isOopr is true
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    // We've rendered it, next frame we should see the override buffer applied when we merge it
+    EXPECT_EQ(nullptr, overrideBuffer1);
+
+    // Frame 2: Cache is now active and overridden
+    initializeOverrideBuffer(layers);
+    EXPECT_EQ(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    EXPECT_NE(nullptr, overrideBuffer1);
+
+    // Frame 3: Update the renderCommandBufferFrameId (simulating a new frame drawn in command
+    // buffer)
+    mTestLayers[0]->layerFECompositionState.renderCommandBufferFrameId = 11;
+    ftl::Flags<impl::planner::LayerStateField> differences =
+            layerState1->update(&mTestLayers[0]->outputLayer);
+    if (differences.test(impl::planner::LayerStateField::Buffer)) {
+        layerState1->resetFramesSinceBufferUpdate();
+    }
+
+    // Because the command buffer frame ID was updated, the cache must be invalidated/decomposed,
+    // meaning the override buffer should be cleared.
+    initializeOverrideBuffer(layers);
+    EXPECT_EQ(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    EXPECT_EQ(nullptr, overrideBuffer1);
+}
+
+TEST_F(FlattenerTest, flattenLayers_ooprSubsequentLayerNotDiscarded) {
+    auto& layerState1 = mTestLayers[0]->layerState;
+    const auto& overrideBuffer1 = layerState1->getOutputLayer()->getState().overrideInfo.buffer;
+
+    auto& layerState2 = mTestLayers[1]->layerState;
+    const auto& overrideBuffer2 = layerState2->getOutputLayer()->getState().overrideInfo.buffer;
+
+    auto& layerState3 = mTestLayers[2]->layerState;
+    const auto& overrideBuffer3 = layerState3->getOutputLayer()->getState().overrideInfo.buffer;
+
+    // Layer 0: Cheap Solid Color
+    mTestLayers[0]->layerFECompositionState.color = half4(255.f, 0.f, 0.f, 255.f);
+    mTestLayers[0]->layerFECompositionState.buffer = nullptr;
+    mTestLayers[0]->layerFECompositionState.renderCommandBufferFrameId = 0;
+    layerState1->update(&mTestLayers[0]->outputLayer);
+
+    // Layer 1: OOPR layer
+    mTestLayers[1]->layerFECompositionState.renderCommandBufferFrameId = 10;
+    mTestLayers[1]->layerFECompositionState.buffer = nullptr;
+    layerState2->update(&mTestLayers[1]->outputLayer);
+
+    // Layer 2: Standard buffer layer
+    // (Keep it as standard buffer from setup)
+
+    const std::vector<const LayerState*> layers = {
+            layerState1.get(),
+            layerState2.get(),
+            layerState3.get(),
+    };
+
+    initializeFlattener(layers);
+
+    mTime += 200ms;
+
+    // The flattener skips Layer 0 because it is a cheap solid color layer.
+    // However, it must NOT skip Layer 1 (the OOPR layer) even though it has no buffer.
+    // So we should successfully flatten Layer 1 and Layer 2 together.
+    initializeOverrideBuffer(layers);
+    EXPECT_EQ(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    // We've rendered, next frame we see Layer 1 & Layer 2 overridden
+    EXPECT_EQ(nullptr, overrideBuffer1);
+    EXPECT_EQ(nullptr, overrideBuffer2);
+    EXPECT_EQ(nullptr, overrideBuffer3);
+
+    initializeOverrideBuffer(layers);
+    EXPECT_NE(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    EXPECT_EQ(nullptr, overrideBuffer1);         // Layer 0 is cheap and skipped
+    EXPECT_NE(nullptr, overrideBuffer2);         // Layer 1 is flattened
+    EXPECT_EQ(overrideBuffer2, overrideBuffer3); // Layer 1 and Layer 2 are flattened together!
+}
+
 } // namespace
 } // namespace android::compositionengine
