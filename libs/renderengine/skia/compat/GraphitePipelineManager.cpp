@@ -278,8 +278,14 @@ skgpu::graphite::PaintOptions GainMap(RuntimeEffectManager& effectManager) {
 }
 
 skgpu::graphite::PaintOptions BoxShadow(RuntimeEffectManager& effectManager) {
+    SkColorInfo ci { kAlpha_8_SkColorType, kPremul_SkAlphaType, nullptr };
+    sk_sp<PrecompileShader> img = PrecompileShaders::Image(ImageShaderFlags::kExcludeCubic,
+                                                           { &ci, 1 },
+                                                           {});
+
     sk_sp<PrecompileShader> boxShadow = PrecompileRuntimeEffects::MakePrecompileShader(
-            effectManager.mKnownEffects[kBoxShadowEffect]);
+            effectManager.mKnownEffects[kBoxShadowEffect],
+            {{ std::move(img) }});
 
     PaintOptions paintOptions;
     paintOptions.setShaders({{ std::move(boxShadow) }});
