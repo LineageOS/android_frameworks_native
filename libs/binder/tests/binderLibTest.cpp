@@ -1473,6 +1473,21 @@ TEST_F(BinderLibTest, CheckHandleZeroBinderHighBitsZeroCookie) {
     EXPECT_EQ((uint64_t)0, (uint64_t)fb->binder >> 32);
 }
 
+// TODO(518903190) remove this and always EXPECT_DEATH once the rust kernel
+// driver supports the extended errors
+template <typename F>
+static void dieOrExpect(const sp<IBinder>& server, uint32_t code, const Parcel& data, Parcel& reply,
+                        F assert_status) {
+    /* Returns DEAD_OBJECT (-32) if target crashes and
+     * FAILED_TRANSACTION if the driver rejects the invalid
+     * object.
+     * Will crash if the kernel driver fills in the extended error.
+     */
+    status_t ret = server->transact(code, data, &reply);
+    assert_status(ret);
+    LOG_ALWAYS_FATAL("BAD: Incorrect usage of binder APIs.");
+}
+
 TEST_F(BinderLibTest, FreedBinder) {
     status_t ret;
 
@@ -1501,12 +1516,11 @@ TEST_F(BinderLibTest, FreedBinder) {
         struct flat_binder_object *strong = (struct flat_binder_object *)(data.data());
         __u32 oldHandle = strong->handle;
         strong->handle = freedHandle;
-        ret = server->transact(BINDER_LIB_TEST_ADD_STRONG_REF_TRANSACTION, data, &reply);
-        /* Returns DEAD_OBJECT (-32) if target crashes and
-         * FAILED_TRANSACTION if the driver rejects the invalid
-         * object.
-         */
-        EXPECT_EQ((status_t)FAILED_TRANSACTION, ret);
+        EXPECT_DEATH(dieOrExpect(server, BINDER_LIB_TEST_ADD_STRONG_REF_TRANSACTION, data, reply,
+                                 [](status_t ret) {
+                                     EXPECT_EQ((status_t)FAILED_TRANSACTION, ret);
+                                 }),
+                     "BAD: Incorrect usage of binder APIs.");
         /* Restore original handle so parcel destructor does not use
          * the wrong handle.
          */
@@ -1798,11 +1812,12 @@ TEST_F(BinderLibTest, BufRejected) {
 
     EXPECT_EQ(data.objectsCount(), 1u);
 
-    // Either the kernel should reject this transaction (if it's correct), but
-    // if it's not, the server implementation should return an error if it
-    // finds an object in the received Parcel.
-    EXPECT_THAT(server->transact(BINDER_LIB_TEST_REJECT_OBJECTS, data, &reply),
-                Not(StatusEq(NO_ERROR)));
+    // Either the kernel should reject this transaction (if it's correct)
+    // and libbinder will crash the process, but if it's not, the server implementation should
+    // return an error if it finds an object in the received Parcel.
+    EXPECT_DEATH(dieOrExpect(server, BINDER_LIB_TEST_REJECT_OBJECTS, data, reply,
+                             [](status_t ret) { EXPECT_NE((status_t)NO_ERROR, ret); }),
+                 "BAD: Incorrect usage of binder APIs.");
 }
 
 TEST_F(BinderLibTest, WeakRejected) {
