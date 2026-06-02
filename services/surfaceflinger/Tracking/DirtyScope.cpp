@@ -22,10 +22,12 @@ namespace {
 thread_local std::bitset<64>* gCurrentDirtyMask = nullptr;
 } // namespace
 
-void mark(TrackedField bit) {
-    if (gCurrentDirtyMask != nullptr) {
-        gCurrentDirtyMask->set(static_cast<size_t>(bit));
+bool mark(TrackedField bit) {
+    if (gCurrentDirtyMask == nullptr) {
+        return false;
     }
+    gCurrentDirtyMask->set(static_cast<size_t>(bit));
+    return true;
 }
 
 DirtyScope::DirtyScope(std::bitset<64>& mask, bool& globalDirtyFlag) noexcept

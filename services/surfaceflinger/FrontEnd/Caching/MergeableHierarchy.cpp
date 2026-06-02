@@ -72,22 +72,22 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
             return;
         }
 
-        if (bounds.isEmpty() && !snapshot->croppedBufferSize.isEmpty()) {
+        if (bounds.isEmpty() && !snapshot->croppedBufferSize.get().isEmpty()) {
             if (!snapshotBounds.isValid()) {
-                snapshotBounds = Rect(snapshot->transformedBounds);
+                snapshotBounds = Rect(snapshot->transformedBounds.get());
             } else {
                 snapshotBounds.left =
                         std::min(snapshotBounds.left,
-                                 static_cast<int32_t>(snapshot->transformedBounds.left));
+                                 static_cast<int32_t>(snapshot->transformedBounds.get().left));
                 snapshotBounds.top =
                         std::min(snapshotBounds.top,
-                                 static_cast<int32_t>(snapshot->transformedBounds.top));
+                                 static_cast<int32_t>(snapshot->transformedBounds.get().top));
                 snapshotBounds.right =
                         std::max(snapshotBounds.right,
-                                 static_cast<int32_t>(snapshot->transformedBounds.right));
+                                 static_cast<int32_t>(snapshot->transformedBounds.get().right));
                 snapshotBounds.bottom =
                         std::max(snapshotBounds.bottom,
-                                 static_cast<int32_t>(snapshot->transformedBounds.bottom));
+                                 static_cast<int32_t>(snapshot->transformedBounds.get().bottom));
             }
         }
 
@@ -95,9 +95,10 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
         Layer* legacyLayer = (it == legacyLayers.end()) ? nullptr : it->second.get();
         sp<LayerFE> layerFE = sp<LayerFE>::make(snapshot->name);
         layerFE->mSnapshot = std::make_unique<frontend::LayerSnapshot>(*snapshot);
-        layerFE->mSnapshot->geomLayerTransform = transform * layerFE->mSnapshot->geomLayerTransform;
+        layerFE->mSnapshot->geomLayerTransform =
+                transform * layerFE->mSnapshot->geomLayerTransform.get();
         layerFE->mSnapshot->geomInverseLayerTransform =
-                layerFE->mSnapshot->geomLayerTransform.inverse();
+                layerFE->mSnapshot->geomLayerTransform.get().inverse();
         layers.emplace_back(legacyLayer, std::move(layerFE));
     });
 
@@ -136,7 +137,7 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
     LOG_ALWAYS_FATAL_IF(mTexture->get()->getBuffer()->initCheck() != OK,
                         "Failed to initialize texture buffer");
 
-    auto layerStack = layers.front().second->mSnapshot->outputFilter.layerStack;
+    auto layerStack = layers.front().second->mSnapshot->outputFilter.get().layerStack;
 
     std::shared_ptr<ScreenCaptureOutput> output = createScreenCaptureOutput(
             ScreenCaptureOutputArgs{.compositionEngine = compositionEngine,

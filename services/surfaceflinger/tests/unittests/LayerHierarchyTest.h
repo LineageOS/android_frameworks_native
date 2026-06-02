@@ -111,7 +111,8 @@ protected:
                                         .globalShadowSettings = globalShadowSettings,
                                         .supportsBlur = true,
                                         .supportedLayerGenericMetadata = {},
-                                        .genericLayerMetadataKeyMap = {}};
+                                        .genericLayerMetadataKeyMap = {},
+                                        .isProtoVmTracingActive = mIsProtoVmTracingActive};
         snapshotBuilder.update(args);
 
         mLifecycleManager.commitChanges();
@@ -121,6 +122,7 @@ protected:
 
     DisplayInfos mFrontEndDisplayInfos;
     bool mHasDisplayChanges = false;
+    bool mIsProtoVmTracingActive = false;
 
     ShadowSettings globalShadowSettings;
 };

@@ -45,6 +45,22 @@ enum class TrackedField : size_t {
     kBuffer, // For PixelFormat, ActiveBuffer, BufferTransform, CurrFrame
     kTransparentRegion,
     kSystemContentPriority,
+    kSourceBounds,
+    kScreenBounds,
+    kBounds,
+    kCornerRadiusCrop,
+    kShadowRadius,
+    kLayerStack,
+    kCornerRadii,
+    kClientDrawnCornerRadii,
+    kEffectiveRadii,
+    kParent,
+    kZOrderRelativeOf,
+    kColorTransform,
+    kPosition,
+    kTransform,
+    kColor,
+    kDamageRegion,
 };
 
 /**
@@ -52,8 +68,12 @@ enum class TrackedField : size_t {
  * corresponding bit in the active mask). Any calls to mark() within the
  * lifetime of an active DirtyScope will set the corresponding bit in its mask.
  * This is a thread-safe operation using thread-local storage.
+ *
+ * @param bit The field to mark as dirty.
+ * @return true if there is an active DirtyScope and the field was marked,
+ *         false if there is no active DirtyScope in the current thread.
  */
-void mark(TrackedField bit);
+bool mark(TrackedField bit);
 
 /**
  * DirtyScope is a RAII helper to track dirty fields within a scope.

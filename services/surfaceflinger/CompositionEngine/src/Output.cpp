@@ -410,7 +410,7 @@ bool Output::includesLayer(const sp<LayerFE>& layerFE) const {
 
 bool Output::includesLayer(LayerFE* layerFE) const {
     const auto* layerFEState = layerFE->getCompositionState();
-    return layerFEState && includesLayer(layerFEState->outputFilter);
+    return layerFEState && includesLayer(layerFEState->outputFilter.get());
 }
 
 std::unique_ptr<compositionengine::OutputLayer> Output::createOutputLayer(
@@ -594,7 +594,8 @@ void Output::ensureOutputLayerIfVisible(sp<compositionengine::LayerFE>& layerFE,
     }
 
     const bool computeAboveCoveredExcludingOverlays =
-        coverage.aboveCoveredLayersExcludingOverlays && !layerFEState->outputFilter.skipScreenshot;
+            coverage.aboveCoveredLayersExcludingOverlays &&
+            !layerFEState->outputFilter.get().skipScreenshot;
 
     /*
      * opaqueRegion: area of a surface that is fully opaque.
@@ -642,7 +643,7 @@ void Output::ensureOutputLayerIfVisible(sp<compositionengine::LayerFE>& layerFE,
      */
     std::optional<Region> coveredRegionExcludingDisplayOverlays = std::nullopt;
 
-    const ui::Transform& tr = layerFEState->geomLayerTransform;
+    const ui::Transform& tr = layerFEState->geomLayerTransform.get();
 
     // Get the visible region
     // TODO(b/121291683): Is it worth creating helper methods on LayerFEState

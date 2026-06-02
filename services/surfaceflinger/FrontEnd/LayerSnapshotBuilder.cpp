@@ -125,7 +125,7 @@ Region transformTouchableRegionSafely(const ui::Transform& t, const Region& r,
  */
 ui::Transform getInputTransform(const LayerSnapshot& snapshot) {
     if (!snapshot.hasBufferOrSidebandStream()) {
-        return snapshot.geomLayerTransform;
+        return snapshot.geomLayerTransform.get();
     }
     return snapshot.parentTransform;
 }
@@ -138,13 +138,13 @@ ui::Transform getInputTransform(const LayerSnapshot& snapshot) {
  * that's already included.
  */
 std::pair<FloatRect, bool> getInputBounds(const LayerSnapshot& snapshot, bool fillParentBounds) {
-    FloatRect inputBounds = snapshot.croppedBufferSize;
-    if (snapshot.hasBufferOrSidebandStream() && snapshot.croppedBufferSize.isValid() &&
+    FloatRect inputBounds = snapshot.croppedBufferSize.get();
+    if (snapshot.hasBufferOrSidebandStream() && snapshot.croppedBufferSize.get().isValid() &&
         snapshot.localTransform.getType() != ui::Transform::IDENTITY) {
         inputBounds = snapshot.localTransform.transform(inputBounds);
     }
 
-    bool inputBoundsValid = snapshot.croppedBufferSize.isValid();
+    bool inputBoundsValid = snapshot.croppedBufferSize.get().isValid();
     if (!inputBoundsValid) {
         /**
          * Input bounds are based on the layer crop or buffer size. But if we are using
@@ -237,10 +237,10 @@ void handleDropInputMode(LayerSnapshot& snapshot, const LayerSnapshot& parentSna
     }
 
     // Check if the parent has set an alpha on the layer
-    if (parentSnapshot.color.a != 1.0_hf) {
+    if (parentSnapshot.color.get().a != 1.0_hf) {
         snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT;
         ALOGV("Dropping input for %s as requested by policy because alpha=%f",
-              snapshot.name.c_str(), static_cast<float>(parentSnapshot.color.a));
+              snapshot.name.c_str(), static_cast<float>(parentSnapshot.color.get().a));
     }
 
     if (dropInputMode == gui::DropInputMode::OBSCURED_ALLOW_PARENT_CROP) {
@@ -249,7 +249,7 @@ void handleDropInputMode(LayerSnapshot& snapshot, const LayerSnapshot& parentSna
     }
 
     // Check if the parent has cropped the buffer
-    FloatRect bufferSize = snapshot.croppedBufferSize;
+    FloatRect bufferSize = snapshot.croppedBufferSize.get();
     if (!bufferSize.isValid()) {
         snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT_IF_OBSCURED;
         return;
@@ -259,8 +259,8 @@ void handleDropInputMode(LayerSnapshot& snapshot, const LayerSnapshot& parentSna
     // To check if the layer has been cropped, we take the buffer bounds, apply the local
     // layer crop and apply the same set of transforms to move to screenspace. If the bounds
     // match then the layer has not been cropped by its parents.
-    Rect bufferInScreenSpace(snapshot.geomLayerTransform.transform(bufferSize));
-    bool croppedByParent = bufferInScreenSpace != Rect{snapshot.transformedBounds};
+    Rect bufferInScreenSpace(snapshot.geomLayerTransform.get().transform(bufferSize));
+    bool croppedByParent = bufferInScreenSpace != Rect{snapshot.transformedBounds.get()};
 
     if (croppedByParent) {
         snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT;
@@ -388,7 +388,7 @@ RoundedCornerState calculateParentRoundedCornerSettings(const LayerSnapshot& par
 
     if (parentRoundedCorner.hasEffectiveRadii()) {
         ui::Transform t = snapshot.localTransform.inverse();
-        parentSettings.cropRect = t.transform(parentRoundedCorner.cropRect);
+        parentSettings.cropRect = t.transform(parentRoundedCorner.cropRect.get());
         parentSettings.effectiveRadii = parentRoundedCorner.effectiveRadii;
         parentSettings.effectiveRadii.transform(t);
     }
@@ -400,7 +400,7 @@ RoundedCornerState calculateLayerRoundedCornerSettings(LayerSnapshot& snapshot,
     RoundedCornerState layerSettings;
     layerSettings.effectiveRadii = requested.cornerRadii;
     layerSettings.requestedRadii = requested.cornerRadii;
-    layerSettings.cropRect = snapshot.croppedBufferSize;
+    layerSettings.cropRect = snapshot.croppedBufferSize.get();
     return layerSettings;
 }
 
@@ -478,7 +478,7 @@ bool shouldDisableCornerRounding(LayerSnapshot& snapshot, const RequestedLayerSt
     bool radiiMatch =
             snapshot.roundedCorner.clientDrawnRadii == snapshot.roundedCorner.reportedRadii;
     bool boundsMatch = snapshot.geomLayerBounds == requested.clientDrawnCornerRadiusCrop;
-    return !snapshot.roundedCorner.clientDrawnRadii.isEmpty() && radiiMatch && boundsMatch;
+    return !snapshot.roundedCorner.clientDrawnRadii.get().isEmpty() && radiiMatch && boundsMatch;
 }
 
 void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& requested,
@@ -493,21 +493,21 @@ void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& req
     // Populate parent settings to inherit
     RoundedCornerState parentSettings =
             calculateParentRoundedCornerSettings(parentSnapshot, snapshot);
-    const bool parentSettingsValid = !parentSettings.effectiveRadii.isEmpty();
+    const bool parentSettingsValid = !parentSettings.effectiveRadii.get().isEmpty();
 
     // Populate layer settings
     RoundedCornerState layerSettings = calculateLayerRoundedCornerSettings(snapshot, requested);
     const bool layerSettingsValid =
-            layerSettings.hasRequestedRadius() && !layerSettings.cropRect.isEmpty();
+            layerSettings.hasRequestedRadius() && !layerSettings.cropRect.get().isEmpty();
 
     if (layerSettingsValid && parentSettingsValid) {
         // If the parent and the layer have rounded corner settings, use the parent settings if
         // the parent crop is entirely inside the layer crop. This has limitations and cause
         // rendering artifacts. See b/200300845 for correct fix.
-        if (parentSettings.cropRect.left > layerSettings.cropRect.left &&
-            parentSettings.cropRect.top > layerSettings.cropRect.top &&
-            parentSettings.cropRect.right < layerSettings.cropRect.right &&
-            parentSettings.cropRect.bottom < layerSettings.cropRect.bottom) {
+        if (parentSettings.cropRect.get().left > layerSettings.cropRect.get().left &&
+            parentSettings.cropRect.get().top > layerSettings.cropRect.get().top &&
+            parentSettings.cropRect.get().right < layerSettings.cropRect.get().right &&
+            parentSettings.cropRect.get().bottom < layerSettings.cropRect.get().bottom) {
             finalSettings = parentSettings;
         } else {
             finalSettings = layerSettings;
@@ -515,8 +515,9 @@ void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& req
     } else if (layerSettingsValid) {
         finalSettings = layerSettings;
     } else if (parentSettingsValid &&
-               childOverlapsParentCornerRegion(snapshot.geomLayerBounds, parentSettings.cropRect,
-                                               parentSettings.effectiveRadii)) {
+               childOverlapsParentCornerRegion(snapshot.geomLayerBounds,
+                                               parentSettings.cropRect.get(),
+                                               parentSettings.effectiveRadii.get())) {
         finalSettings = parentSettings;
     }
     snapshot.roundedCorner = finalSettings;
@@ -536,17 +537,18 @@ void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& req
     if (snapshot.roundedCorner.disableClientDrawnRadii) {
         // We are in a transition. Force Client to 0 and let SF handle it.
         snapshot.roundedCorner.reportedRadii = gui::CornerRadii(0.f);
-        snapshot.roundedCorner.sfDrawnRadii = snapshot.roundedCorner.effectiveRadii;
+        snapshot.roundedCorner.sfDrawnRadii = snapshot.roundedCorner.effectiveRadii.get();
     } else {
         snapshot.roundedCorner.reportedRadii =
-                getClippedClientRadii(snapshot.roundedCorner.effectiveRadii,
-                                      snapshot.roundedCorner.cropRect, snapshot.sourceBounds());
+                getClippedClientRadii(snapshot.roundedCorner.effectiveRadii.get(),
+                                      snapshot.roundedCorner.cropRect.get(),
+                                      snapshot.sourceBounds());
         if (shouldDisableCornerRounding(snapshot, requested)) {
             // Optimization ENABLED: Client draws, SF is 0.
             snapshot.roundedCorner.sfDrawnRadii = gui::CornerRadii(0.f);
         } else {
             // Optimization DISABLED: Client is 0, SF draws.
-            snapshot.roundedCorner.sfDrawnRadii = snapshot.roundedCorner.effectiveRadii;
+            snapshot.roundedCorner.sfDrawnRadii = snapshot.roundedCorner.effectiveRadii.get();
         }
     }
 }
@@ -575,7 +577,8 @@ void updateBoundsForEdgeExtension(LayerSnapshot& snapshot) {
     }
     snapshot.geomLayerBounds = bounds;
 
-    snapshot.transformedBounds = snapshot.geomLayerTransform.transform(snapshot.geomLayerBounds);
+    snapshot.transformedBounds =
+            snapshot.geomLayerTransform.get().transform(snapshot.geomLayerBounds);
 }
 
 void updateShadows(LayerSnapshot& snapshot, const RequestedLayerState&,
@@ -595,8 +598,9 @@ void updateShadows(LayerSnapshot& snapshot, const RequestedLayerState&,
         // layer. Otherwise the generated shadow will only be shown around the casting layer.
         snapshot.shadowSettings.casterIsTranslucent =
                 !snapshot.isContentOpaque() || (snapshot.alpha < 1.0f);
-        snapshot.shadowSettings.ambientColor *= snapshot.alpha;
-        snapshot.shadowSettings.spotColor *= snapshot.alpha;
+        snapshot.shadowSettings.ambientColor =
+                snapshot.shadowSettings.ambientColor * snapshot.alpha;
+        snapshot.shadowSettings.spotColor = snapshot.shadowSettings.spotColor * snapshot.alpha;
     }
 }
 
@@ -616,11 +620,11 @@ LayerSnapshot LayerSnapshotBuilder::getRootSnapshot() {
     snapshot.roundedCorner = RoundedCornerState();
     snapshot.stretchEffect = {};
     snapshot.edgeExtensionEffect = {};
-    snapshot.outputFilter.layerStack = ui::DEFAULT_LAYER_STACK;
-    snapshot.outputFilter.toInternalDisplay = false;
-    snapshot.outputFilter.skipScreenshot = false;
+    snapshot.outputFilter.setLayerStack(ui::DEFAULT_LAYER_STACK);
+    snapshot.outputFilter.setToInternalDisplay(false);
+    snapshot.outputFilter.setSkipScreenshot(false);
     snapshot.isSecure = false;
-    snapshot.color.a = 1.0_hf;
+    snapshot.color.setA(1.0_hf);
     snapshot.colorTransformIsIdentity = true;
     snapshot.shadowSettings.length = 0.f;
     snapshot.layerMetadata.mMap.clear();
@@ -918,7 +922,7 @@ LayerSnapshot* LayerSnapshotBuilder::createSnapshot(const LayerHierarchy::Traver
                                                     const LayerSnapshot& parentSnapshot) {
     mSnapshots.emplace_back(std::make_unique<LayerSnapshot>(layer, path));
     LayerSnapshot* snapshot = mSnapshots.back().get();
-    snapshot->outputFilter.filterUid = snapshot->uid.get();
+    snapshot->outputFilter.setFilterUid(snapshot->uid.get());
     snapshot->dirtyMask.set();
     mHasDirtySnapshots = true;
     snapshot->globalZ = static_cast<size_t>(mSnapshots.size()) - 1;
@@ -1063,12 +1067,20 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
             snapshot.changes.any(RequestedLayerState::Changes::Visibility |
                                  RequestedLayerState::Changes::Created);
 
+    const bool hierarchyChanged =
+            forceUpdate || snapshot.changes.any(RequestedLayerState::Changes::Hierarchy);
+
+    if (hierarchyChanged && args.isProtoVmTracingActive) {
+        mark(TrackedField::kParent);
+        mark(TrackedField::kZOrderRelativeOf);
+    }
+
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eLayerStackChanged) {
         // If root layer, use the layer stack otherwise get the parent's layer stack.
-        snapshot.outputFilter.layerStack =
-                parentSnapshot.path == LayerHierarchy::TraversalPath::ROOT
-                ? requested.layerStack
-                : parentSnapshot.outputFilter.layerStack;
+        snapshot.outputFilter.setLayerStack(parentSnapshot.path ==
+                                                            LayerHierarchy::TraversalPath::ROOT
+                                                    ? requested.layerStack
+                                                    : parentSnapshot.outputFilter.get().layerStack);
     }
 
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eTrustedOverlayChanged) {
@@ -1111,23 +1123,24 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
     }
 
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eAlphaChanged) {
-        snapshot.color.a = parentSnapshot.color.a * requested.color.a;
-        snapshot.alpha = snapshot.color.a;
-        snapshot.inputInfo.alpha = snapshot.color.a;
+        snapshot.color.setA(parentSnapshot.color.get().a * requested.color.a);
+        snapshot.alpha = snapshot.color.get().a;
+        snapshot.inputInfo.alpha = snapshot.color.get().a;
     }
 
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eFlagsChanged) {
         snapshot.isSecure =
                 parentSnapshot.isSecure || (requested.flags & layer_state_t::eLayerSecure);
-        snapshot.outputFilter.skipScreenshot = parentSnapshot.outputFilter.skipScreenshot ||
-                (requested.flags & layer_state_t::eLayerSkipScreenshot);
+        snapshot.outputFilter.setSkipScreenshot(
+                parentSnapshot.outputFilter.get().skipScreenshot ||
+                (requested.flags & layer_state_t::eLayerSkipScreenshot));
         // This may cause a layer to become invisible, removing it from the hierarchy
         mResortSnapshots = true;
     }
 
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eCompositionFilterFlagChanged) {
-        snapshot.outputFilter.filterMask =
-                requested.compositionFilterFlag | parentSnapshot.outputFilter.filterMask;
+        snapshot.outputFilter.setFilterMask(requested.compositionFilterFlag |
+                                            parentSnapshot.outputFilter.get().filterMask);
     }
 
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eStretchChanged) {
@@ -1174,7 +1187,8 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
 
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eColorTransformChanged) {
         if (!parentSnapshot.colorTransformIsIdentity) {
-            snapshot.colorTransform = parentSnapshot.colorTransform * requested.colorTransform;
+            snapshot.colorTransform =
+                    parentSnapshot.colorTransform.get() * requested.colorTransform;
             snapshot.colorTransformIsIdentity = false;
         } else {
             snapshot.colorTransform = requested.colorTransform;
@@ -1197,7 +1211,7 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
         if (snapshot.fixedTransformHint != ui::Transform::ROT_INVALID) {
             snapshot.transformHint = snapshot.fixedTransformHint;
         } else {
-            const auto display = args.displays.get(snapshot.outputFilter.layerStack);
+            const auto display = args.displays.get(snapshot.outputFilter.get().layerStack);
             snapshot.transformHint = display.has_value()
                     ? std::make_optional<>(display->get().transformHint)
                     : std::nullopt;
@@ -1251,7 +1265,8 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
                  layer_state_t::eBlurRegionsChanged |
                  layer_state_t::eAlphaChanged)) {
         snapshot.backgroundBlurRadius = args.supportsBlur
-                ? static_cast<int>(parentSnapshot.color.a * (float)requested.backgroundBlurRadius)
+                ? static_cast<int>(parentSnapshot.color.get().a *
+                                   (float)requested.backgroundBlurRadius)
                 : 0;
         snapshot.backgroundBlurScale = args.supportsBlur
                 ? requested.backgroundBlurScale
@@ -1260,7 +1275,7 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
         // apps will break.
         snapshot.blurRegions = requested.blurRegions;
         for (auto& region : snapshot.blurRegions) {
-            region.alpha = region.alpha * snapshot.color.a;
+            region.alpha = region.alpha * snapshot.color.get().a;
         }
     }
 
@@ -1380,11 +1395,11 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
     snapshot.inputInfo.opaque = (snapshot.contentOpaque.get() ||
                                  (snapshot.roundedCorner.hasClientDrawnRadius() &&
                                   snapshot.roundedCorner.wouldBeOpaque)) &&
-            snapshot.color.a == 1.f;
+            snapshot.color.get().a == 1.f;
     snapshot.isOpaque = snapshot.contentOpaque.get() &&
             !(snapshot.roundedCorner.hasSfDrawnRadius() ||
               snapshot.roundedCorner.hasClientDrawnRadius()) &&
-            snapshot.color.a == 1.f;
+            snapshot.color.get().a == 1.f;
     snapshot.blendMode = getBlendMode(snapshot, requested);
     LLOGV(snapshot.sequence.get(),
           "%supdated %s changes:%s parent:%s requested:%s requested:%s from parent %s",
@@ -1415,16 +1430,17 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
         }
     }
 
-    snapshot.geomLayerTransform = parentSnapshot.geomLayerTransform * snapshot.localTransform;
+    snapshot.geomLayerTransform = parentSnapshot.geomLayerTransform.get() * snapshot.localTransform;
     const bool transformWasInvalid = snapshot.invalidTransform;
-    snapshot.invalidTransform = !LayerSnapshot::isTransformValid(snapshot.geomLayerTransform);
+    snapshot.invalidTransform = !LayerSnapshot::isTransformValid(snapshot.geomLayerTransform.get());
     if (snapshot.invalidTransform) {
         auto& t = snapshot.geomLayerTransform;
         auto& requestedT = requested.requestedTransform;
         std::string transformDebug =
                 base::StringPrintf(" transform={%f,%f,%f,%f}  requestedTransform={%f,%f,%f,%f}",
-                                   t.dsdx(), t.dsdy(), t.dtdx(), t.dtdy(), requestedT.dsdx(),
-                                   requestedT.dsdy(), requestedT.dtdx(), requestedT.dtdy());
+                                   t.get().dsdx(), t.get().dsdy(), t.get().dtdx(), t.get().dtdy(),
+                                   requestedT.dsdx(), requestedT.dsdy(), requestedT.dtdx(),
+                                   requestedT.dtdy());
         std::string bufferDebug;
         if (requested.externalTexture || requested.renderCommandBufferConsumer) {
             auto unRotBuffer = requested.getUnrotatedBufferSize(primaryDisplayRotationFlags);
@@ -1447,7 +1463,7 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
         // If transform is invalid, the layer will be hidden.
         mResortSnapshots = true;
     }
-    snapshot.geomInverseLayerTransform = snapshot.geomLayerTransform.inverse();
+    snapshot.geomInverseLayerTransform = snapshot.geomLayerTransform.get().inverse();
 
     if (parentSnapshot.geomLayerBounds.isUnbounded() && !requested.externalTexture &&
         !requested.renderCommandBufferFrameId) {
@@ -1474,18 +1490,19 @@ void LayerSnapshotBuilder::updateLayerBounds(LayerSnapshot& snapshot,
 
     snapshot.geomLayerBounds = snapshot.geomLayerBounds.intersect(snapshot.geomLayerCrop);
 
-    snapshot.transformedBounds = snapshot.geomLayerTransform.transform(snapshot.geomLayerBounds);
+    snapshot.transformedBounds =
+            snapshot.geomLayerTransform.get().transform(snapshot.geomLayerBounds);
     const Rect geomLayerBoundsWithoutTransparentRegion =
             RequestedLayerState::reduce(Rect(snapshot.geomLayerBounds),
                                         requested.getTransparentRegion());
     snapshot.transformedBoundsWithoutTransparentRegion =
-            snapshot.geomLayerTransform.transform(geomLayerBoundsWithoutTransparentRegion);
-    snapshot.parentTransform = parentSnapshot.geomLayerTransform;
+            snapshot.geomLayerTransform.get().transform(geomLayerBoundsWithoutTransparentRegion);
+    snapshot.parentTransform = parentSnapshot.geomLayerTransform.get();
     if (requested.potentialCursor) {
         // Subtract the transparent region and snap to the bounds
-        const Rect bounds = RequestedLayerState::reduce(Rect(snapshot.croppedBufferSize),
+        const Rect bounds = RequestedLayerState::reduce(Rect(snapshot.croppedBufferSize.get()),
                                                         requested.getTransparentRegion());
-        snapshot.cursorFrame = snapshot.geomLayerTransform.transform(bounds);
+        snapshot.cursorFrame = snapshot.geomLayerTransform.get().transform(bounds);
     }
 
     snapshot.parentGeomLayerCrop =
@@ -1509,7 +1526,7 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     snapshot.touchCropId = requested.touchCropId;
     snapshot.inputInfo.id = static_cast<int32_t>(snapshot.uniqueSequence);
     snapshot.inputInfo.displayId =
-            ui::LogicalDisplayId{static_cast<int32_t>(snapshot.outputFilter.layerStack.id)};
+            ui::LogicalDisplayId{static_cast<int32_t>(snapshot.outputFilter.get().layerStack.id)};
     snapshot.inputInfo.focusGroup =
             requested.focusGroup != 0 ? requested.focusGroup : parentSnapshot.inputInfo.focusGroup;
     snapshot.inputInfo.touchOcclusionMode = requested.hasInputInfo()
@@ -1542,7 +1559,7 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
 
     static frontend::DisplayInfo sDefaultInfo = {.isSecure = false};
     const std::optional<frontend::DisplayInfo> displayInfoOpt =
-            args.displays.get(snapshot.outputFilter.layerStack);
+            args.displays.get(snapshot.outputFilter.get().layerStack);
     bool noValidDisplay = !displayInfoOpt.has_value();
     auto displayInfo = displayInfoOpt.value_or(sDefaultInfo);
 
@@ -1557,11 +1574,11 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
         snapshot.inputInfo.inputConfig |= InputConfig::NOT_TOUCHABLE;
     }
 
-    snapshot.inputInfo.alpha = snapshot.color.a;
+    snapshot.inputInfo.alpha = snapshot.color.get().a;
     snapshot.inputInfo.opaque = (snapshot.contentOpaque.get() ||
                                  (snapshot.roundedCorner.hasClientDrawnRadius() &&
                                   snapshot.roundedCorner.wouldBeOpaque)) &&
-            snapshot.color.a == 1.f;
+            snapshot.color.get().a == 1.f;
 
     handleDropInputMode(snapshot, parentSnapshot);
 
@@ -1590,8 +1607,8 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
         snapshot.inputInfo.inputConfig |= InputConfig::TRUSTED_OVERLAY;
     }
 
-    snapshot.inputInfo.contentSize = {snapshot.croppedBufferSize.getHeight(),
-                                      snapshot.croppedBufferSize.getWidth()};
+    snapshot.inputInfo.contentSize = {snapshot.croppedBufferSize.get().getHeight(),
+                                      snapshot.croppedBufferSize.get().getWidth()};
 
     snapshot.inputInfo.cloneLayerStackTransform.reset();
 
@@ -1718,7 +1735,7 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
         LLOGV(snapshot->sequence.get(), "updateTouchableRegionCrop=%s",
               snapshot->getDebugString().c_str());
         const std::optional<frontend::DisplayInfo> displayInfoOpt =
-                args.displays.get(snapshot->outputFilter.layerStack);
+                args.displays.get(snapshot->outputFilter.get().layerStack);
         static frontend::DisplayInfo sDefaultInfo = {.isSecure = false};
         auto displayInfo = displayInfoOpt.value_or(sDefaultInfo);
 
@@ -1764,8 +1781,8 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
         // If the layer is a clone, we need to crop the input region to cloned root to prevent
         // touches from going outside the cloned area.
         if (clonedRootSnapshot) {
-            const Rect rect =
-                    displayInfo.transform.transform(Rect{clonedRootSnapshot->transformedBounds});
+            const Rect rect = displayInfo.transform.transform(
+                    Rect{clonedRootSnapshot->transformedBounds.get()});
             snapshot->inputInfo.touchableRegion =
                     snapshot->inputInfo.touchableRegion.intersect(rect);
         }
@@ -1937,8 +1954,8 @@ bool LayerSnapshotBuilder::updateMirrorLayerCrops(const Args& args) {
             // to display. mirrorTargetSnapshot->geomLayerTransform would map to the mirror
             // destination layer's local space, which would be incorrect as the crop is not relative
             // to the mirror's on-screen position.
-            ui::Transform transform = mirrorFromSnapshot->geomLayerTransform.inverse() *
-                    cropBySnapshot->geomLayerTransform;
+            ui::Transform transform = mirrorFromSnapshot->geomLayerTransform.get().inverse() *
+                    cropBySnapshot->geomLayerTransform.get();
 
             // Get the bounds of the crop layer.
             FloatRect bounds = cropBySnapshot->geomLayerBounds;
@@ -1967,11 +1984,12 @@ bool LayerSnapshotBuilder::updateMirrorLayerCrops(const Args& args) {
 void LayerSnapshotBuilder::writeSnapshotsToPatch(
         com::android::internal::pbzero::LayersPatchProto* msg, const LayerLifecycleManager& manager,
         uint32_t traceFlags) {
+    LOG_ALWAYS_FATAL_IF(msg == nullptr, "LayersPatchProto message cannot be null");
     for (auto& snapshot : mSnapshots) {
         if (snapshot->dirtyMask.any()) {
             const RequestedLayerState* requested = manager.getLayerFromId(snapshot->path.id);
             if (requested != nullptr) {
-                writeSnapshotToPatch(msg, *snapshot, *requested, traceFlags);
+                writeSnapshotToPatch(msg, *snapshot, *requested, 0, 0, traceFlags);
             }
             snapshot->dirtyMask.reset();
         }
@@ -1986,7 +2004,10 @@ void LayerSnapshotBuilder::writeSnapshotsToPatch(
 void LayerSnapshotBuilder::clearTracingState() {
     mDestroyedSnapshotIds.clear();
     for (auto& snapshot : mSnapshots) {
-        snapshot->dirtyMask.reset();
+        if (snapshot->reachability != LayerSnapshot::Reachability::Unreachable) {
+            snapshot->dirtyMask.reset();
+            snapshot->contentDirty = snapshot->autoRefresh;
+        }
     }
 }
 

@@ -332,7 +332,7 @@ void RegionSamplingThread::captureSample() {
     auto filterFn = [&](const frontend::LayerSnapshot& snapshot, bool& outStopTraversal) -> bool {
         const Rect bounds = frontend::RequestedLayerState::reduce(Rect(snapshot.geomLayerBounds),
                                                                   snapshot.transparentRegionHint);
-        const ui::Transform transform = snapshot.geomLayerTransform;
+        const ui::Transform transform = snapshot.geomLayerTransform.get();
         return layerFilterFn(snapshot.name.c_str(), snapshot.path.id, bounds, transform,
                              outStopTraversal);
     };

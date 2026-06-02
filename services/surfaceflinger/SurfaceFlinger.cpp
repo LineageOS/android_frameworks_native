@@ -2856,7 +2856,7 @@ void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
     std::unordered_map<int32_t /*Layer::sequence*/, std::vector<LayerFilter>> cloneMap;
     for (const auto& snapshot : mLayerSnapshotBuilder.getSnapshots()) {
         if (snapshot->path.isClone()) {
-            cloneMap[snapshot->sequence.get()].push_back(snapshot->outputFilter);
+            cloneMap[snapshot->sequence.get()].push_back(snapshot->outputFilter.get());
         }
     }
 
@@ -2896,13 +2896,13 @@ void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
         const auto layerProps = scheduler::LayerProps{
                 .visible = snapshot->isVisible,
                 .bounds = snapshot->geomLayerBounds,
-                .transform = snapshot->geomLayerTransform,
+                .transform = snapshot->geomLayerTransform.get(),
                 .setFrameRateVote = snapshot->frameRate,
                 .frameRateSelectionPriority = snapshot->frameRateSelectionPriority,
                 .isSmallDirty = snapshot->isSmallDirty,
                 .isFrontBuffered = snapshot->isFrontBuffered(),
-                .refreshRateSelector =
-                        mScheduler->selectorPtrForLayerStack(snapshot->outputFilter.layerStack),
+                .refreshRateSelector = mScheduler->selectorPtrForLayerStack(
+                        snapshot->outputFilter.get().layerStack),
                 .clones = cloneMap[snapshot->sequence.get()],
         };
 
@@ -3145,7 +3145,7 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
             (!snapshot.isVisible && snapshot.changes.test(Changes::Visibility))) {
             Region visibleReg;
             visibleReg.set(snapshot.transformedBoundsWithoutTransparentRegion);
-            invalidateLayerStack(snapshot.outputFilter, visibleReg);
+            invalidateLayerStack(snapshot.outputFilter.get(), visibleReg);
         }
     });
 
@@ -3651,8 +3651,9 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
                     layer->getCompositionEngineLayerFE({static_cast<uint32_t>(layer->sequence)})) {
             if (!optionalOffloadedRefreshArgs ||
                 (layerFE->mSnapshot != nullptr &&
-                 layerFE->mSnapshot->outputFilter.layerStack != ui::UNASSIGNED_LAYER_STACK &&
-                 mainThreadLayerStacks.count(layerFE->mSnapshot->outputFilter.layerStack.id))) {
+                 layerFE->mSnapshot->outputFilter.get().layerStack != ui::UNASSIGNED_LAYER_STACK &&
+                 mainThreadLayerStacks.count(
+                         layerFE->mSnapshot->outputFilter.get().layerStack.id))) {
                 refreshArgs.layersWithQueuedFrames.push_back(layerFE);
             } else {
                 optionalOffloadedRefreshArgs->layersWithQueuedFrames.push_back(layerFE);
@@ -3849,12 +3850,12 @@ void SurfaceFlinger::traceCompositionSummary(
     uint64_t prevOverrideBufferId = 0;
 
     for (const auto& [layer, layerFE] : layers) {
-        if (lastLayerStack != layerFE->mSnapshot->outputFilter.layerStack) {
+        if (lastLayerStack != layerFE->mSnapshot->outputFilter.get().layerStack) {
             if (lastLayerStack != ui::UNASSIGNED_LAYER_STACK) {
                 // add a space to separate displays
                 compositionSummary.push_back(' ');
             }
-            lastLayerStack = layerFE->mSnapshot->outputFilter.layerStack;
+            lastLayerStack = layerFE->mSnapshot->outputFilter.get().layerStack;
         }
 
         // If there are N layers in a cached set they should all share the same buffer id.
@@ -3912,9 +3913,9 @@ void SurfaceFlinger::prepareLayersForComposition(
         layer->onPreComposition(refreshArgs.refreshStartTime);
         if (layer->hasPreviousBuffer()) {
             attachReleaseFenceFutureToLayer(layer, layerFE,
-                                            layerFE->mSnapshot->outputFilter.layerStack);
+                                            layerFE->mSnapshot->outputFilter.get().layerStack);
         }
-        layer->onPresented(layerFE->mSnapshot->outputFilter.layerStack);
+        layer->onPresented(layerFE->mSnapshot->outputFilter.get().layerStack);
     }
 }
 
@@ -4298,7 +4299,7 @@ void SurfaceFlinger::onCompositionPresented(
                     mLayerSnapshotBuilder.getSnapshot(layer->sequence);
             std::optional<const DisplayDevice*> displayOpt = std::nullopt;
             if (snapshot) {
-                displayOpt = layerStackToDisplay.get(snapshot->outputFilter.layerStack);
+                displayOpt = layerStackToDisplay.get(snapshot->outputFilter.get().layerStack);
             }
             const DisplayDevice* display = displayOpt.value_or(nullptr);
             layer->updateTrustedPresentationState(display, snapshot,
@@ -7320,8 +7321,8 @@ void SurfaceFlinger::dumpFrontEnd(std::string& result) {
     const auto& snapshots = mLayerSnapshotBuilder.getSnapshots();
     for (auto it = snapshots.rbegin(); it != snapshots.rend(); ++it) {
         const auto& snapshot = *it;
-        if (lastPrintedLayerStackHeader != snapshot->outputFilter.layerStack) {
-            lastPrintedLayerStackHeader = snapshot->outputFilter.layerStack;
+        if (lastPrintedLayerStackHeader != snapshot->outputFilter.get().layerStack) {
+            lastPrintedLayerStackHeader = snapshot->outputFilter.get().layerStack;
             out << "LayerStack=" << lastPrintedLayerStackHeader.id << "\n";
         }
         out << "  " << *snapshot << "\n";
@@ -7330,8 +7331,8 @@ void SurfaceFlinger::dumpFrontEnd(std::string& result) {
     out << "\nInput list\n";
     lastPrintedLayerStackHeader = ui::UNASSIGNED_LAYER_STACK;
     mLayerSnapshotBuilder.forEachInputSnapshot([&](const frontend::LayerSnapshot& snapshot) {
-        if (lastPrintedLayerStackHeader != snapshot.outputFilter.layerStack) {
-            lastPrintedLayerStackHeader = snapshot.outputFilter.layerStack;
+        if (lastPrintedLayerStackHeader != snapshot.outputFilter.get().layerStack) {
+            lastPrintedLayerStackHeader = snapshot.outputFilter.get().layerStack;
             out << "LayerStack=" << lastPrintedLayerStackHeader.id << "\n";
         }
         out << "  " << snapshot << "\n";
@@ -7357,8 +7358,8 @@ void SurfaceFlinger::dumpVisibleFrontEnd(std::string& result) {
 
     for (auto it = visibleSnapshots.rbegin(); it != visibleSnapshots.rend(); ++it) {
         const frontend::LayerSnapshot* snapshot = *it;
-        if (lastPrintedLayerStackHeader != snapshot->outputFilter.layerStack) {
-            lastPrintedLayerStackHeader = snapshot->outputFilter.layerStack;
+        if (lastPrintedLayerStackHeader != snapshot->outputFilter.get().layerStack) {
+            lastPrintedLayerStackHeader = snapshot->outputFilter.get().layerStack;
             out << "LayerStack=" << lastPrintedLayerStackHeader.id << "\n";
         }
         out << "  " << *snapshot << "\n";
@@ -7367,8 +7368,8 @@ void SurfaceFlinger::dumpVisibleFrontEnd(std::string& result) {
     out << "\nInput list\n";
     lastPrintedLayerStackHeader = ui::UNASSIGNED_LAYER_STACK;
     mLayerSnapshotBuilder.forEachInputSnapshot([&](const frontend::LayerSnapshot& snapshot) {
-        if (lastPrintedLayerStackHeader != snapshot.outputFilter.layerStack) {
-            lastPrintedLayerStackHeader = snapshot.outputFilter.layerStack;
+        if (lastPrintedLayerStackHeader != snapshot.outputFilter.get().layerStack) {
+            lastPrintedLayerStackHeader = snapshot.outputFilter.get().layerStack;
             out << "LayerStack=" << lastPrintedLayerStackHeader.id << "\n";
         }
         out << "  " << snapshot << "\n";
@@ -7472,7 +7473,7 @@ void SurfaceFlinger::dumpHwcLayersMinidump(std::string& result) const {
         for (auto it = visibleSnapshots.rbegin(); it != visibleSnapshots.rend(); ++it) {
             const frontend::LayerSnapshot* snapshot = *it;
             if (!snapshot->hasSomethingToDraw() ||
-                ref.getLayerStack() != snapshot->outputFilter.layerStack) {
+                ref.getLayerStack() != snapshot->outputFilter.get().layerStack) {
                 continue;
             }
             auto legacy_it = mLegacyLayers.find(snapshot->sequence.get());
@@ -9041,7 +9042,7 @@ status_t SurfaceFlinger::setScreenshotDisplayState(ScreenshotArgs& args) {
                 args.sourceCrop = snapshot->bufferSize;
             }
             display = findDisplay(
-                    [layerStack = snapshot->outputFilter.layerStack](const auto& display) {
+                    [layerStack = snapshot->outputFilter.get().layerStack](const auto& display) {
                         return display.getLayerStack() == layerStack;
                     });
             args.debugName.append(", ").append(snapshot->debugName);
@@ -9211,9 +9212,9 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
         captureResults.capturedSecureLayers |= (snapshot->isVisible && snapshot->isSecure);
         captureResults.capturedHdrLayers |= isHdrLayer(*snapshot);
         layerFE->mSnapshot->geomLayerTransform =
-                args.transform * layerFE->mSnapshot->geomLayerTransform;
+                args.transform * layerFE->mSnapshot->geomLayerTransform.get();
         layerFE->mSnapshot->geomInverseLayerTransform =
-                layerFE->mSnapshot->geomLayerTransform.inverse();
+                layerFE->mSnapshot->geomLayerTransform.get().inverse();
     }
 
     const bool isRegionSampling = std::holds_alternative<std::monostate>(args.captureTypeVariant);
@@ -9254,7 +9255,7 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
     ui::LayerStack layerStack{ui::DEFAULT_LAYER_STACK};
     if (!args.layers.empty()) {
         const sp<LayerFE>& layerFE = args.layers.back().second;
-        layerStack = layerFE->getCompositionState()->outputFilter.layerStack;
+        layerStack = layerFE->getCompositionState()->outputFilter.get().layerStack;
     }
 
     auto present = [this, buffer = capturedBuffer, dataspace = captureResults.capturedDataspace,
@@ -10081,7 +10082,8 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::addLayerSnapshotsToComp
                 }
 
                 if (std::find(expectedLayerStacks.begin(), expectedLayerStacks.end(),
-                              snapshot->outputFilter.layerStack) == expectedLayerStacks.end()) {
+                              snapshot->outputFilter.get().layerStack) ==
+                    expectedLayerStacks.end()) {
                     return;
                 }
 
@@ -10138,7 +10140,8 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
                     if (stopTraversal) {
                         return;
                     }
-                    if (args.layerStack && snapshot->outputFilter.layerStack != *args.layerStack) {
+                    if (args.layerStack &&
+                        snapshot->outputFilter.get().layerStack != *args.layerStack) {
                         return;
                     }
                     if (args.uid != gui::Uid::INVALID &&
@@ -11541,7 +11544,7 @@ void SurfaceFlinger::updateHdrInfos(
                     if (allDisplays.size() > 1) {
                         for (const auto& [_, display] : allDisplays) {
                             const auto& compositionDisplay = display->getCompositionDisplay();
-                            if (compositionDisplay->includesLayer(snapshot->outputFilter)) {
+                            if (compositionDisplay->includesLayer(snapshot->outputFilter.get())) {
                                 const auto* outputLayer =
                                         compositionDisplay->getOutputLayerForLayer(layerFe);
                                 if (outputLayer) {
@@ -11592,7 +11595,7 @@ void SurfaceFlinger::updateHdrInfos(
                             continue;
                         }
 
-                        if (!display->includesLayer(snapshot->outputFilter)) {
+                        if (!display->includesLayer(snapshot->outputFilter.get())) {
                             continue;
                         }
 
