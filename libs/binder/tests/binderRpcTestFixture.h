@@ -17,6 +17,7 @@
 #pragma once
 
 #include <gtest/gtest.h>
+#include <chrono>
 
 #include "binderRpcTestCommon.h"
 
@@ -92,12 +93,29 @@ struct BinderRpcTestProcessSession {
             EXPECT_NE(nullptr, rootIface);
             if (rootIface == nullptr) return;
 
-            std::vector<int32_t> remoteCounts;
-            // calling over any sessions counts across all sessions
-            EXPECT_OK(rootIface->countBinders(&remoteCounts));
-            EXPECT_EQ(remoteCounts.size(), proc->sessions.size());
-            for (auto remoteCount : remoteCounts) {
-                EXPECT_EQ(remoteCount, 1);
+            // Validate the server doesn't have any extra binder refs.
+            //
+            // The client sends dec refs from a background thread and does so
+            // without waiting for an ACK, so, even though the test case code
+            // drops all of its strong refs, the dec refs might not have been
+            // processed yet. As a workaround, keep retrying for a short while.
+            auto start = std::chrono::steady_clock::now();
+            for (;;) {
+                std::vector<int32_t> remoteCounts;
+                EXPECT_OK(rootIface->countBinders(&remoteCounts));
+                EXPECT_EQ(remoteCounts.size(), proc->sessions.size());
+                bool success = true;
+                for (auto remoteCount : remoteCounts) {
+                    success &= remoteCount == 1;
+                }
+                if (success) {
+                    break;
+                }
+
+                if (std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(50)) {
+                    ADD_FAILURE() << "unexpected remote binder refs present after test case";
+                    break;
+                }
             }
 
             // even though it is on another thread, shutdown races with
