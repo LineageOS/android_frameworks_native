@@ -1473,19 +1473,6 @@ TEST_F(BinderLibTest, CheckHandleZeroBinderHighBitsZeroCookie) {
     EXPECT_EQ((uint64_t)0, (uint64_t)fb->binder >> 32);
 }
 
-// TODO(518903190) remove this and always EXPECT_DEATH once the rust kernel
-// driver supports the extended errors
-static void dieOrExpect(const sp<IBinder>& server, const Parcel& data, Parcel& reply) {
-    /* Returns DEAD_OBJECT (-32) if target crashes and
-     * FAILED_TRANSACTION if the driver rejects the invalid
-     * object.
-     * Will crash if the kernel driver fills in the extended error.
-     */
-    status_t ret = server->transact(BINDER_LIB_TEST_ADD_STRONG_REF_TRANSACTION, data, &reply);
-    EXPECT_EQ((status_t)FAILED_TRANSACTION, ret);
-    LOG_ALWAYS_FATAL("BAD: handle re-use");
-}
-
 TEST_F(BinderLibTest, FreedBinder) {
     status_t ret;
 
@@ -1514,7 +1501,12 @@ TEST_F(BinderLibTest, FreedBinder) {
         struct flat_binder_object *strong = (struct flat_binder_object *)(data.data());
         __u32 oldHandle = strong->handle;
         strong->handle = freedHandle;
-        EXPECT_DEATH(dieOrExpect(server, data, reply), "BAD: handle re-use");
+        ret = server->transact(BINDER_LIB_TEST_ADD_STRONG_REF_TRANSACTION, data, &reply);
+        /* Returns DEAD_OBJECT (-32) if target crashes and
+         * FAILED_TRANSACTION if the driver rejects the invalid
+         * object.
+         */
+        EXPECT_EQ((status_t)FAILED_TRANSACTION, ret);
         /* Restore original handle so parcel destructor does not use
          * the wrong handle.
          */
