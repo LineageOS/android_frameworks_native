@@ -438,6 +438,7 @@ uint32_t SurfaceFlinger::maxGraphicsWidth;
 uint32_t SurfaceFlinger::maxGraphicsHeight;
 bool SurfaceFlinger::useContextPriority;
 bool SurfaceFlinger::supportsProtectedContextRecovery;
+bool SurfaceFlinger::allowExternalFormatsInPrecompilation;
 Dataspace SurfaceFlinger::defaultCompositionDataspace = Dataspace::V0_SRGB;
 ui::PixelFormat SurfaceFlinger::defaultCompositionPixelFormat = ui::PixelFormat::RGBA_8888;
 Dataspace SurfaceFlinger::wideColorGamutCompositionDataspace = Dataspace::V0_SRGB;
@@ -536,6 +537,17 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
 
     supportsProtectedContextRecovery =
         base::GetBoolProperty("ro.surface_flinger.protected_context_recovery", false);
+
+    allowExternalFormatsInPrecompilation =
+            base::GetBoolProperty("ro.surface_flinger.allow_external_formats_in_precompilation",
+                                  true);
+    if (!allowExternalFormatsInPrecompilation) {
+        if (base::GetProperty("ro.surface_flinger.allow_external_formats_in_precompilation", "")
+                    .empty()) {
+            ALOGI("External Formats in Precompilation flag is not specified. This should be set "
+                  "for all devices!");
+        }
+    }
 
     // debugging stuff...
     char value[PROPERTY_VALUE_MAX];
@@ -953,17 +965,19 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
     // Get a RenderEngine for the given display / config (can't fail)
     // TODO(b/77156734): We need to stop casting and use HAL types when possible.
     // Sending maxFrameBufferAcquiredBuffers as the cache size is tightly tuned to single-display.
-    auto builder = renderengine::RenderEngineCreationArgs::Builder()
-                           .setPixelFormat(static_cast<int32_t>(defaultCompositionPixelFormat))
-                           .setImageCacheSize(maxFrameBufferAcquiredBuffers)
-                           .setEnableProtectedContext(enable_protected_contents(false))
-                           .setEnableProtectedContextRecovery(supportsProtectedContextRecovery)
-                           .setPrecacheToneMapperShaderOnly(false)
-                           .setBlurAlgorithm(chooseBlurAlgorithm(true))
-                           .setContextPriority(
-                                   useContextPriority
-                                           ? renderengine::RenderEngine::ContextPriority::Realtime
-                                           : renderengine::RenderEngine::ContextPriority::Medium);
+    auto builder =
+            renderengine::RenderEngineCreationArgs::Builder()
+                    .setPixelFormat(static_cast<int32_t>(defaultCompositionPixelFormat))
+                    .setImageCacheSize(maxFrameBufferAcquiredBuffers)
+                    .setEnableProtectedContext(enable_protected_contents(false))
+                    .setEnableProtectedContextRecovery(supportsProtectedContextRecovery)
+                    .setPrecacheToneMapperShaderOnly(false)
+                    .setAllowExternalFormatsInPrecompilation(allowExternalFormatsInPrecompilation)
+                    .setBlurAlgorithm(chooseBlurAlgorithm(true))
+                    .setContextPriority(
+                            useContextPriority
+                                    ? renderengine::RenderEngine::ContextPriority::Realtime
+                                    : renderengine::RenderEngine::ContextPriority::Medium);
     chooseRenderEngineType(builder);
     mRenderEngine = renderengine::RenderEngine::create(builder.build());
     mCompositionEngine->setRenderEngine(mRenderEngine.get());

@@ -1520,9 +1520,15 @@ void GraphitePipelineManager::PrecompilePipelines(
     ALOGD("Pipeline precompilation finished in %.4fms", (after - before) / 1000000.0f);
 }
 
+bool GraphitePipelineManager::sAllowExtFormatsInPrecompilation = false;
 std::string GraphitePipelineManager::sSentinelFilename(
         "/data/misc/surfaceflinger/skia_graphite_precompile_sentinel");
 bool GraphitePipelineManager::sAbortKeyBasedPrecompile = false; // for testing only
+
+void GraphitePipelineManager::SetAllowExtFormatsInPrecompilation(
+        bool allowExtFormatsInPrecompilation) {
+    sAllowExtFormatsInPrecompilation = allowExtFormatsInPrecompilation;
+}
 
 bool GraphitePipelineManager::CreateSentinelFile() {
     int fd = open(sSentinelFilename.c_str(), O_CREAT | O_EXCL | O_WRONLY,
@@ -1566,6 +1572,8 @@ void GraphitePipelineManager::PrecompileSerializedKeys(
         std::span<const PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys,
         std::unique_ptr<graphite::PrecompileContext> protectedPrecompileContext,
         std::span<const PipelineCallbackHandler::SerializedKeyInfo> protectedKeys) {
+    using enum skgpu::graphite::PrecompileContext::ExternalFormatResult;
+
     pthread_setname_np(pthread_self(), "PrecompileKeys"); // Limited to 15 characters
     SFTRACE_CALL();
 
@@ -1586,6 +1594,12 @@ void GraphitePipelineManager::PrecompileSerializedKeys(
           unprotectedKeys.size());
 
     for (const auto& k : unprotectedKeys) {
+        if (!sAllowExtFormatsInPrecompilation &&
+            kHasExternalFormat ==
+                    unprotectedPrecompileContext->containsExternalFormat(k.mSerializedKey)) {
+            continue;
+        }
+
         /*bool result =*/unprotectedPrecompileContext->precompile(k.mSerializedKey);
     }
 
@@ -1594,6 +1608,12 @@ void GraphitePipelineManager::PrecompileSerializedKeys(
           protectedKeys.size());
 
     for (const auto& k : protectedKeys) {
+        if (!sAllowExtFormatsInPrecompilation &&
+            kHasExternalFormat ==
+                    protectedPrecompileContext->containsExternalFormat(k.mSerializedKey)) {
+            continue;
+        }
+
         /*bool result =*/protectedPrecompileContext->precompile(k.mSerializedKey);
     }
 

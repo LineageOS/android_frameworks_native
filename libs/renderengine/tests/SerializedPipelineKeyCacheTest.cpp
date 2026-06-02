@@ -107,6 +107,9 @@ public:
                 handler->serializedKeysFromDisk();
 
         for (const auto& key : keys) {
+            if (!key.mSerializedKey) {
+                continue;
+            }
             const uint32_t* data = static_cast<const uint32_t*>(key.mSerializedKey->data());
 
             handler->prepopulate(std::to_string(*data), *data, key.mSerializedKey,
