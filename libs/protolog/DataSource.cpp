@@ -85,7 +85,7 @@ CallbackHandle RegisterOnTracingInstanceStartCallback(OnTracingStartCallback cb)
     // Fire callbacks for already running instances. Held under lock to guarantee
     // we emit the start event before a concurrent Perfetto thread can emit a stop event.
     for (const auto& inst : g_active_instances) {
-        cb(inst.inst_id, inst.config_bytes.data(), inst.config_bytes.size());
+        cb(inst.ds_name, inst.inst_id, inst.config_bytes.data(), inst.config_bytes.size());
     }
 
     return id;
@@ -228,6 +228,10 @@ std::vector<uint8_t> MergeActiveConfigurationsLocked() {
 namespace datasource {
 
 struct PerfettoDs gDataSource = PERFETTO_DS_INIT();
+struct PerfettoDs gTestDataSource = PERFETTO_DS_INIT();
+
+thread_local bool tl_use_test_datasource = false;
+
 std::once_flag gInitializeFlag;
 
 static void* OnSetupCb(struct PerfettoDsImpl* ds, PerfettoDsInstanceIndex inst_id, void* ds_config,
@@ -239,6 +243,7 @@ static void* OnSetupCb(struct PerfettoDsImpl* ds, PerfettoDsInstanceIndex inst_i
 
     InstanceContext* context = new InstanceContext();
     context->inst_id = inst_id;
+    context->ds_name = (ds == gTestDataSource.impl) ? std::string(TEST_NAME) : std::string(NAME);
     if (ds_config && ds_config_size > 0) {
         context->config_bytes.assign(static_cast<const uint8_t*>(ds_config),
                                      static_cast<const uint8_t*>(ds_config) + ds_config_size);
@@ -267,7 +272,7 @@ static void* OnSetupCb(struct PerfettoDsImpl* ds, PerfettoDsInstanceIndex inst_i
     }
 
     for (const auto& info : start_callbacks_copy) {
-        info.cb(inst_id, ds_config, ds_config_size);
+        info.cb(context->ds_name, inst_id, ds_config, ds_config_size);
     }
 
     return context;
@@ -296,7 +301,8 @@ static void OnDestroyCb(struct PerfettoDsImpl*, void* user_arg, void* instance_s
     }
 
     for (const auto& info : stop_callbacks_copy) {
-        info.cb(inst_id, context->config_bytes.data(), context->config_bytes.size());
+        info.cb(context->ds_name, inst_id, context->config_bytes.data(),
+                context->config_bytes.size());
     }
 
     for (const auto& info : state_change_callbacks_copy) {
@@ -354,6 +360,7 @@ void InitDataSource(uint32_t backends) {
         params.on_delete_incr_cb = OnDeleteIncrCb;
 
         PerfettoDsRegister(&gDataSource, NAME.cbegin(), params);
+        PerfettoDsRegister(&gTestDataSource, TEST_NAME.cbegin(), params);
     });
 }
 
@@ -388,5 +395,10 @@ InternResult IncrementalState::internString(std::string_view str) {
 }
 
 } // namespace datasource
+
+void SetThreadLocalTestDataSourceActive(bool active) {
+    datasource::tl_use_test_datasource = active;
+}
+
 } // namespace protolog
 } // namespace android

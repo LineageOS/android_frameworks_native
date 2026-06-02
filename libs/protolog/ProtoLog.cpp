@@ -90,9 +90,9 @@ static inline perfetto_protos_ProtoLogLevel GetLogLevelProtoValue(ProtoLogLevel 
 }
 
 static inline datasource::IncrementalState* useIncrementalState(
-        struct PerfettoDsTracerIterator* ctx) {
-    datasource::IncrementalState* incr_state = static_cast<datasource::IncrementalState*>(
-            PerfettoDsGetIncrementalState(&datasource::gDataSource, ctx));
+        struct PerfettoDs* ds, struct PerfettoDsTracerIterator* ctx) {
+    datasource::IncrementalState* incr_state =
+            static_cast<datasource::IncrementalState*>(PerfettoDsGetIncrementalState(ds, ctx));
     if (!incr_state->clearReported) {
         struct PerfettoDsRootTracePacket clear_packet;
         PerfettoDsTracerPacketBegin(ctx, &clear_packet);
@@ -189,32 +189,34 @@ void LogInternal(ProtoLogLevel level, const std::string_view group,
     }
 
     auto current_boottime_ns = GetBootTimeNanos();
-    PERFETTO_DS_TRACE(datasource::gDataSource, ctx) {
-        datasource::ProtoLogTlsState* tls_state = static_cast<datasource::ProtoLogTlsState*>(
-                PerfettoDsGetCustomTls(&datasource::gDataSource, &ctx));
+
+    auto trace_logic = [&](auto* ds,
+                           struct PerfettoDsTracerIterator* ctx) __attribute__((always_inline)) {
+        datasource::ProtoLogTlsState* tls_state =
+                static_cast<datasource::ProtoLogTlsState*>(PerfettoDsGetCustomTls(ds, ctx));
 
         // This might happen during race conditions in data source setup or teardown depending on
         // when Perfetto calls the callbacks (see b/506563979).
         if (CC_UNLIKELY(!tls_state || !tls_state->config)) {
-            continue;
+            return;
         }
 
         auto group_config = tls_state->config->getConfigForGroup(group);
         if (level < group_config.log_from) {
-            continue;
+            return;
         }
 
-        datasource::IncrementalState* incr_state = useIncrementalState(&ctx);
+        datasource::IncrementalState* incr_state = useIncrementalState(ds, ctx);
 
         datasource::InternResult stacktrace_res = {0, false};
         if (group_config.collect_stacktrace) {
             // TODO(b/477870887): Unsupported for now. Context: b/473868195.
         }
 
-        uint64_t msgId = message_id_getter(ctx, *incr_state, current_boottime_ns);
+        uint64_t msgId = message_id_getter(*ctx, *incr_state, current_boottime_ns);
 
         struct PerfettoDsRootTracePacket msg_packet;
-        PerfettoDsTracerPacketBegin(&ctx, &msg_packet);
+        PerfettoDsTracerPacketBegin(ctx, &msg_packet);
         perfetto_protos_TracePacket_set_timestamp(&msg_packet.msg, current_boottime_ns);
         struct perfetto_protos_ProtoLogMessage protolog_msg;
         perfetto_protos_TracePacket_begin_protolog_message(&msg_packet.msg, &protolog_msg);
@@ -238,10 +240,20 @@ void LogInternal(ProtoLogLevel level, const std::string_view group,
                     &msg_packet.msg,
                     static_cast<uint32_t>(perfetto_protos_TracePacket_SEQ_NEEDS_INCREMENTAL_STATE));
         }
-        PerfettoDsTracerPacketEnd(&ctx, &msg_packet);
+        PerfettoDsTracerPacketEnd(ctx, &msg_packet);
 
         if (!new_strings.empty()) {
-            internStringArgs(&ctx, new_strings);
+            internStringArgs(ctx, new_strings);
+        }
+    };
+
+    if (CC_UNLIKELY(datasource::tl_use_test_datasource)) {
+        PERFETTO_DS_TRACE(datasource::gTestDataSource, ctx) {
+            trace_logic(&datasource::gTestDataSource, &ctx);
+        }
+    } else {
+        PERFETTO_DS_TRACE(datasource::gDataSource, ctx) {
+            trace_logic(&datasource::gDataSource, &ctx);
         }
     }
 }
