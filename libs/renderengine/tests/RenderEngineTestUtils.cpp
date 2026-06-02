@@ -19,6 +19,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include "log/log_main.h"
 
@@ -79,6 +80,27 @@ bool AutoTestCleaner::cleanUpTestDir() const {
         return false;
     }
     return true;
+}
+
+bool AutoTestCleaner::fileExists() const {
+    if (mFullName.empty()) {
+        return false;
+    }
+
+    return 0 == access(mFullName.c_str(), F_OK);
+}
+
+bool AutoTestCleaner::fileDoesNotExist() const {
+    if (mFullName.empty()) {
+        return false;
+    }
+
+    if (access(mFullName.c_str(), F_OK) != 0) {
+        if (errno == ENOENT) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace android::renderengine::testutils

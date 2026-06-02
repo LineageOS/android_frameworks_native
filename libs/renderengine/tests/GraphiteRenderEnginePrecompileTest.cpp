@@ -23,6 +23,7 @@
 #include "../skia/Cache.h"
 #include "../skia/GraphiteVkRenderEngine.h"
 #include "../skia/SerializedPipelineKeyCache.h"
+#include "../skia/compat/GraphitePipelineManager.h"
 #include "../threaded/RenderEngineThreaded.h"
 #include "RenderEngineTestUtils.h"
 
@@ -34,7 +35,8 @@ using namespace android::renderengine;
 using namespace android::renderengine::skia;
 using namespace android::renderengine::testutils;
 
-constexpr const char* kTestFilename = "/skia_graphite_serialized_keys_test";
+constexpr const char* kTestKeysFilename = "/skia_graphite_serialized_keys_test";
+constexpr const char* kTestSentinelFilename = "/skia_graphite_precompile_sentinel";
 
 namespace android::renderengine::testutils {
 
@@ -74,11 +76,24 @@ namespace android::renderengine::skia {
 
 class SerializedPipelineKeyCacheTestUtils {
 public:
-    static void OverrideFilename(const std::string& filename) {
-        SerializedPipelineKeyCache::OverrideFilename(filename);
+    static void OverrideKeysFilename(const std::string& filename) {
+        SerializedPipelineKeyCache::OverrideKeysFilename(filename);
     }
 
     static uint32_t NumSaves() { return SerializedPipelineKeyCache::NumSaves(); }
+
+    static void ResetNumSaves() { SerializedPipelineKeyCache::ResetNumSaves(); }
+};
+
+class PipelineManagerTestUtils {
+public:
+    static void OverrideSentinelFilename(const std::string& filename) {
+        GraphitePipelineManager::OverrideSentinelFilename(filename);
+    }
+
+    static void SetAbortKeyBasedPrecompile(bool abortKeyBasedPrecompile) {
+        GraphitePipelineManager::SetAbortKeyBasedPrecompile(abortKeyBasedPrecompile);
+    }
 };
 
 struct CallbackHandlerStats {
@@ -196,20 +211,42 @@ public:
 
 } // namespace android::renderengine::skia
 
-TEST(GraphiteRenderEnginePrecompileTest, serializedKeys) {
+namespace {
+
+skia::CallbackHandlerStats prime_cache(skia::GraphiteVkRenderEngine* grVkRE) {
+    PrimeCacheConfig primeCacheConfig;
+    primeCacheConfig.cacheUltraHDR = false;
+
+    auto fut = grVkRE->primeCache(primeCacheConfig);
+    if (fut.valid()) {
+        fut.wait();
+    }
+
+    skia::GraphiteVkRenderEngineTestUtils::WaitForPrecompileThread(grVkRE);
+
+    return skia::GraphiteVkRenderEngineTestUtils::GetStats(grVkRE);
+}
+
+} // anonymous namespace
+
+// This test focuses on how serialized-keys transistion from
+// prepopulated to used.
+// (The prime_cache helper is followed by a 'primeShaderCache' call).
+TEST(GraphiteRenderEnginePrecompileTest, prepopulation) {
     if (!RenderEngine::canSupport(RenderEngine::GraphicsApi::Vk)) {
         GTEST_SKIP();
     }
 
-    AutoTestCleaner cleaner(kTestFilename);
+    AutoTestCleaner keyCleaner(kTestKeysFilename);
+    AutoTestCleaner sentinelCleaner(kTestSentinelFilename);
 
-    ASSERT_TRUE(cleaner.cleanUpTestDir());
-
-    PrimeCacheConfig primeCacheConfig;
-    primeCacheConfig.cacheUltraHDR = false;
+    ASSERT_TRUE(keyCleaner.cleanUpTestDir());
+    ASSERT_TRUE(sentinelCleaner.cleanUpTestDir());
 
     skia::GraphiteVkRenderEngineTestUtils::AutoForceOnSerialization afos;
-    SerializedPipelineKeyCacheTestUtils::OverrideFilename(cleaner.getFullName());
+    SerializedPipelineKeyCacheTestUtils::OverrideKeysFilename(keyCleaner.getFullName());
+    PipelineManagerTestUtils::OverrideSentinelFilename(sentinelCleaner.getFullName());
+    SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
 
     int numWarmFromFirstPass = 0;
     int numPrecompFromFirstPass = 0;
@@ -224,12 +261,7 @@ TEST(GraphiteRenderEnginePrecompileTest, serializedKeys) {
 
         skia::GraphiteVkRenderEngine* grVkRE = helper.getGraphiteVkRenderEngine();
 
-        auto fut = grVkRE->primeCache(primeCacheConfig);
-        if (fut.valid()) {
-            fut.wait();
-        }
-
-        skia::GraphiteVkRenderEngineTestUtils::WaitForPrecompileThread(grVkRE);
+        prime_cache(grVkRE);
 
         // Wait a bit to test that a save wasn't triggered
         std::this_thread::sleep_for(100ms);
@@ -276,6 +308,9 @@ TEST(GraphiteRenderEnginePrecompileTest, serializedKeys) {
         // been loaded and prepopulated.
         ASSERT_EQ(stats3.mPrepop0, numWarmFromFirstPass + numPrecompFromFirstPass);
 
+        PrimeCacheConfig primeCacheConfig;
+        primeCacheConfig.cacheUltraHDR = false;
+
         // Note this is primeShaderCache *not* primeCache. This will compile
         // all the Pipelines that were part of the warm up step. This will bump them all
         // out of the prepopulated state.
@@ -311,6 +346,200 @@ TEST(GraphiteRenderEnginePrecompileTest, serializedKeys) {
         skia::CallbackHandlerStats stats6 = skia::GraphiteVkRenderEngineTestUtils::GetStats(grVkRE);
 
         ASSERT_EQ(stats6.mPrepop0, 0);
+    }
+}
+
+// This test looks very similar to the 'prepopulation' test but focuses on
+// serialized-key-based precompilation occurring after a file have been saved.
+// (The prime_cache helper is called twice).
+TEST(GraphiteRenderEnginePrecompileTest, precompile) {
+    if (!RenderEngine::canSupport(RenderEngine::GraphicsApi::Vk)) {
+        GTEST_SKIP();
+    }
+
+    AutoTestCleaner keyCleaner(kTestKeysFilename);
+    AutoTestCleaner sentinelCleaner(kTestSentinelFilename);
+
+    ASSERT_TRUE(keyCleaner.cleanUpTestDir());
+    ASSERT_TRUE(sentinelCleaner.cleanUpTestDir());
+
+    skia::GraphiteVkRenderEngineTestUtils::AutoForceOnSerialization afos;
+    SerializedPipelineKeyCacheTestUtils::OverrideKeysFilename(keyCleaner.getFullName());
+    PipelineManagerTestUtils::OverrideSentinelFilename(sentinelCleaner.getFullName());
+    SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
+
+    skia::CallbackHandlerStats stats1;
+
+    // First we call 'primeCache' to create Pipelines with warmup and PaintOption-based
+    // precompilation and then we then save the Keys out to disk.
+    {
+        RETestHelper helper;
+
+        helper.initializeRenderEngine();
+
+        skia::GraphiteVkRenderEngine* grVkRE = helper.getGraphiteVkRenderEngine();
+
+        prime_cache(grVkRE);
+
+        skia::GraphiteVkRenderEngineTestUtils::FastForward(grVkRE, /* longTime= */ false);
+
+        skia::GraphiteVkRenderEngineTestUtils::MaybeSaveCache(grVkRE);
+
+        std::this_thread::sleep_for(100ms);
+
+        stats1 = skia::GraphiteVkRenderEngineTestUtils::GetStats(grVkRE);
+
+        ASSERT_EQ(stats1.mNumSaves, 1);
+    }
+
+    // Next we create a new RE and it will load the serialized keys. We again call
+    // primeCache but this time it should perform serialized-key-based precompilation.
+    {
+        RETestHelper helper;
+
+        helper.initializeRenderEngine();
+
+        skia::GraphiteVkRenderEngine* grVkRE = helper.getGraphiteVkRenderEngine();
+
+        skia::CallbackHandlerStats stats2 = skia::GraphiteVkRenderEngineTestUtils::GetStats(grVkRE);
+
+        // All the loaded keys (from the first step) should be prepopulated in the cache
+        ASSERT_EQ(stats2.mPrepop0, stats1.mWarm + stats1.mPrecomp);
+
+        skia::CallbackHandlerStats stats3 = prime_cache(grVkRE);
+
+        // All the prepopulated keys should've been reconnected with their precompiled version
+        ASSERT_EQ(stats3.mPrepop0, 0);
+        ASSERT_EQ(stats3.mPrepop1, stats1.mWarm + stats1.mPrecomp);
+    }
+}
+
+namespace {
+
+// Ensure serialized-key-based precompile will be reenabled even on test
+// failure
+class AutoAbortKeyBasedPrecompile {
+public:
+    AutoAbortKeyBasedPrecompile() { PipelineManagerTestUtils::SetAbortKeyBasedPrecompile(true); }
+    ~AutoAbortKeyBasedPrecompile() { PipelineManagerTestUtils::SetAbortKeyBasedPrecompile(false); }
+};
+
+} // anonymous namespace
+
+// Basic test of the sentinel file:
+//   its prescence should block serialized-key-based precompilation
+//   if found on startup, both it and the key file should be deleted
+TEST(GraphiteRenderEnginePrecompileTest, sentinel) {
+    if (!RenderEngine::canSupport(RenderEngine::GraphicsApi::Vk)) {
+        GTEST_SKIP();
+    }
+
+    AutoTestCleaner keyCleaner(kTestKeysFilename);
+    AutoTestCleaner sentinelCleaner(kTestSentinelFilename);
+
+    ASSERT_TRUE(keyCleaner.cleanUpTestDir());
+    ASSERT_TRUE(sentinelCleaner.cleanUpTestDir());
+
+    skia::GraphiteVkRenderEngineTestUtils::AutoForceOnSerialization afos;
+    SerializedPipelineKeyCacheTestUtils::OverrideKeysFilename(keyCleaner.getFullName());
+    PipelineManagerTestUtils::OverrideSentinelFilename(sentinelCleaner.getFullName());
+    SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
+
+    skia::CallbackHandlerStats stats1;
+
+    // First generate the usual set of Pipelines and save off a file
+    {
+        RETestHelper helper;
+
+        helper.initializeRenderEngine();
+
+        skia::GraphiteVkRenderEngine* grVkRE = helper.getGraphiteVkRenderEngine();
+
+        skia::CallbackHandlerStats stats0 = skia::GraphiteVkRenderEngineTestUtils::GetStats(grVkRE);
+        // No serialized keys
+        ASSERT_TRUE(stats0.mPrepop0 == 0 && stats0.mPrepop1 == 0 && stats0.mWarm == 0 &&
+                    stats0.mPrecomp == 0 && stats0.mOther == 0);
+
+        prime_cache(grVkRE);
+
+        skia::GraphiteVkRenderEngineTestUtils::FastForward(grVkRE, /* longTime= */ false);
+
+        skia::GraphiteVkRenderEngineTestUtils::MaybeSaveCache(grVkRE);
+
+        std::this_thread::sleep_for(100ms);
+
+        stats1 = skia::GraphiteVkRenderEngineTestUtils::GetStats(grVkRE);
+
+        // Normal warmup and PaintOption-based precompile occurred
+        ASSERT_TRUE(stats1.mPrepop0 == 0 && stats1.mPrepop1 == 0 && stats1.mWarm != 0 &&
+                    stats1.mPrecomp != 0 && stats1.mOther == 0);
+        ASSERT_EQ(stats1.mNumSaves, 1);
+        ASSERT_TRUE(keyCleaner.fileExists());
+    }
+
+    // Second, load the keys, force precompile to abort and leave the sentinel file,
+    // and then try to precompile again w/o the abort. In this case the second precompile
+    // should still abort due to the sentinel file's existence.
+    {
+        RETestHelper helper;
+
+        helper.initializeRenderEngine();
+
+        skia::GraphiteVkRenderEngine* grVkRE = helper.getGraphiteVkRenderEngine();
+
+        skia::CallbackHandlerStats stats2 = skia::GraphiteVkRenderEngineTestUtils::GetStats(grVkRE);
+
+        // All the loaded keys (from the first step) should be prepopulated in the cache
+        ASSERT_EQ(stats2.mPrepop0, stats1.mWarm + stats1.mPrecomp);
+        ASSERT_TRUE(stats2.mPrepop1 == 0 && stats2.mWarm == 0 && stats2.mPrecomp == 0 &&
+                    stats2.mOther == 0);
+
+        AutoAbortKeyBasedPrecompile aakbp;
+
+        skia::CallbackHandlerStats stats3 = prime_cache(grVkRE);
+
+        // Precompile was forced to abort so - no change
+        ASSERT_EQ(stats3.mPrepop0, stats1.mWarm + stats1.mPrecomp);
+        ASSERT_TRUE(stats3.mPrepop1 == 0 && stats3.mWarm == 0 && stats3.mPrecomp == 0 &&
+                    stats3.mOther == 0);
+        ASSERT_TRUE(sentinelCleaner.fileExists());
+
+        PipelineManagerTestUtils::SetAbortKeyBasedPrecompile(false);
+
+        skia::CallbackHandlerStats stats4 = prime_cache(grVkRE);
+
+        // Precompile should've aborted on its own due the sentinel file so - no change
+        ASSERT_EQ(stats4.mPrepop0, stats1.mWarm + stats1.mPrecomp);
+        ASSERT_TRUE(stats4.mPrepop1 == 0 && stats4.mWarm == 0 && stats4.mPrecomp == 0 &&
+                    stats4.mOther == 0);
+        ASSERT_TRUE(sentinelCleaner.fileExists());
+    }
+
+    // Third, we restart but now have both a key file and a sentinel file. On
+    // startup both should be deleted and prime_cache should revert to
+    // running warmup and PaintOption-based precompile.
+    {
+        RETestHelper helper;
+
+        ASSERT_TRUE(keyCleaner.fileExists());
+        ASSERT_TRUE(sentinelCleaner.fileExists());
+
+        helper.initializeRenderEngine();
+
+        skia::GraphiteVkRenderEngine* grVkRE = helper.getGraphiteVkRenderEngine();
+
+        ASSERT_TRUE(keyCleaner.fileDoesNotExist());
+        ASSERT_TRUE(sentinelCleaner.fileDoesNotExist());
+
+        skia::CallbackHandlerStats stats5 = skia::GraphiteVkRenderEngineTestUtils::GetStats(grVkRE);
+        // We've reset to no serialized keys
+        ASSERT_TRUE(stats5.mPrepop0 == 0 && stats5.mPrepop1 == 0 && stats5.mWarm == 0 &&
+                    stats5.mPrecomp == 0 && stats5.mOther == 0);
+
+        skia::CallbackHandlerStats stats6 = prime_cache(grVkRE);
+        // Normal warmup and PaintOption-based precompile occurred
+        ASSERT_TRUE(stats6.mPrepop0 == 0 && stats6.mPrepop1 == 0 && stats6.mWarm != 0 &&
+                    stats6.mPrecomp != 0 && stats6.mOther == 0);
     }
 }
 

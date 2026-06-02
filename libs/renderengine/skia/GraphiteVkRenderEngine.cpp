@@ -404,8 +404,26 @@ PipelineCallbackHandler* GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCa
         std::vector<PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys, protectedKeys;
 
         if (storeSerializedKeys) {
-            SerializedPipelineKeyCache::Load(&unprotectedEpochOfSave, &unprotectedKeys,
-                                             &protectedEpochOfSave, &protectedKeys);
+            if (GraphitePipelineManager::SentinelFileExists()) {
+                // If we can remove the (presumably corrupted) serialized key file we want to
+                // reallow future precompilations (i.e., remove the sentinel file). Otherwise,
+                // we just want to keep serialized key precompilation disabled.
+                if (SerializedPipelineKeyCache::RemoveSerializedKeyCacheFile()) {
+                    // If we can't remove the sentinel file the worst that will happen is
+                    // that serialized-key precompilation will be blocked. Although not
+                    // ideal, this won't be catastrophic.
+                    if (!GraphitePipelineManager::RemoveSentinelFile()) {
+                        ALOGE("GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCache: failed "
+                              "to remove precompilation sentinel file");
+                    }
+                } else {
+                    ALOGE("GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCache: failed to "
+                          "remove serialized key file");
+                }
+            } else {
+                SerializedPipelineKeyCache::Load(&unprotectedEpochOfSave, &unprotectedKeys,
+                                                 &protectedEpochOfSave, &protectedKeys);
+            }
         }
 
         mUnprotectedPipelineCallbackHandler =

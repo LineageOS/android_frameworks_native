@@ -64,7 +64,7 @@ public:
     void report(const char* label, std::string& result) const EXCLUDES(mMutex);
 
     void reset() EXCLUDES(mMutex);
-    void prepopulate(std::unique_ptr<skgpu::graphite::PrecompileContext>);
+    void prepopulate(std::unique_ptr<skgpu::graphite::PrecompileContext>) EXCLUDES(mMutex);
 
     // The serialized keys are set in the constructor and then never altered.
     bool hasSerializedKeysFromDisk() const { return !mKeysFromFile.empty(); }
@@ -80,7 +80,7 @@ protected:
     bool maybeSaveCache() EXCLUSIVE_LOCKS_REQUIRED(mMutex);
 
     void prepopulate(const std::string& label, uint32_t uniqueKeyHash, sk_sp<SkData> serializedKey,
-                     uint32_t epoch) EXCLUDES(mMutex);
+                     uint32_t epoch) EXCLUSIVE_LOCKS_REQUIRED(mMutex);
 
     // This is held as a unique_ptr in 'mMap' to simplify sorting in report() and to provide
     // a stable std::string* for the PipelineKey to use.

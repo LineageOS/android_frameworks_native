@@ -110,6 +110,18 @@ bool SharedSkiaDiskCache::store(
 
     // The disk cache is out of date - try to update it
     this->saveToDisk();
+    return true;
+}
+
+bool SharedSkiaDiskCache::removeSerializedKeyCacheFile() {
+    std::lock_guard lock(mMutex);
+
+    if (unlink(mFilename.c_str()) != 0) {
+        int err = errno;
+        ALOGE("error unlinking serialized key cache file %s: %s (%d)", mFilename.c_str(),
+              strerror(err), err);
+        return err == ENOENT;
+    }
 
     return true;
 }

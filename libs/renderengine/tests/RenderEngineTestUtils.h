@@ -32,6 +32,9 @@ public:
     const std::string& getFullName() const { return mFullName; }
     bool cleanUpTestDir() const;
 
+    bool fileExists() const;
+    bool fileDoesNotExist() const;
+
 private:
     // The 'fileName' from the constructor appended to the EXTERNAL_STORAGE folder path.
     // Empty if either is missing or the folder doesn't exist.
