@@ -116,6 +116,7 @@ status_t BufferQueueProducer::getConfigForSurface(SurfaceConfig* outConfig) {
     outConfig->consumerName = mCore->mConsumerName;
     outConfig->slotCount = mSlots.size();
     outConfig->isSlotExpansionAllowed = mCore->mAllowExtendedSlotCount;
+    outConfig->generationNumber = mCore->mGenerationNumber;
     return NO_ERROR;
 }
 

@@ -133,6 +133,7 @@ public:
         String8 consumerName;
         size_t slotCount = BufferQueueDefs::NUM_BUFFER_SLOTS;
         bool isSlotExpansionAllowed = false;
+        uint32_t generationNumber = 0;
 
 #ifndef NO_BINDER
         virtual status_t writeToParcel(android::Parcel* parcel) const override;
