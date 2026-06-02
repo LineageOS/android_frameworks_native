@@ -281,6 +281,8 @@ public:
 
     bool isTextureSamplingBehind() const { return mIsTextureSamplingBehind.get(); }
 
+    uint64_t getRenderCommandBufferFrameId() const { return mRenderCommandBufferFrameId.get(); }
+
     void dump(std::string& result) const;
     std::optional<std::string> compare(const LayerState& other) const;
 

@@ -193,18 +193,23 @@ private:
                 const bool requiresHolePunch =
                         mHolePunchCandidate && mHolePunchCandidate->requiresHolePunch();
 
-                if (!requiresHolePunch && mBlurringLayer == nullptr) {
-                    // If we don't require a hole punch and we're not being blurred, then treat
-                    // solid color layers at the front to be "cheap", so remove them from the
-                    // candidate cached set.
+                const bool isOopr = mStart->getLayerCount() == 1 &&
+                        mStart->getFirstLayer().getState()->getRenderCommandBufferFrameId() > 0;
+
+                if (!requiresHolePunch && mBlurringLayer == nullptr && !isOopr) {
+                    // If we don't require a hole punch, blur or oopr, then
+                    // treat solid color layers at the front to be "cheap", so remove them
+                    // from the candidate cached set.
                     while (mNumSets > 1 && mStart->getLayerCount() == 1 &&
-                           mStart->getFirstLayer().getBuffer() == nullptr) {
+                           mStart->getFirstLayer().getBuffer() == nullptr &&
+                           mStart->getFirstLayer().getState()->getRenderCommandBufferFrameId() ==
+                                   0) {
                         mStart++;
                         mNumSets--;
                     }
 
-                    // Only allow for single cached sets if a hole punch or blur is required.
-                    // Neither is true if we're here.
+                    // Only allow for single cached sets if a hole punch, blur or oopr is required.
+                    // None of these are true if we're here.
                     if (mNumSets <= 1) {
                         return std::nullopt;
                     }
