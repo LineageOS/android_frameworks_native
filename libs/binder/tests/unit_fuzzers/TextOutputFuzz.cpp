@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <cstddef>
 #include <limits>
+#include <sstream>
 
 // Fuzzer for the TextOutput class. These were lifted from the existing
 // test suite.
