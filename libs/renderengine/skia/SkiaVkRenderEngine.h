@@ -94,7 +94,8 @@ protected:
     bool isProtectedContextInTeardownImpl() const override;
     void teardownProtectedContext() override;
     void recoverProtectedContext() override;
-    virtual void appendBackendSpecificInfoToDump(std::string& result) override;
+    virtual void appendBackendSpecificInfoToDump(std::string& result,
+                                                 ftl::Flags<DumpOptions> /*options*/) override;
 
     // TODO: b/300533018 - refactor this to be non-static
     static VulkanInterface& getVulkanInterface(bool protectedContext);

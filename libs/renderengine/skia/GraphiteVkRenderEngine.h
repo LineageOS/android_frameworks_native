@@ -45,8 +45,8 @@ protected:
     base::expected<base::unique_fd, status_t> flushAndSubmit(
             SkiaGpuContext* context, const std::string& outputName,
             const ftl::Flags<DrawingOptions> options) override;
-    void appendBackendSpecificInfoToDump(std::string& result) override;
-
+    void appendBackendSpecificInfoToDump(std::string& result,
+                                         ftl::Flags<DumpOptions> options) override;
 
 private:
     friend class GraphiteVkRenderEngineTestUtils;

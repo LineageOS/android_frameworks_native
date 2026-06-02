@@ -115,6 +115,19 @@ public:
     void ensureContextsCreated();
 
 protected:
+    enum class DumpOptions : uint32_t {
+        // If no options are provided, then all information that would be expected in dumpsys should
+        // be dumped.
+        None = 0,
+
+        // High-level request that overly verbose info (e.g. available pipelines) should be omitted.
+        // If more specific options are enabled in addition to Succinct, then those more specific
+        // options should generally win (e.g. if detailed memory dumps are requested).
+        Succinct = 1 << 1,
+
+        ftl_last = Succinct
+    };
+
     // This is so backends can stop the generic rendering state first before cleaning up
     // backend-specific state. SkiaGpuContexts are invalid after invocation.
     void finishRenderingAndAbandonContexts();
@@ -133,7 +146,8 @@ protected:
     virtual base::expected<base::unique_fd, status_t> flushAndSubmit(
             SkiaGpuContext* context, const std::string& outputName,
             const ftl::Flags<DrawingOptions> options) = 0;
-    virtual void appendBackendSpecificInfoToDump(std::string& result) = 0;
+    virtual void appendBackendSpecificInfoToDump(std::string& result,
+                                                 ftl::Flags<DumpOptions> options) = 0;
 
     size_t getMaxTextureSize() const override final;
     size_t getMaxViewportDims() const override final;

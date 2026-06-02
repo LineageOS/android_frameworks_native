@@ -1982,14 +1982,14 @@ void SkiaRenderEngine::logStateForCrash() {
     }
 
     // May be a significant amount of data, so dump this after smaller critical state.
-    appendBackendSpecificInfoToDump(dumpStr);
+    appendBackendSpecificInfoToDump(dumpStr, DumpOptions::Succinct);
 
     logEachLineOfString(dumpStr);
 }
 
 void SkiaRenderEngine::dump(std::string& result) {
     // Dump for the specific backend (GLES or Vk)
-    appendBackendSpecificInfoToDump(result);
+    appendBackendSpecificInfoToDump(result, DumpOptions());
 
     // Info about protected content
     StringAppendF(&result, "RenderEngine supports protected context: %d\n",
