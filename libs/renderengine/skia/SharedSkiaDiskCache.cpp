@@ -60,6 +60,13 @@ void SharedSkiaDiskCache::load(uint32_t* unprotEpochOfSave,
 
     SerializedKeysProtoUtils::ReadFromFile(mFilename, mDriverVersion, unprotEpochOfSave, unprotKeys,
                                            protEpochOfSave, protKeys);
+
+    // Immediately cue up the just loaded keys into the slots to be saved. If left blank and
+    // one of them is filled in and triggers a save then the other one will be sheared off.
+    mUnprotectedEpochOfSave = *unprotEpochOfSave;
+    mUnprotectedKeys = *unprotKeys;
+    mProtectedEpochOfSave = *protEpochOfSave;
+    mProtectedKeys = *protKeys;
 }
 
 void SharedSkiaDiskCache::saveToDisk() {
@@ -72,6 +79,12 @@ void SharedSkiaDiskCache::saveToDisk() {
     mSavePending = true;
 
     std::thread deferredSaveThread([this]() {
+        // The main thread contention we expect is between the lock here, in the
+        // WriteToFile thread, and the lock in store. We get around this by using a
+        // try_to_lock in store so we shouldn't really ever be waiting. Additionally,
+        // we shouldn't be calling store that often, since it is gated on the (20s
+        // and 7m) delays in the PipelineCallbackHandler, so we shouldn't actually
+        // ever be dropping any data.
         std::lock_guard lock(mMutex);
 
         /*bool result =*/SerializedKeysProtoUtils::WriteToFile(mFilename, mDriverVersion,
@@ -91,6 +104,7 @@ bool SharedSkiaDiskCache::store(
         std::vector<PipelineCallbackHandler::SerializedKeyInfo>&& pipelineKeysToSave) {
     ATRACE_NAME("SharedSkiaDiskCache::store");
 
+    // Note this uses try_to_lock. Please see the comment above in 'saveToDisk'.
     std::unique_lock<std::mutex> lock(mMutex, std::try_to_lock);
     if (!lock.owns_lock()) {
         return false;

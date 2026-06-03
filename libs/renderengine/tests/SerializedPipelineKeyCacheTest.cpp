@@ -328,3 +328,67 @@ TEST(SerializedPipelineKeyCacheTest, testEpochRebasing) {
         check_keys(handler, {{1, 0}});
     }
 }
+
+// Make sure we can overwrite the file. Additionally, this test verifies
+// that an un-updated Handler's Keys will automatically be carried forward.
+TEST(SerializedPipelineKeyCacheTest, testOverwriteFile) {
+    constexpr uint32_t kAddWait =
+            PipelineCallbackHandlerTestUtils::kNumEpochsBetweenNewPipelineSaves + 1;
+
+    AutoTestCleaner cleaner(kTestKeysFilename);
+
+    ASSERT_TRUE(cleaner.cleanUpTestDir());
+
+    SerializedPipelineKeyCacheTestUtils::OverrideKeysFilename(cleaner.getFullName());
+    SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
+    SerializedPipelineKeyCache::Enable();
+
+    static const uint32_t kDriverVersion = 1;
+
+    for (uint32_t i = 0; i < 4; ++i) {
+        SerializedPipelineKeyCache::SetDriverVersion(kDriverVersion);
+
+        uint32_t unprotectedEpochOfSave = 0;
+        std::vector<PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys;
+        uint32_t protectedEpochOfSave = 0;
+        std::vector<PipelineCallbackHandler::SerializedKeyInfo> protectedKeys;
+
+        SerializedPipelineKeyCache::Load(&unprotectedEpochOfSave, &unprotectedKeys,
+                                         &protectedEpochOfSave, &protectedKeys);
+
+        ASSERT_EQ(unprotectedEpochOfSave, i > 0u ? (i - 1) * kAddWait : 0u);
+        ASSERT_EQ(unprotectedKeys.size(), i);
+        ASSERT_EQ(protectedEpochOfSave, 0u);
+        ASSERT_EQ(protectedKeys.size(), (i == 0u) ? 0u : 1u);
+
+        PipelineCallbackHandler handler1(/* isProtected= */ false, /* storeSerializedKeys= */ true,
+                                         unprotectedEpochOfSave, std::move(unprotectedKeys));
+        PipelineCallbackHandler handler2(/* isProtected= */ true, /* storeSerializedKeys= */ true,
+                                         protectedEpochOfSave, std::move(protectedKeys));
+
+        PipelineCallbackHandlerTestUtils::Prepopulate(&handler1);
+        PipelineCallbackHandlerTestUtils::Prepopulate(&handler2);
+
+        check_saves(/* expectedNumSaves= */ i);
+
+        if (i == 0) {
+            // The first time around we want the protected Handler to Gather its
+            // key and log it w/ the SerializedPipelineKeyCache. It should then
+            // be carried through on all subseqent saves.
+            SerializedPipelineKeyCacheTestUtils::DisableSaves();
+            PipelineCallbackHandlerTestUtils::FastForward(&handler2, kAddWait);
+            add(&handler2, 0);
+            SerializedPipelineKeyCacheTestUtils::EnableSaves();
+        }
+
+        // The unprotected Handler just keeps adding a new pipeline each go round.
+        PipelineCallbackHandlerTestUtils::FastForward(&handler1, kAddWait);
+        add(&handler1, i);
+
+        std::this_thread::sleep_for(100ms);
+
+        check_saves(/* expectedNumSaves= */ i + 1);
+
+        SerializedPipelineKeyCacheTestUtils::Reset();
+    }
+}
