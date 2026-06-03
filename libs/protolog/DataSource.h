@@ -34,18 +34,22 @@
 namespace android {
 namespace protolog {
 
-using OnTracingStartCallback =
-        std::function<void(int inst_id, const void* config, size_t config_size)>;
-using OnTracingStopCallback =
-        std::function<void(int inst_id, const void* config, size_t config_size)>;
+using OnTracingStartCallback = std::function<void(const std::string& ds_name, int inst_id,
+                                                  const void* config, size_t config_size)>;
+using OnTracingStopCallback = std::function<void(const std::string& ds_name, int inst_id,
+                                                 const void* config, size_t config_size)>;
 using OnProtoLogStateChangedCallback =
         std::function<void(const void* config, size_t config_size, uint64_t generation)>;
 
 namespace datasource {
 
 inline constexpr std::string_view NAME = "android.protolog";
+inline constexpr std::string_view TEST_NAME = "test.android.protolog";
 
 extern struct PerfettoDs gDataSource;
+extern struct PerfettoDs gTestDataSource;
+
+extern thread_local bool tl_use_test_datasource;
 
 extern std::shared_mutex g_config_mutex;
 extern std::unordered_map<PerfettoDsInstanceIndex, std::shared_ptr<const ProtoLogConfig>>
@@ -93,6 +97,7 @@ private:
 
 struct InstanceContext {
     PerfettoDsInstanceIndex inst_id;
+    std::string ds_name;
     std::vector<uint8_t> config_bytes;
     std::shared_ptr<const ProtoLogConfig> config;
 };
@@ -168,6 +173,9 @@ private:
 };
 
 } // namespace datasource
+
+void SetThreadLocalTestDataSourceActive(bool active);
+
 } // namespace protolog
 } // namespace android
 
