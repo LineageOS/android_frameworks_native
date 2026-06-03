@@ -113,18 +113,18 @@ public:
     }
 
     TrackedLayerFilter& operator=(const LayerFilter& other) {
-        mFilter = other;
         if (mFilter.layerStack != other.layerStack) {
             mark(Bit);
         }
+        mFilter = other;
         return *this;
     }
 
     TrackedLayerFilter& operator=(LayerFilter&& other) {
-        mFilter = std::move(other);
         if (mFilter.layerStack != other.layerStack) {
             mark(Bit);
         }
+        mFilter = std::move(other);
         return *this;
     }
 
@@ -277,13 +277,13 @@ public:
         if (mTransform == other) {
             return *this;
         }
-        mTransform = other;
         if (isPositionChanged(other)) {
             mark(PosBit);
         }
         if (isTransformChanged(other)) {
             mark(TransBit);
         }
+        mTransform = other;
         return *this;
     }
 
@@ -291,13 +291,13 @@ public:
         if (mTransform == other) {
             return *this;
         }
-        mTransform = std::move(other);
         if (isPositionChanged(other)) {
             mark(PosBit);
         }
         if (isTransformChanged(other)) {
             mark(TransBit);
         }
+        mTransform = std::move(other);
         return *this;
     }
 
@@ -324,13 +324,13 @@ public:
         if (mTransform == temp) {
             return result;
         }
-        mTransform = temp;
         if (isPositionChanged(temp)) {
             mark(PosBit);
         }
         if (isTransformChanged(temp)) {
             mark(TransBit);
         }
+        mTransform = temp;
         return result;
     }
 
@@ -349,7 +349,9 @@ private:
     }
     bool isTransformChanged(const ui::Transform& other) const {
         return mTransform.dsdx() != other.dsdx() || mTransform.dtdx() != other.dtdx() ||
-                mTransform.dtdy() != other.dtdy() || mTransform.dsdy() != other.dsdy();
+                mTransform.dtdy() != other.dtdy() || mTransform.dsdy() != other.dsdy() ||
+                mTransform.getType() != other.getType() ||
+                mTransform.getOrientation() != other.getOrientation();
     }
 
     ui::Transform mTransform{};
@@ -449,18 +451,18 @@ public:
     }
 
     TrackedWindowInfo& operator=(const gui::WindowInfo& other) {
-        mInfo = other;
         if (diff(other)) {
             mark(Bit);
         }
+        mInfo = other;
         return *this;
     }
 
     TrackedWindowInfo& operator=(gui::WindowInfo&& other) {
-        mInfo = std::move(other);
         if (diff(other)) {
             mark(Bit);
         }
+        mInfo = std::move(other);
         return *this;
     }
 
