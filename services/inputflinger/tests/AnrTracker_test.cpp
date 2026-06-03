@@ -215,6 +215,24 @@ TEST(AnrTrackerTest, PreAnr_EraseTokenRemovesAllFromPreAnrSet) {
     ASSERT_EQ(LLONG_MAX, tracker.firstPreAnrTimeout());
 }
 
+TEST(AnrTrackerTest, PreAnr_PopNextPreAnrRemovesAllForToken) {
+    AnrTracker tracker;
+    sp<IBinder> token1 = sp<BBinder>::make();
+    sp<IBinder> token2 = sp<BBinder>::make();
+    tracker.insert(/*timeoutTime=*/10, /*preAnrTime=*/3, token1);
+    tracker.insert(/*timeoutTime=*/20, /*preAnrTime=*/5, token1);
+    tracker.insert(/*timeoutTime=*/15, /*preAnrTime=*/8, token2);
+
+    ASSERT_EQ(3, tracker.firstPreAnrTimeout());
+    ASSERT_EQ(token1, tracker.popNextPreAnr());
+
+    // The second pre-ANR for token1 should have been removed, so the next should be token2.
+    ASSERT_EQ(8, tracker.firstPreAnrTimeout());
+    ASSERT_EQ(token2, tracker.popNextPreAnr());
+
+    ASSERT_EQ(LLONG_MAX, tracker.firstPreAnrTimeout());
+}
+
 TEST(AnrTrackerTest, PreAnr_ClearResetsPreAnrSet) {
     AnrTracker tracker;
     sp<IBinder> token = sp<BBinder>::make();
