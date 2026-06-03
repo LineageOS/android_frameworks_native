@@ -2661,6 +2661,25 @@ TEST_F(LayerSnapshotTest, stopLayer_multipleStopLayers_childApplied) {
     UPDATE_AND_VERIFY(mSnapshotBuilder, expected);
 }
 
+TEST_F(LayerSnapshotTest, stopLayer_inputVisibilityCorrectAfterGeometryChange) {
+    setTouchableRegion(122, Region(Rect(0, 0, 100, 100)));
+    setTouchableRegion(13, Region(Rect(0, 0, 100, 100)));
+    setStopLayer(1, 122);
+
+    UPDATE_AND_VERIFY(mSnapshotBuilder, {1, 11, 111, 12, 121, 2});
+    EXPECT_TRUE(getSnapshot(122)->inputInfo.inputConfig.test(
+            gui::WindowInfo::InputConfig::NOT_VISIBLE));
+    EXPECT_TRUE(
+            getSnapshot(13)->inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE));
+
+    setPosition(1, 10, 20);
+    UPDATE_AND_VERIFY(mSnapshotBuilder, {1, 11, 111, 12, 121, 2});
+    EXPECT_TRUE(getSnapshot(122)->inputInfo.inputConfig.test(
+            gui::WindowInfo::InputConfig::NOT_VISIBLE));
+    EXPECT_TRUE(
+            getSnapshot(13)->inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE));
+}
+
 // Test that the stop layer works on mirrored hierarchies.
 TEST_F(LayerSnapshotTest, stopLayer_mirrorHierarchy) {
     createDisplayMirrorLayer(3, ui::LayerStack::fromValue(0), 121);

@@ -1763,6 +1763,7 @@ void LayerSnapshotBuilder::applyStopLayersInternal(
     if (!activeStopLayers.empty()) {
         LayerSnapshot* snapshot = getSnapshot(traversalPath);
         snapshot->isHiddenByPolicyFromParent = true;
+        snapshot->inputInfo.setInputConfig(gui::WindowInfo::InputConfig::NOT_VISIBLE, true);
     }
 
     // Traverse z-ordered below children before potentially activating this layer as a stop layer.
@@ -1790,6 +1791,7 @@ void LayerSnapshotBuilder::applyStopLayersInternal(
         activeStopLayers.push_back(layer->id);
         LayerSnapshot* snapshot = getSnapshot(traversalPath);
         snapshot->isHiddenByPolicyFromParent = true;
+        snapshot->inputInfo.setInputConfig(gui::WindowInfo::InputConfig::NOT_VISIBLE, true);
     }
 
     // Traverse z-ordered above children.
