@@ -71,6 +71,8 @@ const LOG_TAG: &str = "AiSealHostService";
 const AISEAL_VM_START_TIMEOUT: Duration = Duration::from_secs(244);
 const MAX_BOOT_FAILURES: u32 = 5;
 
+const MICRODROID_VENDOR_IMAGE: &str = "/vendor/etc/avf/microdroid/microdroid_vendor.img";
+
 fn handle_vm_death(
     reason: DeathReason,
     virt_service: &dyn IVirtualizationService,
@@ -169,7 +171,19 @@ fn try_main() -> Result<()> {
 
     let payload = VmPayload::load(&pm, virtualization_service.as_ref(), &vm_dir, &aiseal_config)?;
 
-    let custom_config = Some(CustomConfig { ..Default::default() });
+    let vendor =
+        match std::fs::OpenOptions::new().read(true).write(false).open(MICRODROID_VENDOR_IMAGE) {
+            Ok(file) => {
+                info!("{MICRODROID_VENDOR_IMAGE} exists, booting with it");
+                Some(ParcelFileDescriptor::new(file))
+            }
+            Err(e) => {
+                warn!("Failed to open {MICRODROID_VENDOR_IMAGE}: {e:#?}");
+                None
+            }
+        };
+
+    let custom_config = Some(CustomConfig { vendorImage: vendor, ..Default::default() });
 
     info!(
         "Starting VM: debuggable={}, protected_vm={}",
@@ -177,7 +191,6 @@ fn try_main() -> Result<()> {
     );
     // Check the flag to determine if ramdump should be enabled
     let ramdump = aiseal_enable_ramdump() && aiseal_config.debuggable;
-
     let config = VirtualMachineConfig::AppConfig(VirtualMachineAppConfig {
         name: String::from("AiSeal"),
         osName: String::from("microdroid"),
