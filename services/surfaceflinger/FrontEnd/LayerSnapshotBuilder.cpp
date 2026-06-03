@@ -587,6 +587,7 @@ void updateShadows(LayerSnapshot& snapshot, const RequestedLayerState&,
 LayerSnapshot LayerSnapshotBuilder::getRootSnapshot() {
     LayerSnapshot snapshot;
     snapshot.path = LayerHierarchy::TraversalPath::ROOT;
+    snapshot.uniqueSequence = UNASSIGNED_LAYER_ID;
     snapshot.changes = ftl::Flags<RequestedLayerState::Changes>();
     snapshot.clientChanges.reset();
     snapshot.isHiddenByPolicyFromParent = false;
@@ -745,6 +746,17 @@ void LayerSnapshotBuilder::updateSnapshots(const Args& args) {
             LayerHierarchy::TraversalPath childPath =
                     root.makeChild(childHierarchy->getLayer()->id, variant);
             updateSnapshotsInHierarchy(args, *childHierarchy, childPath, rootSnapshot, /*depth=*/0);
+        }
+    }
+
+    if (args.offscreenRoot) {
+        LayerSnapshot offscreenRootSnapshot = rootSnapshot;
+        offscreenRootSnapshot.uniqueSequence = OFFSCREEN_ROOT_LAYER_ID;
+        for (auto& [childHierarchy, variant] : args.offscreenRoot->mChildren) {
+            const LayerHierarchy::TraversalPath childPath =
+                    root.makeChild(childHierarchy->getLayer()->id, variant);
+            updateSnapshotsInHierarchy(args, *childHierarchy, childPath, offscreenRootSnapshot,
+                                       /*depth=*/0);
         }
     }
 
@@ -1006,6 +1018,7 @@ bool LayerSnapshotBuilder::sortSnapshotsByZ(const Args& args) {
                     return true;
                 }
 
+                DirtyScope scope(snapshot->dirtyMask, mHasDirtySnapshots);
                 if (snapshot->getIsVisible() || snapshot->hasInputInfo()) {
                     updateVisibility(*snapshot, snapshot->getIsVisible());
                     size_t oldZ = snapshot->globalZ;

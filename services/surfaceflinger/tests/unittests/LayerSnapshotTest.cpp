@@ -80,6 +80,9 @@ protected:
         }
         args.root = mHierarchyBuilder.getHierarchy();
         args.isProtoVmTracingActive = mIsProtoVmTracingActive;
+        if (mIsProtoVmTracingActive) {
+            args.offscreenRoot = mHierarchyBuilder.getOffscreenHierarchy();
+        }
         actualBuilder.update(args);
     }
 
@@ -3218,6 +3221,41 @@ TEST_F(LayerSnapshotTest, ProtoVM_RelativeParentResetsCorrectly) {
     EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kZ)));
     EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kIsRelativeOf)));
     EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kZOrderRelativeOf)));
+}
+
+TEST_F(LayerSnapshotTest, ProtoVM_OffscreenLayersAreUpdatedAndParented) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+    mIsProtoVmTracingActive = true;
+    createLayer(14, UNASSIGNED_LAYER_ID);
+    update(mSnapshotBuilder);
+    mLifecycleManager.commitChanges();
+
+    const auto* snapshot = getSnapshot(14);
+    ASSERT_NE(snapshot, nullptr);
+    protozero::HeapBuffered<com::android::internal::pbzero::LayersPatchProto> patchMsg;
+    mSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get(), mLifecycleManager);
+    std::vector<uint8_t> serializedData = patchMsg.SerializeAsArray();
+
+    com::android::internal::LayersPatchProto parsedPatch;
+    ASSERT_TRUE(parsedPatch.ParseFromArray(serializedData.data(),
+                                           static_cast<int>(serializedData.size())));
+
+    const com::android::internal::LayerProto* parsedLayer = nullptr;
+    for (int i = 0; i < parsedPatch.layers_size(); i++) {
+        SCOPED_TRACE(i);
+        if (parsedPatch.layers(i).id() == 14) {
+            parsedLayer = &parsedPatch.layers(i);
+            break;
+        }
+    }
+    ASSERT_NE(parsedLayer, nullptr);
+    // Parent ID resolution is implemented in follow-up CL so expect 0 here.
+    EXPECT_EQ(parsedLayer->parent(), 0);
+    mSnapshotBuilder.clearTracingState();
+    setColor(14, half3(0.5_hf, 0.5_hf, 0.5_hf));
+    update(mSnapshotBuilder);
+    mLifecycleManager.commitChanges();
+    EXPECT_TRUE(getSnapshot(14)->dirtyMask.test(static_cast<size_t>(TrackedField::kColor)));
 }
 
 } // namespace android::surfaceflinger::frontend
