@@ -433,6 +433,84 @@ TEST_F(MultiTouchInputMapperUnitTest, OneToTwoPointersHovering) {
                                      WithPointerCount(1), WithPointerId(0, 1)));
 }
 
+/**
+ * Start hovering with a tracking ID, and then change the tracking ID for the same slot.
+ * We should get a HOVER_EXIT for the old tracking ID and a HOVER_ENTER for the new one.
+ */
+TEST_F(MultiTouchInputMapperUnitTest, HoverPointerChangesTrackingIdInTheSameSlot) {
+    // Reconfigure the device to support pressure
+    setupAxis(ABS_MT_PRESSURE, /*valid=*/true, /*min=*/0, /*max=*/255, /*resolution=*/0);
+    mMapper = createInputMapper<MultiTouchInputMapper>(*mDeviceContext,
+                                                       mFakePolicy->getReaderConfiguration());
+
+    // Start hovering with tracking ID 1.
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE));
+
+    // Change the tracking ID to 2 for the same slot.
+    process(EV_ABS, ABS_MT_TRACKING_ID, 2);
+    process(EV_ABS, ABS_MT_POSITION_X, 101);
+    process(EV_ABS, ABS_MT_POSITION_Y, 201);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // We should get HOVER_EXIT for pointer id 0 and HOVER_ENTER for pointer id 1.
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 1)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithPointerId(0, 1)));
+}
+
+/**
+ * Start hovering with a tracking ID in slot 0. In a single frame, clear slot 0 and start hovering
+ * with a new tracking ID in slot 1. We should get a HOVER_EXIT for the old tracking ID and a
+ * HOVER_ENTER for the new one.
+ */
+TEST_F(MultiTouchInputMapperUnitTest, TwoHoveringPointersInTheSameFrameButDifferentSlots) {
+    // Reconfigure the device to support pressure
+    setupAxis(ABS_MT_PRESSURE, /*valid=*/true, /*min=*/0, /*max=*/255, /*resolution=*/0);
+    mMapper = createInputMapper<MultiTouchInputMapper>(*mDeviceContext,
+                                                       mFakePolicy->getReaderConfiguration());
+
+    // Start hovering with tracking ID 1 in slot 0.
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE));
+
+    // End tracking ID 1 in slot 0, start tracking ID 2 in slot 1 in the SAME frame.
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, -1);
+    process(EV_ABS, ABS_MT_SLOT, 1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 2);
+    process(EV_ABS, ABS_MT_POSITION_X, 101);
+    process(EV_ABS, ABS_MT_POSITION_Y, 201);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // We should get HOVER_EXIT for pointer id 0 and HOVER_ENTER for pointer id 1.
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 1)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithPointerId(0, 1)));
+}
+
 class ExternalMultiTouchInputMapperTest : public MultiTouchInputMapperUnitTest {
 protected:
     void SetUp() override { MultiTouchInputMapperUnitTest::SetUp(/*bus=*/0, /*isExternal=*/true); }
