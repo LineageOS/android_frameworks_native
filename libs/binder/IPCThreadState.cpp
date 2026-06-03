@@ -1515,12 +1515,11 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
             const bool origHasExplicitIdentity = mHasExplicitIdentity;
             const int32_t origStrictModePolicy = mStrictModePolicy;
             const int32_t origClientStrictModePolicy = mClientStrictModePolicy;
-            // Strict mode policy will be set by Parcel::enforceInterface. Since that is only
-            // guaranteed to be called for AIDL-generated stubs, we reset Binder Hints to 0 to
+            // Client Strict mode policy will be set by Parcel::enforceInterface. Since that is
+            // only guaranteed to be called for AIDL-generated stubs, we set this to 0 to
             // prevent false positives in binder stats from the previous transaction handled by
             // this thread.
-            mStrictModePolicy = mStrictModePolicy & ~STRICT_MODE_BINDER_HINT_MAIN_THREAD;
-            resetClientStrictModePolicy();
+            mClientStrictModePolicy = 0;
             const int32_t origTransactionBinderFlags = mLastTransactionBinderFlags;
             const int32_t origWorkSource = mWorkSource;
             const bool origPropagateWorkSet = mPropagateWorkSource;
