@@ -113,7 +113,6 @@ struct BinderCallData {
     String16 aidlMethodName;
     uint32_t transactionCode;
     uint32_t senderUid;
-    uint8_t processState;
     bool isBlockingMainThread;
 
     bool hasLatencyData() const {

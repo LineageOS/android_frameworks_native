@@ -99,13 +99,9 @@ void BinderObserver::onEndTransaction(std::shared_ptr<BinderStatsSpscQueue>& que
     }
 
     bool isBlockingMainThread = false;
-    uint8_t processState = 0;
     if (kEnableMainThreadDetection) {
         int32_t policy = IPCThreadState::self()->getClientStrictModePolicy();
         isBlockingMainThread = (policy & IPCThreadState::STRICT_MODE_BINDER_HINT_MAIN_THREAD) != 0;
-        processState = static_cast<uint8_t>(
-                (policy & IPCThreadState::STRICT_MODE_BINDER_HINT_PROC_STATE_MASK) >>
-                IPCThreadState::STRICT_MODE_PROC_STATE_SHIFT);
     }
 
     // For V2, the aggregation strategy requires an end time for every transaction. For V1, we
@@ -122,7 +118,6 @@ void BinderObserver::onEndTransaction(std::shared_ptr<BinderStatsSpscQueue>& que
             .aidlMethodName = callInfo.aidlMethodName,
             .transactionCode = callInfo.code,
             .senderUid = callInfo.callingUid,
-            .processState = processState,
             .isBlockingMainThread = isBlockingMainThread,
     };
     addStatMaybeFlush(queue, observerData);
