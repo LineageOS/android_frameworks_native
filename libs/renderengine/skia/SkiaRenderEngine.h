@@ -66,6 +66,7 @@ namespace android {
 
 namespace renderengine {
 
+class SkiaRenderEngineBlurTest;
 class Mesh;
 class Texture;
 
@@ -120,6 +121,8 @@ struct CachedBlurData {
 };
 
 class SkiaRenderEngine : public RenderEngine {
+    friend class ::android::renderengine::SkiaRenderEngineBlurTest;
+
 private:
     // This must be declared first so it is destroyed last, outliving the GPU contexts
     // and blur swapchains which register cleanup callbacks with mTextureCleanupMgr during
