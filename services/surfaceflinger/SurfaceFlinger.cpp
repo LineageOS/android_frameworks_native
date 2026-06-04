@@ -3174,9 +3174,8 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
     // Composite if transactions were committed, or if requested by HWC.
     bool mustComposite = mMustComposite.exchange(false);
     {
-        const bool powerModeChangeInProgress = mPowerModeInProgressCount > 0 ||
-                (mustComposite ? mPowerModeChangeInProgress.exchange(false)
-                               : mPowerModeChangeInProgress.load());
+        const bool powerModeChangeInProgress =
+                mPowerModeInProgressCount > 0 || mPowerModeChangeInProgress.load();
         scheduler::FrameTimelineDisplayState displayState = {
                 .poweredOn = FTL_FAKE_GUARD(mStateLock, getDisplayDeviceLocked(pacesetterId))
                                      ->getPowerMode() == hal::PowerMode::ON,
@@ -3202,6 +3201,9 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
         // setTransactionFlags which will schedule another SF frame. This was if the tracker
         // needs to adjust the vsync timeline, it will be done before the next frame.
         if (mustComposite) {
+            if (mPowerModeInProgressCount == 0) {
+                mPowerModeChangeInProgress = false;
+            }
             mScheduler->getVsyncSchedule()
                     ->getTracker()
                     .onFrameBegin(pacesetterFrameTargetPtr->expectedPresentTime(),
