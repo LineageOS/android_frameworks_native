@@ -212,6 +212,8 @@ struct LayerFECompositionState {
     // transparent.
     Region transparentRegionHint;
 
+    virtual Region getOpaqueRegion() const;
+
     // The blend mode for this layer
     hal::BlendMode blendMode{hal::BlendMode::INVALID};
 
