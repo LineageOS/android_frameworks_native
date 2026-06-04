@@ -71,11 +71,10 @@ struct BinderCallDataByEndTimeLess {
     bool operator()(const BinderCallData& a, const BinderCallData& b) const {
         auto aEndTimeSec = a.endTimeNanos / kNanosPerSecond;
         auto bEndTimeSec = b.endTimeNanos / kNanosPerSecond;
-
         auto aTuple = std::tie(aEndTimeSec, a.interfaceDescriptor, a.transactionCode, a.senderUid,
-                               a.isBlockingMainThread, a.processState);
+                               a.isBlockingMainThread);
         auto bTuple = std::tie(bEndTimeSec, b.interfaceDescriptor, b.transactionCode, b.senderUid,
-                               b.isBlockingMainThread, b.processState);
+                               b.isBlockingMainThread);
         return aTuple < bTuple;
     }
 };
@@ -187,8 +186,7 @@ void BinderStatsPusher::sortAndAggregateStatsLocked(const int64_t nowSec,
                     chunkStart->senderUid == nextIt->senderUid &&
                     chunkStart->transactionCode == nextIt->transactionCode &&
                     chunkStart->interfaceDescriptor == nextIt->interfaceDescriptor &&
-                    chunkStart->isBlockingMainThread == nextIt->isBlockingMainThread &&
-                    chunkStart->processState == nextIt->processState;
+                    chunkStart->isBlockingMainThread == nextIt->isBlockingMainThread;
             endOfChunk = !isSameChunk;
         }
 
@@ -202,7 +200,6 @@ void BinderStatsPusher::sortAndAggregateStatsLocked(const int64_t nowSec,
                 chunkStat.aidlMethod = chunkStart->aidlMethodName;
                 chunkStat.clientUid = chunkStart->senderUid;
                 chunkStat.isBlockingMainThread = chunkStart->isBlockingMainThread;
-                chunkStat.clientProcessState = chunkStart->processState;
                 mSingleSecondStats.push_back(std::move(chunkStat));
             }
 
