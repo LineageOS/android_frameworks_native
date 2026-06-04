@@ -521,6 +521,10 @@ void updateRoundedCorner(LayerSnapshot& snapshot, const RequestedLayerState& req
         snapshot.roundedCorner.clientDrawnRadii = requested.clientDrawnCornerRadii;
     }
 
+    if (requested.flags & layer_state_t::eWouldBeOpaqueIfNotForClientRoundedCorners) {
+        snapshot.roundedCorner.wouldBeOpaque = true;
+    }
+
     if (snapshot.roundedCorner.disableClientDrawnRadii) {
         // We are in a transition. Force Client to 0 and let SF handle it.
         snapshot.roundedCorner.reportedRadii = gui::CornerRadii(0.f);

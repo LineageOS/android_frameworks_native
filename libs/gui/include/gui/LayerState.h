@@ -210,6 +210,7 @@ struct layer_state_t {
         // Disables the client-drawn rounded corners optimization by sending a zero radius
         // to the client.
         eRoundedCornerOptDisabled = 0x4000,
+        eWouldBeOpaqueIfNotForClientRoundedCorners = 0x8000,
     };
 
     static constexpr auto ePositionChanged = LayerChangedSet{0};

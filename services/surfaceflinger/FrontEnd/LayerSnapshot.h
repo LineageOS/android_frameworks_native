@@ -57,6 +57,7 @@ struct RoundedCornerState {
     gui::CornerRadii effectiveRadii;
 
     bool disableClientDrawnRadii = false;
+    bool wouldBeOpaque = false;
 
     bool hasClientDrawnRadius() const { return !clientDrawnRadii.isEmpty(); }
     bool hasRequestedRadius() const { return !requestedRadii.isEmpty(); }
