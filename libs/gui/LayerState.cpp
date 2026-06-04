@@ -674,15 +674,9 @@ void layer_state_t::sanitize(int32_t permissions) {
         }
     }
 
-    if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
-        if ((what & eRenderCommandBufferChanged) || (what & eRenderCommandBufferFrameIdChanged)) {
-            if (!(permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER)) {
-                what &= ~eRenderCommandBufferChanged;
-                what &= ~eRenderCommandBufferFrameIdChanged;
-                ALOGE("OOPR: Stripped attempt to set eRenderCommandBufferChanged in sanitize");
-            }
-        }
-    }
+    // TODO: b/448153717
+    // Add a permission check to strip OOPR fields.
+
     if (what & layer_state_t::eCompositionFilterFlagChanged) {
         if (!(permissions & Permission::ACCESS_SURFACE_FLINGER)) {
             what &= ~eCompositionFilterFlagChanged;
