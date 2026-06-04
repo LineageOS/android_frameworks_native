@@ -235,14 +235,30 @@ public:
      */
     static constexpr int32_t STRICT_MODE_BINDER_HINT_MAIN_THREAD = 1 << 22;
 
+    /**
+     * Non-public hint on how much the bit shift is needed to get
+     * the proc state in the LSBs
+     *
+     * This must be kept in sync with PROC_STATE_SHIFT in
+     * frameworks/base/core/java/android/os/StrictMode.java
+     */
+    static constexpr int32_t STRICT_MODE_PROC_STATE_SHIFT = 19;
+
+    /**
+     * Non-public mask to extract the proc state after
+     * bit shifting to LSBs
+     *
+     * This must be kept in sync with BINDER_HINT_PROC_STATE_MASK in
+     * frameworks/base/core/java/android/os/StrictMode.java
+     */
+    static constexpr int32_t STRICT_MODE_BINDER_HINT_PROC_STATE_MASK = 0x00380000;
+
     inline void setClientStrictModePolicy(int32_t policy) { mClientStrictModePolicy = policy; }
     inline int32_t getClientStrictModePolicy() const { return mClientStrictModePolicy; }
 
 private:
     IPCThreadState();
     ~IPCThreadState();
-
-    inline void resetClientStrictModePolicy() { mClientStrictModePolicy = 0; }
 
     [[nodiscard]] status_t sendReply(const Parcel& reply, uint32_t flags);
     [[nodiscard]] status_t waitForResponse(Parcel* reply, status_t* acquireResult = nullptr);
