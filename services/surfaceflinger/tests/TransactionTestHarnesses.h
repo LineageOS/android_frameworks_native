@@ -16,11 +16,12 @@
 #ifndef ANDROID_TRANSACTION_TEST_HARNESSES
 #define ANDROID_TRANSACTION_TEST_HARNESSES
 
+#include <SkBlendMode.h>
+#include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <com_android_graphics_libgui_flags.h>
 #include <gui/BufferItemConsumer.h>
 #include <ui/DisplayState.h>
 
-#include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <SkColor.h>
 #include <SkPaint.h>
 #include <SkRect.h>
@@ -86,8 +87,7 @@ public:
                         SurfaceComposerClient::getDefault()->mirrorLayerStack(mDisplayId);
 
                 SurfaceComposerClient::Transaction t;
-                t.setDisplaySurface(vDisplay,
-                                    itemConsumer->getSurface()->getIGraphicBufferProducer());
+                t.setDisplaySurface(vDisplay, itemConsumer->getSurface());
                 t.setDisplayProjection(vDisplay, mRotation, Rect(getRotatedResolution()),
                                        Rect(getRotatedResolution()));
                 t.setDisplayLayerStack(vDisplay, layerStack);
@@ -172,12 +172,9 @@ public:
         }
 
         if (mLayerType == LAYER_TYPE_RENDER_COMMAND_BUFFER) {
-            auto layer =
-                    LayerTransactionTest::createLayer(name, 0, 0,
-                                                      flags |
-                                                              ISurfaceComposerClient::
-                                                                      eFXSurfaceEffect,
-                                                      parent, outTransformHint, format);
+            auto layer = LayerTransactionTest::
+                    createLayer(name, 0, 0, flags | ISurfaceComposerClient::eFXSurfaceEffect,
+                                parent, outTransformHint, format);
             if (layer) {
                 auto cache = std::make_unique<OoprClientCache>();
                 auto canvas = std::make_shared<IPCRecordingCanvas>(*cache);
@@ -202,9 +199,8 @@ public:
             auto canvas = it->second;
             auto& frameId = mRenderCommandFrameIds.at(layer.get());
             frameId++;
-            ASSERT_NO_FATAL_FAILURE(fillRenderCommandBufferLayerColor(canvas, frameId, layer,
-                                                                      color, bufferWidth,
-                                                                      bufferHeight));
+            ASSERT_NO_FATAL_FAILURE(fillRenderCommandBufferLayerColor(canvas, frameId, layer, color,
+                                                                      bufferWidth, bufferHeight));
         } else {
             ASSERT_NO_FATAL_FAILURE(LayerTransactionTest::fillLayerColor(mLayerType, layer, color,
                                                                          bufferWidth,
@@ -221,10 +217,10 @@ public:
             auto canvas = it->second;
             auto& frameId = mRenderCommandFrameIds.at(layer.get());
             frameId++;
-            ASSERT_NO_FATAL_FAILURE(
-                    fillRenderCommandBufferLayerQuadrant(canvas, frameId, layer, bufferWidth,
-                                                         bufferHeight, topLeft, topRight,
-                                                         bottomLeft, bottomRight));
+            ASSERT_NO_FATAL_FAILURE(fillRenderCommandBufferLayerQuadrant(canvas, frameId, layer,
+                                                                         bufferWidth, bufferHeight,
+                                                                         topLeft, topRight,
+                                                                         bottomLeft, bottomRight));
         } else {
             ASSERT_NO_FATAL_FAILURE(
                     LayerTransactionTest::fillLayerQuadrant(mLayerType, layer, bufferWidth,
@@ -255,8 +251,7 @@ public:
                                               uint64_t frameId, const sp<SurfaceControl>& layer,
                                               uint32_t bufferWidth, uint32_t bufferHeight,
                                               const Color& topLeft, const Color& topRight,
-                                              const Color& bottomLeft,
-                                              const Color& bottomRight) {
+                                              const Color& bottomLeft, const Color& bottomRight) {
         if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
             return;
         }

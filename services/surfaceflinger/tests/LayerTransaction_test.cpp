@@ -18,6 +18,7 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wconversion"
 
+#include <gui/Surface.h>
 #include <thread>
 #include "LayerTransactionTest.h"
 
@@ -79,68 +80,42 @@ TEST_F(LayerTransactionTest, DISABLED_BufferQueueLayerMergeDamageRegionWhenDropp
     const int height = mDisplayHeight;
     sp<SurfaceControl> layer;
     ASSERT_NO_FATAL_FAILURE(layer = createLayer("test", width, height));
-    const auto producer = layer->getIGraphicBufferProducer();
-    const sp<IProducerListener> stubListener(sp<StubProducerListener>::make());
-    IGraphicBufferProducer::QueueBufferOutput queueBufferOutput;
-    ASSERT_EQ(OK, producer->connect(stubListener, NATIVE_WINDOW_API_CPU, true, &queueBufferOutput));
 
-    std::map<int, sp<GraphicBuffer>> slotMap;
-    auto slotToBuffer = [&](int slot, sp<GraphicBuffer>* buf) {
-        ASSERT_NE(nullptr, buf);
-        const auto iter = slotMap.find(slot);
-        ASSERT_NE(slotMap.end(), iter);
-        *buf = iter->second;
-    };
+    sp<Surface> surface = layer->getSurface();
 
-    auto dequeue = [&](int* outSlot) {
-        ASSERT_NE(nullptr, outSlot);
-        *outSlot = -1;
-        int slot;
+    surface->connect(NATIVE_WINDOW_API_CPU, nullptr, false);
+    surface->setBuffersDimensions(width, height);
+    surface->setBuffersFormat(PIXEL_FORMAT_RGBA_8888);
+    surface->setUsage(GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN);
+
+    auto dequeue = [&](sp<GraphicBuffer>* outBuffer) {
         sp<Fence> fence;
-        uint64_t age;
-        FrameEventHistoryDelta timestamps;
-        const status_t dequeueResult =
-                producer->dequeueBuffer(&slot, &fence, width, height, PIXEL_FORMAT_RGBA_8888,
-                                        GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN,
-                                        &age, &timestamps);
-        if (dequeueResult == IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION) {
-            sp<GraphicBuffer> newBuf;
-            ASSERT_EQ(OK, producer->requestBuffer(slot, &newBuf));
-            ASSERT_NE(nullptr, newBuf.get());
-            slotMap[slot] = newBuf;
-        } else {
-            ASSERT_EQ(OK, dequeueResult);
-        }
-        *outSlot = slot;
+        ASSERT_EQ(OK, surface->dequeueBuffer(outBuffer, &fence));
     };
 
-    auto queue = [&](int slot, const Region& damage, nsecs_t displayTime) {
-        IGraphicBufferProducer::QueueBufferInput input(
-                /*timestamp=*/displayTime, /*isAutoTimestamp=*/false, HAL_DATASPACE_UNKNOWN,
-                /*crop=*/Rect::EMPTY_RECT, NATIVE_WINDOW_SCALING_MODE_SCALE_TO_WINDOW,
-                /*transform=*/0, Fence::NO_FENCE);
-        input.setSurfaceDamage(damage);
-        IGraphicBufferProducer::QueueBufferOutput output;
-        ASSERT_EQ(OK, producer->queueBuffer(slot, input, &output));
+    auto queue = [&](const sp<GraphicBuffer>& buffer, const Region& damage, nsecs_t displayTime) {
+        SurfaceQueueBufferInput input;
+        input.timestamp = displayTime;
+        input.isAutoTimestamp = false;
+        input.dataSpace = HAL_DATASPACE_UNKNOWN;
+        input.scalingMode = NATIVE_WINDOW_SCALING_MODE_SCALE_TO_WINDOW;
+        input.surfaceDamage = damage;
+        ASSERT_EQ(OK, surface->queueBuffer(buffer, input));
     };
 
     auto fillAndPostBuffers = [&](const Color& color) {
-        int slot1;
-        ASSERT_NO_FATAL_FAILURE(dequeue(&slot1));
-        int slot2;
-        ASSERT_NO_FATAL_FAILURE(dequeue(&slot2));
-
         sp<GraphicBuffer> buf1;
-        ASSERT_NO_FATAL_FAILURE(slotToBuffer(slot1, &buf1));
+        ASSERT_NO_FATAL_FAILURE(dequeue(&buf1));
         sp<GraphicBuffer> buf2;
-        ASSERT_NO_FATAL_FAILURE(slotToBuffer(slot2, &buf2));
+        ASSERT_NO_FATAL_FAILURE(dequeue(&buf2));
+
         TransactionUtils::fillGraphicBufferColor(buf1, Rect(width, height), color);
         TransactionUtils::fillGraphicBufferColor(buf2, Rect(width, height), color);
 
         const auto displayTime = systemTime() + milliseconds_to_nanoseconds(100);
-        ASSERT_NO_FATAL_FAILURE(queue(slot1, Region::INVALID_REGION, displayTime));
+        ASSERT_NO_FATAL_FAILURE(queue(buf1, Region::INVALID_REGION, displayTime));
         ASSERT_NO_FATAL_FAILURE(
-                queue(slot2, Region(Rect(width / 3, height / 3, 2 * width / 3, 2 * height / 3)),
+                queue(buf2, Region(Rect(width / 3, height / 3, 2 * width / 3, 2 * height / 3)),
                       displayTime));
     };
 
@@ -152,7 +127,7 @@ TEST_F(LayerTransactionTest, DISABLED_BufferQueueLayerMergeDamageRegionWhenDropp
         std::this_thread::sleep_for(1s);
     }
 
-    ASSERT_EQ(OK, producer->disconnect(NATIVE_WINDOW_API_CPU));
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
 }
 
 // b/245052266 - we possible could support blur and a buffer at the same layer but

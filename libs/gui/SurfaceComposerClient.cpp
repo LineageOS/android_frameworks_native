@@ -16,6 +16,7 @@
 
 #define LOG_TAG "SurfaceComposerClient"
 
+#include <com_android_graphics_libgui_flags.h>
 #include <semaphore.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -2475,6 +2476,7 @@ status_t SurfaceComposerClient::Transaction::setDisplaySurface(const sp<IBinder>
     return NO_ERROR;
 }
 
+#if !COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_SURFACECOMPOSER)
 status_t SurfaceComposerClient::Transaction::setDisplaySurface(
         const sp<IBinder>& token, const sp<IGraphicBufferProducer>& bufferProducer) {
     if (bufferProducer.get() != nullptr) {
@@ -2494,6 +2496,7 @@ status_t SurfaceComposerClient::Transaction::setDisplaySurface(
     s.what |= DisplayState::eSurfaceChanged;
     return NO_ERROR;
 }
+#endif
 
 void SurfaceComposerClient::Transaction::setDisplayLayerStack(const sp<IBinder>& token,
                                                               ui::LayerStack layerStack) {
