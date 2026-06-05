@@ -62,6 +62,9 @@ cc_library_shared {
 cc_test {
     name: "libstatshidl_test",
     defaults: ["statsaidl_defaults"],
+    test_suites: [
+        "general-tests",
+    ],
     srcs: [
         "StatsAidlTest.cpp",
     ],
