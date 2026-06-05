@@ -105,11 +105,16 @@ AStatsManager_PullAtomCallbackReturn pullAtomCallback(int32_t atomTag, AStatsEve
         return AStatsManager_PULL_SKIP;
     }
 
-    std::optional<PullCallbackRegistry::CallbackData> callback =
+    std::optional<PullCallbackRegistry::CallbackData> callbackData =
             PullCallbackRegistry::getInstance().getCallback(atomTag);
 
-    if (!callback) {
+    if (!callbackData) {
         VLOG("pullAtomCallback for atom tag %d not found", atomTag);
+        return AStatsManager_PULL_SKIP;
+    }
+
+    if (!callbackData->callback) {
+        VLOG("pullAtomCallback for atom tag %d died", atomTag);
         return AStatsManager_PULL_SKIP;
     }
 
@@ -146,7 +151,7 @@ AStatsManager_PullAtomCallbackReturn pullAtomCallback(int32_t atomTag, AStatsEve
     });
 
     VLOG("Trigger callback in vendor process to pull data in async way for atom tag %d", atomTag);
-    ScopedAStatus status = (*callback).callback->onPullAtom(atomTag, resultReceiver);
+    ScopedAStatus status = (*callbackData).callback->onPullAtom(atomTag, resultReceiver);
 
     if (!status.isOk()) {
         // Binder died?
@@ -162,7 +167,7 @@ AStatsManager_PullAtomCallbackReturn pullAtomCallback(int32_t atomTag, AStatsEve
     VLOG("blocking wait for pullAtomCallback result for atom tag %d", atomTag);
 
     std::unique_lock<std::mutex> lck(state->mtx);
-    state->cv.wait_for(lck, std::chrono::milliseconds((*callback).timeoutMillis),
+    state->cv.wait_for(lck, std::chrono::milliseconds((*callbackData).timeoutMillis),
                        [state] { return state->callbackInvoked; });
     if (!state->callbackInvoked) {
         state->timedOut = true;
@@ -207,6 +212,13 @@ ScopedAStatus StatsHal::setPullAtomCallback(
 
         VLOG("setPullAtomCallback for atom tag %d from uid(%d)", atomTag, uid);
 
+        // in case of missing permission or other issues, pullerCallback can be empty
+        if (!pullerCallback) {
+            ALOGE("setPullAtomCallback failed: callback is null for atom tag %d", atomTag);
+            return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                    1, "Callback cannot be null");
+        }
+
         using ScopedAStatsManagerPullAtomMetadata =
                 std::unique_ptr<AStatsManager_PullAtomMetadata,
                                 void (*)(AStatsManager_PullAtomMetadata*)>;
@@ -243,7 +255,7 @@ ScopedAStatus StatsHal::setPullAtomCallback(
         VLOG("setPullAtomCallback for atom tag %d done", atomTag);
         return ScopedAStatus::ok();
     }
-    VLOG("setPullAtomCallback for atom tag %d failed", atomTag);
+    ALOGW("setPullAtomCallback for atom tag %d failed - feature disabled", atomTag);
     return ScopedAStatus::fromServiceSpecificErrorWithMessage(1, "Feature is disabled");
 }
 

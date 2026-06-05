@@ -69,4 +69,7 @@ cc_test {
         "libgmock",
         "libgtest",
     ],
+    test_options: {
+        unit_test: true,
+    },
 }
