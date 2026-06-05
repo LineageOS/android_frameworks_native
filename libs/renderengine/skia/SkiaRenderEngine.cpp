@@ -1280,9 +1280,13 @@ void SkiaRenderEngine::drawLayersInternal(
                     if (layer.blurThrottlingTargetFps > 0 &&
                         isBlurCacheValid(key, blurRect, currentTime, targetIntervalNs) &&
                         FlagManager::getInstance().lower_blur_fps()) {
+                        SFTRACE_FORMAT("BlurCache Hit, uniqueLayerId: %u, BlurRadius: %u",
+                                       layer.uniqueLayerId, radius);
                         return mPersistentBlurCache[key].image;
                     }
 
+                    SFTRACE_FORMAT("BlurCache Miss, uniqueLayerId: %u, BlurRadius: %u",
+                                   layer.uniqueLayerId, radius);
                     // Result is only valid until the next call to generateTemporaryImage (for a
                     // given BlurFilter). Safe to invalidate after all desired drawBlurRegion
                     // invocations have been made for a particular blurred SkImage.
