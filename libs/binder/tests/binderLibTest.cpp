@@ -2041,31 +2041,32 @@ TEST_F(BinderLibTest, PccAuditTestLogPccTransaction) {
     sp<ProcessState> ps = ProcessState::self();
     uid_t nonPccUid = AID_APP_START;
     uid_t pccUid = AID_PCC_COMPONENT_PROCESS_START;
+    sp<BBinder> binder = sp<BBinder>::make();
 
 #if !defined(PCC_LOGGING)
     // Case 0: PCC disabled: must return false
-    EXPECT_FALSE(IPCThreadState::logPccTransaction(nullptr, 0, nonPccUid));
-    EXPECT_FALSE(IPCThreadState::logPccTransaction(nullptr, 0, pccUid));
+    EXPECT_FALSE(IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
+    EXPECT_FALSE(IPCThreadState::logPccTransaction(binder.get(), 0, pccUid));
 #else
     auto sm = defaultServiceManager();
 
     // Case 1: Not auditable -> returns false
     ps->setIsOutgoingTransactionsAuditable(false);
-    EXPECT_FALSE(IPCThreadState::logPccTransaction(nullptr, 0, nonPccUid));
+    EXPECT_FALSE(IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
 
-    // Case 2: CallingUid is PCC -> returns false
     ps->setIsOutgoingTransactionsAuditable(true);
-    EXPECT_FALSE(IPCThreadState::logPccTransaction(nullptr, 0, pccUid));
 
-    // Case 3: CallingUid not PCC, no service -> returns false
-    // We can't remove the service here, this is tested in
-    // binderIPCThreadStateUnitTest's PccAuditTestLogPccTransactionNoService
+    // Case 2 (CallingUid is PCC, no service) and Case 3 (CallingUid not PCC, no service)
+    // both return false. We can't remove the service here to test them, so they are
+    // tested in binderIPCThreadStateUnitTest's PccAuditTestLogPccTransactionNoService.
 
     // Case 4: CallingUid not PCC, service available -> returns true
-    sp<BBinder> binder = sp<BBinder>::make();
     sp<FakePccSandboxManager> fakeService = sp<FakePccSandboxManager>::make();
     EXPECT_EQ(OK, sm->addService(String16("pcc_sandbox_native"), fakeService));
     EXPECT_TRUE(IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
+
+    // Case 5: CallingUid is PCC, receiver is non-PCC, service available -> returns true
+    EXPECT_TRUE(IPCThreadState::logPccTransaction(binder.get(), 0, pccUid));
 #endif
 }
 
