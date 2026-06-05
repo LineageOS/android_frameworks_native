@@ -19,26 +19,25 @@
 #include <NotifyArgsBuilders.h>
 #include <android-base/logging.h>
 #include <android-base/stringprintf.h>
+#include <android/tracing/winscope/android_input_event.pbzero.h>
+#include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
 #include <gtest/gtest.h>
 #include <input/InputEventLabels.h>
 #include <input/PrintTools.h>
-#include <perfetto/trace/android/android_input_event.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions_impl.pbzero.h>
 #include <perfetto/trace/evdev.pbzero.h>
 
 #include <utility>
 
 namespace android {
 
-using perfetto::protos::pbzero::AndroidInputEvent;
+using com::android::internal::pbzero::AndroidInputEvent;
+using com::android::internal::pbzero::AndroidKeyEvent;
+using com::android::internal::pbzero::AndroidMotionEvent;
+using com::android::internal::pbzero::AndroidWindowInputDispatchEvent;
+using com::android::internal::pbzero::FrameworksNativeWinscopeExtensions;
+using com::android::internal::pbzero::WinscopeExtensions;
 using perfetto::protos::pbzero::AndroidInputEventConfig;
-using perfetto::protos::pbzero::AndroidKeyEvent;
-using perfetto::protos::pbzero::AndroidMotionEvent;
-using perfetto::protos::pbzero::AndroidWindowInputDispatchEvent;
 using perfetto::protos::pbzero::EvdevEvent;
-using perfetto::protos::pbzero::WinscopeExtensions;
-using perfetto::protos::pbzero::WinscopeExtensionsImpl;
 
 // These operator<< definitions must be in the global namespace for them to be accessible to the
 // GTEST library. They cannot be in the anonymous namespace.
@@ -100,13 +99,16 @@ auto decodeTrace(const std::string& rawTrace) {
             if (packet.has_evdev_event()) {
                 tracedRawEvents.emplace_back(packet.evdev_event());
             }
-            if (!packet.has_winscope_extensions()) {
+            auto extensionsField = packet.GetExtensionSlowly<
+                    com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket::
+                            kWinscopeExtensionsFieldNumber>();
+            if (!extensionsField.valid()) {
                 continue;
             }
 
-            WinscopeExtensions::Decoder extensions{packet.winscope_extensions()};
-            const auto& field =
-                    extensions.Get(WinscopeExtensionsImpl::kAndroidInputEventFieldNumber);
+            WinscopeExtensions::Decoder extensions{extensionsField.as_bytes()};
+            const auto& field = extensions.Get(
+                    FrameworksNativeWinscopeExtensions::kAndroidInputEventFieldNumber);
             if (!field.valid()) {
                 continue;
             }

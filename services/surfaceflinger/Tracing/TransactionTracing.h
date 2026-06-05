@@ -139,7 +139,7 @@ public:
                                   const frontend::DisplayInfos&, bool displayInfoChanged);
     status_t writeToFile(const std::string& filename = FILE_PATH);
     // Return buffer contents as trace file proto
-    perfetto::protos::TransactionTraceFile writeToProto() EXCLUDES(mMainThreadLock);
+    com::android::internal::TransactionTraceFile writeToProto() EXCLUDES(mMainThreadLock);
     void setBufferSize(size_t bufferSizeInBytes);
     void onLayerRemoved(int layerId);
     void dump(std::string&) const;
@@ -164,14 +164,14 @@ private:
     }
 
     mutable std::mutex mTraceLock;
-    TransactionRingBuffer<perfetto::protos::TransactionTraceFile,
-                          perfetto::protos::TransactionTraceEntry>
+    TransactionRingBuffer<com::android::internal::TransactionTraceFile,
+                          com::android::internal::TransactionTraceEntry>
             mBuffer GUARDED_BY(mTraceLock);
-    std::unordered_map<uint64_t, perfetto::protos::TransactionState> mQueuedTransactions
+    std::unordered_map<uint64_t, com::android::internal::TransactionState> mQueuedTransactions
             GUARDED_BY(mTraceLock);
-    LocklessStack<perfetto::protos::TransactionState> mTransactionQueue;
+    LocklessStack<com::android::internal::TransactionState> mTransactionQueue;
     nsecs_t mStartingTimestamp GUARDED_BY(mTraceLock);
-    std::unordered_map<int, perfetto::protos::LayerCreationArgs> mCreatedLayers
+    std::unordered_map<int, com::android::internal::LayerCreationArgs> mCreatedLayers
             GUARDED_BY(mTraceLock);
     std::map<uint32_t /* layerId */, TracingLayerState> mStartingStates GUARDED_BY(mTraceLock);
     frontend::DisplayInfos mStartingDisplayInfos GUARDED_BY(mTraceLock);
@@ -203,15 +203,15 @@ private:
     int64_t mLastUpdatedVsyncId = -1;
 
     void writeRingBufferToPerfetto(TransactionTracing::Mode mode);
-    perfetto::protos::TransactionTraceFile createTraceFileProto() const;
+    com::android::internal::TransactionTraceFile createTraceFileProto() const;
     void loop();
     void addEntry(const std::vector<CommittedUpdates>& committedTransactions,
                   const std::vector<uint32_t>& removedLayers) EXCLUDES(mTraceLock);
     int32_t getLayerIdLocked(const sp<IBinder>& layerHandle) REQUIRES(mTraceLock);
     void tryPushToTracingThread() EXCLUDES(mMainThreadLock);
-    std::optional<perfetto::protos::TransactionTraceEntry> createStartingStateProtoLocked()
+    std::optional<com::android::internal::TransactionTraceEntry> createStartingStateProtoLocked()
             REQUIRES(mTraceLock);
-    void updateStartingStateLocked(const perfetto::protos::TransactionTraceEntry& entry)
+    void updateStartingStateLocked(const com::android::internal::TransactionTraceEntry& entry)
             REQUIRES(mTraceLock);
 };
 

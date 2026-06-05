@@ -27,6 +27,44 @@ filegroup {
     ],
 }
 
+// Shared leaf protos used by both native- and base-owned winscope schemas.
+filegroup {
+    name: "frameworks-native-tracing-winscope-common-protos",
+    srcs: [
+        "winscope/common/corner_radii.proto",
+        "winscope/common/rect.proto",
+        "winscope/common/typedef.proto",
+    ],
+}
+
+// All native-owned winscope schemas (incl. the TracePacket-extension wrapper and protolog).
+filegroup {
+    name: "frameworks-native-tracing-winscope-protos",
+    srcs: [
+        "winscope/android_input_event.proto",
+        ":frameworks-native-tracing-winscope-common-protos",
+        "winscope/frameworks_native_winscope.proto",
+        "winscope/surfaceflinger_common.proto",
+        "winscope/surfaceflinger_layers.proto",
+        "winscope/surfaceflinger_transactions.proto",
+        "winscope/protolog.proto",
+    ],
+}
+
+// Message-only subset (excludes only the wrapper protos, which import perfetto's
+// trace_packet.proto and pull in the whole perfetto closure).
+filegroup {
+    name: "frameworks-native-tracing-winscope-message-protos",
+    srcs: [
+        "winscope/android_input_event.proto",
+        ":frameworks-native-tracing-winscope-common-protos",
+        "winscope/surfaceflinger_common.proto",
+        "winscope/surfaceflinger_layers.proto",
+        "winscope/surfaceflinger_transactions.proto",
+        "winscope/protolog.proto",
+    ],
+}
+
 genrule {
     name: "frameworks-native-track-event-pzc-h-gen",
     tools: [
@@ -47,12 +85,132 @@ genrule {
         "  frameworks_native_track_event.proto",
 }
 
+genrule {
+    name: "frameworks-native-tracing-winscope-pzc-h-gen",
+    tools: [
+        "protozero_c_plugin",
+        "aprotoc",
+    ],
+    srcs: [
+        ":frameworks-native-tracing-winscope-protos",
+        ":frameworks-native-tracing-winscope-common-protos",
+        ":libprotobuf-internal-protos",
+        "//external/perfetto:perfetto_protos_perfetto_trace_non_minimal_protos",
+    ],
+    out: [
+        "android/tracing/winscope/android_input_event.pzc.h",
+        "android/tracing/winscope/common/corner_radii.pzc.h",
+        "android/tracing/winscope/common/rect.pzc.h",
+        "android/tracing/winscope/common/typedef.pzc.h",
+        "android/tracing/winscope/frameworks_native_winscope.pzc.h",
+        "android/tracing/winscope/protolog.pzc.h",
+        "android/tracing/winscope/surfaceflinger_common.pzc.h",
+        "android/tracing/winscope/surfaceflinger_layers.pzc.h",
+        "android/tracing/winscope/surfaceflinger_transactions.pzc.h",
+    ],
+    // The C plugin outputs headers into $(genDir)/frameworks/native/tracing/winscope/
+    // matching the input's tree path. We copy these into the stable curated include path
+    // android/tracing/winscope/. A recursive copy is used because the build sandbox
+    // pre-creates output subdirectories, which prevents using 'mv' directly (mv would nest).
+    cmd: "mkdir -p $(genDir)/android/tracing && " +
+        "$(location aprotoc) " +
+        "  --plugin=protoc-gen-plugin=$(location protozero_c_plugin) " +
+        "  --plugin_out=guard_strip_prefix=FRAMEWORKS_NATIVE_TRACING_WINSCOPE_,guard_add_prefix=ANDROID_TRACING_FRAMEWORKS_NATIVE_,path_strip_prefix=frameworks/native/tracing/winscope,path_add_prefix=android/tracing/winscope,path_strip_prefix_external=protos/perfetto,path_add_prefix_external=perfetto/public/protos:$(genDir) " +
+        "  --proto_path=external/protobuf/src " +
+        "  --proto_path=external/perfetto " +
+        "  --proto_path=. " +
+        "  $(locations :frameworks-native-tracing-winscope-protos) && " +
+        "cp -r $(genDir)/frameworks/native/tracing/winscope/. $(genDir)/android/tracing/winscope/ && " +
+        "rm -rf $(genDir)/frameworks",
+}
+
+genrule {
+    name: "frameworks-native-tracing-winscope-pbzero-h-gen",
+    tools: [
+        "protozero_plugin",
+        "aprotoc",
+    ],
+    srcs: [
+        ":frameworks-native-tracing-winscope-protos",
+        ":frameworks-native-tracing-winscope-common-protos",
+        ":libprotobuf-internal-protos",
+        "//external/perfetto:perfetto_protos_perfetto_trace_non_minimal_protos",
+    ],
+    out: [
+        "android/tracing/winscope/android_input_event.pbzero.h",
+        "android/tracing/winscope/common/corner_radii.pbzero.h",
+        "android/tracing/winscope/common/rect.pbzero.h",
+        "android/tracing/winscope/common/typedef.pbzero.h",
+        "android/tracing/winscope/frameworks_native_winscope.pbzero.h",
+        "android/tracing/winscope/protolog.pbzero.h",
+        "android/tracing/winscope/surfaceflinger_common.pbzero.h",
+        "android/tracing/winscope/surfaceflinger_layers.pbzero.h",
+        "android/tracing/winscope/surfaceflinger_transactions.pbzero.h",
+    ],
+    // The C++ plugin outputs headers into $(genDir)/frameworks/native/tracing/winscope/
+    // matching the input's tree path. We copy these into the stable curated include path
+    // android/tracing/winscope/. A recursive copy is used because the build sandbox
+    // pre-creates output subdirectories, which prevents using 'mv' directly (mv would nest).
+    cmd: "mkdir -p $(genDir)/android/tracing && " +
+        "$(location aprotoc) " +
+        "  --plugin=protoc-gen-plugin=$(location protozero_plugin) " +
+        "  --plugin_out=wrapper_namespace=pbzero:$(genDir) " +
+        "  --proto_path=external/protobuf/src " +
+        "  --proto_path=external/perfetto " +
+        "  --proto_path=. " +
+        "  $(locations :frameworks-native-tracing-winscope-protos) && " +
+        "cp -r $(genDir)/frameworks/native/tracing/winscope/. $(genDir)/android/tracing/winscope/ && " +
+        "rm -rf $(genDir)/frameworks",
+}
+
 cc_library_headers {
     name: "frameworks-native-tracing-protos-pzc-headers",
     host_supported: true,
     device_supported: true,
     vendor_available: true,
     recovery_available: true,
-    generated_headers: ["frameworks-native-track-event-pzc-h-gen"],
-    export_generated_headers: ["frameworks-native-track-event-pzc-h-gen"],
+    generated_headers: [
+        "frameworks-native-track-event-pzc-h-gen",
+        "frameworks-native-tracing-winscope-pzc-h-gen",
+    ],
+    export_generated_headers: [
+        "frameworks-native-track-event-pzc-h-gen",
+        "frameworks-native-tracing-winscope-pzc-h-gen",
+    ],
+}
+
+cc_library_headers {
+    name: "frameworks-native-tracing-winscope-pbzero-cc-protos",
+    host_supported: true,
+    device_supported: true,
+    vendor_available: true,
+    recovery_available: true,
+    generated_headers: [
+        "frameworks-native-tracing-winscope-pbzero-h-gen",
+    ],
+    export_generated_headers: [
+        "frameworks-native-tracing-winscope-pbzero-h-gen",
+    ],
+}
+
+// Lite C++ MESSAGE classes for SurfaceFlinger's dump path (returns LayersProto by value).
+// Deliberately scoped to the SF protos only — never add the wrapper protos here (they import
+// perfetto's trace_packet.proto and pull in the whole perfetto closure).
+cc_library_static {
+    name: "frameworks-native-tracing-winscope-lite-cc-protos",
+    host_supported: true,
+    device_supported: true,
+    vendor_available: true,
+    srcs: [
+        "winscope/surfaceflinger_layers.proto",
+        "winscope/surfaceflinger_transactions.proto",
+        "winscope/surfaceflinger_common.proto",
+        "winscope/common/rect.proto",
+        "winscope/common/corner_radii.proto",
+    ],
+    proto: {
+        type: "lite",
+        export_proto_headers: true,
+        canonical_path_from_root: true,
+    },
 }

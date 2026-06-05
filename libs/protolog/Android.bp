@@ -33,6 +33,7 @@ cc_library_shared {
         "-Wno-unused-parameter",
     ],
     header_libs: [
+        "frameworks-native-tracing-protos-pzc-headers",
         "protolog_c_proto_headers",
     ],
     shared_libs: [

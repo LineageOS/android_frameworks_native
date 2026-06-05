@@ -21,6 +21,18 @@
           "range": [2100, 2199]
         }
       ]
+    },
+    {
+      "scope": "perfetto.protos.TracePacket",
+      "ranges": [[93, 94], [104, 105], [112, 112]],
+      "allocations": [
+        {
+          "name": "frameworks_native_winscope",
+          "comment": ["Native-owned Winscope direct fields on TracePacket"],
+          "ranges": [[93, 94], [104, 105], [112, 112]],
+          "proto": "frameworks/native/tracing/winscope/frameworks_native_winscope.proto"
+        }
+      ]
     }
   ]
 }

@@ -31,13 +31,12 @@
 #include <NotifyArgsBuilders.h>
 #include <android-base/logging.h>
 #include <android/content/pm/IPackageManagerNative.h>
+#include <android/tracing/winscope/android_input_event.pbzero.h>
+#include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
 #include <com_android_input_flags.h>
 #include <gtest/gtest.h>
 #include <input/Input.h>
 #include <linux/input-event-codes.h>
-#include <perfetto/trace/android/android_input_event.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions_impl.pbzero.h>
 #include <perfetto/trace/trace.pbzero.h>
 #include <private/android_filesystem_config.h>
 #include <map>

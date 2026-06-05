@@ -21,7 +21,6 @@
 #include "ProtoLogConfig.h"
 #include "ProtoLogTypes.h"
 #include "perfetto/public/protos/trace/trace.pzc.h"
-#include "protos/trace/android/protolog.pzc.h"
 #include "protos/trace/profiling/profile_common.pzc.h"
 
 #include <config/android/protolog_config.pzc.h>

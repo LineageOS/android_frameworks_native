@@ -14,33 +14,106 @@
  * limitations under the License.
  */
 
+// NOTE on the protozero usage in this test: the winscope payloads on TracePacket
+// (surfaceflinger_layers_snapshot = 93, surfaceflinger_transactions = 94) are proto2 EXTENSIONS
+// declared by com.android.internal.FrameworksNativeWinscopeTracePacket, and the extension wrapper
+// is deliberately not compiled into any lite/full message library (it would pull in perfetto's
+// whole proto closure). There is therefore no lite-message API to write or read these fields:
+// the test builds input packets with protozero (AppendBytes with the extension field number) and
+// verifies output with the protozero decoder (GetExtensionSlowly), mirroring how the production
+// writers (LayerTracing/TransactionTracing) and readers (LayerTraceGenerator) work.
+
 #include <Tracing/LayerTracing.h>
 #include <Tracing/tools/LayerTraceGenerator.h>
 #include <android-base/file.h>
+#include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
+#include <frameworks/native/tracing/winscope/surfaceflinger_layers.pb.h>
+#include <frameworks/native/tracing/winscope/surfaceflinger_transactions.pb.h>
 #include <gtest/gtest.h>
-#include <perfetto/trace/trace.pb.h>
-#include <filesystem>
+#include <perfetto/protozero/scattered_heap_buffer.h>
+#include <perfetto/trace/trace.pbzero.h>
+#include <perfetto/trace/trace_packet.pbzero.h>
 #include <fstream>
 
 namespace android {
+namespace {
+
+void writeTransactionPacket(perfetto::protos::pbzero::Trace* traceWriter, uint64_t timestamp,
+                            const com::android::internal::TransactionTraceEntry& entry) {
+    auto* packetWriter = traceWriter->add_packet();
+    packetWriter->set_timestamp(timestamp);
+
+    std::string entryBytes;
+    entry.SerializeToString(&entryBytes);
+
+    packetWriter->AppendBytes(com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket::
+                                      kSurfaceflingerTransactionsFieldNumber,
+                              entryBytes.data(), entryBytes.size());
+}
+
+void verifyOutputTrace(const std::string& path, uint64_t expectedTs1, uint64_t expectedTs2) {
+    std::string fileContent;
+    ASSERT_TRUE(android::base::ReadFileToString(path, &fileContent));
+
+    const perfetto::protos::pbzero::Trace::Decoder traceDecoder(reinterpret_cast<const uint8_t*>(
+                                                                        fileContent.data()),
+                                                                fileContent.size());
+
+    int packetCount = 0;
+    uint64_t timestamp1 = 0;
+    uint64_t timestamp2 = 0;
+    bool hasClockSnapshot = false;
+    bool hasSnapshot1 = false;
+    bool hasSnapshot2 = false;
+
+    for (auto it = traceDecoder.packet(); it; ++it) {
+        const perfetto::protos::pbzero::TracePacket::Decoder packetDecoder(*it);
+        packetCount++;
+        if (packetDecoder.has_clock_snapshot()) {
+            hasClockSnapshot = true;
+        }
+        auto snapshotField = packetDecoder.GetExtensionSlowly<
+                com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket::
+                        kSurfaceflingerLayersSnapshotFieldNumber>();
+        if (snapshotField.valid()) {
+            if (packetCount == 2) {
+                hasSnapshot1 = true;
+                timestamp1 = packetDecoder.timestamp();
+            } else if (packetCount == 3) {
+                hasSnapshot2 = true;
+                timestamp2 = packetDecoder.timestamp();
+            }
+        }
+    }
+    EXPECT_EQ(packetCount, 3);
+    EXPECT_TRUE(hasClockSnapshot);
+    EXPECT_TRUE(hasSnapshot1);
+    EXPECT_EQ(timestamp1, expectedTs1);
+    EXPECT_TRUE(hasSnapshot2);
+    EXPECT_EQ(timestamp2, expectedTs2);
+}
+
+} // namespace
 
 TEST(LayerTraceGeneratorTest, generateFromPerfettoTrace) {
     TemporaryFile perfettoFile;
     ASSERT_NE(perfettoFile.fd, -1);
 
-    // 1. Create a dummy Perfetto trace
-    perfetto::protos::Trace trace;
-    auto* packet1 = trace.add_packet();
-    auto* transactions1 = packet1->mutable_surfaceflinger_transactions();
-    transactions1->set_elapsed_realtime_nanos(12345);
+    // 1. Create a dummy Perfetto trace manually
+    protozero::HeapBuffered<perfetto::protos::pbzero::Trace> traceWriter;
 
-    auto* packet2 = trace.add_packet();
-    auto* transactions2 = packet2->mutable_surfaceflinger_transactions();
-    transactions2->set_elapsed_realtime_nanos(67890);
+    com::android::internal::TransactionTraceEntry entry1;
+    entry1.set_elapsed_realtime_nanos(12345);
+    writeTransactionPacket(traceWriter.get(), 12345, entry1);
 
-    std::fstream output(perfettoFile.path, std::ios::out | std::ios::binary);
+    com::android::internal::TransactionTraceEntry entry2;
+    entry2.set_elapsed_realtime_nanos(67890);
+    writeTransactionPacket(traceWriter.get(), 67890, entry2);
+
+    std::ofstream output(perfettoFile.path, std::ios::out | std::ios::binary);
     ASSERT_TRUE(output.is_open());
-    ASSERT_TRUE(trace.SerializeToOstream(&output));
+    std::string traceBytes = traceWriter.SerializeAsString();
+    output.write(traceBytes.data(), static_cast<std::streamsize>(traceBytes.size()));
     output.close();
 
     // 2. Setup output stream for LayerTraceGenerator
@@ -60,16 +133,7 @@ TEST(LayerTraceGeneratorTest, generateFromPerfettoTrace) {
     outStream.flush();
     outStream.close();
 
-    perfetto::protos::Trace outputTrace;
-    std::fstream input(outputFile.path, std::ios::in | std::ios::binary);
-    ASSERT_TRUE(input.is_open());
-    ASSERT_TRUE(outputTrace.ParseFromIstream(&input));
-    EXPECT_EQ(outputTrace.packet_size(), 3);
-    EXPECT_TRUE(outputTrace.packet(0).has_clock_snapshot());
-    EXPECT_TRUE(outputTrace.packet(1).has_surfaceflinger_layers_snapshot());
-    EXPECT_EQ(outputTrace.packet(1).timestamp(), 12345ULL);
-    EXPECT_TRUE(outputTrace.packet(2).has_surfaceflinger_layers_snapshot());
-    EXPECT_EQ(outputTrace.packet(2).timestamp(), 67890ULL);
+    verifyOutputTrace(outputFile.path, 12345ULL, 67890ULL);
 }
 
 TEST(LayerTraceGeneratorTest, generateFromLegacyTrace) {
@@ -77,10 +141,11 @@ TEST(LayerTraceGeneratorTest, generateFromLegacyTrace) {
     ASSERT_NE(legacyFile.fd, -1);
 
     // 1. Create a dummy legacy trace
-    perfetto::protos::TransactionTraceFile traceFile;
+    com::android::internal::TransactionTraceFile traceFile;
     traceFile.set_magic_number(
-            uint64_t(perfetto::protos::TransactionTraceFile_MagicNumber_MAGIC_NUMBER_H) << 32 |
-            perfetto::protos::TransactionTraceFile_MagicNumber_MAGIC_NUMBER_L);
+            uint64_t(com::android::internal::TransactionTraceFile_MagicNumber_MAGIC_NUMBER_H)
+                    << 32 |
+            com::android::internal::TransactionTraceFile_MagicNumber_MAGIC_NUMBER_L);
     auto* entry1 = traceFile.add_entry();
     entry1->set_elapsed_realtime_nanos(54321);
 
@@ -109,21 +174,12 @@ TEST(LayerTraceGeneratorTest, generateFromLegacyTrace) {
     outStream.flush();
     outStream.close();
 
-    perfetto::protos::Trace outputTrace;
-    std::fstream input(outputFile.path, std::ios::in | std::ios::binary);
-    ASSERT_TRUE(input.is_open());
-    ASSERT_TRUE(outputTrace.ParseFromIstream(&input));
-    EXPECT_EQ(outputTrace.packet_size(), 3);
-    EXPECT_TRUE(outputTrace.packet(0).has_clock_snapshot());
-    EXPECT_TRUE(outputTrace.packet(1).has_surfaceflinger_layers_snapshot());
-    EXPECT_EQ(outputTrace.packet(1).timestamp(), 54321ULL);
-    EXPECT_TRUE(outputTrace.packet(2).has_surfaceflinger_layers_snapshot());
-    EXPECT_EQ(outputTrace.packet(2).timestamp(), 98765ULL);
+    verifyOutputTrace(outputFile.path, 54321ULL, 98765ULL);
 }
 
 TEST(LayerTraceGeneratorTest, generateFromTransactionTraceRingBuffer_callsCallback) {
     // 1. Create a dummy trace file with two entries
-    perfetto::protos::TransactionTraceFile traceFile;
+    com::android::internal::TransactionTraceFile traceFile;
     auto* entry1 = traceFile.add_entry();
     entry1->set_elapsed_realtime_nanos(54321);
 
@@ -137,7 +193,7 @@ TEST(LayerTraceGeneratorTest, generateFromTransactionTraceRingBuffer_callsCallba
 
     bool result = LayerTraceGenerator().generateLayersFromTransactionProto(
             traceFile, traceFlags,
-            [&](perfetto::protos::LayersSnapshotProto&& snapshot) {
+            [&](com::android::internal::LayersSnapshotProto&& snapshot) {
                 callbackCount++;
                 timestamps.push_back(snapshot.elapsed_realtime_nanos());
             },
@@ -155,35 +211,37 @@ TEST(LayerTraceGeneratorTest, parsePerfettoTraceWithMixedPackets) {
     TemporaryFile perfettoFile;
     ASSERT_NE(perfettoFile.fd, -1);
 
-    // 1. Create a dummy Perfetto trace with mixed packets
-    perfetto::protos::Trace trace;
+    // 1. Create a dummy Perfetto trace with mixed packets manually
+    protozero::HeapBuffered<perfetto::protos::pbzero::Trace> traceWriter;
 
-    // Packet 0: non-transaction packet
-    auto* packet0 = trace.add_packet();
-    auto* clock_snapshot = packet0->mutable_clock_snapshot();
-    clock_snapshot->set_primary_trace_clock(perfetto::protos::BUILTIN_CLOCK_MONOTONIC);
+    // Packet 0: non-transaction packet (trivial timestamp-only packet)
+    traceWriter->add_packet()->set_timestamp(11111);
 
     // Packet 1: transaction packet
-    auto* packet1 = trace.add_packet();
-    auto* transactions1 = packet1->mutable_surfaceflinger_transactions();
-    transactions1->set_elapsed_realtime_nanos(12345);
+    {
+        com::android::internal::TransactionTraceEntry entry;
+        entry.set_elapsed_realtime_nanos(12345);
+        writeTransactionPacket(traceWriter.get(), 12345, entry);
+    }
 
-    // Packet 2: non-transaction packet
-    auto* packet2 = trace.add_packet();
-    packet2->mutable_track_event(); // dummy non-transaction payload
+    // Packet 2: non-transaction packet (trivial timestamp-only packet)
+    traceWriter->add_packet()->set_timestamp(22222);
 
     // Packet 3: transaction packet
-    auto* packet3 = trace.add_packet();
-    auto* transactions3 = packet3->mutable_surfaceflinger_transactions();
-    transactions3->set_elapsed_realtime_nanos(67890);
+    {
+        com::android::internal::TransactionTraceEntry entry;
+        entry.set_elapsed_realtime_nanos(67890);
+        writeTransactionPacket(traceWriter.get(), 67890, entry);
+    }
 
-    std::fstream output(perfettoFile.path, std::ios::out | std::ios::binary);
+    std::ofstream output(perfettoFile.path, std::ios::out | std::ios::binary);
     ASSERT_TRUE(output.is_open());
-    ASSERT_TRUE(trace.SerializeToOstream(&output));
+    std::string traceBytes = traceWriter.SerializeAsString();
+    output.write(traceBytes.data(), static_cast<std::streamsize>(traceBytes.size()));
     output.close();
 
     // 2. Call parseTransactionTraceFromFile directly
-    perfetto::protos::TransactionTraceFile traceFile;
+    com::android::internal::TransactionTraceFile traceFile;
     bool result = LayerTraceGenerator().parseTransactionTraceFromFile(perfettoFile.path, traceFile);
 
     // 3. Verify
@@ -194,7 +252,7 @@ TEST(LayerTraceGeneratorTest, parsePerfettoTraceWithMixedPackets) {
 }
 
 TEST(LayerTraceGeneratorTest, parseNonExistentFile_returnsFalse) {
-    perfetto::protos::TransactionTraceFile traceFile;
+    com::android::internal::TransactionTraceFile traceFile;
     bool result = LayerTraceGenerator().parseTransactionTraceFromFile("/path/to/non_existent/file",
                                                                       traceFile);
     EXPECT_FALSE(result);
@@ -209,7 +267,7 @@ TEST(LayerTraceGeneratorTest, parseEmptyFile_returnsFalse) {
     std::ofstream out(emptyFile.path);
     out.close();
 
-    perfetto::protos::TransactionTraceFile traceFile;
+    com::android::internal::TransactionTraceFile traceFile;
     bool result = LayerTraceGenerator().parseTransactionTraceFromFile(emptyFile.path, traceFile);
     EXPECT_FALSE(result);
 }
@@ -223,7 +281,7 @@ TEST(LayerTraceGeneratorTest, parseVerySmallFile_returnsFalse) {
     output.write("ABCD", 4);
     output.close();
 
-    perfetto::protos::TransactionTraceFile traceFile;
+    com::android::internal::TransactionTraceFile traceFile;
     bool result = LayerTraceGenerator().parseTransactionTraceFromFile(smallFile.path, traceFile);
     EXPECT_FALSE(result);
 }

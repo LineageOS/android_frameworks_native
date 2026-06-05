@@ -80,7 +80,6 @@ cc_defaults {
         "libattestation",
         "libgui_window_info_static",
         "libperfetto_client_experimental",
-        "perfetto_winscope_extensions_zero",
     ],
     target: {
         android: {
@@ -90,6 +89,7 @@ cc_defaults {
         },
     },
     header_libs: [
+        "frameworks-native-tracing-winscope-pbzero-cc-protos",
         "libinputdispatcher_headers",
         "libinputflinger_headers",
     ],

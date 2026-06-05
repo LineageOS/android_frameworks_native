@@ -42,9 +42,9 @@ public:
     static constexpr std::string_view sLayersTracePrefix = "layers_trace_";
     static constexpr std::string_view sTracePostfix = ".winscope";
 
-    perfetto::protos::TransactionTraceFile mTransactionTrace;
-    perfetto::protos::LayersTraceFileProto mExpectedLayersTraceProto;
-    perfetto::protos::LayersTraceFileProto mActualLayersTraceProto;
+    com::android::internal::TransactionTraceFile mTransactionTrace;
+    com::android::internal::LayersTraceFileProto mExpectedLayersTraceProto;
+    com::android::internal::LayersTraceFileProto mActualLayersTraceProto;
 
 protected:
     void SetUp() override {
@@ -66,7 +66,7 @@ protected:
         {
             auto traceFlags = LayerTracing::TRACE_INPUT | LayerTracing::TRACE_BUFFERS;
             std::ofstream outStream{actualLayersTracePath, std::ios::binary | std::ios::out};
-            auto callback = [&](perfetto::protos::LayersSnapshotProto&& snapshot) {
+            auto callback = [&](com::android::internal::LayersSnapshotProto&& snapshot) {
                 auto fileProto = LayerTracing::createTraceFileProto();
                 *fileProto.add_entry() = std::move(snapshot);
                 outStream << fileProto.SerializeAsString();
@@ -83,7 +83,7 @@ protected:
     }
 
     void parseLayersTraceFromFile(const char* layersTracePath,
-                                  perfetto::protos::LayersTraceFileProto& outProto) {
+                                  com::android::internal::LayersTraceFileProto& outProto) {
         ALOGD("Parsing file %s...", layersTracePath);
         std::fstream input(layersTracePath, std::ios::in | std::ios::binary);
         EXPECT_TRUE(input) << "Error could not open " << layersTracePath;
@@ -132,7 +132,7 @@ struct find_id {
     bool operator()(LayerInfo const& m) const { return m.id == id; }
 };
 
-static LayerInfo getLayerInfoFromProto(perfetto::protos::LayerProto& proto) {
+static LayerInfo getLayerInfoFromProto(com::android::internal::LayerProto& proto) {
     Rect touchableRegionBounds = Rect::INVALID_RECT;
     // ignore touchable region for layers without buffers, the new fe aggressively avoids
     // calculating state for layers that are not visible which could lead to mismatches
@@ -156,7 +156,8 @@ static LayerInfo getLayerInfoFromProto(perfetto::protos::LayerProto& proto) {
             touchableRegionBounds};
 }
 
-static std::vector<LayerInfo> getLayerInfosFromProto(perfetto::protos::LayersSnapshotProto& entry) {
+static std::vector<LayerInfo> getLayerInfosFromProto(
+        com::android::internal::LayersSnapshotProto& entry) {
     std::unordered_map<uint64_t /* snapshotId*/, uint64_t /*layerId*/> snapshotIdToLayerId;
     std::vector<LayerInfo> layers;
     layers.reserve(static_cast<size_t>(entry.layers().layers_size()));

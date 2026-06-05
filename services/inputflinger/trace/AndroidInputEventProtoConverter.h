@@ -16,16 +16,17 @@
 
 #pragma once
 
+#include <android/tracing/winscope/android_input_event.pbzero.h>
 #include <input/Input.h>
 #include <perfetto/config/android/android_input_event_config.pbzero.h>
-#include <perfetto/trace/android/android_input_event.pbzero.h>
 #include <perfetto/trace/evdev.pbzero.h>
 
 #include "InputTracingBackendInterface.h"
 #include "InputTracingPerfettoBackendConfig.h"
 #include "reader/include/RawEvent.h"
 
-namespace proto = perfetto::protos::pbzero;
+namespace proto = com::android::internal::pbzero;
+namespace perfetto_proto = perfetto::protos::pbzero;
 
 namespace android::input_trace {
 
@@ -264,7 +265,7 @@ public:
 
     static impl::TraceConfig parseConfig(ProtoConfigDecoder& protoConfig) {
         if (protoConfig.has_mode() &&
-            protoConfig.mode() == proto::AndroidInputEventConfig::TRACE_MODE_TRACE_ALL) {
+            protoConfig.mode() == perfetto_proto::AndroidInputEventConfig::TRACE_MODE_TRACE_ALL) {
             // User has requested the preset for maximal tracing
             return internal::CONFIG_TRACE_ALL;
         }
@@ -287,7 +288,8 @@ public:
         // Parse trace rules
         auto rulesIt = protoConfig.rules();
         while (rulesIt) {
-            proto::AndroidInputEventConfig::TraceRule::Decoder protoRule{rulesIt->as_bytes()};
+            perfetto_proto::AndroidInputEventConfig::TraceRule::Decoder protoRule{
+                    rulesIt->as_bytes()};
             config.rules.emplace_back();
             auto& rule = config.rules.back();
 
