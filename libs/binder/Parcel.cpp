@@ -24,6 +24,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <string>
 #ifndef BINDER_DISABLE_BLOB
 #include <sys/mman.h>
 #endif // BINDER_DISABLE_BLOB
@@ -3189,32 +3191,38 @@ status_t Parcel::rpcSetDataReference(
     return OK;
 }
 
-void Parcel::print(std::ostream& to, uint32_t /*flags*/) const {
-    to << "Parcel(";
+std::string Parcel::toString() const {
+    std::string res = "Parcel(";
 
     if (errorCheck() != NO_ERROR) {
         const status_t err = errorCheck();
-        to << "Error: " << (void*)(intptr_t)err << " \"" << strerror(-err) << "\"";
+        char buf[128];
+        snprintf(buf, sizeof(buf), "Error: %p \"%s\"", (void*)(intptr_t)err, strerror(-err));
+        res += buf;
     } else if (dataSize() > 0) {
-        const uint8_t* DATA = data();
-        to << "\t" << HexDump(DATA, dataSize());
+        res += "\t";
+        res += android::HexDump(data(), dataSize()).toString();
 #ifdef BINDER_WITH_KERNEL_IPC
         if (const auto* kernelFields = maybeKernelFields()) {
             const binder_size_t* OBJS = kernelFields->mObjects;
             const size_t N = objectsCount();
+            const uint8_t* DATA = data();
             for (size_t i = 0; i < N; i++) {
                 const flat_binder_object* flat =
                         reinterpret_cast<const flat_binder_object*>(DATA + OBJS[i]);
-                to << "Object #" << i << " @ " << (void*)OBJS[i] << ": "
-                   << TypeCode(flat->hdr.type & 0x7f7f7f00) << " = " << flat->binder;
+                char buf[128];
+                snprintf(buf, sizeof(buf), "Object #%zu @ %p: ", i, (void*)OBJS[i]);
+                res += buf;
+                res += android::TypeCode(flat->hdr.type & 0x7f7f7f00).toString();
+                res += " = " + std::to_string(flat->binder);
             }
         }
 #endif // BINDER_WITH_KERNEL_IPC
     } else {
-        to << "NULL";
+        res += "NULL";
     }
-
-    to << ")";
+    res += ")";
+    return res;
 }
 
 void Parcel::releaseObjects()
