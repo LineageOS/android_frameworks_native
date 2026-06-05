@@ -99,7 +99,7 @@ TEST(TextOutput, HandleChar) {
 
 TEST(TextOutput, HandleParcel) {
     android::Parcel val;
-    CHECK_LOG(val, "Parcel(NULL)");
+    CHECK_LOG(val.toString(), "Parcel(NULL)");
 }
 
 TEST(TextOutput, HandleHexDump) {
