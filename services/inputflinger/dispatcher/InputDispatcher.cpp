@@ -2789,7 +2789,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
             newTouchedWindows.insert(newTouchedWindows.begin(), newTouchedWindowHandle);
         }
 
-        if (newTouchedWindows.empty()) {
+        if (newTouchedWindows.empty() && !isHoverAction) {
             LOG(INFO) << "Dropping event because there is no touchable window at (" << x << ", "
                       << y << ") on display " << displayId << ": " << entry;
             return std::unexpected(InputEventInjectionResult::FAILED);

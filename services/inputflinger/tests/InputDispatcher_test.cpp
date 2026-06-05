@@ -2627,6 +2627,32 @@ TEST_F(InputDispatcherTest, MouseClickUnderShrinkingTrustedOverlayWithSpy) {
     window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_ENTER));
 }
 
+/**
+ * Verify that when the cursor moves out of all window bounds (into an empty area),
+ * the dispatcher correctly synthesizes HOVER_EXIT for the previously hovered window.
+ */
+TEST_F(InputDispatcherTest, HoverExitOnMovingOut) {
+    std::shared_ptr<FakeApplicationHandle> app = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(app, mDispatcher, "Regular window",
+                                                             ui::LogicalDisplayId::DEFAULT);
+    window->setFrame(Rect(0, 0, 200, 200));
+
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+
+    // 1. Move mouse to hover inside the window
+    mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(100))
+                                      .build());
+    window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_ENTER));
+
+    // 2. Move mouse outside the window (into empty area)
+    mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(300).y(300))
+                                      .build());
+    // Should immediately synthesize HOVER_EXIT for the window
+    window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
+}
+
 using InputDispatcherMultiDeviceTest = InputDispatcherTest;
 
 /**
@@ -16246,11 +16272,9 @@ TEST_F(InputDispatcherObscuredFlagTest, MouseHoverObscuredTest) {
                     .pointer(PointerBuilder(/*id=*/0, ToolType::MOUSE).x(50).y(110))
                     .build());
 
-    // TODO(b/328160937): The window should receive a HOVER_EXIT with the
-    //  MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED flag. The cause of the current issue is that we
-    //  moved the mouse to a location where there are no windows, so the HOVER_EXIT event cannot be
-    //  generated.
-    mWindow->assertNoEvents();
+    // The window receives a HOVER_EXIT with the MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED flag.
+    mWindow->consumeMotionEvent(AllOf(WithMotionAction(ACTION_HOVER_EXIT),
+                                      WithFlags(MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED)));
 }
 
 /**
