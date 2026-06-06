@@ -54,7 +54,6 @@ struct DisplayEventReceiver::Passkey final {};
 
 auto DisplayEventReceiver::make(std::weak_ptr<SFController> controller,
                                 const sp<gui::ISurfaceComposer>& client, PollFdThread& pollFdThread,
-                                gui::ISurfaceComposer::VsyncSource source,
                                 const sp<IBinder>& layerHandle,
                                 const ftl::Flags<gui::ISurfaceComposer::EventRegistration>& events)
         -> base::expected<std::shared_ptr<DisplayEventReceiver>, std::string> {
@@ -64,8 +63,8 @@ auto DisplayEventReceiver::make(std::weak_ptr<SFController> controller,
     if (instance == nullptr) {
         return base::unexpected("Failed to construct a DisplayEventReceiver"s);
     }
-    if (auto result = instance->init(std::move(controller), client, pollFdThread, source,
-                                     layerHandle, events);
+    if (auto result =
+                instance->init(std::move(controller), client, pollFdThread, layerHandle, events);
         !result) {
         return base::unexpected("Failed to init a DisplayEventReceiver: " + result.error());
     }
@@ -78,17 +77,15 @@ DisplayEventReceiver::DisplayEventReceiver(Passkey passkey) {
 
 [[nodiscard]] auto DisplayEventReceiver::init(
         std::weak_ptr<SFController> controller, const sp<gui::ISurfaceComposer>& client,
-        PollFdThread& pollFdThread,
-
-        gui::ISurfaceComposer::VsyncSource source, const sp<IBinder>& layerHandle,
+        PollFdThread& pollFdThread, const sp<IBinder>& layerHandle,
         const ftl::Flags<gui::ISurfaceComposer::EventRegistration>& events)
         -> base::expected<void, std::string> {
     using namespace std::string_literals;
 
     sp<gui::IDisplayEventConnection> displayEventConnection;
     auto result = client->createDisplayEventConnection(
-            source, std::bit_cast<gui::ISurfaceComposer::EventRegistration>(events.get()),
-            layerHandle, &displayEventConnection);
+            std::bit_cast<gui::ISurfaceComposer::EventRegistration>(events.get()), layerHandle,
+            &displayEventConnection);
 
     if (!result.isOk() || displayEventConnection == nullptr) {
         return base::unexpected("failed to create the display event connection"s);
@@ -169,10 +166,6 @@ void DisplayEventReceiver::processReceivedEvents(std::span<Event> events) {
                                           fmt::underlying(event.header.type));
                 break;
 
-            case EventType::DISPLAY_EVENT_FRAME_RATE_OVERRIDE_FLUSH:
-                LOG(FATAL) << "Unexpected DISPLAY_EVENT_FRAME_RATE_OVERRIDE_FLUSH event";
-                break;
-
             case EventType::DISPLAY_EVENT_VSYNC:
                 onVsync(event.header.displayId, timestamp, event.vsync.count,
                         event.vsync.vsyncData);
@@ -181,16 +174,6 @@ void DisplayEventReceiver::processReceivedEvents(std::span<Event> events) {
             case EventType::DISPLAY_EVENT_HOTPLUG:
                 onHotplug(event.header.displayId, timestamp, event.hotplug.connected,
                           event.hotplug.connectionError);
-                break;
-
-            case EventType::DISPLAY_EVENT_MODE_CHANGE:
-                onModeChange(event.header.displayId, timestamp, event.modeChange.modeId,
-                             std::chrono::nanoseconds(event.modeChange.vsyncPeriod));
-                break;
-
-            case EventType::DISPLAY_EVENT_FRAME_RATE_OVERRIDE:
-                onFrameRateOverride(event.header.displayId, timestamp, event.frameRateOverride.uid,
-                                    event.frameRateOverride.frameRateHz);
                 break;
 
             case EventType::DISPLAY_EVENT_HDCP_LEVELS_CHANGE:
@@ -265,22 +248,6 @@ void DisplayEventReceiver::onHotplug(DisplayId displayId, Timestamp timestamp, b
                 .connected = connected,
         });
     }
-}
-
-void DisplayEventReceiver::onModeChange(DisplayId displayId, Timestamp timestamp, int32_t modeId,
-                                        std::chrono::nanoseconds vsyncPeriod) {
-    ftl::ignore(displayId, timestamp, modeId, vsyncPeriod);
-    LOG(VERBOSE) << "onModeChange() display " << displayId << " timestamp "
-                 << timestamp.time_since_epoch() << " modeId " << modeId << " vsyncPeriod "
-                 << vsyncPeriod;
-}
-
-void DisplayEventReceiver::onFrameRateOverride(DisplayId displayId, Timestamp timestamp, uid_t uid,
-                                               float framerateHz) {
-    ftl::ignore(displayId, timestamp, uid, framerateHz);
-    LOG(VERBOSE) << "onFrameRateOverride() display " << displayId << " timestamp "
-                 << timestamp.time_since_epoch() << " uid " << uid << " framerateHz "
-                 << framerateHz;
 }
 
 void DisplayEventReceiver::onHdcpLevelsChange(DisplayId displayId, Timestamp timestamp,

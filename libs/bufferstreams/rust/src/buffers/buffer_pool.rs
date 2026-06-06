@@ -67,11 +67,14 @@ impl BufferPool {
         let mut hardware_buffers = HashMap::new();
         let mut available_buffers = Vec::new();
         for _ in 0..pool_size {
-            if let Some(buffer) = stream_config.create_hardware_buffer() {
-                available_buffers.push(buffer.id());
-                hardware_buffers.insert(buffer.id(), buffer);
-            } else {
-                return None;
+            match stream_config.create_hardware_buffer() {
+                Some(buffer) => {
+                    available_buffers.push(buffer.id());
+                    hardware_buffers.insert(buffer.id(), buffer);
+                }
+                _ => {
+                    return None;
+                }
             }
         }
         Some(Self(Arc::new(Mutex::new(BufferPoolInner {

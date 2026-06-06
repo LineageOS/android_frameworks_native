@@ -26,6 +26,7 @@
 #include <cmath>
 #include <deque>
 #include <map>
+#include <ranges>
 #include <set>
 
 #include <android-base/properties.h>
@@ -209,7 +210,7 @@ std::vector<unsigned> getModeDivisors(const DisplayMode& mode, FpsRange range,
         return {1};
     }
 
-    if (FlagManager::getInstance().anchor_list() && mode.getVrrConfig().has_value()) {
+    if (mode.getVrrConfig().has_value()) {
         return getModeDivisorsFromAnchorList(mode, range, anchorList, numFrameRates);
     }
 
@@ -257,7 +258,8 @@ std::string toString(const RefreshRateSelector::PolicyVariant& policy) {
 
 auto RefreshRateSelector::createFrameRateModes(
         const Policy& policy, std::function<bool(const DisplayMode&)>&& filterModes,
-        const FpsRange& renderRange) const -> std::vector<FrameRateMode> {
+        const FpsRange& renderRange, bool onlyDivisorsForSameGroup) const
+        -> std::vector<FrameRateMode> {
     struct Key {
         Fps fps;
         int32_t group;
@@ -277,6 +279,7 @@ auto RefreshRateSelector::createFrameRateModes(
         }
     };
 
+    const auto& defaultMode = mDisplayModes.get(policy.defaultMode)->get();
     std::map<Key, DisplayModeIterator, KeyLess> ratesMap;
     for (auto it = mDisplayModes.begin(); it != mDisplayModes.end(); ++it) {
         const auto& [id, mode] = *it;
@@ -286,18 +289,32 @@ auto RefreshRateSelector::createFrameRateModes(
         }
         const auto vsyncRate = mode->getVsyncRate();
         const auto peakFps = mode->getPeakFps();
+
+        bool enableFrameRateOverride = mConfig.enableFrameRateOverride;
+        if (onlyDivisorsForSameGroup) {
+            if (mode->getGroup() != defaultMode->getGroup()) {
+                enableFrameRateOverride = false;
+            }
+        }
+
         const auto divisors = getModeDivisors(*mode, renderRange, kFpsAnchorList, kNumFrameRates,
-                                              mConfig.enableFrameRateOverride);
+                                              enableFrameRateOverride);
         for (auto divisor : divisors) {
             const auto fps = vsyncRate / divisor;
             using fps_approx_ops::operator<;
-            const bool usingAnchorList =
-                    mode->getVrrConfig().has_value() && FlagManager::getInstance().anchor_list();
-            if (divisor > 1 && (!usingAnchorList && fps < kMinSupportedFrameRate)) {
+            if (divisor > 1 &&
+                (!mode->getVrrConfig().has_value() && fps < kMinSupportedFrameRate)) {
                 break;
             }
 
             if (mConfig.enableFrameRateOverride && !renderRange.includes(fps)) {
+                continue;
+            }
+
+            using fps_approx_ops::operator>;
+            // Exclude frame rates that are higher than the display peakFps. This may happen during
+            // early boot when the policy ranges are not yet in effect.
+            if (fps > peakFps) {
                 continue;
             }
 
@@ -356,9 +373,7 @@ struct RefreshRateSelector::RefreshRateScoreComparator {
     bool operator()(const RefreshRateScore& lhs, const RefreshRateScore& rhs) const {
         const auto& [frameRateMode, overallScore, _] = lhs;
 
-        std::string name = to_string(frameRateMode);
-
-        ALOGV("%s sorting scores %.2f", name.c_str(), overallScore);
+        ALOGV("%s sorting scores %.2f", to_string(frameRateMode).c_str(), overallScore);
 
         if (!ScoredFrameRate::scoresEqual(overallScore, rhs.overallScore)) {
             return overallScore > rhs.overallScore;
@@ -600,7 +615,7 @@ LayerRequirementPtrs filterLayersForOutput(
         const std::vector<RefreshRateSelector::LayerRequirement>& layers,
         LayerFilter outputFilter) {
     const bool allowArbitraryFollowerRates =
-            FlagManager::getInstance().follower_arbitrary_refresh_rate_selection();
+            FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined();
     LayerRequirementPtrs filteredLayers;
     for (const auto& layer : layers) {
         if (!allowArbitraryFollowerRates ||
@@ -624,7 +639,7 @@ auto RefreshRateSelector::getRankedFrameRatesLocked(const std::vector<LayerRequi
     const auto& activeMode = *getActiveModeLocked().modePtr;
 
     if (pacesetterFps.isValid() &&
-        !FlagManager::getInstance().follower_arbitrary_refresh_rate_selection()) {
+        !FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined()) {
         ALOGV("Follower display");
 
         const auto ranking = rankFrameRates(activeMode.getGroup(), RefreshRateOrder::Descending,
@@ -1004,7 +1019,7 @@ auto RefreshRateSelector::getRankedFrameRatesLocked(const std::vector<LayerRequi
     });
 
     // TODO(b/364651864): Evaluate correctness of primaryRangeIsSingleRate.
-    if (!mIsVrrDevice.load() && policy->primaryRangeIsSingleRate()) {
+    if (!mIsVrrDisplay.load() && policy->primaryRangeIsSingleRate()) {
         // If we never scored any layers, then choose the rate from the primary
         // range instead of picking a random score from the app range.
         if (noLayerScore) {
@@ -1085,9 +1100,8 @@ auto RefreshRateSelector::getFrameRateOverrides(const std::vector<LayerRequireme
 
     ALOGV("%s: %zu allLayers, %zu layers", __func__, allLayers.size(), layers.size());
 
-    const bool useAnchorList = FlagManager::getInstance().anchor_list() && mIsVrrDevice;
     std::vector<std::pair<Fps, float>> scoredFrameRates;
-    if (!useAnchorList) {
+    if (!mIsVrrDisplay) {
         // We don't want to run lower than 30fps
         const auto* policyPtr = getCurrentPolicyLocked();
         const Fps minFrameRate =
@@ -1239,7 +1253,7 @@ ftl::Optional<FrameRateMode> RefreshRateSelector::onKernelTimerChanged(
                     })
                     .value();
 
-    const DisplayModePtr& min = mMinRefreshRateModeIt->second;
+    const DisplayModePtr& min = mConfigGroupMinRefreshRateModeIt->second;
     if (current.modePtr->getId() == min->getId()) {
         return {};
     }
@@ -1291,33 +1305,41 @@ const DisplayModePtr& RefreshRateSelector::getMaxRefreshRateByPolicyLocked(int a
     return max->get();
 }
 
+auto RefreshRateSelector::getPreferredFpsForMode(std::optional<int> anchorGroupOpt,
+                                                 RefreshRateOrder refreshRateOrder) const
+        -> PreferredFpsForMode {
+    using namespace fps_approx_ops;
+
+    const bool ascending = (refreshRateOrder == RefreshRateOrder::Ascending);
+    if (!ascending) return {};
+
+    // find the lowest >=60  frame rate for each display mode
+    PreferredFpsForMode preferredFpsForMode;
+    for (const auto& frameRateMode : mPrimaryFrameRates | std::views::reverse) {
+        if (anchorGroupOpt && frameRateMode.modePtr->getGroup() != anchorGroupOpt) {
+            continue;
+        }
+
+        const auto [iter, _] =
+                preferredFpsForMode.try_emplace(frameRateMode.modePtr->getId(), frameRateMode.fps);
+        if (frameRateMode.fps >= 60_Hz && frameRateMode.fps < iter->second) {
+            iter->second = frameRateMode.fps;
+        }
+    }
+
+    return preferredFpsForMode;
+}
+
 auto RefreshRateSelector::rankFrameRates(std::optional<int> anchorGroupOpt,
                                          RefreshRateOrder refreshRateOrder,
                                          std::optional<DisplayModeId> preferredDisplayModeOpt,
                                          const RankFrameRatesPredicate& predicate) const
         -> FrameRateRanking {
-    using fps_approx_ops::operator<;
     const char* const whence = __func__;
 
-    // find the highest frame rate for each display mode
-    ftl::SmallMap<DisplayModeId, Fps, 8> maxRenderRateForMode;
+    using namespace fps_approx_ops;
     const bool ascending = (refreshRateOrder == RefreshRateOrder::Ascending);
-    if (ascending) {
-        // TODO(b/266481656): Once this bug is fixed, we can remove this workaround and actually
-        //  use a lower frame rate when we want Ascending frame rates.
-        for (const auto& frameRateMode : mPrimaryFrameRates) {
-            if (anchorGroupOpt && frameRateMode.modePtr->getGroup() != anchorGroupOpt) {
-                continue;
-            }
-
-            const auto [iter, _] = maxRenderRateForMode.try_emplace(frameRateMode.modePtr->getId(),
-                                                                    frameRateMode.fps);
-            if (iter->second < frameRateMode.fps) {
-                iter->second = frameRateMode.fps;
-            }
-        }
-    }
-
+    const auto preferredFpsForMode = getPreferredFpsForMode(anchorGroupOpt, refreshRateOrder);
     std::deque<ScoredFrameRate> ranking;
     const auto rankFrameRate = [&](const FrameRateMode& frameRateMode) REQUIRES(mLock) {
         const auto& modePtr = frameRateMode.modePtr;
@@ -1326,16 +1348,13 @@ auto RefreshRateSelector::rankFrameRates(std::optional<int> anchorGroupOpt,
             return;
         }
 
-        const bool ascending = (refreshRateOrder == RefreshRateOrder::Ascending);
         const auto id = modePtr->getId();
-        if (ascending && frameRateMode.fps < *maxRenderRateForMode.get(id)) {
-            // TODO(b/266481656): Once this bug is fixed, we can remove this workaround and actually
-            //  use a lower frame rate when we want Ascending frame rates.
-            return;
+        const auto fpsOpt = preferredFpsForMode.get(id);
+        if (fpsOpt && frameRateMode.fps != *fpsOpt) {
+           return;
         }
 
         float score = calculateDistanceScoreFromMaxLocked(frameRateMode.fps);
-
         if (ascending) {
             score = 1.0f / score;
         }
@@ -1349,8 +1368,6 @@ auto RefreshRateSelector::rankFrameRates(std::optional<int> anchorGroupOpt,
             constexpr float kNonPreferredModePenalty = 0.95f;
             score *= kNonPreferredModePenalty;
         } else if (ascending && id == getMinRefreshRateByPolicyLocked()->getId()) {
-            // TODO(b/266481656): Once this bug is fixed, we can remove this workaround
-            //  and actually use a lower frame rate when we want Ascending frame rates.
             ranking.emplace_front(ScoredFrameRate{frameRateMode, kScore});
             return;
         }
@@ -1399,17 +1416,17 @@ void RefreshRateSelector::setActiveMode(DisplayModeId modeId, Fps renderFrameRat
     LOG_ALWAYS_FATAL_IF(!activeModeOpt);
 
     mActiveModeOpt.emplace(FrameRateMode{renderFrameRate, ftl::as_non_null(activeModeOpt->get())});
-    mIsVrrDevice = activeModeOpt->get()->getVrrConfig().has_value();
+    mIsVrrDisplay = activeModeOpt->get()->getVrrConfig().has_value();
 }
 
 RefreshRateSelector::RefreshRateSelector(DisplayModes modes, DisplayModeId activeModeId,
                                          Config config)
       : mKnownFrameRates(constructKnownFrameRates(modes)), mConfig(config) {
-    initializeIdleTimer(mConfig.legacyIdleTimerTimeout);
+    createIdleTimer(mConfig.legacyIdleTimerTimeout);
     FTL_FAKE_GUARD(kMainThreadContext, updateDisplayModes(std::move(modes), activeModeId));
 }
 
-void RefreshRateSelector::initializeIdleTimer(std::chrono::milliseconds timeout) {
+void RefreshRateSelector::createIdleTimer(std::chrono::milliseconds timeout) {
     if (timeout > 0ms) {
         mIdleTimer.emplace(
                 "IdleTimer", timeout,
@@ -1440,13 +1457,9 @@ void RefreshRateSelector::updateDisplayModes(DisplayModes modes, DisplayModeId a
     LOG_ALWAYS_FATAL_IF(!activeModeOpt);
     mActiveModeOpt = FrameRateMode{activeModeOpt->get()->getPeakFps(),
                                    ftl::as_non_null(activeModeOpt->get())};
-    mIsVrrDevice = activeModeOpt->get()->getVrrConfig().has_value();
+    mIsVrrDisplay = activeModeOpt->get()->getVrrConfig().has_value();
 
     const auto sortedModes = sortByRefreshRate(mDisplayModes);
-    if (!FlagManager::getInstance().filter_refresh_rates_within_config_group()) {
-        mMinRefreshRateModeIt = sortedModes.front();
-        mMaxRefreshRateModeIt = sortedModes.back();
-    }
 
     // Reset the policy because the old one may no longer be valid.
     mDisplayManagerPolicy = {};
@@ -1534,7 +1547,7 @@ auto RefreshRateSelector::setPolicy(const PolicyVariant& policy) -> SetPolicyRes
                 // create a new timer or reconfigure
                 const auto timeout = std::chrono::milliseconds{idleScreenConfigOpt->timeoutMillis};
                 if (!mIdleTimer) {
-                    initializeIdleTimer(timeout);
+                    createIdleTimer(timeout);
                     if (mIdleTimerStarted) {
                         mIdleTimer->start();
                     }
@@ -1570,6 +1583,19 @@ auto RefreshRateSelector::setPolicy(const PolicyVariant& policy) -> SetPolicyRes
     return SetPolicyResult::Changed;
 }
 
+auto RefreshRateSelector::testPolicy(const DisplayManagerPolicy& policy) -> SetPolicyResult {
+    std::lock_guard lock(mLock);
+    if (!isPolicyValidLocked(policy)) {
+        return SetPolicyResult::Invalid;
+    }
+
+    if (policy.similarExceptIdleConfig(*getCurrentPolicyLocked())) {
+        return SetPolicyResult::Unchanged;
+    }
+
+    return SetPolicyResult::Changed;
+}
+
 auto RefreshRateSelector::getCurrentPolicyLocked() const -> const Policy* {
     return mOverridePolicy ? &mOverridePolicy.value() : &mDisplayManagerPolicy;
 }
@@ -1596,36 +1622,43 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
     ALOGV("%s: %s ", __func__, policy->toString().c_str());
 
     const auto& defaultMode = mDisplayModes.get(policy->defaultMode)->get();
-    if (FlagManager::getInstance().filter_refresh_rates_within_config_group()) {
-        const auto sortedModes = sortByRefreshRate(mDisplayModes);
-        mMinRefreshRateModeIt = *std::find_if(sortedModes.cbegin(), sortedModes.cend(),
-                                              [group = defaultMode->getGroup()](const auto& it) {
-                                                  return it->second->getGroup() == group;
-                                              });
-        mMaxRefreshRateModeIt = *std::find_if(sortedModes.crbegin(), sortedModes.crend(),
-                                              [group = defaultMode->getGroup()](const auto& it) {
-                                                  return it->second->getGroup() == group;
-                                              });
-    }
+    const auto sortedModes = sortByRefreshRate(mDisplayModes);
+    mGlobalMinRefreshRateModeIt = sortedModes.front();
+    mGlobalMaxRefreshRateModeIt = sortedModes.back();
+    mConfigGroupMinRefreshRateModeIt = *std::find_if(sortedModes.cbegin(), sortedModes.cend(),
+                                            [group = defaultMode->getGroup()](const auto& it) {
+                                                return it->second->getGroup() == group;
+                                            });
+    mConfigGroupMaxRefreshRateModeIt = *std::find_if(sortedModes.crbegin(), sortedModes.crend(),
+                                            [group = defaultMode->getGroup()](const auto& it) {
+                                                return it->second->getGroup() == group;
+                                            });
 
-    const auto filterRefreshRates = [&](const FpsRanges& ranges,
-                                        const char* rangeName) REQUIRES(mLock) {
+    const auto filterRefreshRates = [&](const FpsRanges& ranges, const char* rangeName,
+                                        bool allowAllGroups = false) REQUIRES(mLock) {
         const auto filterModes = [&](const DisplayMode& mode) {
+            bool hdrOutputTypeMatches = FlagManager::getInstance().enable_user_preferred_hdr_mode()
+                    ? mode.getHdrOutputType() == defaultMode->getHdrOutputType()
+                    : true;
             return mode.getResolution() == defaultMode->getResolution() &&
                     mode.getDpi() == defaultMode->getDpi() &&
-                    (policy->allowGroupSwitching || mode.getGroup() == defaultMode->getGroup()) &&
+                    (allowAllGroups || policy->allowGroupSwitching ||
+                     mode.getGroup() == defaultMode->getGroup()) &&
                     ranges.physical.includes(mode.getPeakFps()) &&
-                    (supportsFrameRateOverride() || ranges.render.includes(mode.getPeakFps()));
+                    (supportsFrameRateOverride() || ranges.render.includes(mode.getPeakFps())) &&
+                    hdrOutputTypeMatches;
         };
 
-        auto frameRateModes = createFrameRateModes(*policy, filterModes, ranges.render);
+        auto frameRateModes = createFrameRateModes(*policy, filterModes, ranges.render,
+                                                   allowAllGroups && !mIsVrrDisplay);
         if (frameRateModes.empty()) {
             ALOGW("No matching frame rate modes for %s range. policy: %s", rangeName,
                   policy->toString().c_str());
             // TODO(b/292105422): Ideally DisplayManager should not send render ranges smaller than
             // the min supported. See b/292047939.
             //  For not we just ignore the render ranges.
-            frameRateModes = createFrameRateModes(*policy, filterModes, {});
+            frameRateModes = createFrameRateModes(*policy, filterModes, {},
+                                                  allowAllGroups && !mIsVrrDisplay);
         }
         LOG_ALWAYS_FATAL_IF(frameRateModes.empty(),
                             "No matching frame rate modes for %s range even after ignoring the "
@@ -1639,21 +1672,26 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
             }
             return str;
         };
-        ALOGV("%s render rates: %s, isVrrDevice? %d", rangeName, stringifyModes().c_str(),
-              mIsVrrDevice.load());
+        ALOGV("%s render rates: %s, isVrrDisplay? %d", rangeName, stringifyModes().c_str(),
+              mIsVrrDisplay.load());
 
         return frameRateModes;
     };
 
     mPrimaryFrameRates = filterRefreshRates(policy->primaryRanges, "primary");
     mAppRequestFrameRates = filterRefreshRates(policy->appRequestRanges, "app request");
-    mAllFrameRates = filterRefreshRates(FpsRanges(getSupportedFrameRateRangeLocked(),
-                                                  getSupportedFrameRateRangeLocked()),
-                                        "full frame rates");
+
+    const bool useMrrFullList = !mIsVrrDisplay;
+    const FpsRange fullRange = useMrrFullList
+            ? FpsRange{0_Hz, mGlobalMaxRefreshRateModeIt->second->getPeakFps()}
+            : getSupportedFrameRateRangeLocked();
+
+    mAllFrameRates =
+            filterRefreshRates(FpsRanges(fullRange, fullRange), "full frame rates", useMrrFullList);
 }
 
-bool RefreshRateSelector::isVrrDevice() const {
-    return mIsVrrDevice;
+bool RefreshRateSelector::isVrrDisplay() const {
+    return mIsVrrDisplay;
 }
 
 Fps RefreshRateSelector::findClosestKnownFrameRate(Fps frameRate) const {
@@ -1677,8 +1715,7 @@ Fps RefreshRateSelector::findClosestKnownFrameRate(Fps frameRate) const {
 
 std::vector<float> RefreshRateSelector::getSupportedFrameRates() const {
     std::scoped_lock lock(mLock);
-    const size_t frameRatesSize = FlagManager::getInstance().anchor_list() && mIsVrrDevice
-            ? mAllFrameRates.size()
+    const size_t frameRatesSize = mIsVrrDisplay ? mAllFrameRates.size()
             : std::min<size_t>(11, mAllFrameRates.size());
     std::vector<float> supportedFrameRates;
     supportedFrameRates.reserve(frameRatesSize);
@@ -1695,21 +1732,13 @@ void RefreshRateSelector::setLayerFilter(LayerFilter layerFilter) {
 }
 
 FpsRange RefreshRateSelector::getSupportedFrameRateRangeLocked() const {
-    if (FlagManager::getInstance().anchor_list() && mIsVrrDevice) {
-        return {0_Hz, mMaxRefreshRateModeIt->second->getPeakFps()};
-    }
-
-    using fps_approx_ops::operator<;
-    if (mMaxRefreshRateModeIt->second->getPeakFps() < kMinSupportedFrameRate) {
-        return {mMaxRefreshRateModeIt->second->getPeakFps(), kMinSupportedFrameRate};
-    }
-    return {kMinSupportedFrameRate, mMaxRefreshRateModeIt->second->getPeakFps()};
+    return {0_Hz, mConfigGroupMaxRefreshRateModeIt->second->getPeakFps()};
 }
 
 auto RefreshRateSelector::getIdleTimerAction() const -> KernelIdleTimerAction {
     std::lock_guard lock(mLock);
 
-    const Fps deviceMinFps = mMinRefreshRateModeIt->second->getPeakFps();
+    const Fps deviceMinFps = mConfigGroupMinRefreshRateModeIt->second->getPeakFps();
     const DisplayModePtr& minByPolicy = getMinRefreshRateByPolicyLocked();
 
     // Kernel idle timer will set the refresh rate to the device min. If DisplayManager says that

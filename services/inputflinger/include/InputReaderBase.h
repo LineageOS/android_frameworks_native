@@ -17,9 +17,12 @@
 #pragma once
 
 #include <android/os/IInputConstants.h>
+#include <input/DisplayTopologyGraph.h>
 #include <input/DisplayViewport.h>
 #include <input/Input.h>
 #include <input/InputDevice.h>
+#include <input/KeyCode.h>
+#include <input/MotionEventAxis.h>
 #include <input/VelocityControl.h>
 #include <input/VelocityTracker.h>
 #include <stddef.h>
@@ -28,6 +31,8 @@
 #include <utils/Errors.h>
 #include <utils/RefBase.h>
 
+#include <bitset>
+#include <map>
 #include <optional>
 #include <set>
 #include <unordered_map>
@@ -43,6 +48,13 @@
 #define MAX_VIBRATE_PATTERN_SIZE 100
 
 namespace android {
+
+// Represents the overrides to the .idc properties for an input device. Typically, this is used for
+// virtual input devices which do not have any physical .idc file.
+struct InputDeviceConfigurationOverride {
+    std::optional<std::string> deviceType;
+    std::optional<InputDeviceViewBehavior> viewBehavior;
+};
 
 // --- InputReaderConfiguration ---
 
@@ -81,8 +93,8 @@ struct InputReaderConfiguration {
         // The set of disabled input devices (disabledDevices) has changed.
         ENABLED_STATE = 1u << 9,
 
-        // The device type has been updated.
-        DEVICE_TYPE = 1u << 10,
+        // The overrides for the .idc properties of the device have been updated.
+        DEVICE_CONFIGURATION_OVERRIDES = 1u << 10,
 
         // The keyboard layout association has changed.
         KEYBOARD_LAYOUT_ASSOCIATION = 1u << 11,
@@ -103,8 +115,8 @@ struct InputReaderConfiguration {
         // The virtual devices list is updated
         VIRTUAL_DEVICES = 1u << 16,
 
-        // All devices must be reopened.
-        MUST_REOPEN = 1u << 31,
+        // The axis remapping has changed.
+        AXIS_REMAPPING = 1u << 17,
     };
 
     // Gets the amount of time to disable virtual keys after the screen is touched
@@ -128,9 +140,11 @@ struct InputReaderConfiguration {
     // Used to determine which DisplayViewport should be tied to which InputDevice.
     std::unordered_map<std::string, std::string> inputDeviceDescriptorToDisplayUniqueIdAssociations;
 
-    // The associations between input device ports device types.
-    // This is used to determine which device type and source should be tied to which InputDevice.
-    std::unordered_map<std::string, std::string> deviceTypeAssociations;
+    // The associations between input device ports to overrides on .idc properties. Typically, these
+    // are used for virtual input devices which do not have any physical .idc file. If an input
+    // device has an actual physical .idc file, then this override would be ignored for that input
+    // device.
+    std::unordered_map<std::string, InputDeviceConfigurationOverride> deviceConfigurationOverrides;
 
     // The map from the input device physical port location to the input device layout info.
     // Can be used to determine the layout of the keyboard device.
@@ -201,7 +215,7 @@ struct InputReaderConfiguration {
     bool touchpadsEnabled;
 
     // The set of currently disabled input devices.
-    std::set<int32_t> disabledDevices;
+    std::set<DeviceId> disabledDevices;
 
     // True if stylus button reporting through motion events should be enabled, in which case
     // stylus button state changes are reported through motion events.
@@ -211,7 +225,21 @@ struct InputReaderConfiguration {
     bool stylusPointerIconEnabled;
 
     // Keycodes to be remapped.
-    std::map<int32_t /* fromKeyCode */, int32_t /* toKeyCode */> keyRemapping;
+    std::unordered_map<int32_t /* fromKeyCode */, int32_t /* toKeyCode */> keyRemapping;
+
+    // Keycodes to be remapped for device.
+    std::unordered_map<DeviceId,
+                       std::unordered_map<int32_t /* fromKeyCode */, int32_t /* toKeyCode */>>
+            keyRemappingPerDevice;
+
+    // Keycodes to axes remapping per device.
+    std::map<DeviceId, std::map<KeyCode, MotionEventAxis>> keyToAxisRemappingPerDevice;
+
+    // Per-device axis remapping: Only applied for joystick devices
+    std::unordered_map<
+            int32_t,
+            std::unordered_map</* fromAndroidAxisId */ int32_t, /* toAndroidAxisId */ int32_t>>
+            axisRemappingPerDevice;
 
     // True if the external mouse should have its vertical scrolling reversed, so that rotating the
     // wheel downwards scrolls the content upwards.
@@ -300,21 +328,24 @@ public:
     virtual std::vector<InputDeviceInfo> getInputDevices() const = 0;
 
     /* Query current input state. */
-    virtual int32_t getScanCodeState(int32_t deviceId, uint32_t sourceMask, int32_t scanCode) = 0;
-    virtual int32_t getKeyCodeState(int32_t deviceId, uint32_t sourceMask, int32_t keyCode) = 0;
-    virtual int32_t getSwitchState(int32_t deviceId, uint32_t sourceMask, int32_t sw) = 0;
+    virtual int32_t getScanCodeState(DeviceId deviceId, uint32_t sourceMask, int32_t scanCode) = 0;
+    virtual int32_t getKeyCodeState(DeviceId deviceId, uint32_t sourceMask, int32_t keyCode) = 0;
+    virtual int32_t getSwitchState(DeviceId deviceId, uint32_t sourceMask, int32_t sw) = 0;
 
-    virtual int32_t getKeyCodeForKeyLocation(int32_t deviceId, int32_t locationKeyCode) const = 0;
+    virtual int32_t getKeyCodeForKeyLocation(DeviceId deviceId, int32_t locationKeyCode) const = 0;
 
     /* Toggle Caps Lock */
-    virtual void toggleCapsLockState(int32_t deviceId) = 0;
+    virtual void toggleCapsLockState(DeviceId deviceId) = 0;
 
     /* Resets locked modifier state */
     virtual void resetLockedModifierState() = 0;
 
     /* Determine whether physical keys exist for the given framework-domain key codes. */
-    virtual bool hasKeys(int32_t deviceId, uint32_t sourceMask,
+    virtual bool hasKeys(DeviceId deviceId, uint32_t sourceMask,
                          const std::vector<int32_t>& keyCodes, uint8_t* outFlags) = 0;
+
+    /* Return a bitmask of all supported motion event buttons. */
+    virtual std::bitset<32> getSupportedButtons(DeviceId deviceId, uint32_t sourceMask) const = 0;
 
     /* Requests that a reconfiguration of all input devices.
      * The changes flag is a bitfield that indicates what has changed and whether
@@ -322,54 +353,56 @@ public:
     virtual void requestRefreshConfiguration(ConfigurationChanges changes) = 0;
 
     /* Controls the vibrator of a particular input device. */
-    virtual void vibrate(int32_t deviceId, const VibrationSequence& sequence, ssize_t repeat,
+    virtual void vibrate(DeviceId deviceId, const VibrationSequence& sequence, ssize_t repeat,
                          int32_t token) = 0;
-    virtual void cancelVibrate(int32_t deviceId, int32_t token) = 0;
+    virtual void cancelVibrate(DeviceId deviceId, int32_t token) = 0;
 
-    virtual bool isVibrating(int32_t deviceId) = 0;
+    virtual bool isVibrating(DeviceId deviceId) = 0;
 
-    virtual std::vector<int32_t> getVibratorIds(int32_t deviceId) = 0;
+    virtual std::vector<int32_t> getVibratorIds(DeviceId deviceId) = 0;
     /* Get battery level of a particular input device. */
-    virtual std::optional<int32_t> getBatteryCapacity(int32_t deviceId) = 0;
+    virtual std::optional<int32_t> getBatteryCapacity(DeviceId deviceId) = 0;
     /* Get battery status of a particular input device. */
-    virtual std::optional<int32_t> getBatteryStatus(int32_t deviceId) = 0;
+    virtual std::optional<int32_t> getBatteryStatus(DeviceId deviceId) = 0;
     /* Get the device path for the battery of an input device. */
-    virtual std::optional<std::string> getBatteryDevicePath(int32_t deviceId) = 0;
+    virtual std::optional<std::string> getBatteryDevicePath(DeviceId deviceId) = 0;
 
-    virtual std::vector<InputDeviceLightInfo> getLights(int32_t deviceId) = 0;
+    virtual std::vector<InputDeviceLightInfo> getLights(DeviceId deviceId) = 0;
 
-    virtual std::vector<InputDeviceSensorInfo> getSensors(int32_t deviceId) = 0;
+    virtual std::vector<InputDeviceSensorInfo> getSensors(DeviceId deviceId) = 0;
 
-    virtual std::optional<HardwareProperties> getTouchpadHardwareProperties(int32_t deviceId) = 0;
+    virtual std::optional<HardwareProperties> getTouchpadHardwareProperties(DeviceId deviceId) = 0;
 
     /* Return true if the device can send input events to the specified display. */
-    virtual bool canDispatchToDisplay(int32_t deviceId, ui::LogicalDisplayId displayId) = 0;
+    virtual bool canDispatchToDisplay(DeviceId deviceId, ui::LogicalDisplayId displayId) = 0;
 
     /* Enable sensor in input reader mapper. */
-    virtual bool enableSensor(int32_t deviceId, InputDeviceSensorType sensorType,
+    virtual bool enableSensor(DeviceId deviceId, InputDeviceSensorType sensorType,
                               std::chrono::microseconds samplingPeriod,
                               std::chrono::microseconds maxBatchReportLatency) = 0;
 
     /* Disable sensor in input reader mapper. */
-    virtual void disableSensor(int32_t deviceId, InputDeviceSensorType sensorType) = 0;
+    virtual void disableSensor(DeviceId deviceId, InputDeviceSensorType sensorType) = 0;
 
     /* Flush sensor data in input reader mapper. */
-    virtual void flushSensor(int32_t deviceId, InputDeviceSensorType sensorType) = 0;
+    virtual void flushSensor(DeviceId deviceId, InputDeviceSensorType sensorType) = 0;
 
     /* Set color for the light */
-    virtual bool setLightColor(int32_t deviceId, int32_t lightId, int32_t color) = 0;
+    virtual bool setLightColor(DeviceId deviceId, int32_t lightId, int32_t color) = 0;
     /* Set player ID for the light */
-    virtual bool setLightPlayerId(int32_t deviceId, int32_t lightId, int32_t playerId) = 0;
+    virtual bool setLightPlayerId(DeviceId deviceId, int32_t lightId, int32_t playerId) = 0;
     /* Get light color */
-    virtual std::optional<int32_t> getLightColor(int32_t deviceId, int32_t lightId) = 0;
+    virtual std::optional<int32_t> getLightColor(DeviceId deviceId, int32_t lightId) = 0;
     /* Get light player ID */
-    virtual std::optional<int32_t> getLightPlayerId(int32_t deviceId, int32_t lightId) = 0;
+    virtual std::optional<int32_t> getLightPlayerId(DeviceId deviceId, int32_t lightId) = 0;
 
     /* Get the Bluetooth address of an input device, if known. */
-    virtual std::optional<std::string> getBluetoothAddress(int32_t deviceId) const = 0;
+    virtual std::optional<std::string> getBluetoothAddress(DeviceId deviceId) const = 0;
+    /* Get the physical location path ("phys" ID) for an input device, if it is available. */
+    virtual std::optional<std::string> getPhysicalLocationPath(DeviceId deviceId) const = 0;
 
     /* Gets the sysfs root path for this device. Returns an empty path if there is none. */
-    virtual std::filesystem::path getSysfsRootPath(int32_t deviceId) const = 0;
+    virtual std::filesystem::path getSysfsRootPath(DeviceId deviceId) const = 0;
 
     /* Sysfs node change reported. Recreate device if required to incorporate the new sysfs nodes */
     virtual void sysfsNodeChanged(const std::string& sysfsNodePath) = 0;
@@ -383,6 +416,12 @@ public:
     /* Notifies that mouse cursor faded due to typing. */
     virtual void notifyMouseCursorFadedOnTyping() = 0;
 
+    /* Notifies the reader of display topology changes. */
+    virtual void onDisplayTopologyChanged(DisplayTopologyGraph&& topology) = 0;
+
+    /* Notifies the reader that the input method editor connection state has changed. */
+    virtual void setInputMethodConnectionIsActive(bool isActive) = 0;
+
     /* Set whether the given input device can wake up the kernel from sleep
      * when it generates input events. By default, usually only internal (built-in)
      * input devices can wake the kernel from sleep. For an external input device
@@ -391,7 +430,19 @@ public:
      *
      * Returns true if setting power wakeup was successful.
      */
-    virtual bool setKernelWakeEnabled(int32_t deviceId, bool enabled) = 0;
+    virtual bool setKernelWakeEnabled(DeviceId deviceId, bool enabled) = 0;
+
+    /**
+     * Get the kernel wakeup event_count for an input device.
+     * For a given wakeup source, the kernel tracks various metrics related
+     * to usage. The event_count tracks the number of signaled wakeup events
+     * from the source.
+     *
+     * Details in: 'include/linux/pm_wakeup.h'
+     *
+     * Returns the wakeup event_count for an input device, if it is available.
+     */
+    virtual std::optional<int64_t> getKernelWakeupEventCount(DeviceId deviceId) const = 0;
 };
 
 // --- TouchAffineTransformation ---
@@ -448,10 +499,10 @@ public:
 
     /* Sends the hardware state of a connected touchpad */
     virtual void notifyTouchpadHardwareState(const SelfContainedHardwareState& schs,
-                                             int32_t deviceId) = 0;
+                                             DeviceId deviceId) = 0;
 
     /* Sends the Info of gestures that happen on the touchpad. */
-    virtual void notifyTouchpadGestureInfo(GestureType type, int32_t deviceId) = 0;
+    virtual void notifyTouchpadGestureInfo(GestureType type, DeviceId deviceId) = 0;
 
     /* Notifies the policy that the user has performed a three-finger touchpad tap. */
     virtual void notifyTouchpadThreeFingerTap() = 0;
@@ -468,7 +519,7 @@ public:
     virtual TouchAffineTransformation getTouchAffineTransformation(
             const std::string& inputDeviceDescriptor, ui::Rotation surfaceRotation) = 0;
     /* Notifies the input reader policy that a stylus gesture has started. */
-    virtual void notifyStylusGestureStarted(int32_t deviceId, nsecs_t eventTime) = 0;
+    virtual void notifyStylusGestureStarted(DeviceId deviceId, nsecs_t eventTime) = 0;
 
     /* Returns true if any InputConnection is currently active. */
     virtual bool isInputMethodConnectionActive() = 0;

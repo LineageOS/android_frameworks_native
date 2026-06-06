@@ -41,6 +41,8 @@ public:
         mRenderFence = sp<Fence>::make(readyFence.release());
     }
 
+    void cancelBuffer(base::unique_fd) override {}
+
     const sp<Fence>& getClientTargetAcquireFence() const override { return mRenderFence; }
 
     bool supportsCompositionStrategyPrediction() const override { return false; }

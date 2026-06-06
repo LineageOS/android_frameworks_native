@@ -18,9 +18,11 @@
 
 #include <ftl/flags.h>
 #include <input/DisplayViewport.h>
+#include <input/Input.h>
 #include <input/InputDevice.h>
 #include <input/PropertyMap.h>
 
+#include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -49,20 +51,20 @@ class InputMapper;
 /* Represents the state of a single input device. */
 class InputDevice {
 public:
-    InputDevice(InputReaderContext* context, int32_t id, int32_t generation,
+    InputDevice(InputReaderContext* context, DeviceId id, int32_t generation,
                 const InputDeviceIdentifier& identifier);
     virtual ~InputDevice();
 
     inline InputReaderContext* getContext() { return mContext; }
-    inline int32_t getId() const { return mId; }
+    inline DeviceId getId() const { return mId; }
     inline int32_t getControllerNumber() const { return mControllerNumber; }
     inline virtual int32_t getGeneration() const { return mGeneration; }
-    inline const std::string getName() const { return mIdentifier.name; }
-    inline const std::string getDescriptor() { return mIdentifier.descriptor; }
+    inline const std::string& getName() const { return mIdentifier.name; }
+    inline const std::string& getDescriptor() const { return mIdentifier.descriptor; }
     inline std::optional<std::string> getBluetoothAddress() const {
         return mIdentifier.bluetoothAddress;
     }
-    inline const std::string getLocation() const { return mIdentifier.location; }
+    inline const std::string& getLocation() const { return mIdentifier.location; }
     inline ftl::Flags<InputDeviceClass> getClasses() const { return mClasses; }
     inline virtual uint32_t getSources() const { return mSources; }
     inline bool hasEventHubDevices() const { return !mDevices.empty(); }
@@ -95,10 +97,10 @@ public:
     bool isEnabled();
 
     void dump(std::string& dump, const std::string& eventHubDevStr);
-    void addEmptyEventHubDevice(int32_t eventHubId);
+    void addEmptyEventHubDevice(RawDeviceId eventHubId);
     [[nodiscard]] std::list<NotifyArgs> addEventHubDevice(
-            nsecs_t when, int32_t eventHubId, const InputReaderConfiguration& readerConfig);
-    void removeEventHubDevice(int32_t eventHubId);
+            nsecs_t when, RawDeviceId eventHubId, const InputReaderConfiguration& readerConfig);
+    void removeEventHubDevice(RawDeviceId eventHubId);
     [[nodiscard]] std::list<NotifyArgs> configure(nsecs_t when,
                                                   const InputReaderConfiguration& readerConfig,
                                                   ConfigurationChanges changes);
@@ -112,6 +114,7 @@ public:
     int32_t getScanCodeState(uint32_t sourceMask, int32_t scanCode);
     int32_t getSwitchState(uint32_t sourceMask, int32_t switchCode);
     int32_t getKeyCodeForKeyLocation(int32_t locationKeyCode) const;
+    std::bitset<32> getSupportedButtons(uint32_t sourceMask) const;
     bool markSupportedKeyCodes(uint32_t sourceMask, const std::vector<int32_t>& keyCodes,
                                uint8_t* outFlags);
     [[nodiscard]] std::list<NotifyArgs> vibrate(const VibrationSequence& sequence, ssize_t repeat,
@@ -154,7 +157,7 @@ public:
 
     // construct and add a mapper to the input device
     template <class T, typename... Args>
-    T& addMapper(int32_t eventHubId, Args... args) {
+    T& addMapper(RawDeviceId eventHubId, Args... args) {
         // ensure a device entry exists for this eventHubId
         addEmptyEventHubDevice(eventHubId);
 
@@ -168,7 +171,7 @@ public:
     }
 
     template <class T, typename... Args>
-    T& constructAndAddMapper(int32_t eventHubId, Args... args) {
+    T& constructAndAddMapper(RawDeviceId eventHubId, Args... args) {
         // create mapper
         auto& devicePair = mDevices[eventHubId];
         auto& deviceContext = devicePair.first;
@@ -179,7 +182,7 @@ public:
 
     // construct and add a controller to the input device
     template <class T>
-    T& addController(int32_t eventHubId) {
+    T& addController(RawDeviceId eventHubId) {
         // ensure a device entry exists for this eventHubId
         addEmptyEventHubDevice(eventHubId);
 
@@ -193,7 +196,7 @@ public:
 
 private:
     InputReaderContext* mContext;
-    int32_t mId;
+    DeviceId mId;
     int32_t mGeneration;
     int32_t mControllerNumber;
     InputDeviceIdentifier mIdentifier;
@@ -204,7 +207,7 @@ private:
     using MapperVector = std::vector<std::unique_ptr<InputMapper>>;
     using DevicePair = std::pair<std::unique_ptr<InputDeviceContext>, MapperVector>;
     // Map from EventHub ID to pair of device context and vector of mapper.
-    std::unordered_map<int32_t, DevicePair> mDevices;
+    std::unordered_map<RawDeviceId, DevicePair> mDevices;
     // Misc devices controller for lights, battery, etc.
     std::unique_ptr<PeripheralControllerInterface> mController;
 
@@ -218,9 +221,11 @@ private:
     std::optional<std::string> mAssociatedDisplayUniqueIdByDescriptor;
     std::optional<std::string> mAssociatedDeviceType;
     std::optional<DisplayViewport> mAssociatedViewport;
+    std::unordered_map<int32_t /* fromKeyCode */, int32_t /* toKeyCode */> mKeyRemapping;
     bool mHasMic;
     bool mDropUntilNextSync;
     std::optional<bool> mShouldSmoothScroll;
+    std::optional<int32_t> mPrimaryDirectionalMotionAxis;
     std::filesystem::path mSysfsRootPath;
 
     typedef int32_t (InputMapper::*GetStateFunc)(uint32_t sourceMask, int32_t code);
@@ -255,7 +260,7 @@ private:
     }
 
     // run a function against every mapper on a specific subdevice
-    inline void for_each_mapper_in_subdevice(int32_t eventHubDevice,
+    inline void for_each_mapper_in_subdevice(RawDeviceId eventHubDevice,
                                              std::function<void(InputMapper&)> f) {
         auto deviceIt = mDevices.find(eventHubDevice);
         if (deviceIt != mDevices.end()) {
@@ -302,12 +307,12 @@ private:
  */
 class InputDeviceContext {
 public:
-    InputDeviceContext(InputDevice& device, int32_t eventHubId);
+    InputDeviceContext(InputDevice& device, RawDeviceId eventHubId);
     virtual ~InputDeviceContext();
 
     inline InputReaderContext* getContext() { return mContext; }
-    inline int32_t getId() { return mDeviceId; }
-    inline int32_t getEventHubId() { return mId; }
+    inline DeviceId getId() { return mDeviceId; }
+    inline RawDeviceId getEventHubId() { return mId; }
 
     inline ftl::Flags<InputDeviceClass> getDeviceClasses() const {
         return mEventHub->getDeviceClasses(mId);
@@ -340,14 +345,17 @@ public:
 
     inline bool hasMscEvent(int mscEvent) const { return mEventHub->hasMscEvent(mId, mscEvent); }
 
-    inline void setKeyRemapping(const std::map<int32_t, int32_t>& keyRemapping) const {
+    inline void setKeyRemapping(const std::unordered_map<int32_t, int32_t>& keyRemapping) {
         mEventHub->setKeyRemapping(mId, keyRemapping);
     }
 
-    inline status_t mapKey(int32_t scanCode, int32_t usageCode, int32_t metaState,
-                           int32_t* outKeycode, int32_t* outMetaState, uint32_t* outFlags) const {
-        return mEventHub->mapKey(mId, scanCode, usageCode, metaState, outKeycode, outMetaState,
-                                 outFlags);
+    inline void setAxisRemapping(const std::unordered_map<int32_t, int32_t>& axisRemapping) {
+        mEventHub->setAxisRemapping(mId, axisRemapping);
+    }
+
+    inline std::optional<MappedKey> mapKey(int32_t scanCode, int32_t usageCode,
+                                           int32_t metaState) const {
+        return mEventHub->mapKey(mId, scanCode, usageCode, metaState);
     }
     inline status_t mapAxis(int32_t scanCode, AxisInfo* outAxisInfo) const {
         return mEventHub->mapAxis(mId, scanCode, outAxisInfo);
@@ -456,9 +464,9 @@ public:
     inline status_t enableDevice() { return mEventHub->enableDevice(mId); }
     inline status_t disableDevice() { return mEventHub->disableDevice(mId); }
 
-    inline const std::string getName() const { return mDevice.getName(); }
-    inline const std::string getDescriptor() { return mDevice.getDescriptor(); }
-    inline const std::string getLocation() { return mDevice.getLocation(); }
+    inline const std::string& getName() const { return mDevice.getName(); }
+    inline const std::string& getDescriptor() const { return mDevice.getDescriptor(); }
+    inline const std::string& getLocation() const { return mDevice.getLocation(); }
     inline bool isExternal() const { return mDevice.isExternal(); }
     inline bool isVirtualDevice() const { return mDevice.isVirtualDevice(); }
     inline std::optional<uint8_t> getAssociatedDisplayPort() const {
@@ -496,8 +504,8 @@ private:
     InputDevice& mDevice;
     InputReaderContext* mContext;
     EventHubInterface* mEventHub;
-    int32_t mId;
-    int32_t mDeviceId;
+    RawDeviceId mId;
+    DeviceId mDeviceId;
 };
 
 } // namespace android

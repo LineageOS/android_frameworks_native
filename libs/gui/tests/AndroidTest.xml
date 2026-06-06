@@ -25,6 +25,17 @@
     </target_preparer>
     <option name="test-suite-tag" value="apct" />
     <option name="not-shardable" value="true" />
+
+    <!-- Preserve image files created during tests for debugging. -->
+    <target_preparer class="com.android.tradefed.targetprep.RunCommandTargetPreparer">
+        <option name="run-command" value="mkdir -p /data/local/tmp/libgui_test/DebugImages" />
+        <option name="teardown-command" value="rm -rf /data/local/tmp/libgui_test/DebugImages"/>
+    </target_preparer>
+    <metrics_collector class="com.android.tradefed.device.metric.FilePullerLogCollector">
+        <option name="directory-keys" value="/data/local/tmp/libgui_test/DebugImages" />
+        <option name="collect-on-run-ended-only" value="true" />
+    </metrics_collector>
+
     <test class="com.android.tradefed.testtype.GTest" >
         <option name="native-test-device-path" value="/data/local/tmp" />
         <option name="module-name" value="libgui_test" />

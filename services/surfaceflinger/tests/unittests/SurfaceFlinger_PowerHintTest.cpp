@@ -17,11 +17,11 @@
 #undef LOG_TAG
 #define LOG_TAG "SurfaceFlingerPowerHintTest"
 
-#include <chrono>
+#include <common/test/FlagUtils.h>
 
 #include "CommitAndCompositeTest.h"
-
 #include "DisplayHardware/Hal.h"
+#include "PowerAdvisor/Workload.h"
 
 using namespace std::chrono_literals;
 using testing::_;
@@ -52,24 +52,39 @@ TEST_F(SurfaceFlingerPowerHintTest, sendDurationsIncludingHwcWaitTime) {
 }
 
 TEST_F(SurfaceFlingerPowerHintTest, inactiveOnDisplayDoze) {
-    ON_CALL(*mPowerAdvisor, usePowerHintSession()).WillByDefault(Return(true));
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::align_adpf_with_sf_opt_policy,
+                      true);
+    EXPECT_CALL(*mPowerAdvisor, setOptimizeForPerformance(true)).Times(1);
+    mFlinger.applyOptimizationPolicy(__func__);
 
     mDisplay->setPowerMode(hal::PowerMode::DOZE);
+    EXPECT_CALL(*mPowerAdvisor, setOptimizeForPerformance(false)).Times(1);
+    mFlinger.applyOptimizationPolicy(__func__);
+}
 
-    EXPECT_CALL(*mPowerAdvisor, updateTargetWorkDuration(_)).Times(0);
-    EXPECT_CALL(*mDisplaySurface,
-                prepareFrame(compositionengine::DisplaySurface::CompositionType::Hwc))
-            .Times(1);
-    EXPECT_CALL(*mComposer, presentOrValidateDisplay(HWC_DISPLAY, _, _, _, _, _, _)).WillOnce([] {
-        constexpr Duration kMockHwcRunTime = 20ms;
-        std::this_thread::sleep_for(kMockHwcRunTime);
-        return hardware::graphics::composer::hal::Error::NONE;
-    });
-    EXPECT_CALL(*mPowerAdvisor, reportActualWorkDuration()).Times(0);
+TEST_F(SurfaceFlingerPowerHintTest, colorLayerNotEffectsWorkload) {
+    // Ensure our display will include the layer
+    mDisplay->setLayerFilter({ui::DEFAULT_LAYER_STACK, true});
 
-    const TimePoint frameTime = scheduler::SchedulerClock::now();
-    constexpr Period kMockVsyncPeriod = 15ms;
-    mFlinger.commitAndComposite(frameTime, VsyncId{123}, frameTime + kMockVsyncPeriod);
+    // Add a color layer
+    uint32_t layerId = 1;
+    mFlinger.addLayer(layerId);
+    QueuedTransactionState transaction;
+    transaction.states.emplace_back();
+    transaction.states[0].layerId = layerId;
+    transaction.states[0].state.what =
+            layer_state_t::eColorChanged | layer_state_t::eLayerStackChanged;
+    transaction.states[0].state.color.rgb = half3(1.0f, 0.0f, 0.0f);
+    transaction.states[0].state.layerStack = ui::DEFAULT_LAYER_STACK;
+    mFlinger.setTransactionStateInternal(transaction);
+
+    ftl::Flags<adpf::Workload> compositedWorkload;
+    EXPECT_CALL(*mPowerAdvisor, setCompositedWorkload(_))
+            .WillOnce(testing::SaveArg<0>(&compositedWorkload));
+
+    mFlinger.commitAndComposite();
+
+    ASSERT_FALSE(compositedWorkload.test(adpf::Workload::EFFECTS));
 }
 
 } // namespace

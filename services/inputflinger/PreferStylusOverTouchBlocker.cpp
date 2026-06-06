@@ -16,6 +16,7 @@
 
 #include "PreferStylusOverTouchBlocker.h"
 #include <com_android_input_flags.h>
+#include <input/Input.h>
 #include <input/PrintTools.h>
 
 namespace input_flags = com::android::input::flags;
@@ -146,7 +147,7 @@ std::vector<NotifyMotionArgs> PreferStylusOverTouchBlocker::processMotion(
                 }
                 // Not yet canceled. Cancel it.
                 lastTouchEvent.action = AMOTION_EVENT_ACTION_CANCEL;
-                lastTouchEvent.flags |= AMOTION_EVENT_FLAG_CANCELED;
+                lastTouchEvent.flags |= MotionFlag::CANCELED;
                 lastTouchEvent.eventTime = systemTime(SYSTEM_TIME_MONOTONIC);
                 result.push_back(lastTouchEvent);
                 mCanceledDevices.insert(deviceId);
@@ -192,7 +193,7 @@ std::vector<NotifyMotionArgs> PreferStylusOverTouchBlocker::processMotion(
 
 void PreferStylusOverTouchBlocker::notifyInputDevicesChanged(
         const std::vector<InputDeviceInfo>& inputDevices) {
-    std::set<int32_t> presentDevices;
+    std::set<DeviceId> presentDevices;
     for (const InputDeviceInfo& device : inputDevices) {
         presentDevices.insert(device.getId());
     }

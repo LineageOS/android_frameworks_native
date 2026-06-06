@@ -28,7 +28,11 @@
 #include "../RpcTransportUtils.h"
 #include "TrustyStatus.h"
 
-constexpr size_t kWaitTimeoutMsec = 10'000;
+#ifndef TRUSTY_BINDER_TIMEOUT_MSEC
+#define TRUSTY_BINDER_TIMEOUT_MSEC 300'000
+#endif
+
+constexpr size_t kWaitTimeoutMsec = TRUSTY_BINDER_TIMEOUT_MSEC;
 
 namespace android {
 

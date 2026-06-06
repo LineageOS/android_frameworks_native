@@ -31,17 +31,31 @@ namespace android {
  */
 class InputConsumer {
 public:
-    /* Create a consumer associated with an input channel. */
-    explicit InputConsumer(const std::shared_ptr<InputChannel>& channel);
-    /* Create a consumer associated with an input channel, override resampling system property */
-    explicit InputConsumer(const std::shared_ptr<InputChannel>& channel,
-                           bool enableTouchResampling);
+    /* Create a consumer associated with an input channel */
+    explicit InputConsumer(std::unique_ptr<InputChannel> channel,
+                           bool enableTouchResampling = isTouchResamplingEnabled());
 
     /* Destroys the consumer and releases its input channel. */
     ~InputConsumer();
 
-    /* Gets the underlying input channel. */
-    inline std::shared_ptr<InputChannel> getChannel() { return mChannel; }
+    const std::string& getName() const { return mChannel->getName(); }
+
+    /* Gets the file descriptor of the underlying input channel. */
+    int getInputChannelFd() const { return mChannel->getFd(); }
+
+    /* Gets the connection token of the underlying input channel. */
+    sp<IBinder> getInputChannelToken() const { return mChannel->getConnectionToken(); }
+
+    void waitForMessage(std::chrono::milliseconds timeout) const {
+        mChannel->waitForMessage(timeout);
+    }
+
+    /* Contains both the result of the consumption and any unfinished input messages,
+     * which must both be handled by the caller. */
+    struct ConsumeResult {
+        std::expected<void, status_t> result;
+        std::vector<InputMessage> unfinishedInputMessages;
+    };
 
     /* Consumes an input event from the input channel and copies its contents into
      * an InputEvent object created using the specified factory.
@@ -60,14 +74,20 @@ public:
      *
      * The returned sequence number is never 0 unless the operation failed.
      *
-     * Returns OK on success.
-     * Returns WOULD_BLOCK if there is no event present.
-     * Returns DEAD_OBJECT if the channel's peer has been closed.
-     * Returns NO_MEMORY if the event could not be created.
+     * Returns a struct containing both the result of the consumption, followed by a vector of
+     * unfinished input messages. The caller must ensure to check both check the result of the
+     * consume as well as finish any unfinished input messages. Even if the consume call fails,
+     * this might return a non-empty vector of unfinished input messages that the caller must
+     * correctly send to the publisher.
+     *
+     * Result is OK on success.
+     * Result is WOULD_BLOCK if there is no event present.
+     * Result is DEAD_OBJECT if the channel's peer has been closed.
+     * Result is NO_MEMORY if the event could not be created.
      * Other errors probably indicate that the channel is broken.
      */
-    status_t consume(InputEventFactoryInterface* factory, bool consumeBatches, nsecs_t frameTime,
-                     uint32_t* outSeq, InputEvent** outEvent);
+    ConsumeResult consume(InputEventFactoryInterface* factory, bool consumeBatches,
+                          nsecs_t frameTime, uint32_t* outSeq, InputEvent** outEvent);
 
     /* Sends a finished signal to the publisher to inform it that the message
      * with the specified sequence number has finished being process and whether
@@ -109,7 +129,7 @@ private:
     // True if touch resampling is enabled.
     const bool mResampleTouch;
 
-    std::shared_ptr<InputChannel> mChannel;
+    std::unique_ptr<InputChannel> mChannel;
 
     // TODO(b/311142655): delete this temporary tracing after the ANR bug is fixed
     const std::string mProcessingTraceTag;

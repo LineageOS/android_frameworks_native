@@ -133,7 +133,7 @@ fn print_device_description(
                 writeln!(output)?;
             }
         }
-        if data.len() % 8 != 0 {
+        if !data.len().is_multiple_of(8) {
             for _ in (data.len() % 8)..8 {
                 write!(output, " 00")?;
             }
@@ -170,15 +170,39 @@ fn print_events(
     timestamp_base: TimestampBase,
 ) -> Result<(), Box<dyn Error>> {
     fn print_event(output: &mut impl Write, event: &evdev::InputEvent) -> Result<(), io::Error> {
-        // TODO(b/302297266): Translate events into human-readable names and add those as comments.
+        let comment = if event.type_.try_into() == Ok(evdev::EventType::SYN) {
+            if event.code == evdev::constants::SYN_DROPPED {
+                format!(
+                    // SYN_DROPPED typically indicates some kind of problem, so visually
+                    // distinguish it from other types of signal.
+                    "~=~=~=~=~=~= {} ({}) =~=~=~=~=~",
+                    event.code_str().unwrap_or("unknown"),
+                    event.value_str(),
+                )
+            } else {
+                format!(
+                    "------------ {} ({}) ----------",
+                    event.code_str().unwrap_or("unknown"),
+                    event.value_str(),
+                )
+            }
+        } else {
+            format!(
+                "{} / {:20} {}",
+                event.type_str().unwrap_or("unknown"),
+                event.code_str().unwrap_or("unknown"),
+                event.value_str(),
+            )
+        };
         writeln!(
             output,
-            "E: {}.{:06} {:04x} {:04x} {:04}",
+            "E: {}.{:06} {:04x} {:04x} {:04}\t# {}",
             event.time.tv_sec(),
             event.time.tv_usec(),
             event.type_,
             event.code,
             event.value,
+            comment,
         )?;
         Ok(())
     }

@@ -18,12 +18,17 @@
 #define LOG_TAG "LibSurfaceFlingerUnittests"
 
 #include <common/test/FlagUtils.h>
+#include <gui/BufferItemConsumer.h>
+#include <gui/Surface.h>
 #include <ui/ScreenPartStatus.h>
 
+#include "DisplayDevice.h"
 #include "DisplayTransactionTestHelpers.h"
 
 namespace android {
 namespace {
+
+constexpr uid_t kOwnerUid = 123;
 
 template <typename Id>
 class MockDisplayIdGenerator : public DisplayIdGenerator<Id> {
@@ -66,13 +71,6 @@ template <typename Case>
 void DisplayTransactionCommitTest::setupCommonPreconditions() {
     // Wide color displays support is configured appropriately
     Case::WideColorSupport::injectConfigChange(this);
-
-    // SurfaceFlinger will use a test-controlled factory for BufferQueues
-    injectFakeBufferQueueFactory();
-
-    // SurfaceFlinger will use a test-controlled factory for native window
-    // surfaces.
-    injectFakeNativeWindowSurfaceFactory();
 }
 
 template <typename Case, bool connected>
@@ -86,9 +84,6 @@ template <typename Case>
 void DisplayTransactionCommitTest::setupCommonCallExpectationsForConnectProcessing() {
     Case::Display::setupHwcHotplugCallExpectations(this);
 
-    Case::Display::setupFramebufferConsumerBufferQueueCallExpectations(this);
-    Case::Display::setupFramebufferProducerBufferQueueCallExpectations(this);
-    Case::Display::setupNativeWindowSurfaceCreationCallExpectations(this);
     Case::Display::setupHwcGetActiveConfigCallExpectations(this);
 
     Case::WideColorSupport::setupComposerCallExpectations(this);
@@ -127,13 +122,17 @@ void DisplayTransactionCommitTest::verifyDisplayIsConnected(const sp<IBinder>& d
     ASSERT_TRUE(hasCurrentDisplayState(displayToken));
     const auto& current = getCurrentDisplayState(displayToken);
     EXPECT_EQ(static_cast<bool>(Case::Display::VIRTUAL), current.isVirtual());
-    EXPECT_EQ(expectedPhysical, current.physical);
+    if (expectedPhysical) {
+        EXPECT_EQ(expectedPhysical, current.getPhysical());
+    }
 
     // The display should have been set up in the drawing display state
     ASSERT_TRUE(hasDrawingDisplayState(displayToken));
     const auto& draw = getDrawingDisplayState(displayToken);
     EXPECT_EQ(static_cast<bool>(Case::Display::VIRTUAL), draw.isVirtual());
-    EXPECT_EQ(expectedPhysical, draw.physical);
+    if (expectedPhysical) {
+        EXPECT_EQ(expectedPhysical, draw.getPhysical());
+    }
 }
 
 template <typename Case>
@@ -191,7 +190,6 @@ void DisplayTransactionCommitTest::processesHotplugConnectCommon() {
     EXPECT_CALL(*mComposer,
                 setVsyncEnabled(Case::Display::HWC_DISPLAY_ID, IComposerClient::Vsync::DISABLE))
             .WillOnce(Return(Error::NONE));
-    EXPECT_CALL(*mConsumer, consumerDisconnect()).WillOnce(Return(NO_ERROR));
 }
 
 template <typename Case>
@@ -351,7 +349,6 @@ TEST_F(DisplayTransactionCommitTest, processesHotplugConnectThenDisconnectPrimar
                             setVsyncEnabled(Case::Display::HWC_DISPLAY_ID,
                                             IComposerClient::Vsync::DISABLE))
                         .WillOnce(Return(Error::NONE));
-                EXPECT_CALL(*mConsumer, consumerDisconnect()).WillOnce(Return(NO_ERROR));
 
                 // --------------------------------------------------------------------
                 // Invocation
@@ -429,7 +426,6 @@ TEST_F(DisplayTransactionCommitTest, processesHotplugDisconnectThenConnectPrimar
                             setVsyncEnabled(Case::Display::HWC_DISPLAY_ID,
                                             IComposerClient::Vsync::DISABLE))
                         .WillOnce(Return(Error::NONE));
-                EXPECT_CALL(*mConsumer, consumerDisconnect()).WillOnce(Return(NO_ERROR));
             }(),
             testing::KilledBySignal(SIGABRT), "Primary display cannot be disconnected.");
 }
@@ -449,34 +445,18 @@ TEST_F(DisplayTransactionCommitTest, processesVirtualDisplayAdded) {
     // surface(producer)
     sp<BBinder> displayToken = sp<BBinder>::make();
 
-    DisplayDeviceState state;
+    DisplayDeviceState state = DisplayDeviceState::createVirtual(kOwnerUid);
     state.isSecure = static_cast<bool>(Case::Display::SECURE);
 
-    sp<mock::GraphicBufferProducer> surface{sp<mock::GraphicBufferProducer>::make()};
-    state.surface = surface;
-    mFlinger.mutableCurrentState().displays.add(displayToken, state);
+    auto [consumer, surface] = BufferItemConsumer::create(0);
+    ASSERT_EQ(OK, consumer->setDefaultBufferSize(Case::Display::WIDTH, Case::Display::HEIGHT));
+    ASSERT_EQ(OK, consumer->setDefaultBufferFormat(DEFAULT_VIRTUAL_DISPLAY_SURFACE_FORMAT));
+    state.getVirtual().surface = surface;
+
+    mFlinger.mutableCurrentState().displays.emplace_or_replace(displayToken, state);
 
     // --------------------------------------------------------------------
     // Call Expectations
-
-    Case::Display::setupFramebufferConsumerBufferQueueCallExpectations(this);
-    Case::Display::setupNativeWindowSurfaceCreationCallExpectations(this);
-
-    EXPECT_CALL(*surface, query(NATIVE_WINDOW_WIDTH, _))
-            .WillRepeatedly(DoAll(SetArgPointee<1>(Case::Display::WIDTH), Return(NO_ERROR)));
-    EXPECT_CALL(*surface, query(NATIVE_WINDOW_HEIGHT, _))
-            .WillRepeatedly(DoAll(SetArgPointee<1>(Case::Display::HEIGHT), Return(NO_ERROR)));
-    EXPECT_CALL(*surface, query(NATIVE_WINDOW_FORMAT, _))
-            .WillRepeatedly(DoAll(SetArgPointee<1>(DEFAULT_VIRTUAL_DISPLAY_SURFACE_FORMAT),
-                                  Return(NO_ERROR)));
-    EXPECT_CALL(*surface, query(NATIVE_WINDOW_CONSUMER_USAGE_BITS, _))
-            .WillRepeatedly(DoAll(SetArgPointee<1>(0), Return(NO_ERROR)));
-
-    EXPECT_CALL(*surface, setAsyncMode(true)).Times(1);
-
-    EXPECT_CALL(*mProducer, connect(_, NATIVE_WINDOW_API_EGL, false, _)).Times(1);
-    EXPECT_CALL(*mProducer, disconnect(_, _)).Times(1);
-
     Case::Display::setupHwcVirtualDisplayCreationCallExpectations(this);
     Case::WideColorSupport::setupComposerCallExpectations(this);
     Case::HdrSupport::setupComposerCallExpectations(this);
@@ -498,11 +478,13 @@ TEST_F(DisplayTransactionCommitTest, processesVirtualDisplayAdded) {
 
     EXPECT_CALL(*mComposer, destroyVirtualDisplay(Case::Display::HWC_DISPLAY_ID))
             .WillOnce(Return(Error::NONE));
-    EXPECT_CALL(*mConsumer, consumerDisconnect()).WillOnce(Return(NO_ERROR));
 
     // Cleanup
-    mFlinger.mutableCurrentState().displays.removeItem(displayToken);
-    mFlinger.mutableDrawingState().displays.removeItem(displayToken);
+    mFlinger.mutableCurrentState().displays.erase(displayToken);
+    mFlinger.mutableDrawingState().displays.erase(displayToken);
+
+    // Deletion will happen on its own thread. Give it time to remove itself.
+    std::this_thread::sleep_for(1s);
 }
 
 TEST_F(DisplayTransactionCommitTest, processesVirtualDisplayAddedWithNoSurface) {
@@ -520,10 +502,10 @@ TEST_F(DisplayTransactionCommitTest, processesVirtualDisplayAddedWithNoSurface) 
     // surface.
     sp<BBinder> displayToken = sp<BBinder>::make();
 
-    DisplayDeviceState state;
+    DisplayDeviceState state = DisplayDeviceState::createVirtual(kOwnerUid);
     state.isSecure = static_cast<bool>(Case::Display::SECURE);
 
-    mFlinger.mutableCurrentState().displays.add(displayToken, state);
+    mFlinger.mutableCurrentState().displays.emplace_or_replace(displayToken, state);
 
     // --------------------------------------------------------------------
     // Call Expectations
@@ -558,7 +540,7 @@ TEST_F(DisplayTransactionCommitTest, processesVirtualDisplayRemoval) {
     Case::Display::injectHwcDisplay(this);
     auto existing = Case::Display::makeFakeExistingDisplayInjector(this);
     existing.inject();
-    mFlinger.mutableCurrentState().displays.removeItem(existing.token());
+    mFlinger.mutableCurrentState().displays.erase(existing.token());
 
     // --------------------------------------------------------------------
     // Invocation
@@ -669,7 +651,6 @@ TEST_F(DisplayTransactionCommitTest, acquireGpuVirtualDisplayIdFailure) {
 }
 
 TEST_F(DisplayTransactionCommitTest, acquireHalVirtualDisplayIdWithConflictResolutionSuccess) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
     using Case = SimplePrimaryDisplayCase;
 
     // --------------------------------------------------------------------
@@ -729,7 +710,6 @@ TEST_F(DisplayTransactionCommitTest, acquireHalVirtualDisplayIdWithConflictResol
 }
 
 TEST_F(DisplayTransactionCommitTest, acquireGpuVirtualDisplayIdWithConflictResolutionSuccess) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
     using Case = SimplePrimaryDisplayCase;
 
     // --------------------------------------------------------------------
@@ -778,7 +758,6 @@ TEST_F(DisplayTransactionCommitTest, acquireGpuVirtualDisplayIdWithConflictResol
 }
 
 TEST_F(DisplayTransactionCommitTest, acquireVirtualDisplayIdWithConflictResolutionCompleteFailure) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
     using Case = SimplePrimaryDisplayCase;
 
     // --------------------------------------------------------------------

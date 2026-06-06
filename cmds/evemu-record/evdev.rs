@@ -16,6 +16,7 @@
 
 //! Wrappers for the Linux evdev APIs.
 
+use std::convert::TryFrom;
 use std::fs::File;
 use std::io;
 use std::mem;
@@ -24,6 +25,10 @@ use std::path::Path;
 
 use libc::c_int;
 use nix::sys::time::TimeVal;
+
+pub mod constants {
+    include!(concat!(env!("OUT_DIR"), "/evdev_constants.rs"));
+}
 
 pub const SYN_CNT: usize = 0x10;
 pub const KEY_CNT: usize = 0x300;
@@ -71,6 +76,28 @@ impl EventType {
             _ => {
                 panic!("Event type {self:?} does not have a defined code count.");
             }
+        }
+    }
+}
+
+impl TryFrom<u16> for EventType {
+    type Error = ();
+
+    fn try_from(v: u16) -> Result<Self, Self::Error> {
+        match v {
+            x if x == EventType::SYN as u16 => Ok(EventType::SYN),
+            x if x == EventType::KEY as u16 => Ok(EventType::KEY),
+            x if x == EventType::REL as u16 => Ok(EventType::REL),
+            x if x == EventType::ABS as u16 => Ok(EventType::ABS),
+            x if x == EventType::MSC as u16 => Ok(EventType::MSC),
+            x if x == EventType::SW as u16 => Ok(EventType::SW),
+            x if x == EventType::LED as u16 => Ok(EventType::LED),
+            x if x == EventType::SND as u16 => Ok(EventType::SND),
+            x if x == EventType::REP as u16 => Ok(EventType::REP),
+            x if x == EventType::FF as u16 => Ok(EventType::FF),
+            x if x == EventType::PWR as u16 => Ok(EventType::PWR),
+            x if x == EventType::FF_STATUS as u16 => Ok(EventType::FF_STATUS),
+            _ => Err(()),
         }
     }
 }
@@ -127,6 +154,36 @@ pub struct InputEvent {
 impl InputEvent {
     pub fn offset_time_by(&self, offset: TimeVal) -> InputEvent {
         InputEvent { time: self.time - offset, ..*self }
+    }
+
+    pub fn type_str(&self) -> Option<&str> {
+        constants::EV_LABELS.get(&self.type_).copied()
+    }
+
+    pub fn code_str(&self) -> Option<&str> {
+        match self.type_.try_into() {
+            Ok(EventType::SYN) => constants::SYN_LABELS.get(&self.code),
+            Ok(EventType::KEY) => constants::KEY_LABELS.get(&self.code),
+            Ok(EventType::REL) => constants::REL_LABELS.get(&self.code),
+            Ok(EventType::ABS) => constants::ABS_LABELS.get(&self.code),
+            Ok(EventType::MSC) => constants::MSC_LABELS.get(&self.code),
+            Ok(EventType::SW) => constants::SW_LABELS.get(&self.code),
+            Ok(EventType::LED) => constants::LED_LABELS.get(&self.code),
+            Ok(EventType::SND) => constants::SND_LABELS.get(&self.code),
+            Ok(EventType::REP) => constants::REP_LABELS.get(&self.code),
+            Ok(EventType::FF) => constants::FF_LABELS.get(&self.code),
+            Ok(EventType::FF_STATUS) => constants::FF_STATUS_LABELS.get(&self.code),
+            Ok(EventType::PWR) | Err(_) => None,
+        }
+        .copied()
+    }
+
+    pub fn value_str(&self) -> String {
+        if self.type_.try_into() == Ok(EventType::ABS) && self.code == constants::ABS_MT_TOOL_TYPE {
+            constants::MT_TOOL_LABELS.get(&self.value).copied().unwrap_or("unknown").to_string()
+        } else {
+            self.value.to_string()
+        }
     }
 }
 

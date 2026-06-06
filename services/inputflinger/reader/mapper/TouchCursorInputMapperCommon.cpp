@@ -15,6 +15,7 @@
  */
 
 #include <input/DisplayViewport.h>
+#include <input/Input.h>
 #include <stdint.h>
 #include <ui/Rotation.h>
 
@@ -28,16 +29,18 @@ namespace {
 
 [[nodiscard]] std::list<NotifyArgs> synthesizeButtonKey(
         InputReaderContext* context, int32_t action, nsecs_t when, nsecs_t readTime,
-        int32_t deviceId, uint32_t source, ui::LogicalDisplayId displayId, uint32_t policyFlags,
-        int32_t lastButtonState, int32_t currentButtonState, int32_t buttonState, int32_t keyCode) {
+        DeviceId deviceId, uint32_t source, ui::LogicalDisplayId displayId,
+        ftl::Flags<PolicyFlag> policyFlags, int32_t flags, int32_t lastButtonState,
+        int32_t currentButtonState, int32_t buttonStateMask, int32_t keyCode) {
     std::list<NotifyArgs> out;
-    if ((action == AKEY_EVENT_ACTION_DOWN && !(lastButtonState & buttonState) &&
-         (currentButtonState & buttonState)) ||
-        (action == AKEY_EVENT_ACTION_UP && (lastButtonState & buttonState) &&
-         !(currentButtonState & buttonState))) {
+    const bool wasDown = (lastButtonState & buttonStateMask) != 0;
+    const bool isDown = (currentButtonState & buttonStateMask) != 0;
+
+    if ((action == AKEY_EVENT_ACTION_DOWN && !wasDown && isDown) ||
+        (action == AKEY_EVENT_ACTION_UP && wasDown && !isDown)) {
         out.push_back(NotifyKeyArgs(context->getNextId(), when, readTime, deviceId, source,
-                                    displayId, policyFlags, action, 0, keyCode, 0,
-                                    context->getGlobalMetaState(), when));
+                                    displayId, policyFlags, action, flags, keyCode,
+                                    /*scanCode=*/0, context->getGlobalMetaState(), when));
     }
     return out;
 }
@@ -80,23 +83,21 @@ void rotateDelta(ui::Rotation orientation, float* deltaX, float* deltaY) {
     }
 }
 
-bool isPointerDown(int32_t buttonState) {
-    return buttonState &
-            (AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_SECONDARY |
-             AMOTION_EVENT_BUTTON_TERTIARY);
-}
 
-[[nodiscard]] std::list<NotifyArgs> synthesizeButtonKeys(
+[[nodiscard]] std::list<NotifyArgs> synthesizeButtonKeyEvents(
         InputReaderContext* context, int32_t action, nsecs_t when, nsecs_t readTime,
-        int32_t deviceId, uint32_t source, ui::LogicalDisplayId displayId, uint32_t policyFlags,
-        int32_t lastButtonState, int32_t currentButtonState) {
+        DeviceId deviceId, uint32_t source, ui::LogicalDisplayId displayId,
+        ftl::Flags<PolicyFlag> policyFlags, int32_t flags, int32_t lastButtonState,
+        int32_t currentButtonState) {
     std::list<NotifyArgs> out;
     out += synthesizeButtonKey(context, action, when, readTime, deviceId, source, displayId,
-                               policyFlags, lastButtonState, currentButtonState,
-                               AMOTION_EVENT_BUTTON_BACK, AKEYCODE_BACK);
+                               policyFlags, flags, lastButtonState, currentButtonState,
+                               AMOTION_EVENT_BUTTON_BACK | AMOTION_EVENT_BUTTON_SIDE,
+                               AKEYCODE_BACK);
     out += synthesizeButtonKey(context, action, when, readTime, deviceId, source, displayId,
-                               policyFlags, lastButtonState, currentButtonState,
-                               AMOTION_EVENT_BUTTON_FORWARD, AKEYCODE_FORWARD);
+                               policyFlags, flags, lastButtonState, currentButtonState,
+                               AMOTION_EVENT_BUTTON_FORWARD | AMOTION_EVENT_BUTTON_EXTRA,
+                               AKEYCODE_FORWARD);
     return out;
 }
 

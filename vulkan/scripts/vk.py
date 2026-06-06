@@ -1,4 +1,4 @@
-# Copyright 2025 The Android Open Source Project
+# Copyright 2026 The Android Open Source Project
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -328,9 +328,9 @@ class VkFormat(Enum):
     VK_FORMAT_G14X2_B14X2R14X2_2PLANE_420_UNORM_3PACK16_ARM = 1000609012
     VK_FORMAT_G14X2_B14X2R14X2_2PLANE_422_UNORM_3PACK16_ARM = 1000609013
 
-class VkRayTracingInvocationReorderModeNV(Enum):
-    VK_RAY_TRACING_INVOCATION_REORDER_MODE_NONE_NV = 0
-    VK_RAY_TRACING_INVOCATION_REORDER_MODE_REORDER_NV = 1
+class VkRayTracingInvocationReorderModeEXT(Enum):
+    VK_RAY_TRACING_INVOCATION_REORDER_MODE_NONE_EXT = 0
+    VK_RAY_TRACING_INVOCATION_REORDER_MODE_REORDER_EXT = 1
 
 class VkSampleCountFlagBits(Enum):
     VK_SAMPLE_COUNT_1_BIT = 0
@@ -399,6 +399,7 @@ class VkDriverId(Enum):
     VK_DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA = 25
     VK_DRIVER_ID_MESA_HONEYKRISP = 26
     VK_DRIVER_ID_VULKAN_SC_EMULATION_ON_VULKAN = 27
+    VK_DRIVER_ID_MESA_KOSMICKRISP = 28
 
 class VkShaderFloatControlsIndependence(Enum):
     VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_32_BIT_ONLY = 0
@@ -464,6 +465,10 @@ VK_MAX_VIDEO_AV1_REFERENCES_PER_FRAME_KHR = 7
 VK_MAX_VIDEO_VP9_REFERENCES_PER_FRAME_KHR = 3
 VK_SHADER_INDEX_UNUSED_AMDX = 4294967295
 VK_PARTITIONED_ACCELERATION_STRUCTURE_PARTITION_INDEX_GLOBAL_NV = 4294967295
+VK_COMPRESSED_TRIANGLE_FORMAT_DGF1_BYTE_ALIGNMENT_AMDX = 128
+VK_COMPRESSED_TRIANGLE_FORMAT_DGF1_BYTE_STRIDE_AMDX = 128
+VK_MAX_PHYSICAL_DEVICE_DATA_GRAPH_OPERATION_SET_NAME_SIZE_ARM = 128
+VK_DATA_GRAPH_MODEL_TOOLCHAIN_VERSION_LENGTH_QCOM = 3
 
 
 # --- Computed VK_API_VERSION Constants ---
@@ -538,7 +543,7 @@ VkAccessFlags2 = VkFlags64
 VkPipelineStageFlags2 = VkFlags64
 VkFormatFeatureFlags2 = VkFlags64
 VkRenderingFlags = VkFlags
-VkMemoryDecompressionMethodFlagsNV = VkFlags64
+VkMemoryDecompressionMethodFlagsEXT = VkFlags64
 VkIndirectCommandsInputModeFlagsEXT = VkFlags
 VkSurfaceTransformFlagsKHR = VkFlags
 VkExternalMemoryHandleTypeFlagsNV = VkFlags
@@ -557,13 +562,7 @@ VkOpticalFlowGridSizeFlagsNV = VkFlags
 VkPhysicalDeviceSchedulingControlsFlagsARM = VkFlags64
 
 
-# --- Empty Handle Dataclasses ---
-@dataclass
-class VkPhysicalDevice:
-    pass
-
 # --- Pre-defined Struct Definitions ---
-
 @dataclass
 class VkExtent3D:
     width: uint32_t
@@ -602,6 +601,12 @@ class VkQueueFamilyProperties:
     queueCount: uint32_t
     timestampValidBits: uint32_t
     minImageTransferGranularity: VkExtent3D
+
+
+# --- Empty Handle Dataclasses ---
+@dataclass
+class VkPhysicalDevice:
+    pass
 
 
 # --- Vulkan Struct Definitions (Dependencies first, then PhysicalDevice structs) ---
@@ -969,6 +974,12 @@ class VkPhysicalDevicePresentWait2FeaturesKHR:
     presentWait2: VkBool32
 
 @dataclass
+class VkPhysicalDevicePresentTimingFeaturesEXT:
+    presentTiming: VkBool32
+    presentAtAbsoluteTime: VkBool32
+    presentAtRelativeTime: VkBool32
+
+@dataclass
 class VkPhysicalDeviceDiscardRectanglePropertiesEXT:
     maxDiscardRectangles: uint32_t
 
@@ -1121,6 +1132,16 @@ class VkPhysicalDeviceMaintenance9FeaturesKHR:
 class VkPhysicalDeviceMaintenance9PropertiesKHR:
     image2DViewOf3DSparse: VkBool32
     defaultVertexAttributeValue: VkDefaultVertexAttributeValueKHR
+
+@dataclass
+class VkPhysicalDeviceMaintenance10PropertiesKHR:
+    rgba4OpaqueBlackSwizzled: VkBool32
+    resolveSrgbFormatAppliesTransferFunction: VkBool32
+    resolveSrgbFormatSupportsTransferFunctionControl: VkBool32
+
+@dataclass
+class VkPhysicalDeviceMaintenance10FeaturesKHR:
+    maintenance10: VkBool32
 
 @dataclass
 class VkPhysicalDeviceShaderDrawParametersFeatures:
@@ -1390,20 +1411,25 @@ class VkPhysicalDeviceDedicatedAllocationImageAliasingFeaturesNV:
     dedicatedAllocationImageAliasing: VkBool32
 
 @dataclass
+class VkPhysicalDeviceCopyMemoryIndirectFeaturesKHR:
+    indirectMemoryCopy: VkBool32
+    indirectMemoryToImageCopy: VkBool32
+
+@dataclass
 class VkPhysicalDeviceCopyMemoryIndirectFeaturesNV:
     indirectCopy: VkBool32
 
 @dataclass
-class VkPhysicalDeviceCopyMemoryIndirectPropertiesNV:
+class VkPhysicalDeviceCopyMemoryIndirectPropertiesKHR:
     supportedQueues: VkQueueFlags
 
 @dataclass
-class VkPhysicalDeviceMemoryDecompressionFeaturesNV:
+class VkPhysicalDeviceMemoryDecompressionFeaturesEXT:
     memoryDecompression: VkBool32
 
 @dataclass
-class VkPhysicalDeviceMemoryDecompressionPropertiesNV:
-    decompressionMethods: VkMemoryDecompressionMethodFlagsNV
+class VkPhysicalDeviceMemoryDecompressionPropertiesEXT:
+    decompressionMethods: VkMemoryDecompressionMethodFlagsEXT
     maxDecompressionIndirectCount: uint64_t
 
 @dataclass
@@ -2201,6 +2227,10 @@ class VkPhysicalDeviceZeroInitializeDeviceMemoryFeaturesEXT:
     zeroInitializeDeviceMemory: VkBool32
 
 @dataclass
+class VkPhysicalDeviceCustomResolveFeaturesEXT:
+    customResolve: VkBool32
+
+@dataclass
 class VkPhysicalDeviceDeviceGeneratedCommandsFeaturesEXT:
     deviceGeneratedCommands: VkBool32
     dynamicGeneratedPipelineLayout: VkBool32
@@ -2319,6 +2349,10 @@ class VkPhysicalDeviceProvokingVertexPropertiesEXT:
     transformFeedbackPreservesTriangleFanProvokingVertex: VkBool32
 
 @dataclass
+class VkPhysicalDeviceVideoEncodeIntraRefreshFeaturesKHR:
+    videoEncodeIntraRefresh: VkBool32
+
+@dataclass
 class VkPhysicalDeviceDescriptorBufferFeaturesEXT:
     descriptorBuffer: VkBool32
     descriptorBufferCaptureReplay: VkBool32
@@ -2418,6 +2452,12 @@ class VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR:
 @dataclass
 class VkPhysicalDeviceFragmentShaderBarycentricPropertiesKHR:
     triStripVertexOrderIndependentOfProvokingVertex: VkBool32
+
+@dataclass
+class VkPhysicalDeviceShaderFmaFeaturesKHR:
+    shaderFmaFloat16: VkBool32
+    shaderFmaFloat32: VkBool32
+    shaderFmaFloat64: VkBool32
 
 @dataclass
 class VkPhysicalDeviceRayTracingMotionBlurFeaturesNV:
@@ -2619,7 +2659,7 @@ class VkPhysicalDeviceDynamicRenderingUnusedAttachmentsFeaturesEXT:
     dynamicRenderingUnusedAttachments: VkBool32
 
 @dataclass
-class VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT:
+class VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR:
     swapchainMaintenance1: VkBool32
 
 @dataclass
@@ -2630,12 +2670,21 @@ class VkPhysicalDeviceDepthBiasControlFeaturesEXT:
     depthBiasExact: VkBool32
 
 @dataclass
+class VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT:
+    rayTracingInvocationReorder: VkBool32
+
+@dataclass
 class VkPhysicalDeviceRayTracingInvocationReorderFeaturesNV:
     rayTracingInvocationReorder: VkBool32
 
 @dataclass
+class VkPhysicalDeviceRayTracingInvocationReorderPropertiesEXT:
+    rayTracingInvocationReorderReorderingHint: VkRayTracingInvocationReorderModeEXT
+    maxShaderBindingTableRecordIndex: uint32_t
+
+@dataclass
 class VkPhysicalDeviceRayTracingInvocationReorderPropertiesNV:
-    rayTracingInvocationReorderReorderingHint: VkRayTracingInvocationReorderModeNV
+    rayTracingInvocationReorderReorderingHint: VkRayTracingInvocationReorderModeEXT
 
 @dataclass
 class VkPhysicalDeviceExtendedSparseAddressSpaceFeaturesNV:
@@ -2842,7 +2891,7 @@ class VkPhysicalDeviceShaderReplicatedCompositesFeaturesEXT:
     shaderReplicatedComposites: VkBool32
 
 @dataclass
-class VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT:
+class VkPhysicalDevicePresentModeFifoLatestReadyFeaturesKHR:
     presentModeFifoLatestReady: VkBool32
 
 @dataclass
@@ -2910,9 +2959,21 @@ class VkPhysicalDeviceTileShadingPropertiesQCOM:
     maxTileShadingRate: VkExtent2D
 
 @dataclass
+class VkPhysicalDeviceFragmentDensityMapLayeredPropertiesVALVE:
+    maxFragmentDensityMapLayers: uint32_t
+
+@dataclass
+class VkPhysicalDeviceFragmentDensityMapLayeredFeaturesVALVE:
+    fragmentDensityMapLayered: VkBool32
+
+@dataclass
 class VkPhysicalDeviceExternalComputeQueuePropertiesNV:
     externalDataSize: uint32_t
     maxExternalQueues: uint32_t
+
+@dataclass
+class VkPhysicalDeviceShaderUniformBufferUnsizedArrayFeaturesEXT:
+    shaderUniformBufferUnsizedArray: VkBool32
 
 @dataclass
 class VkPhysicalDeviceFormatPackFeaturesARM:
@@ -2957,6 +3018,46 @@ class VkPhysicalDeviceDescriptorBufferTensorFeaturesARM:
 class VkPhysicalDeviceShaderFloat8FeaturesEXT:
     shaderFloat8: VkBool32
     shaderFloat8CooperativeMatrix: VkBool32
+
+@dataclass
+class VkPhysicalDeviceDataGraphFeaturesARM:
+    dataGraph: VkBool32
+    dataGraphUpdateAfterBind: VkBool32
+    dataGraphSpecializationConstants: VkBool32
+    dataGraphDescriptorBuffer: VkBool32
+    dataGraphShaderModule: VkBool32
+
+@dataclass
+class VkPhysicalDevicePipelineCacheIncrementalModeFeaturesSEC:
+    pipelineCacheIncrementalMode: VkBool32
+
+@dataclass
+class VkPhysicalDeviceDataGraphModelFeaturesQCOM:
+    dataGraphModel: VkBool32
+
+@dataclass
+class VkPhysicalDeviceShaderUntypedPointersFeaturesKHR:
+    shaderUntypedPointers: VkBool32
+
+@dataclass
+class VkPhysicalDeviceVideoEncodeRgbConversionFeaturesVALVE:
+    videoEncodeRgbConversion: VkBool32
+
+@dataclass
+class VkPhysicalDeviceShader64BitIndexingFeaturesEXT:
+    shader64BitIndexing: VkBool32
+
+@dataclass
+class VkPhysicalDevicePerformanceCountersByRegionFeaturesARM:
+    performanceCountersByRegion: VkBool32
+
+@dataclass
+class VkPhysicalDevicePerformanceCountersByRegionPropertiesARM:
+    maxPerRegionPerformanceCounters: uint32_t
+    performanceCounterRegionSize: VkExtent2D
+    rowStrideAlignment: uint32_t
+    regionAlignment: uint32_t
+    identityTransformOrder: VkBool32
 
 
 # --- Physical Device Struct Aliases ---
@@ -3006,6 +3107,9 @@ VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT = VkPhysicalDeviceVertexAttrib
 VkPhysicalDeviceDepthStencilResolvePropertiesKHR = VkPhysicalDeviceDepthStencilResolveProperties
 VkPhysicalDeviceComputeShaderDerivativesFeaturesNV = VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR
 VkPhysicalDeviceFragmentShaderBarycentricFeaturesNV = VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR
+VkPhysicalDeviceCopyMemoryIndirectPropertiesNV = VkPhysicalDeviceCopyMemoryIndirectPropertiesKHR
+VkPhysicalDeviceMemoryDecompressionFeaturesNV = VkPhysicalDeviceMemoryDecompressionFeaturesEXT
+VkPhysicalDeviceMemoryDecompressionPropertiesNV = VkPhysicalDeviceMemoryDecompressionPropertiesEXT
 VkPhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM = VkPhysicalDeviceFragmentDensityMapOffsetFeaturesEXT
 VkPhysicalDeviceFragmentDensityMapOffsetPropertiesQCOM = VkPhysicalDeviceFragmentDensityMapOffsetPropertiesEXT
 VkPhysicalDeviceScalarBlockLayoutFeaturesEXT = VkPhysicalDeviceScalarBlockLayoutFeatures
@@ -3044,10 +3148,12 @@ VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesARM = VkPhysicalDevice
 VkPhysicalDevicePipelineRobustnessFeaturesEXT = VkPhysicalDevicePipelineRobustnessFeatures
 VkPhysicalDevicePipelineRobustnessPropertiesEXT = VkPhysicalDevicePipelineRobustnessProperties
 VkPhysicalDeviceDepthClampZeroOneFeaturesEXT = VkPhysicalDeviceDepthClampZeroOneFeaturesKHR
+VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT = VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR
 VkPhysicalDeviceShaderSubgroupRotateFeaturesKHR = VkPhysicalDeviceShaderSubgroupRotateFeatures
 VkPhysicalDeviceShaderExpectAssumeFeaturesKHR = VkPhysicalDeviceShaderExpectAssumeFeatures
 VkPhysicalDeviceShaderFloatControls2FeaturesKHR = VkPhysicalDeviceShaderFloatControls2Features
 VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR = VkPhysicalDeviceDynamicRenderingLocalReadFeatures
+VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT = VkPhysicalDevicePresentModeFifoLatestReadyFeaturesKHR
 
 
 # --- List of All Processed Physical Device Structs ---
@@ -3096,7 +3202,9 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceCooperativeMatrixPropertiesNV,
     VkPhysicalDeviceCooperativeVectorFeaturesNV,
     VkPhysicalDeviceCooperativeVectorPropertiesNV,
+    VkPhysicalDeviceCopyMemoryIndirectFeaturesKHR,
     VkPhysicalDeviceCopyMemoryIndirectFeaturesNV,
+    VkPhysicalDeviceCopyMemoryIndirectPropertiesKHR,
     VkPhysicalDeviceCopyMemoryIndirectPropertiesNV,
     VkPhysicalDeviceCornerSampledImageFeaturesNV,
     VkPhysicalDeviceCoverageReductionModeFeaturesNV,
@@ -3104,9 +3212,13 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceCubicWeightsFeaturesQCOM,
     VkPhysicalDeviceCustomBorderColorFeaturesEXT,
     VkPhysicalDeviceCustomBorderColorPropertiesEXT,
+    VkPhysicalDeviceCustomResolveFeaturesEXT,
+    VkPhysicalDeviceDataGraphFeaturesARM,
+    VkPhysicalDeviceDataGraphModelFeaturesQCOM,
     VkPhysicalDeviceDedicatedAllocationImageAliasingFeaturesNV,
     VkPhysicalDeviceDepthBiasControlFeaturesEXT,
     VkPhysicalDeviceDepthClampControlFeaturesEXT,
+    VkPhysicalDeviceDepthClampZeroOneFeaturesEXT,
     VkPhysicalDeviceDepthClampZeroOneFeaturesKHR,
     VkPhysicalDeviceDepthClipControlFeaturesEXT,
     VkPhysicalDeviceDepthClipEnableFeaturesEXT,
@@ -3159,12 +3271,15 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceFragmentDensityMap2FeaturesEXT,
     VkPhysicalDeviceFragmentDensityMap2PropertiesEXT,
     VkPhysicalDeviceFragmentDensityMapFeaturesEXT,
+    VkPhysicalDeviceFragmentDensityMapLayeredFeaturesVALVE,
+    VkPhysicalDeviceFragmentDensityMapLayeredPropertiesVALVE,
     VkPhysicalDeviceFragmentDensityMapOffsetFeaturesEXT,
     VkPhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM,
     VkPhysicalDeviceFragmentDensityMapOffsetPropertiesEXT,
     VkPhysicalDeviceFragmentDensityMapOffsetPropertiesQCOM,
     VkPhysicalDeviceFragmentDensityMapPropertiesEXT,
     VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR,
+    VkPhysicalDeviceFragmentShaderBarycentricFeaturesNV,
     VkPhysicalDeviceFragmentShaderBarycentricPropertiesKHR,
     VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT,
     VkPhysicalDeviceFragmentShadingRateEnumsFeaturesNV,
@@ -3222,6 +3337,8 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceLineRasterizationPropertiesEXT,
     VkPhysicalDeviceLineRasterizationPropertiesKHR,
     VkPhysicalDeviceLinearColorAttachmentFeaturesNV,
+    VkPhysicalDeviceMaintenance10FeaturesKHR,
+    VkPhysicalDeviceMaintenance10PropertiesKHR,
     VkPhysicalDeviceMaintenance3Properties,
     VkPhysicalDeviceMaintenance3PropertiesKHR,
     VkPhysicalDeviceMaintenance4Features,
@@ -3243,7 +3360,9 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceMaintenance9PropertiesKHR,
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT,
     VkPhysicalDeviceMapMemoryPlacedPropertiesEXT,
+    VkPhysicalDeviceMemoryDecompressionFeaturesEXT,
     VkPhysicalDeviceMemoryDecompressionFeaturesNV,
+    VkPhysicalDeviceMemoryDecompressionPropertiesEXT,
     VkPhysicalDeviceMemoryDecompressionPropertiesNV,
     VkPhysicalDeviceMemoryPriorityFeaturesEXT,
     VkPhysicalDeviceMeshShaderFeaturesEXT,
@@ -3274,10 +3393,13 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDevicePartitionedAccelerationStructureFeaturesNV,
     VkPhysicalDevicePartitionedAccelerationStructurePropertiesNV,
     VkPhysicalDevicePerStageDescriptorSetFeaturesNV,
+    VkPhysicalDevicePerformanceCountersByRegionFeaturesARM,
+    VkPhysicalDevicePerformanceCountersByRegionPropertiesARM,
     VkPhysicalDevicePerformanceQueryFeaturesKHR,
     VkPhysicalDevicePerformanceQueryPropertiesKHR,
     VkPhysicalDevicePipelineBinaryFeaturesKHR,
     VkPhysicalDevicePipelineBinaryPropertiesKHR,
+    VkPhysicalDevicePipelineCacheIncrementalModeFeaturesSEC,
     VkPhysicalDevicePipelineCreationCacheControlFeatures,
     VkPhysicalDevicePipelineCreationCacheControlFeaturesEXT,
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR,
@@ -3296,6 +3418,8 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDevicePresentId2FeaturesKHR,
     VkPhysicalDevicePresentIdFeaturesKHR,
     VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT,
+    VkPhysicalDevicePresentModeFifoLatestReadyFeaturesKHR,
+    VkPhysicalDevicePresentTimingFeaturesEXT,
     VkPhysicalDevicePresentWait2FeaturesKHR,
     VkPhysicalDevicePresentWaitFeaturesKHR,
     VkPhysicalDevicePrimitiveTopologyListRestartFeaturesEXT,
@@ -3313,7 +3437,9 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT,
     VkPhysicalDeviceRawAccessChainsFeaturesNV,
     VkPhysicalDeviceRayQueryFeaturesKHR,
+    VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT,
     VkPhysicalDeviceRayTracingInvocationReorderFeaturesNV,
+    VkPhysicalDeviceRayTracingInvocationReorderPropertiesEXT,
     VkPhysicalDeviceRayTracingInvocationReorderPropertiesNV,
     VkPhysicalDeviceRayTracingLinearSweptSpheresFeaturesNV,
     VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR,
@@ -3342,6 +3468,7 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceSchedulingControlsPropertiesARM,
     VkPhysicalDeviceSeparateDepthStencilLayoutsFeatures,
     VkPhysicalDeviceSeparateDepthStencilLayoutsFeaturesKHR,
+    VkPhysicalDeviceShader64BitIndexingFeaturesEXT,
     VkPhysicalDeviceShaderAtomicFloat16VectorFeaturesNV,
     VkPhysicalDeviceShaderAtomicFloat2FeaturesEXT,
     VkPhysicalDeviceShaderAtomicFloatFeaturesEXT,
@@ -3366,6 +3493,7 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceShaderFloat8FeaturesEXT,
     VkPhysicalDeviceShaderFloatControls2Features,
     VkPhysicalDeviceShaderFloatControls2FeaturesKHR,
+    VkPhysicalDeviceShaderFmaFeaturesKHR,
     VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT,
     VkPhysicalDeviceShaderImageFootprintFeaturesNV,
     VkPhysicalDeviceShaderIntegerDotProductFeatures,
@@ -3392,6 +3520,8 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceShaderTerminateInvocationFeaturesKHR,
     VkPhysicalDeviceShaderTileImageFeaturesEXT,
     VkPhysicalDeviceShaderTileImagePropertiesEXT,
+    VkPhysicalDeviceShaderUniformBufferUnsizedArrayFeaturesEXT,
+    VkPhysicalDeviceShaderUntypedPointersFeaturesKHR,
     VkPhysicalDeviceShadingRateImageFeaturesNV,
     VkPhysicalDeviceShadingRateImagePropertiesNV,
     VkPhysicalDeviceSubgroupProperties,
@@ -3403,6 +3533,7 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceSubpassShadingFeaturesHUAWEI,
     VkPhysicalDeviceSubpassShadingPropertiesHUAWEI,
     VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT,
+    VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR,
     VkPhysicalDeviceSynchronization2Features,
     VkPhysicalDeviceSynchronization2FeaturesKHR,
     VkPhysicalDeviceTensorFeaturesARM,
@@ -3440,7 +3571,9 @@ ALL_STRUCTS_EXTENDING_FEATURES_OR_PROPERTIES = [
     VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT,
     VkPhysicalDeviceVideoDecodeVP9FeaturesKHR,
     VkPhysicalDeviceVideoEncodeAV1FeaturesKHR,
+    VkPhysicalDeviceVideoEncodeIntraRefreshFeaturesKHR,
     VkPhysicalDeviceVideoEncodeQuantizationMapFeaturesKHR,
+    VkPhysicalDeviceVideoEncodeRgbConversionFeaturesVALVE,
     VkPhysicalDeviceVideoMaintenance1FeaturesKHR,
     VkPhysicalDeviceVideoMaintenance2FeaturesKHR,
     VkPhysicalDeviceVulkan11Features,
@@ -3480,7 +3613,10 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
     'VK_AMD_shader_early_and_late_fragment_tests': [   {   'VkPhysicalDeviceShaderEarlyAndLateFragmentTestsFeaturesAMD': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_EARLY_AND_LATE_FRAGMENT_TESTS_FEATURES_AMD'}],
     'VK_ANDROID_external_format_resolve': [   {   'VkPhysicalDeviceExternalFormatResolveFeaturesANDROID': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_FORMAT_RESOLVE_FEATURES_ANDROID'},
                                               {   'VkPhysicalDeviceExternalFormatResolvePropertiesANDROID': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_FORMAT_RESOLVE_PROPERTIES_ANDROID'}],
+    'VK_ARM_data_graph': [   {   'VkPhysicalDeviceDataGraphFeaturesARM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DATA_GRAPH_FEATURES_ARM'}],
     'VK_ARM_format_pack': [   {   'VkPhysicalDeviceFormatPackFeaturesARM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FORMAT_PACK_FEATURES_ARM'}],
+    'VK_ARM_performance_counters_by_region': [   {   'VkPhysicalDevicePerformanceCountersByRegionFeaturesARM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PERFORMANCE_COUNTERS_BY_REGION_FEATURES_ARM'},
+                                                 {   'VkPhysicalDevicePerformanceCountersByRegionPropertiesARM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PERFORMANCE_COUNTERS_BY_REGION_PROPERTIES_ARM'}],
     'VK_ARM_pipeline_opacity_micromap': [   {   'VkPhysicalDevicePipelineOpacityMicromapFeaturesARM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_OPACITY_MICROMAP_FEATURES_ARM'}],
     'VK_ARM_rasterization_order_attachment_access': [   {   'VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesARM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT'}],
     'VK_ARM_render_pass_striped': [   {   'VkPhysicalDeviceRenderPassStripedFeaturesARM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RENDER_PASS_STRIPED_FEATURES_ARM'},
@@ -3508,8 +3644,10 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
     'VK_EXT_conservative_rasterization': [   {   'VkPhysicalDeviceConservativeRasterizationPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONSERVATIVE_RASTERIZATION_PROPERTIES_EXT'}],
     'VK_EXT_custom_border_color': [   {   'VkPhysicalDeviceCustomBorderColorPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_PROPERTIES_EXT'},
                                       {   'VkPhysicalDeviceCustomBorderColorFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT'}],
+    'VK_EXT_custom_resolve': [   {   'VkPhysicalDeviceCustomResolveFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_RESOLVE_FEATURES_EXT'}],
     'VK_EXT_depth_bias_control': [   {   'VkPhysicalDeviceDepthBiasControlFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT'}],
     'VK_EXT_depth_clamp_control': [   {   'VkPhysicalDeviceDepthClampControlFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLAMP_CONTROL_FEATURES_EXT'}],
+    'VK_EXT_depth_clamp_zero_one': [   {   'VkPhysicalDeviceDepthClampZeroOneFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLAMP_ZERO_ONE_FEATURES_KHR'}],
     'VK_EXT_depth_clip_control': [   {   'VkPhysicalDeviceDepthClipControlFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT'}],
     'VK_EXT_depth_clip_enable': [   {   'VkPhysicalDeviceDepthClipEnableFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT'}],
     'VK_EXT_descriptor_buffer': [   {   'VkPhysicalDeviceDescriptorBufferPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT'},
@@ -3559,6 +3697,8 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
                                      {   'VkPhysicalDeviceLineRasterizationPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_PROPERTIES'}],
     'VK_EXT_map_memory_placed': [   {   'VkPhysicalDeviceMapMemoryPlacedFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT'},
                                     {   'VkPhysicalDeviceMapMemoryPlacedPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_PROPERTIES_EXT'}],
+    'VK_EXT_memory_decompression': [   {   'VkPhysicalDeviceMemoryDecompressionFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_DECOMPRESSION_FEATURES_EXT'},
+                                       {   'VkPhysicalDeviceMemoryDecompressionPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_DECOMPRESSION_PROPERTIES_EXT'}],
     'VK_EXT_memory_priority': [   {   'VkPhysicalDeviceMemoryPriorityFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT'}],
     'VK_EXT_mesh_shader': [   {   'VkPhysicalDeviceMeshShaderFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT'},
                               {   'VkPhysicalDeviceMeshShaderPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT'}],
@@ -3580,19 +3720,23 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
     'VK_EXT_pipeline_protected_access': [   {   'VkPhysicalDevicePipelineProtectedAccessFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_PROTECTED_ACCESS_FEATURES'}],
     'VK_EXT_pipeline_robustness': [   {   'VkPhysicalDevicePipelineRobustnessFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES'},
                                       {   'VkPhysicalDevicePipelineRobustnessPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_PROPERTIES'}],
-    'VK_EXT_present_mode_fifo_latest_ready': [   {   'VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_EXT'}],
+    'VK_EXT_present_mode_fifo_latest_ready': [   {   'VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_KHR'}],
+    'VK_EXT_present_timing': [   {   'VkPhysicalDevicePresentTimingFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT'}],
     'VK_EXT_primitive_topology_list_restart': [   {   'VkPhysicalDevicePrimitiveTopologyListRestartFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIMITIVE_TOPOLOGY_LIST_RESTART_FEATURES_EXT'}],
     'VK_EXT_primitives_generated_query': [   {   'VkPhysicalDevicePrimitivesGeneratedQueryFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIMITIVES_GENERATED_QUERY_FEATURES_EXT'}],
     'VK_EXT_private_data': [   {   'VkPhysicalDevicePrivateDataFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIVATE_DATA_FEATURES'}],
     'VK_EXT_provoking_vertex': [   {   'VkPhysicalDeviceProvokingVertexFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT'},
                                    {   'VkPhysicalDeviceProvokingVertexPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_PROPERTIES_EXT'}],
     'VK_EXT_rasterization_order_attachment_access': [   {   'VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT'}],
+    'VK_EXT_ray_tracing_invocation_reorder': [   {   'VkPhysicalDeviceRayTracingInvocationReorderPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_PROPERTIES_EXT'},
+                                                 {   'VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_FEATURES_EXT'}],
     'VK_EXT_rgba10x6_formats': [   {   'VkPhysicalDeviceRGBA10X6FormatsFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RGBA10X6_FORMATS_FEATURES_EXT'}],
     'VK_EXT_robustness2': [   {   'VkPhysicalDeviceRobustness2FeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR'},
                               {   'VkPhysicalDeviceRobustness2PropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_PROPERTIES_KHR'}],
     'VK_EXT_sample_locations': [   {   'VkPhysicalDeviceSampleLocationsPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT'}],
     'VK_EXT_sampler_filter_minmax': [   {   'VkPhysicalDeviceSamplerFilterMinmaxPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_FILTER_MINMAX_PROPERTIES'}],
     'VK_EXT_scalar_block_layout': [   {   'VkPhysicalDeviceScalarBlockLayoutFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES'}],
+    'VK_EXT_shader_64bit_indexing': [   {   'VkPhysicalDeviceShader64BitIndexingFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_64_BIT_INDEXING_FEATURES_EXT'}],
     'VK_EXT_shader_atomic_float': [   {   'VkPhysicalDeviceShaderAtomicFloatFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT'}],
     'VK_EXT_shader_atomic_float2': [   {   'VkPhysicalDeviceShaderAtomicFloat2FeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_2_FEATURES_EXT'}],
     'VK_EXT_shader_demote_to_helper_invocation': [   {   'VkPhysicalDeviceShaderDemoteToHelperInvocationFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES'}],
@@ -3605,10 +3749,11 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
     'VK_EXT_shader_replicated_composites': [   {   'VkPhysicalDeviceShaderReplicatedCompositesFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_REPLICATED_COMPOSITES_FEATURES_EXT'}],
     'VK_EXT_shader_tile_image': [   {   'VkPhysicalDeviceShaderTileImageFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TILE_IMAGE_FEATURES_EXT'},
                                     {   'VkPhysicalDeviceShaderTileImagePropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TILE_IMAGE_PROPERTIES_EXT'}],
+    'VK_EXT_shader_uniform_buffer_unsized_array': [   {   'VkPhysicalDeviceShaderUniformBufferUnsizedArrayFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_UNIFORM_BUFFER_UNSIZED_ARRAY_FEATURES_EXT'}],
     'VK_EXT_subgroup_size_control': [   {   'VkPhysicalDeviceSubgroupSizeControlFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES'},
                                         {   'VkPhysicalDeviceSubgroupSizeControlPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES'}],
     'VK_EXT_subpass_merge_feedback': [   {   'VkPhysicalDeviceSubpassMergeFeedbackFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBPASS_MERGE_FEEDBACK_FEATURES_EXT'}],
-    'VK_EXT_swapchain_maintenance1': [   {   'VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT'}],
+    'VK_EXT_swapchain_maintenance1': [   {   'VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR'}],
     'VK_EXT_texel_buffer_alignment': [   {   'VkPhysicalDeviceTexelBufferAlignmentFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_FEATURES_EXT'},
                                          {   'VkPhysicalDeviceTexelBufferAlignmentPropertiesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES'}],
     'VK_EXT_texture_compression_astc_hdr': [   {   'VkPhysicalDeviceTextureCompressionASTCHDRFeaturesEXT': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXTURE_COMPRESSION_ASTC_HDR_FEATURES'}],
@@ -3638,6 +3783,8 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
                                              {   'VkPhysicalDeviceComputeShaderDerivativesPropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_PROPERTIES_KHR'}],
     'VK_KHR_cooperative_matrix': [   {   'VkPhysicalDeviceCooperativeMatrixFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR'},
                                      {   'VkPhysicalDeviceCooperativeMatrixPropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR'}],
+    'VK_KHR_copy_memory_indirect': [   {   'VkPhysicalDeviceCopyMemoryIndirectFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COPY_MEMORY_INDIRECT_FEATURES_KHR'},
+                                       {   'VkPhysicalDeviceCopyMemoryIndirectPropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COPY_MEMORY_INDIRECT_PROPERTIES_KHR'}],
     'VK_KHR_depth_clamp_zero_one': [   {   'VkPhysicalDeviceDepthClampZeroOneFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLAMP_ZERO_ONE_FEATURES_KHR'}],
     'VK_KHR_depth_stencil_resolve': [   {   'VkPhysicalDeviceDepthStencilResolvePropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES'}],
     'VK_KHR_driver_properties': [   {   'VkPhysicalDeviceDriverPropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES'}],
@@ -3655,6 +3802,8 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
     'VK_KHR_index_type_uint8': [   {   'VkPhysicalDeviceIndexTypeUint8FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES'}],
     'VK_KHR_line_rasterization': [   {   'VkPhysicalDeviceLineRasterizationFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES'},
                                      {   'VkPhysicalDeviceLineRasterizationPropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_PROPERTIES'}],
+    'VK_KHR_maintenance10': [   {   'VkPhysicalDeviceMaintenance10FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_10_FEATURES_KHR'},
+                                {   'VkPhysicalDeviceMaintenance10PropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_10_PROPERTIES_KHR'}],
     'VK_KHR_maintenance2': [   {   'VkPhysicalDevicePointClippingPropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_POINT_CLIPPING_PROPERTIES'}],
     'VK_KHR_maintenance3': [   {   'VkPhysicalDeviceMaintenance3PropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES'}],
     'VK_KHR_maintenance4': [   {   'VkPhysicalDeviceMaintenance4FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES'},
@@ -3678,6 +3827,7 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
     'VK_KHR_pipeline_executable_properties': [   {   'VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR'}],
     'VK_KHR_present_id': [   {   'VkPhysicalDevicePresentIdFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR'}],
     'VK_KHR_present_id2': [   {   'VkPhysicalDevicePresentId2FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR'}],
+    'VK_KHR_present_mode_fifo_latest_ready': [   {   'VkPhysicalDevicePresentModeFifoLatestReadyFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_KHR'}],
     'VK_KHR_present_wait': [   {   'VkPhysicalDevicePresentWaitFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR'}],
     'VK_KHR_present_wait2': [   {   'VkPhysicalDevicePresentWait2FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR'}],
     'VK_KHR_push_descriptor': [   {   'VkPhysicalDevicePushDescriptorPropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES'}],
@@ -3698,6 +3848,7 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
                                       {   'VkPhysicalDeviceFloat16Int8FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES'}],
     'VK_KHR_shader_float_controls': [   {   'VkPhysicalDeviceFloatControlsPropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES'}],
     'VK_KHR_shader_float_controls2': [   {   'VkPhysicalDeviceShaderFloatControls2FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT_CONTROLS_2_FEATURES'}],
+    'VK_KHR_shader_fma': [   {   'VkPhysicalDeviceShaderFmaFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FMA_FEATURES_KHR'}],
     'VK_KHR_shader_integer_dot_product': [   {   'VkPhysicalDeviceShaderIntegerDotProductFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES'},
                                              {   'VkPhysicalDeviceShaderIntegerDotProductPropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_PROPERTIES'}],
     'VK_KHR_shader_maximal_reconvergence': [   {   'VkPhysicalDeviceShaderMaximalReconvergenceFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MAXIMAL_RECONVERGENCE_FEATURES_KHR'}],
@@ -3707,6 +3858,8 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
     'VK_KHR_shader_subgroup_rotate': [   {   'VkPhysicalDeviceShaderSubgroupRotateFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_ROTATE_FEATURES'}],
     'VK_KHR_shader_subgroup_uniform_control_flow': [   {   'VkPhysicalDeviceShaderSubgroupUniformControlFlowFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_UNIFORM_CONTROL_FLOW_FEATURES_KHR'}],
     'VK_KHR_shader_terminate_invocation': [   {   'VkPhysicalDeviceShaderTerminateInvocationFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TERMINATE_INVOCATION_FEATURES'}],
+    'VK_KHR_shader_untyped_pointers': [   {   'VkPhysicalDeviceShaderUntypedPointersFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_UNTYPED_POINTERS_FEATURES_KHR'}],
+    'VK_KHR_swapchain_maintenance1': [   {   'VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR'}],
     'VK_KHR_synchronization2': [   {   'VkPhysicalDeviceSynchronization2FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES'}],
     'VK_KHR_timeline_semaphore': [   {   'VkPhysicalDeviceTimelineSemaphoreFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES'},
                                      {   'VkPhysicalDeviceTimelineSemaphorePropertiesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_PROPERTIES'}],
@@ -3718,6 +3871,7 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
                                            {   'VkPhysicalDeviceVertexAttributeDivisorFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES'}],
     'VK_KHR_video_decode_vp9': [   {   'VkPhysicalDeviceVideoDecodeVP9FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_DECODE_VP9_FEATURES_KHR'}],
     'VK_KHR_video_encode_av1': [   {   'VkPhysicalDeviceVideoEncodeAV1FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_AV1_FEATURES_KHR'}],
+    'VK_KHR_video_encode_intra_refresh': [   {   'VkPhysicalDeviceVideoEncodeIntraRefreshFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_INTRA_REFRESH_FEATURES_KHR'}],
     'VK_KHR_video_encode_quantization_map': [   {   'VkPhysicalDeviceVideoEncodeQuantizationMapFeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_QUANTIZATION_MAP_FEATURES_KHR'}],
     'VK_KHR_video_maintenance1': [   {   'VkPhysicalDeviceVideoMaintenance1FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_MAINTENANCE_1_FEATURES_KHR'}],
     'VK_KHR_video_maintenance2': [   {   'VkPhysicalDeviceVideoMaintenance2FeaturesKHR': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_MAINTENANCE_2_FEATURES_KHR'}],
@@ -3739,7 +3893,7 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
     'VK_NV_cooperative_vector': [   {   'VkPhysicalDeviceCooperativeVectorPropertiesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_VECTOR_PROPERTIES_NV'},
                                     {   'VkPhysicalDeviceCooperativeVectorFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_VECTOR_FEATURES_NV'}],
     'VK_NV_copy_memory_indirect': [   {   'VkPhysicalDeviceCopyMemoryIndirectFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COPY_MEMORY_INDIRECT_FEATURES_NV'},
-                                      {   'VkPhysicalDeviceCopyMemoryIndirectPropertiesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COPY_MEMORY_INDIRECT_PROPERTIES_NV'}],
+                                      {   'VkPhysicalDeviceCopyMemoryIndirectPropertiesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COPY_MEMORY_INDIRECT_PROPERTIES_KHR'}],
     'VK_NV_corner_sampled_image': [   {   'VkPhysicalDeviceCornerSampledImageFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CORNER_SAMPLED_IMAGE_FEATURES_NV'}],
     'VK_NV_coverage_reduction_mode': [   {   'VkPhysicalDeviceCoverageReductionModeFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COVERAGE_REDUCTION_MODE_FEATURES_NV'}],
     'VK_NV_dedicated_allocation_image_aliasing': [   {   'VkPhysicalDeviceDedicatedAllocationImageAliasingFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEDICATED_ALLOCATION_IMAGE_ALIASING_FEATURES_NV'}],
@@ -3752,12 +3906,13 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
                                                {   'VkPhysicalDeviceExtendedSparseAddressSpacePropertiesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_SPARSE_ADDRESS_SPACE_PROPERTIES_NV'}],
     'VK_NV_external_compute_queue': [   {   'VkPhysicalDeviceExternalComputeQueuePropertiesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_COMPUTE_QUEUE_PROPERTIES_NV'}],
     'VK_NV_external_memory_rdma': [   {   'VkPhysicalDeviceExternalMemoryRDMAFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_RDMA_FEATURES_NV'}],
+    'VK_NV_fragment_shader_barycentric': [   {   'VkPhysicalDeviceFragmentShaderBarycentricFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR'}],
     'VK_NV_fragment_shading_rate_enums': [   {   'VkPhysicalDeviceFragmentShadingRateEnumsFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_ENUMS_FEATURES_NV'},
                                              {   'VkPhysicalDeviceFragmentShadingRateEnumsPropertiesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_ENUMS_PROPERTIES_NV'}],
     'VK_NV_inherited_viewport_scissor': [   {   'VkPhysicalDeviceInheritedViewportScissorFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INHERITED_VIEWPORT_SCISSOR_FEATURES_NV'}],
     'VK_NV_linear_color_attachment': [   {   'VkPhysicalDeviceLinearColorAttachmentFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINEAR_COLOR_ATTACHMENT_FEATURES_NV'}],
-    'VK_NV_memory_decompression': [   {   'VkPhysicalDeviceMemoryDecompressionFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_DECOMPRESSION_FEATURES_NV'},
-                                      {   'VkPhysicalDeviceMemoryDecompressionPropertiesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_DECOMPRESSION_PROPERTIES_NV'}],
+    'VK_NV_memory_decompression': [   {   'VkPhysicalDeviceMemoryDecompressionFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_DECOMPRESSION_FEATURES_EXT'},
+                                      {   'VkPhysicalDeviceMemoryDecompressionPropertiesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_DECOMPRESSION_PROPERTIES_EXT'}],
     'VK_NV_mesh_shader': [   {   'VkPhysicalDeviceMeshShaderFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_NV'},
                              {   'VkPhysicalDeviceMeshShaderPropertiesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_NV'}],
     'VK_NV_optical_flow': [   {   'VkPhysicalDeviceOpticalFlowFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPTICAL_FLOW_FEATURES_NV'},
@@ -3781,6 +3936,7 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
                                     {   'VkPhysicalDeviceShaderSMBuiltinsFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SM_BUILTINS_FEATURES_NV'}],
     'VK_NV_shading_rate_image': [   {   'VkPhysicalDeviceShadingRateImageFeaturesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADING_RATE_IMAGE_FEATURES_NV'},
                                     {   'VkPhysicalDeviceShadingRateImagePropertiesNV': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADING_RATE_IMAGE_PROPERTIES_NV'}],
+    'VK_QCOM_data_graph_model': [   {   'VkPhysicalDeviceDataGraphModelFeaturesQCOM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DATA_GRAPH_MODEL_FEATURES_QCOM'}],
     'VK_QCOM_filter_cubic_clamp': [   {   'VkPhysicalDeviceCubicClampFeaturesQCOM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUBIC_CLAMP_FEATURES_QCOM'}],
     'VK_QCOM_filter_cubic_weights': [   {   'VkPhysicalDeviceCubicWeightsFeaturesQCOM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUBIC_WEIGHTS_FEATURES_QCOM'}],
     'VK_QCOM_fragment_density_map_offset': [   {   'VkPhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_DENSITY_MAP_OFFSET_FEATURES_EXT'},
@@ -3798,8 +3954,12 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
                                 {   'VkPhysicalDeviceTileShadingPropertiesQCOM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TILE_SHADING_PROPERTIES_QCOM'}],
     'VK_QCOM_ycbcr_degamma': [   {   'VkPhysicalDeviceYcbcrDegammaFeaturesQCOM': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_YCBCR_DEGAMMA_FEATURES_QCOM'}],
     'VK_SEC_amigo_profiling': [   {   'VkPhysicalDeviceAmigoProfilingFeaturesSEC': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_AMIGO_PROFILING_FEATURES_SEC'}],
+    'VK_SEC_pipeline_cache_incremental_mode': [   {   'VkPhysicalDevicePipelineCacheIncrementalModeFeaturesSEC': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CACHE_INCREMENTAL_MODE_FEATURES_SEC'}],
     'VK_VALVE_descriptor_set_host_mapping': [   {   'VkPhysicalDeviceDescriptorSetHostMappingFeaturesVALVE': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_SET_HOST_MAPPING_FEATURES_VALVE'}],
-    'VK_VALVE_mutable_descriptor_type': [   {   'VkPhysicalDeviceMutableDescriptorTypeFeaturesVALVE': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT'}]}}
+    'VK_VALVE_fragment_density_map_layered': [   {   'VkPhysicalDeviceFragmentDensityMapLayeredFeaturesVALVE': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_DENSITY_MAP_LAYERED_FEATURES_VALVE'},
+                                                 {   'VkPhysicalDeviceFragmentDensityMapLayeredPropertiesVALVE': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_DENSITY_MAP_LAYERED_PROPERTIES_VALVE'}],
+    'VK_VALVE_mutable_descriptor_type': [   {   'VkPhysicalDeviceMutableDescriptorTypeFeaturesVALVE': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT'}],
+    'VK_VALVE_video_encode_rgb_conversion': [   {   'VkPhysicalDeviceVideoEncodeRgbConversionFeaturesVALVE': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_RGB_CONVERSION_FEATURES_VALVE'}]}}
 
 # --- Vulkan Feature to Struct Mappings ---
 # VULKAN_VERSIONS_AND_STRUCTS_MAPPING: Maps API features (e.g., "VK_API_VERSION_1_1")
@@ -3814,78 +3974,78 @@ VULKAN_EXTENSIONS_AND_STRUCTS_MAPPING = {"extensions":
 # VK_VERSION_1_0" is empty as it does not map to any structure which passes our structure-filter criteria.
 # We have hardcoded the code-block for VK_VERSION_1_0 in vkjson_generator.py
 # Format: {feature_name: [{struct_name: sType_enum_value}, ...]}
-VULKAN_VERSIONS_AND_STRUCTS_MAPPING = {   'VK_VERSION_1_0': [],
-    'VK_VERSION_1_1': [   {   'VkPhysicalDeviceSubgroupProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES'},
-                          {   'VkPhysicalDevice16BitStorageFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES'},
-                          {   'VkPhysicalDevicePointClippingProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_POINT_CLIPPING_PROPERTIES'},
-                          {   'VkPhysicalDeviceMultiviewFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES'},
-                          {   'VkPhysicalDeviceMultiviewProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES'},
-                          {   'VkPhysicalDeviceVariablePointerFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES'},
-                          {   'VkPhysicalDeviceVariablePointersFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES'},
-                          {   'VkPhysicalDeviceProtectedMemoryFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES'},
-                          {   'VkPhysicalDeviceProtectedMemoryProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_PROPERTIES'},
-                          {   'VkPhysicalDeviceSamplerYcbcrConversionFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES'},
-                          {   'VkPhysicalDeviceIDProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES'},
-                          {   'VkPhysicalDeviceMaintenance3Properties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES'},
-                          {   'VkPhysicalDeviceShaderDrawParameterFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES'},
-                          {   'VkPhysicalDeviceShaderDrawParametersFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES'}],
-    'VK_VERSION_1_2': [   {   'VkPhysicalDevice8BitStorageFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES'},
-                          {   'VkPhysicalDeviceDriverProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES'},
-                          {   'VkPhysicalDeviceShaderAtomicInt64Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES'},
-                          {   'VkPhysicalDeviceShaderFloat16Int8Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES'},
-                          {   'VkPhysicalDeviceFloatControlsProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES'},
-                          {   'VkPhysicalDeviceDescriptorIndexingFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES'},
-                          {   'VkPhysicalDeviceDescriptorIndexingProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES'},
-                          {   'VkPhysicalDeviceDepthStencilResolveProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES'},
-                          {   'VkPhysicalDeviceScalarBlockLayoutFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES'},
-                          {   'VkPhysicalDeviceSamplerFilterMinmaxProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_FILTER_MINMAX_PROPERTIES'},
-                          {   'VkPhysicalDeviceVulkanMemoryModelFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES'},
-                          {   'VkPhysicalDeviceImagelessFramebufferFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGELESS_FRAMEBUFFER_FEATURES'},
-                          {   'VkPhysicalDeviceUniformBufferStandardLayoutFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFORM_BUFFER_STANDARD_LAYOUT_FEATURES'},
-                          {   'VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_EXTENDED_TYPES_FEATURES'},
-                          {   'VkPhysicalDeviceSeparateDepthStencilLayoutsFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SEPARATE_DEPTH_STENCIL_LAYOUTS_FEATURES'},
-                          {   'VkPhysicalDeviceHostQueryResetFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES'},
-                          {   'VkPhysicalDeviceTimelineSemaphoreFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES'},
-                          {   'VkPhysicalDeviceTimelineSemaphoreProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_PROPERTIES'},
-                          {   'VkPhysicalDeviceBufferDeviceAddressFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES'}],
-    'VK_VERSION_1_3': [   {   'VkPhysicalDeviceShaderTerminateInvocationFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TERMINATE_INVOCATION_FEATURES'},
-                          {   'VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES'},
-                          {   'VkPhysicalDevicePrivateDataFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIVATE_DATA_FEATURES'},
-                          {   'VkPhysicalDevicePipelineCreationCacheControlFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES'},
-                          {   'VkPhysicalDeviceSynchronization2Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES'},
-                          {   'VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ZERO_INITIALIZE_WORKGROUP_MEMORY_FEATURES'},
-                          {   'VkPhysicalDeviceImageRobustnessFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_ROBUSTNESS_FEATURES'},
-                          {   'VkPhysicalDeviceSubgroupSizeControlFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES'},
-                          {   'VkPhysicalDeviceSubgroupSizeControlProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES'},
-                          {   'VkPhysicalDeviceInlineUniformBlockFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_FEATURES'},
-                          {   'VkPhysicalDeviceInlineUniformBlockProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_PROPERTIES'},
-                          {   'VkPhysicalDeviceTextureCompressionASTCHDRFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXTURE_COMPRESSION_ASTC_HDR_FEATURES'},
-                          {   'VkPhysicalDeviceDynamicRenderingFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES'},
-                          {   'VkPhysicalDeviceShaderIntegerDotProductFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES'},
-                          {   'VkPhysicalDeviceShaderIntegerDotProductProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_PROPERTIES'},
-                          {   'VkPhysicalDeviceTexelBufferAlignmentProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES'},
-                          {   'VkPhysicalDeviceMaintenance4Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES'},
-                          {   'VkPhysicalDeviceMaintenance4Properties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES'}],
-    'VK_VERSION_1_4': [   {   'VkPhysicalDeviceGlobalPriorityQueryFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GLOBAL_PRIORITY_QUERY_FEATURES'},
-                          {   'VkPhysicalDeviceShaderSubgroupRotateFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_ROTATE_FEATURES'},
-                          {   'VkPhysicalDeviceShaderFloatControls2Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT_CONTROLS_2_FEATURES'},
-                          {   'VkPhysicalDeviceShaderExpectAssumeFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_EXPECT_ASSUME_FEATURES'},
-                          {   'VkPhysicalDeviceLineRasterizationFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES'},
-                          {   'VkPhysicalDeviceLineRasterizationProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_PROPERTIES'},
-                          {   'VkPhysicalDeviceVertexAttributeDivisorProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES'},
-                          {   'VkPhysicalDeviceVertexAttributeDivisorFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES'},
-                          {   'VkPhysicalDeviceIndexTypeUint8Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES'},
-                          {   'VkPhysicalDeviceMaintenance5Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES'},
-                          {   'VkPhysicalDeviceMaintenance5Properties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_PROPERTIES'},
-                          {   'VkPhysicalDevicePushDescriptorProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES'},
-                          {   'VkPhysicalDeviceDynamicRenderingLocalReadFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES'},
-                          {   'VkPhysicalDeviceMaintenance6Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES'},
-                          {   'VkPhysicalDeviceMaintenance6Properties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_PROPERTIES'},
-                          {   'VkPhysicalDevicePipelineProtectedAccessFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_PROTECTED_ACCESS_FEATURES'},
-                          {   'VkPhysicalDevicePipelineRobustnessFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES'},
-                          {   'VkPhysicalDevicePipelineRobustnessProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_PROPERTIES'},
-                          {   'VkPhysicalDeviceHostImageCopyFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_FEATURES'},
-                          {   'VkPhysicalDeviceHostImageCopyProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_PROPERTIES'}]}
+VULKAN_VERSIONS_AND_STRUCTS_MAPPING = {   '1_0': [],
+    '1_1': [   {   'VkPhysicalDevice16BitStorageFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES'},
+               {'VkPhysicalDeviceIDProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES'},
+               {   'VkPhysicalDeviceMaintenance3Properties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES'},
+               {   'VkPhysicalDeviceMultiviewFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES'},
+               {   'VkPhysicalDeviceMultiviewProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES'},
+               {   'VkPhysicalDevicePointClippingProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_POINT_CLIPPING_PROPERTIES'},
+               {   'VkPhysicalDeviceProtectedMemoryFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES'},
+               {   'VkPhysicalDeviceProtectedMemoryProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_PROPERTIES'},
+               {   'VkPhysicalDeviceSamplerYcbcrConversionFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES'},
+               {   'VkPhysicalDeviceShaderDrawParameterFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES'},
+               {   'VkPhysicalDeviceShaderDrawParametersFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES'},
+               {   'VkPhysicalDeviceSubgroupProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES'},
+               {   'VkPhysicalDeviceVariablePointerFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES'},
+               {   'VkPhysicalDeviceVariablePointersFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES'}],
+    '1_2': [   {   'VkPhysicalDevice8BitStorageFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES'},
+               {   'VkPhysicalDeviceBufferDeviceAddressFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES'},
+               {   'VkPhysicalDeviceDepthStencilResolveProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES'},
+               {   'VkPhysicalDeviceDescriptorIndexingFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES'},
+               {   'VkPhysicalDeviceDescriptorIndexingProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES'},
+               {   'VkPhysicalDeviceDriverProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES'},
+               {   'VkPhysicalDeviceFloatControlsProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES'},
+               {   'VkPhysicalDeviceHostQueryResetFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES'},
+               {   'VkPhysicalDeviceImagelessFramebufferFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGELESS_FRAMEBUFFER_FEATURES'},
+               {   'VkPhysicalDeviceSamplerFilterMinmaxProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_FILTER_MINMAX_PROPERTIES'},
+               {   'VkPhysicalDeviceScalarBlockLayoutFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES'},
+               {   'VkPhysicalDeviceSeparateDepthStencilLayoutsFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SEPARATE_DEPTH_STENCIL_LAYOUTS_FEATURES'},
+               {   'VkPhysicalDeviceShaderAtomicInt64Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES'},
+               {   'VkPhysicalDeviceShaderFloat16Int8Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES'},
+               {   'VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_EXTENDED_TYPES_FEATURES'},
+               {   'VkPhysicalDeviceTimelineSemaphoreFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES'},
+               {   'VkPhysicalDeviceTimelineSemaphoreProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_PROPERTIES'},
+               {   'VkPhysicalDeviceUniformBufferStandardLayoutFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFORM_BUFFER_STANDARD_LAYOUT_FEATURES'},
+               {   'VkPhysicalDeviceVulkanMemoryModelFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES'}],
+    '1_3': [   {   'VkPhysicalDeviceDynamicRenderingFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES'},
+               {   'VkPhysicalDeviceImageRobustnessFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_ROBUSTNESS_FEATURES'},
+               {   'VkPhysicalDeviceInlineUniformBlockFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_FEATURES'},
+               {   'VkPhysicalDeviceInlineUniformBlockProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_PROPERTIES'},
+               {   'VkPhysicalDeviceMaintenance4Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES'},
+               {   'VkPhysicalDeviceMaintenance4Properties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES'},
+               {   'VkPhysicalDevicePipelineCreationCacheControlFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES'},
+               {   'VkPhysicalDevicePrivateDataFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIVATE_DATA_FEATURES'},
+               {   'VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES'},
+               {   'VkPhysicalDeviceShaderIntegerDotProductFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES'},
+               {   'VkPhysicalDeviceShaderIntegerDotProductProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_PROPERTIES'},
+               {   'VkPhysicalDeviceShaderTerminateInvocationFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TERMINATE_INVOCATION_FEATURES'},
+               {   'VkPhysicalDeviceSubgroupSizeControlFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES'},
+               {   'VkPhysicalDeviceSubgroupSizeControlProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES'},
+               {   'VkPhysicalDeviceSynchronization2Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES'},
+               {   'VkPhysicalDeviceTexelBufferAlignmentProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES'},
+               {   'VkPhysicalDeviceTextureCompressionASTCHDRFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXTURE_COMPRESSION_ASTC_HDR_FEATURES'},
+               {   'VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ZERO_INITIALIZE_WORKGROUP_MEMORY_FEATURES'}],
+    '1_4': [   {   'VkPhysicalDeviceDynamicRenderingLocalReadFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES'},
+               {   'VkPhysicalDeviceGlobalPriorityQueryFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GLOBAL_PRIORITY_QUERY_FEATURES'},
+               {   'VkPhysicalDeviceHostImageCopyFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_FEATURES'},
+               {   'VkPhysicalDeviceHostImageCopyProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_PROPERTIES'},
+               {   'VkPhysicalDeviceIndexTypeUint8Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES'},
+               {   'VkPhysicalDeviceLineRasterizationFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES'},
+               {   'VkPhysicalDeviceLineRasterizationProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_PROPERTIES'},
+               {   'VkPhysicalDeviceMaintenance5Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES'},
+               {   'VkPhysicalDeviceMaintenance5Properties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_PROPERTIES'},
+               {   'VkPhysicalDeviceMaintenance6Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES'},
+               {   'VkPhysicalDeviceMaintenance6Properties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_PROPERTIES'},
+               {   'VkPhysicalDevicePipelineProtectedAccessFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_PROTECTED_ACCESS_FEATURES'},
+               {   'VkPhysicalDevicePipelineRobustnessFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES'},
+               {   'VkPhysicalDevicePipelineRobustnessProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_PROPERTIES'},
+               {   'VkPhysicalDevicePushDescriptorProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES'},
+               {   'VkPhysicalDeviceShaderExpectAssumeFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_EXPECT_ASSUME_FEATURES'},
+               {   'VkPhysicalDeviceShaderFloatControls2Features': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT_CONTROLS_2_FEATURES'},
+               {   'VkPhysicalDeviceShaderSubgroupRotateFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_ROTATE_FEATURES'},
+               {   'VkPhysicalDeviceVertexAttributeDivisorFeatures': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES'},
+               {   'VkPhysicalDeviceVertexAttributeDivisorProperties': 'VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES'}]}
 
 
 # --- Extension Independent Structs ---
@@ -4053,7 +4213,9 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceCooperativeMatrixPropertiesNV': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceCooperativeVectorFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceCooperativeVectorPropertiesNV': 'VkPhysicalDeviceProperties2',
+    'VkPhysicalDeviceCopyMemoryIndirectFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceCopyMemoryIndirectFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceCopyMemoryIndirectPropertiesKHR': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceCopyMemoryIndirectPropertiesNV': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceCornerSampledImageFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceCoverageReductionModeFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4061,6 +4223,9 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceCubicWeightsFeaturesQCOM': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceCustomBorderColorFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceCustomBorderColorPropertiesEXT': 'VkPhysicalDeviceProperties2',
+    'VkPhysicalDeviceCustomResolveFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceDataGraphFeaturesARM': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceDataGraphModelFeaturesQCOM': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceDedicatedAllocationImageAliasingFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceDepthBiasControlFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceDepthClampControlFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4117,6 +4282,8 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceFragmentDensityMap2FeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceFragmentDensityMap2PropertiesEXT': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceFragmentDensityMapFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceFragmentDensityMapLayeredFeaturesVALVE': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceFragmentDensityMapLayeredPropertiesVALVE': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceFragmentDensityMapOffsetFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceFragmentDensityMapOffsetPropertiesEXT': 'VkPhysicalDeviceProperties2',
@@ -4181,6 +4348,8 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceLineRasterizationPropertiesEXT': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceLineRasterizationPropertiesKHR': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceLinearColorAttachmentFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceMaintenance10FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceMaintenance10PropertiesKHR': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceMaintenance3Properties': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceMaintenance3PropertiesKHR': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceMaintenance4Features': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4202,7 +4371,9 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceMaintenance9PropertiesKHR': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceMapMemoryPlacedFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceMapMemoryPlacedPropertiesEXT': 'VkPhysicalDeviceProperties2',
+    'VkPhysicalDeviceMemoryDecompressionFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceMemoryDecompressionFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceMemoryDecompressionPropertiesEXT': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceMemoryDecompressionPropertiesNV': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceMemoryPriorityFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceMeshShaderFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4233,10 +4404,13 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDevicePartitionedAccelerationStructureFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePartitionedAccelerationStructurePropertiesNV': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDevicePerStageDescriptorSetFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDevicePerformanceCountersByRegionFeaturesARM': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDevicePerformanceCountersByRegionPropertiesARM': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDevicePerformanceQueryFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePerformanceQueryPropertiesKHR': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDevicePipelineBinaryFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePipelineBinaryPropertiesKHR': 'VkPhysicalDeviceProperties2',
+    'VkPhysicalDevicePipelineCacheIncrementalModeFeaturesSEC': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePipelineCreationCacheControlFeatures': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePipelineCreationCacheControlFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4255,6 +4429,8 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDevicePresentId2FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePresentIdFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDevicePresentModeFifoLatestReadyFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDevicePresentTimingFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePresentWait2FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePresentWaitFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDevicePrimitiveTopologyListRestartFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4272,7 +4448,9 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceRawAccessChainsFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceRayQueryFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceRayTracingInvocationReorderFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceRayTracingInvocationReorderPropertiesEXT': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceRayTracingInvocationReorderPropertiesNV': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceRayTracingLinearSweptSpheresFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4301,6 +4479,7 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceSchedulingControlsPropertiesARM': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceSeparateDepthStencilLayoutsFeatures': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceSeparateDepthStencilLayoutsFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceShader64BitIndexingFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShaderAtomicFloat16VectorFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShaderAtomicFloat2FeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShaderAtomicFloatFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4325,6 +4504,7 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceShaderFloat8FeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShaderFloatControls2Features': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShaderFloatControls2FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceShaderFmaFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShaderImageFootprintFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShaderIntegerDotProductFeatures': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4351,6 +4531,8 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceShaderTerminateInvocationFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShaderTileImageFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShaderTileImagePropertiesEXT': 'VkPhysicalDeviceProperties2',
+    'VkPhysicalDeviceShaderUniformBufferUnsizedArrayFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceShaderUntypedPointersFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShadingRateImageFeaturesNV': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceShadingRateImagePropertiesNV': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceSubgroupProperties': 'VkPhysicalDeviceProperties2',
@@ -4362,6 +4544,7 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceSubpassShadingFeaturesHUAWEI': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceSubpassShadingPropertiesHUAWEI': 'VkPhysicalDeviceProperties2',
     'VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceSynchronization2Features': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceSynchronization2FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceTensorFeaturesARM': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4399,7 +4582,9 @@ STRUCT_EXTENDS_MAPPING = {   'VkPhysicalDevice16BitStorageFeatures': 'VkPhysical
     'VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceVideoDecodeVP9FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceVideoEncodeAV1FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceVideoEncodeIntraRefreshFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceVideoEncodeQuantizationMapFeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
+    'VkPhysicalDeviceVideoEncodeRgbConversionFeaturesVALVE': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceVideoMaintenance1FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceVideoMaintenance2FeaturesKHR': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
     'VkPhysicalDeviceVulkan11Features': 'VkPhysicalDeviceFeatures2,VkDeviceCreateInfo',
@@ -4703,8 +4888,8 @@ ENUM_TRAITS_MAPPING = {   'VkImageLayout': {   'VK_IMAGE_LAYOUT_UNDEFINED': '0',
                     'VK_FORMAT_R14X2G14X2B14X2A14X2_UNORM_4PACK16_ARM': '1000609011',
                     'VK_FORMAT_G14X2_B14X2R14X2_2PLANE_420_UNORM_3PACK16_ARM': '1000609012',
                     'VK_FORMAT_G14X2_B14X2R14X2_2PLANE_422_UNORM_3PACK16_ARM': '1000609013'},
-    'VkRayTracingInvocationReorderModeNV': {   'VK_RAY_TRACING_INVOCATION_REORDER_MODE_NONE_NV': '0',
-                                               'VK_RAY_TRACING_INVOCATION_REORDER_MODE_REORDER_NV': '1'},
+    'VkRayTracingInvocationReorderModeEXT': {   'VK_RAY_TRACING_INVOCATION_REORDER_MODE_NONE_EXT': '0',
+                                                'VK_RAY_TRACING_INVOCATION_REORDER_MODE_REORDER_EXT': '1'},
     'VkSampleCountFlagBits': {   'VK_SAMPLE_COUNT_1_BIT': '0',
                                  'VK_SAMPLE_COUNT_2_BIT': '1',
                                  'VK_SAMPLE_COUNT_4_BIT': '2',
@@ -4758,7 +4943,8 @@ ENUM_TRAITS_MAPPING = {   'VkImageLayout': {   'VK_IMAGE_LAYOUT_UNDEFINED': '0',
                       'VK_DRIVER_ID_MESA_NVK': '24',
                       'VK_DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA': '25',
                       'VK_DRIVER_ID_MESA_HONEYKRISP': '26',
-                      'VK_DRIVER_ID_VULKAN_SC_EMULATION_ON_VULKAN': '27'},
+                      'VK_DRIVER_ID_VULKAN_SC_EMULATION_ON_VULKAN': '27',
+                      'VK_DRIVER_ID_MESA_KOSMICKRISP': '28'},
     'VkShaderFloatControlsIndependence': {   'VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_32_BIT_ONLY': '0',
                                              'VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL': '1',
                                              'VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE': '2'},
@@ -4782,62 +4968,62 @@ ENUM_TRAITS_MAPPING = {   'VkImageLayout': {   'VK_IMAGE_LAYOUT_UNDEFINED': '0',
 
 
 # --- VK Format Mapping ---
-VK_FORMAT_MAPPING = {   'VK_VERSION_1_1': [   ('VK_FORMAT_G8B8G8R8_422_UNORM', 1000156000),
-                          ('VK_FORMAT_B8G8R8G8_422_UNORM', 1000156001),
-                          ('VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM', 1000156002),
-                          ('VK_FORMAT_G8_B8R8_2PLANE_420_UNORM', 1000156003),
-                          ('VK_FORMAT_G8_B8_R8_3PLANE_422_UNORM', 1000156004),
-                          ('VK_FORMAT_G8_B8R8_2PLANE_422_UNORM', 1000156005),
-                          ('VK_FORMAT_G8_B8_R8_3PLANE_444_UNORM', 1000156006),
-                          ('VK_FORMAT_R10X6_UNORM_PACK16', 1000156007),
-                          ('VK_FORMAT_R10X6G10X6_UNORM_2PACK16', 1000156008),
-                          ('VK_FORMAT_R10X6G10X6B10X6A10X6_UNORM_4PACK16', 1000156009),
-                          ('VK_FORMAT_G10X6B10X6G10X6R10X6_422_UNORM_4PACK16', 1000156010),
-                          ('VK_FORMAT_B10X6G10X6R10X6G10X6_422_UNORM_4PACK16', 1000156011),
-                          ('VK_FORMAT_G10X6_B10X6_R10X6_3PLANE_420_UNORM_3PACK16', 1000156012),
-                          ('VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16', 1000156013),
-                          ('VK_FORMAT_G10X6_B10X6_R10X6_3PLANE_422_UNORM_3PACK16', 1000156014),
-                          ('VK_FORMAT_G10X6_B10X6R10X6_2PLANE_422_UNORM_3PACK16', 1000156015),
-                          ('VK_FORMAT_G10X6_B10X6_R10X6_3PLANE_444_UNORM_3PACK16', 1000156016),
-                          ('VK_FORMAT_R12X4_UNORM_PACK16', 1000156017),
-                          ('VK_FORMAT_R12X4G12X4_UNORM_2PACK16', 1000156018),
-                          ('VK_FORMAT_R12X4G12X4B12X4A12X4_UNORM_4PACK16', 1000156019),
-                          ('VK_FORMAT_G12X4B12X4G12X4R12X4_422_UNORM_4PACK16', 1000156020),
-                          ('VK_FORMAT_B12X4G12X4R12X4G12X4_422_UNORM_4PACK16', 1000156021),
-                          ('VK_FORMAT_G12X4_B12X4_R12X4_3PLANE_420_UNORM_3PACK16', 1000156022),
-                          ('VK_FORMAT_G12X4_B12X4R12X4_2PLANE_420_UNORM_3PACK16', 1000156023),
-                          ('VK_FORMAT_G12X4_B12X4_R12X4_3PLANE_422_UNORM_3PACK16', 1000156024),
-                          ('VK_FORMAT_G12X4_B12X4R12X4_2PLANE_422_UNORM_3PACK16', 1000156025),
-                          ('VK_FORMAT_G12X4_B12X4_R12X4_3PLANE_444_UNORM_3PACK16', 1000156026),
-                          ('VK_FORMAT_G16B16G16R16_422_UNORM', 1000156027),
-                          ('VK_FORMAT_B16G16R16G16_422_UNORM', 1000156028),
-                          ('VK_FORMAT_G16_B16_R16_3PLANE_420_UNORM', 1000156029),
-                          ('VK_FORMAT_G16_B16R16_2PLANE_420_UNORM', 1000156030),
-                          ('VK_FORMAT_G16_B16_R16_3PLANE_422_UNORM', 1000156031),
-                          ('VK_FORMAT_G16_B16R16_2PLANE_422_UNORM', 1000156032),
-                          ('VK_FORMAT_G16_B16_R16_3PLANE_444_UNORM', 1000156033)],
-    'VK_VERSION_1_3': [   ('VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK', 1000066000),
-                          ('VK_FORMAT_ASTC_5x4_SFLOAT_BLOCK', 1000066001),
-                          ('VK_FORMAT_ASTC_5x5_SFLOAT_BLOCK', 1000066002),
-                          ('VK_FORMAT_ASTC_6x5_SFLOAT_BLOCK', 1000066003),
-                          ('VK_FORMAT_ASTC_6x6_SFLOAT_BLOCK', 1000066004),
-                          ('VK_FORMAT_ASTC_8x5_SFLOAT_BLOCK', 1000066005),
-                          ('VK_FORMAT_ASTC_8x6_SFLOAT_BLOCK', 1000066006),
-                          ('VK_FORMAT_ASTC_8x8_SFLOAT_BLOCK', 1000066007),
-                          ('VK_FORMAT_ASTC_10x5_SFLOAT_BLOCK', 1000066008),
-                          ('VK_FORMAT_ASTC_10x6_SFLOAT_BLOCK', 1000066009),
-                          ('VK_FORMAT_ASTC_10x8_SFLOAT_BLOCK', 1000066010),
-                          ('VK_FORMAT_ASTC_10x10_SFLOAT_BLOCK', 1000066011),
-                          ('VK_FORMAT_ASTC_12x10_SFLOAT_BLOCK', 1000066012),
-                          ('VK_FORMAT_ASTC_12x12_SFLOAT_BLOCK', 1000066013),
-                          ('VK_FORMAT_G8_B8R8_2PLANE_444_UNORM', 1000330000),
-                          ('VK_FORMAT_G10X6_B10X6R10X6_2PLANE_444_UNORM_3PACK16', 1000330001),
-                          ('VK_FORMAT_G12X4_B12X4R12X4_2PLANE_444_UNORM_3PACK16', 1000330002),
-                          ('VK_FORMAT_G16_B16R16_2PLANE_444_UNORM', 1000330003),
-                          ('VK_FORMAT_A4R4G4B4_UNORM_PACK16', 1000340000),
-                          ('VK_FORMAT_A4B4G4R4_UNORM_PACK16', 1000340001)],
-    'VK_VERSION_1_4': [   ('VK_FORMAT_A1B5G5R5_UNORM_PACK16', 1000470000),
-                          ('VK_FORMAT_A8_UNORM', 1000470001)],
+VK_FORMAT_MAPPING = {   'VK_BASE_VERSION_1_1': [   ('VK_FORMAT_G8B8G8R8_422_UNORM', 1000156000),
+                               ('VK_FORMAT_B8G8R8G8_422_UNORM', 1000156001),
+                               ('VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM', 1000156002),
+                               ('VK_FORMAT_G8_B8R8_2PLANE_420_UNORM', 1000156003),
+                               ('VK_FORMAT_G8_B8_R8_3PLANE_422_UNORM', 1000156004),
+                               ('VK_FORMAT_G8_B8R8_2PLANE_422_UNORM', 1000156005),
+                               ('VK_FORMAT_G8_B8_R8_3PLANE_444_UNORM', 1000156006),
+                               ('VK_FORMAT_R10X6_UNORM_PACK16', 1000156007),
+                               ('VK_FORMAT_R10X6G10X6_UNORM_2PACK16', 1000156008),
+                               ('VK_FORMAT_R10X6G10X6B10X6A10X6_UNORM_4PACK16', 1000156009),
+                               ('VK_FORMAT_G10X6B10X6G10X6R10X6_422_UNORM_4PACK16', 1000156010),
+                               ('VK_FORMAT_B10X6G10X6R10X6G10X6_422_UNORM_4PACK16', 1000156011),
+                               ('VK_FORMAT_G10X6_B10X6_R10X6_3PLANE_420_UNORM_3PACK16', 1000156012),
+                               ('VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16', 1000156013),
+                               ('VK_FORMAT_G10X6_B10X6_R10X6_3PLANE_422_UNORM_3PACK16', 1000156014),
+                               ('VK_FORMAT_G10X6_B10X6R10X6_2PLANE_422_UNORM_3PACK16', 1000156015),
+                               ('VK_FORMAT_G10X6_B10X6_R10X6_3PLANE_444_UNORM_3PACK16', 1000156016),
+                               ('VK_FORMAT_R12X4_UNORM_PACK16', 1000156017),
+                               ('VK_FORMAT_R12X4G12X4_UNORM_2PACK16', 1000156018),
+                               ('VK_FORMAT_R12X4G12X4B12X4A12X4_UNORM_4PACK16', 1000156019),
+                               ('VK_FORMAT_G12X4B12X4G12X4R12X4_422_UNORM_4PACK16', 1000156020),
+                               ('VK_FORMAT_B12X4G12X4R12X4G12X4_422_UNORM_4PACK16', 1000156021),
+                               ('VK_FORMAT_G12X4_B12X4_R12X4_3PLANE_420_UNORM_3PACK16', 1000156022),
+                               ('VK_FORMAT_G12X4_B12X4R12X4_2PLANE_420_UNORM_3PACK16', 1000156023),
+                               ('VK_FORMAT_G12X4_B12X4_R12X4_3PLANE_422_UNORM_3PACK16', 1000156024),
+                               ('VK_FORMAT_G12X4_B12X4R12X4_2PLANE_422_UNORM_3PACK16', 1000156025),
+                               ('VK_FORMAT_G12X4_B12X4_R12X4_3PLANE_444_UNORM_3PACK16', 1000156026),
+                               ('VK_FORMAT_G16B16G16R16_422_UNORM', 1000156027),
+                               ('VK_FORMAT_B16G16R16G16_422_UNORM', 1000156028),
+                               ('VK_FORMAT_G16_B16_R16_3PLANE_420_UNORM', 1000156029),
+                               ('VK_FORMAT_G16_B16R16_2PLANE_420_UNORM', 1000156030),
+                               ('VK_FORMAT_G16_B16_R16_3PLANE_422_UNORM', 1000156031),
+                               ('VK_FORMAT_G16_B16R16_2PLANE_422_UNORM', 1000156032),
+                               ('VK_FORMAT_G16_B16_R16_3PLANE_444_UNORM', 1000156033)],
+    'VK_BASE_VERSION_1_3': [   ('VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK', 1000066000),
+                               ('VK_FORMAT_ASTC_5x4_SFLOAT_BLOCK', 1000066001),
+                               ('VK_FORMAT_ASTC_5x5_SFLOAT_BLOCK', 1000066002),
+                               ('VK_FORMAT_ASTC_6x5_SFLOAT_BLOCK', 1000066003),
+                               ('VK_FORMAT_ASTC_6x6_SFLOAT_BLOCK', 1000066004),
+                               ('VK_FORMAT_ASTC_8x5_SFLOAT_BLOCK', 1000066005),
+                               ('VK_FORMAT_ASTC_8x6_SFLOAT_BLOCK', 1000066006),
+                               ('VK_FORMAT_ASTC_8x8_SFLOAT_BLOCK', 1000066007),
+                               ('VK_FORMAT_ASTC_10x5_SFLOAT_BLOCK', 1000066008),
+                               ('VK_FORMAT_ASTC_10x6_SFLOAT_BLOCK', 1000066009),
+                               ('VK_FORMAT_ASTC_10x8_SFLOAT_BLOCK', 1000066010),
+                               ('VK_FORMAT_ASTC_10x10_SFLOAT_BLOCK', 1000066011),
+                               ('VK_FORMAT_ASTC_12x10_SFLOAT_BLOCK', 1000066012),
+                               ('VK_FORMAT_ASTC_12x12_SFLOAT_BLOCK', 1000066013),
+                               ('VK_FORMAT_G8_B8R8_2PLANE_444_UNORM', 1000330000),
+                               ('VK_FORMAT_G10X6_B10X6R10X6_2PLANE_444_UNORM_3PACK16', 1000330001),
+                               ('VK_FORMAT_G12X4_B12X4R12X4_2PLANE_444_UNORM_3PACK16', 1000330002),
+                               ('VK_FORMAT_G16_B16R16_2PLANE_444_UNORM', 1000330003),
+                               ('VK_FORMAT_A4R4G4B4_UNORM_PACK16', 1000340000),
+                               ('VK_FORMAT_A4B4G4R4_UNORM_PACK16', 1000340001)],
+    'VK_BASE_VERSION_1_4': [   ('VK_FORMAT_A1B5G5R5_UNORM_PACK16', 1000470000),
+                               ('VK_FORMAT_A8_UNORM', 1000470001)],
     'VK_IMG_format_pvrtc': [   ('VK_FORMAT_PVRTC1_2BPP_UNORM_BLOCK_IMG', 1000054000),
                                ('VK_FORMAT_PVRTC1_4BPP_UNORM_BLOCK_IMG', 1000054001),
                                ('VK_FORMAT_PVRTC2_2BPP_UNORM_BLOCK_IMG', 1000054002),

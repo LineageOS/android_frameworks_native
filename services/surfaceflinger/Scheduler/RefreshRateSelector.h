@@ -75,25 +75,29 @@ public:
         FpsRanges appRequestRanges;
         // The idle timer configuration, if provided.
         std::optional<gui::DisplayModeSpecs::IdleScreenRefreshRateConfig> idleScreenConfigOpt;
+        std::optional<gui::DisplayModeSpecs::WorkDuration> workDuration;
 
         Policy() = default;
 
         Policy(DisplayModeId defaultMode, FpsRange range,
                bool allowGroupSwitching = kAllowGroupSwitchingDefault,
                const std::optional<gui::DisplayModeSpecs::IdleScreenRefreshRateConfig>&
-                       idleScreenConfigOpt = std::nullopt)
+                       idleScreenConfigOpt = std::nullopt,
+               std::optional<gui::DisplayModeSpecs::WorkDuration> workDuration = std::nullopt)
               : Policy(defaultMode, FpsRanges{range, range}, FpsRanges{range, range},
-                       allowGroupSwitching, idleScreenConfigOpt) {}
+                       allowGroupSwitching, idleScreenConfigOpt, std::move(workDuration)) {}
 
         Policy(DisplayModeId defaultMode, FpsRanges primaryRanges, FpsRanges appRequestRanges,
                bool allowGroupSwitching = kAllowGroupSwitchingDefault,
                const std::optional<gui::DisplayModeSpecs::IdleScreenRefreshRateConfig>&
-                       idleScreenConfigOpt = std::nullopt)
+                       idleScreenConfigOpt = std::nullopt,
+               std::optional<gui::DisplayModeSpecs::WorkDuration> workDuration = std::nullopt)
               : defaultMode(defaultMode),
                 allowGroupSwitching(allowGroupSwitching),
                 primaryRanges(primaryRanges),
                 appRequestRanges(appRequestRanges),
-                idleScreenConfigOpt(idleScreenConfigOpt) {}
+                idleScreenConfigOpt(idleScreenConfigOpt),
+                workDuration(std::move(workDuration)) {}
 
         bool operator==(const Policy& other) const {
             using namespace fps_approx_ops;
@@ -111,7 +115,8 @@ public:
             using namespace fps_approx_ops;
             return defaultMode == updated.defaultMode && primaryRanges == updated.primaryRanges &&
                     appRequestRanges == updated.appRequestRanges &&
-                    allowGroupSwitching == updated.allowGroupSwitching;
+                    allowGroupSwitching == updated.allowGroupSwitching &&
+                    workDuration == updated.workDuration;
         }
 
         std::string toString() const;
@@ -136,6 +141,8 @@ public:
     using PolicyVariant = std::variant<DisplayManagerPolicy, OverridePolicy, NoOverridePolicy>;
 
     SetPolicyResult setPolicy(const PolicyVariant&) EXCLUDES(mLock) REQUIRES(kMainThreadContext);
+    SetPolicyResult testPolicy(const DisplayManagerPolicy&) EXCLUDES(mLock)
+            REQUIRES(kMainThreadContext);
 
     void onModeChangeInitiated() REQUIRES(kMainThreadContext) { mNumModeSwitchesInPolicy++; }
 
@@ -271,10 +278,16 @@ public:
     RankedFrameRates getRankedFrameRates(const std::vector<LayerRequirement>&, GlobalSignals,
                                          Fps pacesetterFps = {}) const EXCLUDES(mLock);
 
-    FpsRange getSupportedRefreshRateRange() const EXCLUDES(mLock) {
+    FpsRange getConfigGroupSupportedRefreshRateRange() const EXCLUDES(mLock) {
         std::lock_guard lock(mLock);
-        return {mMinRefreshRateModeIt->second->getPeakFps(),
-                mMaxRefreshRateModeIt->second->getPeakFps()};
+        return {mConfigGroupMinRefreshRateModeIt->second->getPeakFps(),
+                mConfigGroupMaxRefreshRateModeIt->second->getPeakFps()};
+    }
+
+    FpsRange getGlobalSupportedRefreshRateRange() const EXCLUDES(mLock) {
+        std::lock_guard lock(mLock);
+        return {mGlobalMinRefreshRateModeIt->second->getPeakFps(),
+                mGlobalMaxRefreshRateModeIt->second->getPeakFps()};
     }
 
     ftl::Optional<FrameRateMode> onKernelTimerChanged(ftl::Optional<DisplayModeId> desiredModeIdOpt,
@@ -384,11 +397,6 @@ public:
         mIdleTimerCallbacks = std::move(callbacks);
     }
 
-    void clearIdleTimerCallbacks() EXCLUDES(mIdleTimerCallbacksMutex) {
-        std::scoped_lock lock(mIdleTimerCallbacksMutex);
-        mIdleTimerCallbacks.reset();
-    }
-
     void startIdleTimer() {
         mIdleTimerStarted = true;
         if (mIdleTimer) {
@@ -396,11 +404,14 @@ public:
         }
     }
 
-    void stopIdleTimer() {
+    void stopIdleTimer() EXCLUDES(mIdleTimerCallbacksMutex) {
         mIdleTimerStarted = false;
         if (mIdleTimer) {
             mIdleTimer->stop();
         }
+
+        std::scoped_lock lock(mIdleTimerCallbacksMutex);
+        mIdleTimerCallbacks.reset();
     }
 
     void resetKernelIdleTimer() {
@@ -419,7 +430,7 @@ public:
 
     std::chrono::milliseconds getIdleTimerTimeout();
 
-    bool isVrrDevice() const;
+    bool isVrrDisplay() const;
 
     std::pair<Fps, Fps> getFrameRateCategoryRates() const { return kFrameRateCategoryRates; }
 
@@ -501,21 +512,25 @@ private:
     void updateDisplayModes(DisplayModes, DisplayModeId activeModeId) EXCLUDES(mLock)
             REQUIRES(kMainThreadContext);
 
-    void initializeIdleTimer(std::chrono::milliseconds timeout);
+    void createIdleTimer(std::chrono::milliseconds timeout);
 
     std::optional<IdleTimerCallbacks::Callbacks> getIdleTimerCallbacks() const
             REQUIRES(mIdleTimerCallbacksMutex) {
         if (!mIdleTimerCallbacks) return {};
 
-        if (mIsVrrDevice) return mIdleTimerCallbacks->vrr;
+        if (mIsVrrDisplay) return mIdleTimerCallbacks->vrr;
 
         return mConfig.kernelIdleTimerController.has_value() ? mIdleTimerCallbacks->kernel
                                                              : mIdleTimerCallbacks->platform;
     }
 
     std::vector<FrameRateMode> createFrameRateModes(
-            const Policy&, std::function<bool(const DisplayMode&)>&& filterModes,
-            const FpsRange&) const REQUIRES(mLock);
+            const Policy&, std::function<bool(const DisplayMode&)>&& filterModes, const FpsRange&,
+            bool onlyDivisorsForSameGroup = false) const REQUIRES(mLock);
+
+    using PreferredFpsForMode = ftl::SmallMap<DisplayModeId, Fps, 8>;
+    PreferredFpsForMode getPreferredFpsForMode(std::optional<int> anchorGroupOpt,
+                                               RefreshRateOrder) const REQUIRES(mLock);
 
     // The display modes of the active display. The DisplayModeIterators below are pointers into
     // this container, so must be invalidated whenever the DisplayModes change. The Policy below
@@ -524,16 +539,18 @@ private:
 
     ftl::Optional<FrameRateMode> mActiveModeOpt GUARDED_BY(mLock);
 
-    DisplayModeIterator mMinRefreshRateModeIt GUARDED_BY(mLock);
-    DisplayModeIterator mMaxRefreshRateModeIt GUARDED_BY(mLock);
+    DisplayModeIterator mConfigGroupMinRefreshRateModeIt GUARDED_BY(mLock);
+    DisplayModeIterator mConfigGroupMaxRefreshRateModeIt GUARDED_BY(mLock);
+    DisplayModeIterator mGlobalMinRefreshRateModeIt GUARDED_BY(mLock);
+    DisplayModeIterator mGlobalMaxRefreshRateModeIt GUARDED_BY(mLock);
 
     // Display modes that satisfy the Policy's ranges, filtered and sorted by refresh rate.
     std::vector<FrameRateMode> mPrimaryFrameRates GUARDED_BY(mLock);
     std::vector<FrameRateMode> mAppRequestFrameRates GUARDED_BY(mLock);
     std::vector<FrameRateMode> mAllFrameRates GUARDED_BY(mLock);
 
-    // Caches whether the device is VRR-compatible based on the active display mode.
-    std::atomic_bool mIsVrrDevice = false;
+    // Caches whether the display is VRR-compatible based on the active display mode.
+    std::atomic_bool mIsVrrDisplay = false;
 
     Policy mDisplayManagerPolicy GUARDED_BY(mLock);
     std::optional<Policy> mOverridePolicy GUARDED_BY(mLock);

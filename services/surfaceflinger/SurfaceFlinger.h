@@ -21,6 +21,7 @@
  * NOTE: Make sure this file doesn't include  anything from <gl/ > or <gl2/ >
  */
 
+#include <android-base/expected.h>
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android-base/thread_annotations.h>
@@ -31,14 +32,17 @@
 #include <android/gui/IActivePictureListener.h>
 #include <android/gui/IJankListener.h>
 #include <android/gui/ISurfaceComposerClient.h>
+#include <android/ipcrenderbuffer/OoprServer.h>
 #include <common/FlagManager.h>
 #include <common/LayerFilter.h>
 #include <common/trace.h>
 #include <cutils/atomic.h>
 #include <cutils/compiler.h>
 #include <ftl/algorithm.h>
+#include <ftl/finalizer.h>
 #include <ftl/future.h>
 #include <ftl/non_null.h>
+#include <ftl/small_map.h>
 #include <gui/BufferQueue.h>
 #include <gui/CompositorTiming.h>
 #include <gui/FrameTimestamps.h>
@@ -69,6 +73,7 @@
 #include <scheduler/TransactionSchedule.h>
 #include <scheduler/interface/CompositionCoverage.h>
 #include <scheduler/interface/ICompositor.h>
+#include <ui/DisplayId.h>
 #include <ui/FenceResult.h>
 
 #include "ActivePictureTracker.h"
@@ -76,23 +81,25 @@
 #include "Display/PhysicalDisplay.h"
 #include "Display/VirtualDisplaySnapshot.h"
 #include "DisplayDevice.h"
+#include "DisplayEventListenerInvoker.h"
 #include "DisplayHardware/HWC2.h"
 #include "DisplayHardware/HWComposer.h"
 #include "DisplayIdGenerator.h"
 #include "Effects/Daltonizer.h"
+#include "FrontEnd/Caching/MergeableHierarchyManager.h"
 #include "FrontEnd/DisplayInfo.h"
 #include "FrontEnd/LayerCreationArgs.h"
 #include "FrontEnd/LayerLifecycleManager.h"
 #include "FrontEnd/LayerSnapshot.h"
 #include "FrontEnd/LayerSnapshotBuilder.h"
 #include "FrontEnd/TransactionHandler.h"
-#include "LayerVector.h"
 #include "MutexUtils.h"
 #include "PowerAdvisor/PowerAdvisor.h"
 #include "QueuedTransactionState.h"
 #include "Scheduler/ISchedulerCallback.h"
 #include "Scheduler/RefreshRateSelector.h"
 #include "Scheduler/Scheduler.h"
+#include "ShaderRegistry.h"
 #include "SurfaceFlingerFactory.h"
 #include "ThreadContext.h"
 #include "Tracing/LayerTracing.h"
@@ -129,11 +136,11 @@ class FlagManager;
 class FpsReporter;
 class TunnelModeEnabledReporter;
 class HdrLayerInfoReporter;
-class IGraphicBufferProducer;
 class Layer;
 class MessageBase;
 class RefreshRateOverlay;
 class RegionSamplingThread;
+class Surface;
 class TimeStats;
 class FrameTracer;
 class ScreenCapturer;
@@ -252,6 +259,8 @@ public:
     static uint32_t maxGraphicsHeight;
 
     static bool useContextPriority;
+
+    static bool supportsProtectedContextRecovery;
 
     // The data space and pixel format that SurfaceFlinger expects hardware composer
     // to composite efficiently. Meaning under most scenarios, hardware composer
@@ -386,10 +395,9 @@ private:
 
     class State {
     public:
-        explicit State(LayerVector::StateSet set) : stateSet(set) {}
+        State() = default;
+
         State& operator=(const State& other) {
-            // We explicitly don't copy stateSet so that, e.g., mDrawingState
-            // always uses the Drawing StateSet.
             displays = other.displays;
             colorMatrixChanged = other.colorMatrixChanged;
             if (colorMatrixChanged) {
@@ -400,21 +408,7 @@ private:
             return *this;
         }
 
-        const LayerVector::StateSet stateSet = LayerVector::StateSet::Invalid;
-
-        // TODO(b/241285876): Replace deprecated DefaultKeyedVector with ftl::SmallMap.
-        DefaultKeyedVector<wp<IBinder>, DisplayDeviceState> displays;
-
-        std::optional<size_t> getDisplayIndex(PhysicalDisplayId displayId) const {
-            for (size_t i = 0; i < displays.size(); i++) {
-                const auto& state = displays.valueAt(i);
-                if (state.physical && state.physical->id == displayId) {
-                    return i;
-                }
-            }
-
-            return {};
-        }
+        ui::DisplayMap<wp<IBinder>, DisplayDeviceState> displays;
 
         bool colorMatrixChanged = true;
         mat4 colorMatrix;
@@ -537,7 +531,7 @@ private:
     // ISurfaceComposer implementation:
     sp<IBinder> createVirtualDisplay(const std::string& displayName, bool isSecure,
                                      gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy,
-                                     const std::string& uniqueId,
+                                     const std::string& uniqueId, uid_t ownerUid,
                                      float requestedRefreshRate = 0.0f);
     status_t destroyVirtualDisplay(const sp<IBinder>& displayToken);
     std::vector<PhysicalDisplayId> getPhysicalDisplayIds() const EXCLUDES(mStateLock) {
@@ -547,11 +541,10 @@ private:
 
     sp<IBinder> getPhysicalDisplayToken(PhysicalDisplayId displayId) const;
     status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyToken) override;
+    status_t registerGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info) override;
     void bootFinished();
     status_t getSupportedFrameTimestamps(std::vector<FrameEvent>* outSupported) const;
     sp<IDisplayEventConnection> createDisplayEventConnection(
-            gui::ISurfaceComposer::VsyncSource vsyncSource =
-                    gui::ISurfaceComposer::VsyncSource::eVsyncSourceApp,
             EventRegistrationFlags eventRegistration = {},
             const sp<IBinder>& layerHandle = nullptr);
 
@@ -613,9 +606,13 @@ private:
     status_t removeFpsListener(const sp<gui::IFpsListener>& listener);
     status_t addTunnelModeEnabledListener(const sp<gui::ITunnelModeEnabledListener>& listener);
     status_t removeTunnelModeEnabledListener(const sp<gui::ITunnelModeEnabledListener>& listener);
-    status_t setDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
-                                        const gui::DisplayModeSpecs&);
+    status_t setDesiredDisplayModeSpecs(const sp<IBinder>& applyToken,
+                                        const std::vector<gui::DisplayModeSpecs>&,
+                                        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*);
     status_t getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken, gui::DisplayModeSpecs*);
+    status_t getMultiDisplayModeSetSupport(bool* outSupport) const;
+    status_t addDisplayEventListener(const sp<gui::IDisplayEventListener>& listener);
+    status_t removeDisplayEventListener(const sp<gui::IDisplayEventListener>& listener);
     status_t getDisplayBrightnessSupport(const sp<IBinder>& displayToken, bool* outSupport) const;
     status_t setDisplayBrightness(const sp<IBinder>& displayToken,
                                   const gui::DisplayBrightness& brightness);
@@ -626,14 +623,15 @@ private:
     status_t notifyPowerBoost(int32_t boostId);
     status_t setGlobalShadowSettings(const half4& ambientColor, const half4& spotColor,
                                      float lightPosY, float lightPosZ, float lightRadius);
+    status_t setDebugDisplayModeConstraints(const std::optional<std::string>& constraints);
     status_t getDisplayDecorationSupport(
             const sp<IBinder>& displayToken,
             std::optional<aidl::android::hardware::graphics::common::DisplayDecorationSupport>*
                     outSupport) const;
-    status_t setFrameRate(const sp<IGraphicBufferProducer>& surface, float frameRate,
-                          int8_t compatibility, int8_t changeFrameRateStrategy);
+    status_t setFrameRate(const sp<Surface>& surface, float frameRate, int8_t compatibility,
+                          int8_t changeFrameRateStrategy);
 
-    status_t setFrameTimelineInfo(const sp<IGraphicBufferProducer>& surface,
+    status_t setFrameTimelineInfo(const sp<Surface>& surface,
                                   const gui::FrameTimelineInfo& frameTimelineInfo);
 
     status_t setGameModeFrameRateOverride(uid_t uid, float frameRate);
@@ -656,16 +654,24 @@ private:
     status_t getStalledTransactionInfo(
             int pid, std::optional<TransactionHandler::StalledTransactionInfo>& result);
 
-    void updateHdcpLevels(hal::HWDisplayId hwcDisplayId, int32_t connectedLevel, int32_t maxLevel);
-
     void addActivePictureListener(const sp<gui::IActivePictureListener>& listener);
 
     void removeActivePictureListener(const sp<gui::IActivePictureListener>& listener);
+
+    bool registerShader(const sp<IBinder>& shaderToken, const std::string& uniqueShaderName,
+                        const std::string& shaderString);
+    void unregisterShader(const sp<IBinder>& shaderToken);
 
     // IBinder::DeathRecipient overrides:
     void binderDied(const wp<IBinder>& who) override;
 
     // HWC2::ComposerCallback overrides:
+    //
+    // Callbacks that access mScheduler must check for nullptr under mSchedulerLock, because they
+    // could be invoked before initScheduler.
+    //
+    // TODO: b/241285191 - Reorder Scheduler initialization before HWComposer::setCallback.
+    //
     void onComposerHalVsync(hal::HWDisplayId, nsecs_t timestamp,
                             std::optional<hal::VsyncPeriodNanos>) override;
     void onComposerHalHotplugEvent(hal::HWDisplayId, DisplayHotplugEvent) override;
@@ -685,12 +691,14 @@ private:
                                          const scheduler::FrameTargeters&) override
             REQUIRES(kMainThreadContext);
 
+    void traceCompositionSummary(const std::vector<std::pair<Layer*, LayerFE*>>& layers);
+
     void sample() override;
 
     // ISchedulerCallback overrides:
     void requestHardwareVsync(PhysicalDisplayId, bool) override;
     void requestDisplayModes(std::vector<display::DisplayModeRequest>) override;
-    void kernelTimerChanged(bool expired) override;
+    void kernelTimerChanged(PhysicalDisplayId, bool expired) override;
     void onChoreographerAttached() override;
     void onExpectedPresentTimePosted(TimePoint expectedPresentTime, ftl::NonNull<DisplayModePtr>,
                                      Fps renderRate) override;
@@ -701,6 +709,9 @@ private:
             REQUIRES(kMainThreadContext);
 
     // ICEPowerCallback overrides:
+    // If the performance hint session is enabled, and SurfaceFlinger is in performance policy
+    // mode, this will provide a performance hint that SurfaceFlinger's CPU workload is
+    // increasing.
     void notifyCpuLoadUp() override;
 
     using KernelIdleTimerController = scheduler::RefreshRateSelector::KernelIdleTimerController;
@@ -719,27 +730,40 @@ private:
     // Show hdr sdr ratio overlay
     bool mHdrSdrRatioOverlay = false;
 
-    void setDesiredMode(display::DisplayModeRequest) REQUIRES(mStateLock);
+    enum class DesiredDisplayModeResult { FAILURE, SUCCESS_NO_OP, SUCCESS_MODE_CHANGED };
+
+    // Sets the desired mode if needed, returns whether it results in an actual mode change.
+    DesiredDisplayModeResult setDesiredMode(display::DisplayModeRequest) REQUIRES(mStateLock);
 
     status_t setActiveModeFromBackdoor(const sp<display::DisplayToken>&, DisplayModeId, Fps minFps,
                                        Fps maxFps);
 
-    void initiateDisplayModeChanges() REQUIRES(kMainThreadContext) REQUIRES(mStateLock);
+    void initiateDisplayModeChanges() REQUIRES(kMainThreadContext)
+            REQUIRES(mStateLock, mModeTransitionMutex);
 
     // Returns whether the commit stage should proceed. The return value is ignored when finalizing
     // immediate mode changes, which happen toward the end of the commit stage.
     // TODO: b/355427258 - Remove the return value once the `synced_resolution_switch` flag is live.
     bool finalizeDisplayModeChange(PhysicalDisplayId) REQUIRES(kMainThreadContext)
-            REQUIRES(mStateLock);
+            REQUIRES(mStateLock, mModeTransitionMutex);
 
-    void dropModeRequest(PhysicalDisplayId) REQUIRES(kMainThreadContext);
-    void applyActiveMode(PhysicalDisplayId) REQUIRES(kMainThreadContext);
+    void dropModeRequest(display::DisplayModeRequest&&) REQUIRES(kMainThreadContext);
+    void applyActiveMode(display::DisplayModeRequest&&) REQUIRES(kMainThreadContext);
 
     // Called on the main thread in response to setPowerMode()
     void setPhysicalDisplayPowerMode(const sp<DisplayDevice>& display, hal::PowerMode mode)
-            REQUIRES(mStateLock, kMainThreadContext);
+            EXCLUDES(mStateLock, mModeTransitionMutex) REQUIRES(kMainThreadContext);
+
+    // Returns a future for the slow hardware operation which can run on any
+    // thread and a finalizer whose function must be scheduled on the main
+    // thread.
+    [[nodiscard]] std::pair<ftl::Future<status_t>, ftl::FinalizerStd>
+    setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& display, hal::PowerMode mode)
+            EXCLUDES(mStateLock, mModeTransitionMutex) REQUIRES(kMainThreadContext);
+    [[nodiscard]] ftl::FinalizerStd makePowerModeAsyncFinalizer(PhysicalDisplayId displayId,
+                                                                hal::PowerMode mode);
     void setVirtualDisplayPowerMode(const sp<DisplayDevice>& display, hal::PowerMode mode)
-            REQUIRES(mStateLock, kMainThreadContext);
+            REQUIRES(kMainThreadContext);
 
     // Adjusts thread scheduling according to the optimization policy
     static void optimizeThreadScheduling(
@@ -747,22 +771,29 @@ private:
 
     // Enables or disables power optimizations depending on whether there are displays that should
     // be optimized for performance.
-    void applyOptimizationPolicy(const char* whence) REQUIRES(kMainThreadContext)
-            REQUIRES(mStateLock);
+    void applyOptimizationPolicy(const char* whence) REQUIRES(kMainThreadContext);
 
     // Returns the preferred mode for PhysicalDisplayId if the Scheduler has selected one for that
     // display. Falls back to the display's defaultModeId otherwise.
     ftl::Optional<scheduler::FrameRateMode> getPreferredDisplayMode(
             PhysicalDisplayId, DisplayModeId defaultModeId) const REQUIRES(mStateLock);
 
-    status_t setDesiredDisplayModeSpecsInternal(
-            const sp<DisplayDevice>&, const scheduler::RefreshRateSelector::PolicyVariant&)
+    std::pair<status_t, DesiredDisplayModeResult> setDesiredDisplayModeSpecsInternal(
+            const sp<DisplayDevice>&, const scheduler::RefreshRateSelector::PolicyVariant&,
+            sp<IBinder> displaySyncToken = nullptr) EXCLUDES(mStateLock, mModeTransitionMutex)
+            REQUIRES(kMainThreadContext);
+
+    // Verifies if all the requested specs would result in unchanged policies.
+    bool testDisplayModeSpecsForUnchanged(const std::vector<gui::DisplayModeSpecs>& perDisplaySpecs)
             EXCLUDES(mStateLock) REQUIRES(kMainThreadContext);
 
     // TODO(b/241285191): Look up RefreshRateSelector on Scheduler to remove redundant parameter.
-    status_t applyRefreshRateSelectorPolicy(PhysicalDisplayId,
-                                            const scheduler::RefreshRateSelector&)
-            REQUIRES(mStateLock, kMainThreadContext);
+    std::pair<status_t, DesiredDisplayModeResult> applyRefreshRateSelectorPolicy(
+            PhysicalDisplayId, const scheduler::RefreshRateSelector&,
+            sp<IBinder> displaySyncToken = nullptr)
+            REQUIRES(mStateLock, mModeTransitionMutex, kMainThreadContext);
+
+    void updateWorkDuration(PhysicalDisplayId, const gui::DisplayModeSpecs::WorkDuration&);
 
     void commitTransactions() REQUIRES(kMainThreadContext, mStateLock);
     void commitTransactionsLocked(uint32_t transactionFlags)
@@ -773,9 +804,11 @@ private:
             compositionengine::CompositionRefreshArgs& refreshArgs, bool cursorOnly)
             REQUIRES(kMainThreadContext);
 
-    void moveSnapshotsFromCompositionArgs(compositionengine::CompositionRefreshArgs& refreshArgs,
-                                          const std::vector<std::pair<Layer*, LayerFE*>>& layers)
+    void moveSnapshotsFromCompositionArgs(const std::vector<std::pair<Layer*, LayerFE*>>& layers)
             REQUIRES(kMainThreadContext);
+    std::vector<std::pair<Layer*, LayerFE*>> copyMergedSnapshots(
+            compositionengine::CompositionRefreshArgs& refreshArgs) REQUIRES(kMainThreadContext);
+
     // Return true if we must composite this frame
     bool updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs, nsecs_t expecedPresentTimeNs,
                               bool transactionsFlushed, bool& out) REQUIRES(kMainThreadContext);
@@ -784,12 +817,13 @@ private:
     void updateInputFlinger(VsyncId vsyncId, TimePoint frameTime) REQUIRES(kMainThreadContext);
     void persistDisplayBrightness(bool needsComposite) REQUIRES(kMainThreadContext);
     void buildWindowInfos(std::vector<gui::WindowInfo>& outWindowInfos,
-                          std::vector<gui::DisplayInfo>& outDisplayInfos)
-            REQUIRES(kMainThreadContext);
+                          std::vector<gui::DisplayInfo>& outDisplayInfos,
+                          std::vector<int32_t>& outVisibleWindowIds) REQUIRES(kMainThreadContext);
     void commitInputWindowCommands() REQUIRES(mStateLock);
     void updateCursorAsync() REQUIRES(kMainThreadContext);
 
-    void initScheduler(const sp<const DisplayDevice>&) REQUIRES(kMainThreadContext, mStateLock);
+    void initScheduler(const sp<const DisplayDevice>&)
+            REQUIRES(kMainThreadContext, mStateLock, mModeTransitionMutex);
 
     /*
      * Transactions
@@ -802,7 +836,8 @@ private:
                                const std::vector<uint64_t>& uncacheBufferIds,
                                const int64_t postTime, bool hasListenerCallbacks,
                                const std::vector<ListenerCallbacks>& listenerCallbacks,
-                               int originPid, int originUid, uint64_t transactionId)
+                               gui::Pid callingPidForFrameTimeline, uint64_t transactionId,
+                               LatchedFenceState latchedFenceState)
             REQUIRES(mStateLock, kMainThreadContext);
     // Flush pending transactions that were presented after desiredPresentTime.
     // For test only
@@ -825,7 +860,8 @@ private:
 
     uint32_t updateLayerCallbacksAndStats(const FrameTimelineInfo&, ResolvedComposerState&,
                                           int64_t desiredPresentTime, bool isAutoTimestamp,
-                                          int64_t postTime, uint64_t transactionId)
+                                          int64_t postTime, uint64_t transactionId,
+                                          LatchedFenceState, gui::Pid callingPidForFrameTimeline)
             REQUIRES(mStateLock, kMainThreadContext);
     uint32_t getTransactionFlags() const;
 
@@ -858,15 +894,25 @@ private:
     status_t checkLayerLeaks();
 
     status_t mirrorLayer(const LayerCreationArgs& args, const sp<IBinder>& mirrorFromHandle,
-                         const sp<IBinder>& stopAtHandle, gui::CreateSurfaceResult& outResult);
+                         const sp<IBinder>& stopAtHandle, const sp<IBinder>& cropByHandle,
+                         gui::CreateSurfaceResult& outResult);
 
-    status_t mirrorDisplay(DisplayId displayId, const LayerCreationArgs& args,
-                           gui::CreateSurfaceResult& outResult);
+    // Finds the layer stack associated with the provided `displayId`, and returns the surface
+    // control via `gui::CreateSurfaceResult`. Otherwise, PERMISSION_DENIED if the client lacks the
+    // necessary permissions, or NAME_NOT_FOUND if the `displayId` does not exist, or NO_MEMORY if
+    // the layer cannot be created due to a leak. Note: The mirrored layer stack does not change,
+    // even if the display's layer does.
+    base::expected<gui::CreateSurfaceResult, status_t> mirrorLayerStack(
+            DisplayId displayId, const LayerCreationArgs& args);
 
-    // add a layer to SurfaceFlinger
-    status_t addClientLayer(LayerCreationArgs& args, const sp<IBinder>& handle,
-                            const sp<Layer>& layer, const wp<Layer>& parentLayer,
-                            uint32_t* outTransformHint);
+    // Returns a surface control via `gui::CreateSurfaceResult` that mirrors the provided
+    // `displayIdToMirror` inside `args`. Otherwise, PERMISSION_DENIED if the client lacks necessary
+    // permissions, or NO_MEMORY if the layer cannot be created due to a leak. The
+    // `displayIdToMirror` must exist.
+    base::expected<gui::CreateSurfaceResult, status_t> mirrorDisplay(const LayerCreationArgs& args);
+
+    // Adds a layer to SurfaceFlinger
+    void addClientLayer(LayerCreationArgs& args, const sp<Layer>& layer);
 
     // Creates a promise for a future release fence for a layer. This allows for
     // the layer to keep track of when its buffer can be released.
@@ -901,6 +947,9 @@ private:
 
         std::function<bool(const frontend::LayerSnapshot&, bool& outStopTraversal)>
                 snapshotFilterFn{nullptr};
+
+        // A bitmask for filtering layers that have specific screen capture flags.
+        uint32_t exclusionMask;
     };
 
     /*
@@ -989,7 +1038,11 @@ private:
         Gpu,
     };
     base::expected<ScreenshotStrategy, status_t> setScreenshotSnapshotsAndDisplayState(
-            ScreenshotArgs& args);
+            ScreenshotArgs& args, ui::PixelFormat requestedPixelFormat);
+
+    bool loadReadbackAttributesAndCheckPixelFormat(
+            PhysicalDisplayId displayId, ui::PixelFormat reqPixelFormat,
+            aidl::android::hardware::graphics::composer3::ReadbackBufferAttributes& outAttributes);
 
     void captureScreenCommon(ScreenshotArgs& args, ui::PixelFormat,
                              const sp<IScreenCaptureListener>&);
@@ -1059,9 +1112,6 @@ private:
     }
 
     sp<DisplayDevice> getPacesetterDisplayLocked() REQUIRES(mStateLock) {
-        if (!FlagManager::getInstance().pacesetter_selection()) {
-            return getFrontInternalDisplayLocked();
-        }
         return getDisplayDeviceLocked(mScheduler->getPacesetterDisplayId());
     }
 
@@ -1081,13 +1131,6 @@ private:
     sp<const DisplayDevice> getFrontInternalDisplay() const EXCLUDES(mStateLock) {
         Mutex::Autolock lock(mStateLock);
         return getFrontInternalDisplayLocked();
-    }
-
-    std::optional<PhysicalDisplayId> getDefaultPacesetterDisplay() const {
-        if (FlagManager::getInstance().pacesetter_selection()) {
-            return std::nullopt;
-        }
-        return mFrontInternalDisplayId;
     }
 
     using DisplayDeviceAndSnapshot = std::pair<sp<DisplayDevice>, display::DisplaySnapshotRef>;
@@ -1125,15 +1168,16 @@ private:
     // region of all screens presenting this layer stack.
     void invalidateLayerStack(const LayerFilter& layerFilter, const Region& dirty);
 
-    LayerFilter makeLayerFilterForDisplay(DisplayIdVariant displayId, ui::LayerStack layerStack)
-            REQUIRES(mStateLock) {
+    LayerFilter makeLayerFilterForDisplay(DisplayIdVariant displayId, ui::LayerStack layerStack,
+                                          uint32_t exclusionMask = 0) REQUIRES(mStateLock) {
         return {.layerStack = layerStack,
                 .toInternalDisplay =
                         asPhysicalDisplayId(displayId)
                                 .and_then(display::getPhysicalDisplay(mPhysicalDisplays))
                                 .transform(&display::PhysicalDisplay::isInternal)
                                 .value_or(false),
-                .skipScreenshot = false};
+                .skipScreenshot = false,
+                .filterMask = exclusionMask};
     }
 
     ui::Size findLargestFramebufferSizeLocked() const REQUIRES(mStateLock);
@@ -1182,16 +1226,17 @@ private:
             std::shared_ptr<compositionengine::Display> compositionDisplay,
             const DisplayDeviceState& state,
             const sp<compositionengine::DisplaySurface>& displaySurface,
-            const sp<IGraphicBufferProducer>& producer) REQUIRES(mStateLock);
-    void processDisplayChangesLocked() REQUIRES(mStateLock, kMainThreadContext);
+            const sp<Surface>& compositionSurface) REQUIRES(mStateLock);
+    void processDisplayChangesLocked()
+            REQUIRES(mStateLock, mModeTransitionMutex, kMainThreadContext);
     void processDisplayAdded(const wp<IBinder>& displayToken, const DisplayDeviceState&)
             REQUIRES(mStateLock, kMainThreadContext);
     void processDisplayRemoved(const wp<IBinder>& displayToken)
-            REQUIRES(mStateLock, kMainThreadContext);
+            REQUIRES(mStateLock, mModeTransitionMutex, kMainThreadContext);
     void processDisplayChanged(const wp<IBinder>& displayToken,
                                const DisplayDeviceState& currentState,
                                const DisplayDeviceState& drawingState)
-            REQUIRES(mStateLock, kMainThreadContext);
+            REQUIRES(mStateLock, mModeTransitionMutex, kMainThreadContext);
 
     /*
      * Display identification
@@ -1244,21 +1289,17 @@ private:
     std::optional<ID> generateVirtualDisplayId(DisplayIdGenerator<ID>& generator)
             REQUIRES(mStateLock) {
         std::optional<ID> id;
-        if (FlagManager::getInstance().stable_edid_ids()) {
-            int attempts = 10;
-            do {
-                id = generator.generateId();
-            } while (id.has_value() && hasDisplayWithId(*id) && --attempts > 0);
-        } else {
+        int attempts = 10;
+        do {
             id = generator.generateId();
-        }
+        } while (id.has_value() && hasDisplayWithId(*id) && --attempts > 0);
 
         if (!id.has_value()) {
             ALOGW("%s: Exhausted virtual displays", __func__);
             return std::nullopt;
         }
 
-        if (FlagManager::getInstance().stable_edid_ids() && hasDisplayWithId(*id)) {
+        if (hasDisplayWithId(*id)) {
             ALOGW("%s: Could not resolve virtual display ID conflicts", __func__);
             return std::nullopt;
         }
@@ -1269,13 +1310,13 @@ private:
     void releaseVirtualDisplay(VirtualDisplayIdVariant displayId);
     void releaseVirtualDisplaySnapshot(VirtualDisplayId displayId);
 
-    sp<DisplayDevice> findFrontInternalDisplay() const REQUIRES(mStateLock, kMainThreadContext);
+    sp<DisplayDevice> findFrontInternalDisplay() const REQUIRES(kMainThreadContext);
 
     void onNewFrontInternalDisplay(const DisplayDevice* oldFrontInternalDisplayPtr,
                                    const DisplayDevice& newFrontInternalDisplay)
-            REQUIRES(mStateLock, kMainThreadContext);
+            REQUIRES(kMainThreadContext);
 
-    void onNewPacesetterDisplay() REQUIRES(mStateLock, kMainThreadContext);
+    void onNewPacesetterDisplay() REQUIRES(mStateLock, mModeTransitionMutex, kMainThreadContext);
 
     /*
      * Debugging & dumpsys
@@ -1286,6 +1327,7 @@ private:
 
     void appendSfConfigString(std::string& result) const;
     void listLayers(std::string& result) const REQUIRES(kMainThreadContext);
+    void captureRenderDocFrame(std::string& result);
     void dumpStats(const DumpArgs& args, std::string& result) const
             REQUIRES(mStateLock, kMainThreadContext);
     void clearStats(const DumpArgs& args, std::string& result) REQUIRES(kMainThreadContext);
@@ -1305,6 +1347,7 @@ private:
     void dumpHdrInfo(std::string& result) const REQUIRES(mStateLock);
     void dumpFrontEnd(std::string& result) REQUIRES(kMainThreadContext);
     void dumpVisibleFrontEnd(std::string& result) REQUIRES(mStateLock, kMainThreadContext);
+    void dumpRenderCommandBuffers(std::string& result) REQUIRES(kMainThreadContext);
 
     perfetto::protos::LayersProto dumpDrawingStateProto(uint32_t traceFlags) const
             REQUIRES(kMainThreadContext);
@@ -1313,6 +1356,9 @@ private:
                                        TimePoint, VsyncId) REQUIRES(kMainThreadContext);
     perfetto::protos::LayersSnapshotProto takeLayersSnapshotProto(uint32_t flags, TimePoint,
                                                                   VsyncId, bool visibleRegionDirty)
+            REQUIRES(kMainThreadContext);
+    perfetto::protos::LayersPatchProto takeInitialLayersPatchProto(uint32_t flags, TimePoint,
+                                                                   VsyncId, bool visibleRegionDirty)
             REQUIRES(kMainThreadContext);
 
     // Dumps state from HW Composer
@@ -1352,8 +1398,13 @@ private:
 
     ui::Rotation getPhysicalDisplayOrientation(PhysicalDisplayId, bool isPrimary) const
             REQUIRES(mStateLock);
-    void traverseLegacyLayers(const LayerVector::Visitor& visitor) const
-            REQUIRES(kMainThreadContext);
+
+    template <typename F>
+    void traverseLegacyLayers(F visitor) const REQUIRES(kMainThreadContext) {
+        for (auto& layer : mLegacyLayers) {
+            visitor(layer.second.get());
+        }
+    }
 
     void initBootProperties();
     void initTransactionTraceWriter();
@@ -1376,7 +1427,7 @@ private:
     // - write access from the main thread must lock mStateLock, since another
     // thread may be reading these variables.
     mutable Mutex mStateLock;
-    State mCurrentState{LayerVector::StateSet::Current};
+    State mCurrentState;
     std::atomic<int32_t> mTransactionFlags = 0;
     std::atomic<uint32_t> mUniqueTransactionId = 1;
 
@@ -1403,7 +1454,7 @@ private:
 
     // Can only accessed from the main thread, these members
     // don't need synchronization
-    State mDrawingState{LayerVector::StateSet::Drawing};
+    State mDrawingState;
     bool mVisibleRegionsDirty = false;
 
     bool mHdrLayerInfoChanged = false;
@@ -1488,6 +1539,12 @@ private:
     std::atomic<PhysicalDisplayId> mFrontInternalDisplayId;
 
     display::DisplayModeController mDisplayModeController;
+    std::mutex mModeTransitionMutex;
+
+    bool shouldSyncResolutionSwitch() const {
+        return FlagManager::getInstance().synced_resolution_switch() &&
+                mBootStage == BootStage::FINISHED;
+    }
 
     struct {
         std::unique_ptr<DisplayIdGenerator<GpuVirtualDisplayId>> gpu =
@@ -1565,6 +1622,9 @@ private:
 
     std::unique_ptr<scheduler::Scheduler> mScheduler;
 
+    // Used during boot. See HWC2::ComposerCallback overrides.
+    std::mutex mSchedulerLock;
+
     scheduler::PresentLatencyTracker mPresentLatencyTracker GUARDED_BY(kMainThreadContext);
 
     bool mLumaSampling = true;
@@ -1594,6 +1654,8 @@ private:
     std::unordered_map<DisplayId, sp<HdrLayerInfoReporter>> mHdrLayerInfoListeners
             GUARDED_BY(mStateLock);
 
+    const sp<DisplayEventListenerInvoker> mDisplayEventListenerInvoker;
+
     ActivePictureTracker mActivePictureTracker GUARDED_BY(kMainThreadContext);
     ActivePictureTracker::Listeners mActivePictureListenersToAdd GUARDED_BY(mStateLock);
     ActivePictureTracker::Listeners mActivePictureListenersToRemove GUARDED_BY(mStateLock);
@@ -1613,8 +1675,8 @@ private:
                 [](const auto& display) { return display.isHdrSdrRatioOverlayEnabled(); });
     }
 
-    std::vector<std::pair<Layer*, sp<LayerFE>>> getLayerSnapshotsForScreenshots(
-            const SnapshotRequestArgs& args) REQUIRES(kMainThreadContext);
+    base::expected<std::vector<std::pair<Layer*, sp<LayerFE>>>, status_t>
+    getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args) REQUIRES(kMainThreadContext);
 
     const sp<WindowInfosListenerInvoker> mWindowInfosListenerInvoker;
 
@@ -1623,18 +1685,22 @@ private:
         return mScheduler->getLayerFramerate(now, id);
     }
 
-    bool mPowerHintSessionEnabled;
+    std::atomic_bool mPowerHintSessionEnabled;
+    std::atomic_int mPowerModeInProgressCount{0};
+    std::atomic_bool mPowerModeChangeInProgress{false};
     // Whether a display should be turned on when initialized
     bool mSkipPowerOnForQuiescent;
 
     // used for omitting vsync callbacks to apps when the display is not updatable
-    int mRefreshableDisplays GUARDED_BY(mStateLock) = 0;
-    void incRefreshableDisplays() REQUIRES(mStateLock);
-    void decRefreshableDisplays() REQUIRES(mStateLock);
+    int mRefreshableDisplays GUARDED_BY(kMainThreadContext) = 0;
+    void incRefreshableDisplays() REQUIRES(kMainThreadContext);
+    void decRefreshableDisplays() REQUIRES(kMainThreadContext);
 
     frontend::LayerLifecycleManager mLayerLifecycleManager GUARDED_BY(kMainThreadContext);
     frontend::LayerHierarchyBuilder mLayerHierarchyBuilder GUARDED_BY(kMainThreadContext);
     frontend::LayerSnapshotBuilder mLayerSnapshotBuilder GUARDED_BY(kMainThreadContext);
+    frontend::caching::MergeableHierarchyManager mMergeableHierarchyManager
+            GUARDED_BY(kMainThreadContext);
 
     mutable std::mutex mCreatedLayersLock;
     std::vector<sp<Layer>> mCreatedLayers GUARDED_BY(mCreatedLayersLock);
@@ -1652,11 +1718,20 @@ private:
     bool mFrontEndDisplayInfosChanged GUARDED_BY(kMainThreadContext) = false;
 
     // WindowInfo ids visible during the last commit.
-    std::unordered_set<int32_t> mVisibleWindowIds GUARDED_BY(kMainThreadContext);
+    std::vector<int32_t> mVisibleWindowIds GUARDED_BY(kMainThreadContext);
+    std::vector<int32_t> mLastVisibleWindowIds GUARDED_BY(kMainThreadContext);
 
     // Mirroring
     // Map of displayid to mirrorRoot
     ftl::SmallMap<int64_t, sp<SurfaceControl>, 3> mMirrorMapForDebug;
+
+    // The OOPR server is used to manage OOPR resources that are transferred from
+    // OOPR client processes to SurfaceFlinger. It is populated via the
+    // registerGraphicBuffers AIDL calls, and is
+    // used to resolve resources during layer snapshotting.
+    sp<OoprServer> mOoprServer = sp<OoprServer>::make();
+
+    sp<ShaderRegistry> mShaderRegistry = sp<ShaderRegistry>::make();
 
     // NotifyExpectedPresentHint
     enum class NotifyExpectedPresentHintStatus {
@@ -1687,6 +1762,10 @@ private:
                                          TimePoint expectedPresentTime, Fps frameInterval,
                                          std::optional<Period> timeoutOpt);
 
+    void updateHdrInfos(
+            const std::vector<std::pair<compositionengine::Display*, sp<HdrLayerInfoReporter>>>&
+                    listeners) REQUIRES(kMainThreadContext);
+
     void sfdo_enableRefreshRateOverlay(bool active);
     void sfdo_setDebugFlash(int delay);
     void sfdo_scheduleComposite();
@@ -1696,20 +1775,19 @@ private:
     void sfdo_resetForcedPacesetter();
 
     // Partition displays: physical for main thread, virtual for offloaded.
-    struct RefreshArgsPartition {
-        compositionengine::CompositionRefreshArgs mainThreadRefreshArgs;
-        std::optional<compositionengine::CompositionRefreshArgs> offloadedRefreshArgs;
-    };
-    RefreshArgsPartition addOutputsToRefreshArgs(
-            PhysicalDisplayId pacesetterId,
-            const compositionengine::CompositionRefreshArgs& refreshArgs,
+    std::optional<compositionengine::CompositionRefreshArgs> addOutputsToRefreshArgs(
+            PhysicalDisplayId pacesetterId, compositionengine::CompositionRefreshArgs& refreshArgs,
             const scheduler::FrameTargeters& frameTargeters);
     std::future<void> offloadGpuCompositedDisplays(
-            compositionengine::CompositionRefreshArgs offloadedRefreshArgs,
-            std::vector<std::pair<Layer*, LayerFE*>> offloadedLayers);
+            compositionengine::CompositionRefreshArgs offloadedRefreshArgs);
+    void prepareLayersForComposition(compositionengine::CompositionRefreshArgs& refreshArgs,
+                                     bool kCursorOnly,
+                                     const std::vector<std::pair<Layer*, LayerFE*>>& layers);
     // TODO(b/431836223): Workaround to capture traces to disk and recover gracefully by forcing CE
     //  to rebuild layer stack instead of crashing.
     void setVisibleRegionDirtyIfNeeded(compositionengine::CompositionRefreshArgs& refreshArgs);
+
+    void setForcedClientCompositionLayerStacks(compositionengine::CompositionRefreshArgs&);
 };
 
 class SurfaceComposerAIDL : public gui::BnSurfaceComposer {
@@ -1718,14 +1796,13 @@ public:
 
     binder::Status bootFinished() override;
     binder::Status createDisplayEventConnection(
-            VsyncSource vsyncSource, EventRegistration eventRegistration,
-            const sp<IBinder>& layerHandle,
+            EventRegistration eventRegistration, const sp<IBinder>& layerHandle,
             sp<gui::IDisplayEventConnection>* outConnection) override;
     binder::Status createConnection(sp<gui::ISurfaceComposerClient>* outClient) override;
     binder::Status createVirtualDisplay(
             const std::string& displayName, bool isSecure,
             gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy,
-            const std::string& uniqueId, float requestedRefreshRate,
+            const std::string& uniqueId, int32_t ownerUid, float requestedRefreshRate,
             sp<IBinder>* outDisplay) override;
     binder::Status destroyVirtualDisplay(const sp<IBinder>& displayToken) override;
     binder::Status getPhysicalDisplayIds(std::vector<int64_t>* outDisplayIds) override;
@@ -1804,10 +1881,15 @@ public:
             const sp<gui::ITunnelModeEnabledListener>& listener) override;
     binder::Status removeTunnelModeEnabledListener(
             const sp<gui::ITunnelModeEnabledListener>& listener) override;
-    binder::Status setDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
-                                              const gui::DisplayModeSpecs&) override;
+    binder::Status setDesiredDisplayModeSpecs(
+            const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>&,
+            gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*) override;
     binder::Status getDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
                                               gui::DisplayModeSpecs* outSpecs) override;
+    binder::Status getMultiDisplayModeSetSupport(bool* outSupport) override;
+    binder::Status addDisplayEventListener(const sp<gui::IDisplayEventListener>& listener) override;
+    binder::Status removeDisplayEventListener(
+            const sp<gui::IDisplayEventListener>& listener) override;
     binder::Status getDisplayBrightnessSupport(const sp<IBinder>& displayToken,
                                                bool* outSupport) override;
     binder::Status setDisplayBrightness(const sp<IBinder>& displayToken,
@@ -1822,6 +1904,8 @@ public:
     binder::Status setGlobalShadowSettings(const gui::Color& ambientColor,
                                            const gui::Color& spotColor, float lightPosY,
                                            float lightPosZ, float lightRadius) override;
+    binder::Status setDebugDisplayModeConstraints(
+            const std::optional<std::string>& constraints) override;
     binder::Status getDisplayDecorationSupport(
             const sp<IBinder>& displayToken,
             std::optional<gui::DisplayDecorationSupport>* outSupport) override;
@@ -1854,6 +1938,10 @@ public:
     binder::Status removeActivePictureListener(const sp<gui::IActivePictureListener>& listener);
     binder::Status forcePacesetter(int64_t displayId) override;
     binder::Status resetForcedPacesetter() override;
+    binder::Status registerShader(const sp<IBinder>& shaderToken,
+                                  const std::string& uniqueShaderName,
+                                  const std::string& shaderString) override;
+    binder::Status unregisterShader(const sp<IBinder>& shader) override;
 
 private:
     static const constexpr bool kUsePermissionCache = true;

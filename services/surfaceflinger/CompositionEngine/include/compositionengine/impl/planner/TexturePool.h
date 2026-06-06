@@ -63,8 +63,11 @@ public:
         sp<Fence> mFence;
     };
 
-    TexturePool(renderengine::RenderEngine& renderEngine)
-          : mRenderEngine(renderEngine), mEnabled(false) {}
+    TexturePool(renderengine::RenderEngine& renderEngine, size_t minPoolSize, size_t maxPoolSize)
+          : mMinPoolSize(minPoolSize),
+            mMaxPoolSize(maxPoolSize),
+            mRenderEngine(renderEngine),
+            mEnabled(false) {}
 
     virtual ~TexturePool() = default;
 
@@ -88,16 +91,14 @@ public:
     bool isEnabled() const { return mEnabled; }
 
 protected:
-    // Proteted visibility so that they can be used for testing
-    const static constexpr size_t kMinPoolSize = 3;
-    const static constexpr size_t kMaxPoolSize = 4;
-
     struct Entry {
         std::shared_ptr<renderengine::ExternalTexture> texture;
         sp<Fence> fence;
     };
 
     std::deque<Entry> mPool;
+    const size_t mMinPoolSize;
+    const size_t mMaxPoolSize;
 
 private:
     std::shared_ptr<renderengine::ExternalTexture> genTexture();

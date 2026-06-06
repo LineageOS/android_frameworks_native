@@ -54,14 +54,13 @@ namespace android {
 
 namespace V2_1 = hardware::graphics::composer::V2_1;
 namespace V2_4 = hardware::graphics::composer::V2_4;
-namespace aidl = aidl::android::hardware::graphics::composer3;
+namespace composer3 = ::aidl::android::hardware::graphics::composer3;
 using namespace std::chrono_literals;
 
 using Hwc2::Config;
 
 using ::aidl::android::hardware::drm::HdcpLevels;
 using ::aidl::android::hardware::graphics::common::DisplayHotplugEvent;
-using ::aidl::android::hardware::graphics::composer3::RefreshRateChangedDebugData;
 using hal::IComposerClient;
 using ::testing::_;
 using ::testing::DoAll;
@@ -76,10 +75,15 @@ struct HWComposerTest : testing::Test {
     impl::HWComposer mHwc{std::unique_ptr<Hwc2::Composer>(mHal)};
 
     void expectHotplugConnect(hal::HWDisplayId hwcDisplayId, uint8_t port = 255,
+                              IComposerClient::DisplayConnectionType connectionType =
+                                      IComposerClient::DisplayConnectionType::EXTERNAL,
                               const display::DisplayIdentificationData& data = getExternalEdid()) {
         EXPECT_CALL(*mHal, getDisplayIdentificationData(hwcDisplayId, _, _, _))
                 .WillOnce(DoAll(SetArgPointee<1>(port), SetArgPointee<2>(data),
                                 Return(HalError::NONE)));
+
+        EXPECT_CALL(*mHal, getDisplayConnectionType(hwcDisplayId, _))
+                .WillOnce(DoAll(SetArgPointee<1>(connectionType), Return(V2_4::Error::NONE)));
 
         EXPECT_CALL(*mHal, setClientTargetSlotCount(_));
         EXPECT_CALL(*mHal, setVsyncEnabled(hwcDisplayId, Hwc2::IComposerClient::Vsync::DISABLE));
@@ -157,6 +161,35 @@ TEST_F(HWComposerTest, getActiveMode) {
 
         EXPECT_EQ(mHwc.getActiveMode(info->id).value_opt(), kConfigId);
     }
+}
+
+TEST_F(HWComposerTest, setPowerModeClearsLastPresentFence) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              bugfix_clear_present_fence_when_display_off,
+                      true);
+
+    constexpr hal::HWDisplayId kHwcDisplayId = 1;
+    expectHotplugConnect(kHwcDisplayId);
+
+    const auto info = mHwc.onHotplug(kHwcDisplayId, HWComposer::HotplugEvent::Connected);
+    ASSERT_TRUE(info);
+
+    // Mock presentDisplay to populate lastPresentFence with a valid FD (we use dup(0) as a dummy)
+    EXPECT_CALL(*mHal, presentDisplay(kHwcDisplayId, _))
+            .WillOnce(DoAll(SetArgPointee<1>(dup(0)), Return(hal::Error::NONE)));
+    EXPECT_CALL(*mHal, getReleaseFences(kHwcDisplayId, _, _)).WillOnce(Return(hal::Error::NONE));
+
+    mHwc.presentAndGetReleaseFences(info->id, std::nullopt);
+
+    // Verify it is not NO_FENCE
+    EXPECT_NE(mHwc.getPresentFence(info->id), Fence::NO_FENCE);
+
+    EXPECT_CALL(*mHal, setPowerMode(kHwcDisplayId, hal::PowerMode::OFF))
+            .WillOnce(Return(hal::Error::NONE));
+
+    mHwc.setPowerMode(info->id, hal::PowerMode::OFF).get();
+
+    EXPECT_EQ(mHwc.getPresentFence(info->id), Fence::NO_FENCE);
 }
 
 TEST_F(HWComposerTest, getModesWithLegacyDisplayConfigs) {
@@ -376,7 +409,7 @@ TEST_F(HWComposerTest, onVsyncInvalid) {
 TEST_F(HWComposerTest, propagateHotplugReconnectStatus) {
     constexpr hal::HWDisplayId kHwcDisplayId = 1;
     constexpr uint8_t kPort = 0;
-    expectHotplugConnect(kHwcDisplayId, kPort, getExternalEdid());
+    expectHotplugConnect(kHwcDisplayId, kPort);
 
     const auto info1 = mHwc.onHotplug(kHwcDisplayId, HWComposer::HotplugEvent::Connected);
     ASSERT_TRUE(info1);
@@ -385,6 +418,9 @@ TEST_F(HWComposerTest, propagateHotplugReconnectStatus) {
     // Emit another hotplug event on the same display, but with a different EDID. This should
     // trigger a hotplug reconnect. Display identification data should not be fetched.
     EXPECT_CALL(*mHal, getDisplayIdentificationData(kHwcDisplayId, _, _, _)).Times(0);
+    EXPECT_CALL(*mHal, getDisplayConnectionType(kHwcDisplayId, _))
+            .WillOnce(DoAll(SetArgPointee<1>(IComposerClient::DisplayConnectionType::EXTERNAL),
+                            Return(V2_4::Error::NONE)));
     const auto info2 = mHwc.onHotplug(kHwcDisplayId, HWComposer::HotplugEvent::Connected);
     ASSERT_TRUE(info2);
 
@@ -396,24 +432,22 @@ TEST_F(HWComposerTest, displayIdConflictResolution) {
     // Two different displays (connected to two different ports) produce the same EDID,
     // which will result in the same EDID-based display ID.
 
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
-
     // First display is assigned a display ID with no issues.
     constexpr hal::HWDisplayId kHwcDisplayId1 = 1;
     constexpr uint8_t kPort1 = 1;
-    expectHotplugConnect(kHwcDisplayId1, kPort1, getExternalEdid());
+    expectHotplugConnect(kHwcDisplayId1, kPort1);
 
     const auto info1 = mHwc.onHotplug(kHwcDisplayId1, HWComposer::HotplugEvent::Connected);
     ASSERT_TRUE(info1);
 
-    constexpr uint64_t kExpectedDisplayId1 = 4067182673952280501;
+    constexpr uint64_t kExpectedDisplayId1 = 16539125038779109301u;
     const auto physicalDisplayId1 = info1->id;
     EXPECT_EQ(kExpectedDisplayId1, physicalDisplayId1.value);
 
     // Second display's ID has to be modified due to conflict.
     constexpr hal::HWDisplayId kHwcDisplayId2 = 2;
     constexpr uint8_t kPort2 = 2;
-    expectHotplugConnect(kHwcDisplayId2, kPort2, getExternalEdid());
+    expectHotplugConnect(kHwcDisplayId2, kPort2);
 
     const auto info2 = mHwc.onHotplug(kHwcDisplayId2, HWComposer::HotplugEvent::Connected);
     ASSERT_TRUE(info2);
@@ -431,17 +465,15 @@ TEST_F(HWComposerTest, displayIdConflictResolutionWithInvertedPortBits) {
     // Two different displays (connected to two different ports) produce the same EDID,
     // which will result in the same EDID-based display ID.
 
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
-
     // First display is assigned a display ID with no issues.
     constexpr hal::HWDisplayId kHwcDisplayId1 = 1;
     constexpr uint8_t kPort1 = 1;
-    expectHotplugConnect(kHwcDisplayId1, kPort1, getExternalEdid());
+    expectHotplugConnect(kHwcDisplayId1, kPort1);
 
     const auto info1 = mHwc.onHotplug(kHwcDisplayId1, HWComposer::HotplugEvent::Connected);
     ASSERT_TRUE(info1);
 
-    constexpr uint64_t kExpectedDisplayId1 = 4067182673952280501;
+    constexpr uint64_t kExpectedDisplayId1 = 16539125038779109301u;
     const auto physicalDisplayId1 = info1->id;
     EXPECT_EQ(kExpectedDisplayId1, physicalDisplayId1.value);
 
@@ -450,7 +482,7 @@ TEST_F(HWComposerTest, displayIdConflictResolutionWithInvertedPortBits) {
     // the port ID.
     constexpr hal::HWDisplayId kHwcDisplayId2 = 2;
     constexpr uint8_t kPort2 = 181;
-    expectHotplugConnect(kHwcDisplayId2, kPort2, getExternalEdid());
+    expectHotplugConnect(kHwcDisplayId2, kPort2);
 
     const auto info2 = mHwc.onHotplug(kHwcDisplayId2, HWComposer::HotplugEvent::Connected);
     ASSERT_TRUE(info2);
@@ -469,17 +501,15 @@ TEST_F(HWComposerTest, displayIdConflictResolutionFails) {
     // Three different displays (connected to three different ports) produce the same EDID,
     // which will result in the same EDID-based display ID.
 
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::stable_edid_ids, true);
-
     // First display is assigned a display ID with no issues.
     constexpr hal::HWDisplayId kHwcDisplayId1 = 1;
     constexpr uint8_t kPort1 = 1;
-    expectHotplugConnect(kHwcDisplayId1, kPort1, getExternalEdid());
+    expectHotplugConnect(kHwcDisplayId1, kPort1);
 
     const auto info1 = mHwc.onHotplug(kHwcDisplayId1, HWComposer::HotplugEvent::Connected);
     ASSERT_TRUE(info1);
 
-    constexpr uint64_t kExpectedDisplayId1 = 4067182673952280501;
+    constexpr uint64_t kExpectedDisplayId1 = 16539125038779109301u;
     const auto physicalDisplayId1 = info1->id;
     EXPECT_EQ(kExpectedDisplayId1, physicalDisplayId1.value);
 
@@ -487,7 +517,7 @@ TEST_F(HWComposerTest, displayIdConflictResolutionFails) {
     // port value 74, which is the inverted value of 181.
     constexpr hal::HWDisplayId kHwcDisplayId2 = 2;
     constexpr uint8_t kPort2 = 74;
-    expectHotplugConnect(kHwcDisplayId2, kPort2, getExternalEdid());
+    expectHotplugConnect(kHwcDisplayId2, kPort2);
 
     const auto info2 = mHwc.onHotplug(kHwcDisplayId2, HWComposer::HotplugEvent::Connected);
     ASSERT_TRUE(info2);
@@ -508,6 +538,9 @@ TEST_F(HWComposerTest, displayIdConflictResolutionFails) {
     EXPECT_CALL(*mHal, getDisplayIdentificationData(kHwcDisplayId3, _, _, _))
             .WillOnce(DoAll(SetArgPointee<1>(kPort3), SetArgPointee<2>(getExternalEdid()),
                             Return(HalError::NONE)));
+    EXPECT_CALL(*mHal, getDisplayConnectionType(kHwcDisplayId3, _))
+            .WillOnce(DoAll(SetArgPointee<1>(IComposerClient::DisplayConnectionType::EXTERNAL),
+                            Return(V2_4::Error::NONE)));
 
     // Creation of the display should fail, since a display with an ID seeded with 74 in its 8 LSBs
     // already exists.
@@ -525,7 +558,8 @@ struct MockHWC2ComposerCallback final : StrictMock<HWC2::ComposerCallback> {
                  void(hal::HWDisplayId, const hal::VsyncPeriodChangeTimeline&));
     MOCK_METHOD1(onComposerHalSeamlessPossible, void(hal::HWDisplayId));
     MOCK_METHOD1(onComposerHalVsyncIdle, void(hal::HWDisplayId));
-    MOCK_METHOD(void, onRefreshRateChangedDebug, (const RefreshRateChangedDebugData&), (override));
+    MOCK_METHOD(void, onRefreshRateChangedDebug, (const composer3::RefreshRateChangedDebugData&),
+                (override));
     MOCK_METHOD(void, onComposerHalHdcpLevelsChanged, (hal::HWDisplayId, const HdcpLevels&),
                 (override));
 };
@@ -540,7 +574,7 @@ TEST_F(HWComposerSetCallbackTest, loadsLayerMetadataSupport) {
     const std::string kMetadata2Name = "com.example.metadata.2";
     constexpr bool kMetadata2Mandatory = true;
 
-    EXPECT_CALL(*mHal, getCapabilities()).WillOnce(Return(std::vector<aidl::Capability>{}));
+    EXPECT_CALL(*mHal, getCapabilities()).WillOnce(Return(std::vector<composer3::Capability>{}));
     EXPECT_CALL(*mHal, getLayerGenericMetadataKeys(_))
             .WillOnce(DoAll(SetArgPointee<0>(std::vector<hal::LayerGenericMetadataKey>{
                                     {kMetadata1Name, kMetadata1Mandatory},
@@ -563,7 +597,7 @@ TEST_F(HWComposerSetCallbackTest, loadsLayerMetadataSupport) {
 }
 
 TEST_F(HWComposerSetCallbackTest, handlesUnsupportedCallToGetLayerGenericMetadataKeys) {
-    EXPECT_CALL(*mHal, getCapabilities()).WillOnce(Return(std::vector<aidl::Capability>{}));
+    EXPECT_CALL(*mHal, getCapabilities()).WillOnce(Return(std::vector<composer3::Capability>{}));
     EXPECT_CALL(*mHal, getLayerGenericMetadataKeys(_)).WillOnce(Return(V2_4::Error::UNSUPPORTED));
     EXPECT_CALL(*mHal, getOverlaySupport(_)).WillOnce(Return(HalError::UNSUPPORTED));
     EXPECT_CALL(*mHal, getHdrConversionCapabilities(_)).WillOnce(Return(HalError::UNSUPPORTED));
@@ -579,7 +613,7 @@ struct HWComposerLayerTest : public testing::Test {
     static constexpr hal::HWDisplayId kDisplayId = static_cast<hal::HWDisplayId>(1001);
     static constexpr hal::HWLayerId kLayerId = static_cast<hal::HWLayerId>(1002);
 
-    HWComposerLayerTest(const std::unordered_set<aidl::Capability>& capabilities)
+    HWComposerLayerTest(const std::unordered_set<composer3::Capability>& capabilities)
           : mCapabilies(capabilities) {
         EXPECT_CALL(mDisplay, getId()).WillRepeatedly(Return(kDisplayId));
     }
@@ -590,7 +624,7 @@ struct HWComposerLayerTest : public testing::Test {
     }
 
     std::unique_ptr<Hwc2::mock::Composer> mHal{new StrictMock<Hwc2::mock::Composer>()};
-    const std::unordered_set<aidl::Capability> mCapabilies;
+    const std::unordered_set<composer3::Capability> mCapabilies;
     StrictMock<HWC2::mock::Display> mDisplay;
     HWC2::impl::Layer mLayer{*mHal, mCapabilies, mDisplay, kLayerId};
 };

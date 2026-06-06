@@ -37,23 +37,36 @@ public:
 
     sk_sp<SkSurface> createRenderTarget(SkImageInfo imageInfo) override;
 
+    constexpr RenderEngine::SkiaBackend getBackend_onlyUseForCriticalWorkarounds() const override {
+        return RenderEngine::SkiaBackend::Graphite;
+    }
     size_t getMaxRenderTargetSize() const override;
     size_t getMaxTextureSize() const override;
     bool isAbandonedOrDeviceLost() override;
+    bool supportsProtectedContent() const override;
 
+    void setSupportsProtectedContextRecovery(bool supportsProtectedContextRecovery) override;
     void setResourceCacheLimit(size_t maxResourceBytes) override;
     void purgeUnlockedScratchResources() override;
+    void purgeResourcesNotUsedIn(std::chrono::milliseconds) override;
 
     // No-op (only applicable to GL).
-    void resetContextIfApplicable() override{};
+    void resetContextIfApplicable() override {};
 
-    void dumpMemoryStatistics(SkTraceMemoryDump* traceMemoryDump) const override;
+    void reportStatsForEachCache(const std::vector<ResourcePair>& resourceMap,
+                                 std::function<void(SkiaMemoryReporter& reporter, const char* label,
+                                                    const size_t cacheLimit)>
+                                         dumpCache) const override;
+
+    void setupForCapture(SkSharingSerialContext&) override;
 
 private:
     DISALLOW_COPY_AND_ASSIGN(GraphiteGpuContext);
 
     std::shared_ptr<skgpu::graphite::Context> mContext;
     std::shared_ptr<skgpu::graphite::Recorder> mRecorder;
+
+    bool mSupportsProtectedContextRecovery = false;
 };
 
 } // namespace android::renderengine::skia

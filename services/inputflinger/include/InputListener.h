@@ -38,6 +38,8 @@ public:
     virtual ~InputListenerInterface() { }
 
     virtual void notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) = 0;
+    virtual void notifyWindowInfos(const NotifyWindowInfosArgs& args) = 0;
+    virtual void notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) = 0;
     virtual void notifyKey(const NotifyKeyArgs& args) = 0;
     virtual void notifyMotion(const NotifyMotionArgs& args) = 0;
     virtual void notifySwitch(const NotifySwitchArgs& args) = 0;
@@ -47,6 +49,9 @@ public:
     virtual void notifyPointerCaptureChanged(const NotifyPointerCaptureChangedArgs& args) = 0;
 
     void notify(const NotifyArgs& args);
+    // Overloaded notify to take NotifyArgs&& to support move semantics and avoid copies.
+    // We plan to switch all notify calls to use this one eventually.
+    void notify(NotifyArgs&& args);
 };
 
 /*
@@ -59,6 +64,8 @@ public:
     explicit QueuedInputListener(InputListenerInterface& innerListener);
 
     virtual void notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) override;
+    virtual void notifyWindowInfos(const NotifyWindowInfosArgs& args) override;
+    virtual void notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) override;
     virtual void notifyKey(const NotifyKeyArgs& args) override;
     virtual void notifyMotion(const NotifyMotionArgs& args) override;
     virtual void notifySwitch(const NotifySwitchArgs& args) override;
@@ -82,6 +89,8 @@ public:
     explicit TracedInputListener(const char* name, InputListenerInterface& innerListener);
 
     virtual void notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) override;
+    virtual void notifyWindowInfos(const NotifyWindowInfosArgs& args) override;
+    virtual void notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) override;
     virtual void notifyKey(const NotifyKeyArgs& args) override;
     virtual void notifyMotion(const NotifyMotionArgs& args) override;
     virtual void notifySwitch(const NotifySwitchArgs& args) override;

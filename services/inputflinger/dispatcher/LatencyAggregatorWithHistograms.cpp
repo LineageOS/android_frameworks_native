@@ -15,18 +15,24 @@
  */
 
 #define LOG_TAG "LatencyAggregatorWithHistograms"
-#include "../InputDeviceMetricsSource.h"
-#include "InputDispatcher.h"
+
+#include "LatencyAggregatorWithHistograms.h"
 
 #include <inttypes.h>
 #include <log/log_event_list.h>
 #include <statslog_inputflinger.h>
+#include <utils/Timers.h>
 
 #include <android-base/logging.h>
 #include <android-base/stringprintf.h>
 #include <input/Input.h>
 #include <log/log.h>
 #include <server_configurable_flags/get_flags.h>
+
+#include <array>
+#include <chrono>
+#include <string>
+#include <vector>
 
 using android::base::StringPrintf;
 using std::chrono_literals::operator""ms;
@@ -296,6 +302,11 @@ void LatencyAggregatorWithHistograms::processSlowEvent(const InputEventTimeline&
         const nsecs_t consumeToGpuComplete = gpuCompletedTime - connectionTimeline.consumeTime;
         const nsecs_t gpuCompleteToPresent = presentTime - gpuCompletedTime;
 
+        std::vector<int32_t> sourcesVector = {};
+        for (auto& elem : timeline.sources) {
+            sourcesVector.push_back(static_cast<int32_t>(elem));
+        }
+
         android::inputflinger::stats::
                 stats_write(android::inputflinger::stats::SLOW_INPUT_EVENT_REPORTED,
                             timeline.inputEventActionType ==
@@ -308,7 +319,8 @@ void LatencyAggregatorWithHistograms::processSlowEvent(const InputEventTimeline&
                             static_cast<int32_t>(ns2us(gpuCompleteToPresent)),
                             static_cast<int32_t>(ns2us(endToEndLatency.count())),
                             static_cast<int32_t>(mNumEventsSinceLastSlowEventReport),
-                            static_cast<int32_t>(mNumSkippedSlowEvents));
+                            static_cast<int32_t>(mNumSkippedSlowEvents), sourcesVector,
+                            InputEventTypeEnumToAtomEnum(timeline.inputEventActionType));
         mNumEventsSinceLastSlowEventReport = 0;
         mNumSkippedSlowEvents = 0;
         mLastSlowEventTime = timeline.readTime;

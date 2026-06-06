@@ -18,6 +18,7 @@
 #define ANDROID_EGLDEFS_H
 
 #include <log/log.h>
+#include <string>
 
 #include "../hooks.h"
 #include "egl_platform_entries.h"
@@ -43,6 +44,8 @@ struct egl_connection_t {
             libGles2(nullptr),
             systemDriverUnloaded(false),
             angleLoaded(false),
+            driverInUpdatableApkLoaded(false),
+            driverLoadedSuffix(""),
             angleGetDisplayPlatformFunc(nullptr),
             angleResetDisplayPlatformFunc(nullptr) {
         const char* const* entries = platform_names;
@@ -77,6 +80,9 @@ struct egl_connection_t {
 
     bool systemDriverUnloaded;
     bool angleLoaded; // Was ANGLE successfully loaded
+    bool driverInUpdatableApkLoaded; // Was the driver from updatable APK (including ANGLE APK)
+                                     // successfully loaded
+    std::string driverLoadedSuffix;
 
     void* angleGetDisplayPlatformFunc;
     void* angleResetDisplayPlatformFunc;

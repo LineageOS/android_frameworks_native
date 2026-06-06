@@ -22,6 +22,7 @@
 
 #include <android-base/logging.h>
 #include <binder/IServiceManager.h>
+#include <input/Input.h>
 #include <perfetto/trace/android/android_input_event.pbzero.h>
 #include <perfetto/trace/android/winscope_extensions.pbzero.h>
 #include <perfetto/trace/android/winscope_extensions_impl.pbzero.h>
@@ -304,15 +305,57 @@ void PerfettoBackend::traceWindowDispatch(const WindowDispatchArgs& dispatchArgs
     });
 }
 
-void PerfettoBackend::traceRawEvent(const RawEvent& event) {
+void PerfettoBackend::traceRawEvent(const RawEvent& event, const TracedEventMetadata& metadata) {
     InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
-        // TODO(b/394861376): check whether evdev tracing is enabled in the trace configuration.
-        // TODO(b/394861376): check the current trace level.
+        auto dataSource = ctx.GetDataSourceLocked();
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
+            return;
+        }
+        if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
+            return;
+        }
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(event.readTime);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
         auto* evdevEvent = tracePacket->set_evdev_event();
         ProtoConverter::toProtoEvdevEvent(event, *evdevEvent);
+    });
+}
+
+void PerfettoBackend::traceEvdevDeviceAddition(const TracedEvdevDevice& device,
+                                               const TracedEventMetadata& metadata) {
+    InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
+        auto dataSource = ctx.GetDataSourceLocked();
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
+            return;
+        }
+        if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
+            return;
+        }
+        auto tracePacket = ctx.NewTracePacket();
+        tracePacket->set_timestamp(metadata.processingTimestamp);
+        tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
+        auto* evdevEvent = tracePacket->set_evdev_event();
+        ProtoConverter::toProtoEvdevDeviceAdditionEvent(device, *evdevEvent);
+    });
+}
+
+void PerfettoBackend::traceEvdevDeviceRemoval(RawDeviceId deviceId,
+                                              const TracedEventMetadata& metadata) {
+    InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
+        auto dataSource = ctx.GetDataSourceLocked();
+        if (!dataSource.valid()) {
+            return;
+        }
+        // TODO(b/394861376): check whether evdev tracing is enabled in the trace configuration.
+        if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
+            return;
+        }
+        auto tracePacket = ctx.NewTracePacket();
+        tracePacket->set_timestamp(metadata.processingTimestamp);
+        tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
+        auto* evdevEvent = tracePacket->set_evdev_event();
+        ProtoConverter::toProtoEvdevDeviceRemovalEvent(deviceId, *evdevEvent);
     });
 }
 

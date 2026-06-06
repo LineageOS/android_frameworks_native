@@ -17,11 +17,12 @@
 #pragma once
 
 #include <stdint.h>
+#include <flat_map>
 #include <optional>
-#include <unordered_map>
 
 #include <android/gui/FocusRequest.h>
 #include <binder/Binder.h>
+#include <ftl/expected.h>
 #include <gui/WindowInfo.h>
 
 namespace android::inputdispatcher {
@@ -56,11 +57,12 @@ public:
         sp<IBinder> newFocus;
         ui::LogicalDisplayId displayId;
         std::string reason;
+        std::string tokenName;
     };
-    std::optional<FocusResolver::FocusChanges> setInputWindows(
-            ui::LogicalDisplayId displayId,
-            const std::vector<sp<android::gui::WindowInfoHandle>>& windows);
-    std::optional<FocusResolver::FocusChanges> setFocusedWindow(
+    std::vector<FocusResolver::FocusChanges> setInputWindows(
+            const std::flat_map<ui::LogicalDisplayId,
+                                std::vector<sp<android::gui::WindowInfoHandle>>>& windowsByDisplay);
+    std::vector<FocusResolver::FocusChanges> setFocusedWindow(
             const android::gui::FocusRequest& request,
             const std::vector<sp<android::gui::WindowInfoHandle>>& windows);
 
@@ -89,37 +91,34 @@ private:
     // we expect the focusability of the windows to match since its hard to reason why one window
     // can receive focus events and the other cannot when both are backed by the same input channel.
     //
-    static Focusability isTokenFocusable(
+    static ftl::Expected<sp<android::gui::WindowInfoHandle>, Focusability> isTokenFocusable(
             const sp<IBinder>& token,
-            const std::vector<sp<android::gui::WindowInfoHandle>>& windows,
-            sp<android::gui::WindowInfoHandle>& outFocusableWindow);
+            const std::vector<sp<android::gui::WindowInfoHandle>>& windows);
 
-    static FocusResolver::Focusability getResolvedFocusWindow(
+    static ftl::Expected<sp<android::gui::WindowInfoHandle>, Focusability> getResolvedFocusWindow(
             const sp<IBinder>& token,
-            const std::vector<sp<android::gui::WindowInfoHandle>>& windows,
-            sp<android::gui::WindowInfoHandle>& outFocusableWindow);
+            const std::vector<sp<android::gui::WindowInfoHandle>>& windows);
 
     // Focus tracking for keys, trackball, etc. A window token can be associated with one or
     // more InputWindowHandles. If a window is mirrored, the window and its mirror will share
     // the same token. Focus is tracked by the token per display and the events are dispatched
     // to the channel associated by this token.
     typedef std::pair<std::string /* name */, sp<IBinder>> NamedToken;
-    std::unordered_map<ui::LogicalDisplayId /* displayId */, NamedToken>
-            mFocusedWindowTokenByDisplay;
+    std::flat_map<ui::LogicalDisplayId /* displayId */, NamedToken> mFocusedWindowTokenByDisplay;
 
     // This map will store the focus request per display. When the input window handles are updated,
     // the current request will be checked to see if it can be processed at that time.
-    std::unordered_map<ui::LogicalDisplayId /* displayId */, android::gui::FocusRequest>
+    std::flat_map<ui::LogicalDisplayId /* displayId */, android::gui::FocusRequest>
             mFocusRequestByDisplay;
 
     // Last reason for not granting a focus request. This is used to add more debug information
     // in the event logs.
-    std::unordered_map<ui::LogicalDisplayId /* displayId */, Focusability>
-            mLastFocusResultByDisplay;
+    std::flat_map<ui::LogicalDisplayId /* displayId */, Focusability> mLastFocusResultByDisplay;
 
-    std::optional<FocusResolver::FocusChanges> updateFocusedWindow(
-            ui::LogicalDisplayId displayId, const std::string& reason, const sp<IBinder>& token,
-            const std::string& tokenName = "");
+    std::vector<FocusResolver::FocusChanges> updateFocusedWindow(ui::LogicalDisplayId displayId,
+                                                                 const std::string& reason,
+                                                                 const sp<IBinder>& token,
+                                                                 const std::string& tokenName = "");
     std::optional<android::gui::FocusRequest> getFocusRequest(ui::LogicalDisplayId displayId);
 
     std::string dumpFocusedWindows() const;

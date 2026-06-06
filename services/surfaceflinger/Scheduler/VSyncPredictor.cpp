@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <numeric>
 #include <sstream>
 
@@ -94,42 +95,82 @@ bool VSyncPredictor::validate(nsecs_t timestamp) const {
         return true;
     }
 
+    const auto period = idealPeriod();
     const auto aValidTimestamp = mTimestamps[mLastTimestampIndex];
-    const auto percent =
-            (timestamp - aValidTimestamp) % idealPeriod() * kMaxPercent / idealPeriod();
+    const auto percent = (timestamp - aValidTimestamp) % period * kMaxPercent / period;
     if (percent >= kOutlierTolerancePercent &&
         percent <= (kMaxPercent - kOutlierTolerancePercent)) {
         SFTRACE_FORMAT_INSTANT("timestamp not aligned with model. aValidTimestamp %.2fms ago"
                                ", timestamp %.2fms ago, idealPeriod=%.2 percent=%d",
                                (mClock->now() - aValidTimestamp) / 1e6f,
-                               (mClock->now() - timestamp) / 1e6f,
-                               idealPeriod() / 1e6f, percent);
+                               (mClock->now() - timestamp) / 1e6f, period / 1e6f, percent);
         return false;
     }
 
-    const auto isThresholdEnabled =
-            FlagManager::getInstance().vsync_predictor_predicts_within_threshold() &&
-            (mDisplayModePtr->getVrrConfig() || FlagManager::getInstance().resync_on_tx());
     const auto iter =
             std::min_element(mTimestamps.begin(), mTimestamps.end(), [=](nsecs_t a, nsecs_t b) {
                 nsecs_t diffA = std::abs(timestamp - a);
                 nsecs_t diffB = std::abs(timestamp - b);
-                if (isThresholdEnabled) {
-                    bool withinThresholdA = diffA <= kPredictorThreshold.ns();
-                    bool withinThresholdB = diffB <= kPredictorThreshold.ns();
-                    if (withinThresholdA != withinThresholdB) {
-                        return withinThresholdA;
-                    }
+                bool withinThresholdA = diffA <= kPredictorThreshold.ns();
+                bool withinThresholdB = diffB <= kPredictorThreshold.ns();
+                if (withinThresholdA != withinThresholdB) {
+                    return withinThresholdA;
                 }
                 return diffA < diffB;
             });
-    const auto distancePercent = std::abs(*iter - timestamp) * kMaxPercent / idealPeriod();
+    const auto distancePercent = std::abs(*iter - timestamp) * kMaxPercent / period;
     if (distancePercent < kOutlierTolerancePercent) {
         // duplicate timestamp
-        SFTRACE_FORMAT_INSTANT("duplicate timestamp");
+        SFTRACE_INSTANT("duplicate timestamp");
         return false;
     }
     return true;
+}
+
+VSyncPredictor::LastVsyncStatus VSyncPredictor::validateLastVsync(nsecs_t timestamp) {
+    SFTRACE_CALL();
+    // After a long idle period, the recent timestamps are no longer relevant.
+    if (mRecentTimestamps.size() != 0 &&
+        timestamp - mRecentTimestamps.back() > kPredictorThreshold.ns()) {
+        mRecentTimestamps.clear();
+    }
+
+    if (mRecentTimestamps.size() == 0) {
+        mRecentTimestamps.next() = timestamp;
+        SFTRACE_INSTANT("timestamp valid (first)");
+        return LastVsyncStatus::Accepted;
+    }
+
+    const auto period = idealPeriod();
+
+    // Duplicated detection: prevent multiple pulses from the same vsync event
+    // being treated as a base.
+    for (size_t i = 0; i < mRecentTimestamps.size(); i++) {
+        const auto diff = std::abs(timestamp - mRecentTimestamps[i]);
+        if (diff * kMaxPercent / period < kOutlierTolerancePercent) {
+            return LastVsyncStatus::Duplicated;
+        }
+    }
+
+    // A new timestamp is accepted as the new base if the difference between it
+    // and either of the last two timestamps is an integer multiple of the
+    // vsync period.
+    bool isAligned = false;
+    for (size_t i = 0; i < mRecentTimestamps.size(); i++) {
+        const auto diff = std::abs(timestamp - mRecentTimestamps[i]);
+        const auto percent = diff % period * kMaxPercent / period;
+        if (percent < kOutlierTolerancePercent ||
+            percent > (kMaxPercent - kOutlierTolerancePercent)) {
+            isAligned = true;
+            break;
+        }
+    }
+
+    // Maintain a window of the two most recent incoming timestamps,
+    // regardless of whether they were accepted as a "Base for prediction".
+    mRecentTimestamps.next() = timestamp;
+
+    return isAligned ? LastVsyncStatus::Accepted : LastVsyncStatus::Unaligned;
 }
 
 nsecs_t VSyncPredictor::currentPeriod() const {
@@ -152,6 +193,47 @@ bool VSyncPredictor::addVsyncTimestamp(nsecs_t timestamp) {
 
     std::lock_guard lock(mMutex);
 
+    return ((FlagManager::getInstance().use_last_vsync_predict() ||
+             FlagManager::getInstance().use_last_vsync_predict_v2()) &&
+            kHistorySize <= 2)
+            ? updateOneSampleModel(timestamp)
+            : updateRegressionModel(timestamp);
+}
+
+bool VSyncPredictor::updateOneSampleModel(nsecs_t timestamp) {
+    // The first hardware vsync pulse after idle can drift. We collect a second pulse
+    // to establish a stable baseline before allowing hardware vsync to be disabled,
+    // though predictions remain anchored only to the latest pulse.
+    const auto status = validateLastVsync(timestamp);
+    if (status != LastVsyncStatus::Accepted) {
+        if (status == LastVsyncStatus::Duplicated) {
+            SFTRACE_INSTANT("duplicate timestamp");
+        } else {
+            SFTRACE_INSTANT("timestamp rejected");
+        }
+        return false;
+    }
+
+    if (mTimestamps.size() != kHistorySize) {
+        mTimestamps.push_back(timestamp);
+        mLastTimestampIndex = next(mLastTimestampIndex);
+    } else {
+        mLastTimestampIndex = next(mLastTimestampIndex);
+        mTimestamps[mLastTimestampIndex] = timestamp;
+    }
+
+    traceInt64If("VSP-ts", timestamp);
+    traceInt64("VSP-numSamples", static_cast<int64_t>(mTimestamps.size()));
+    mOldestVsync = timestamp;
+
+    // Anchor the model to the latest pulse and trust that hardware is running at the ideal period.
+    // Setting intercept to 0 ensures that the next prediction is exactly: last_pulse +
+    // ideal_period.
+    mRateMap[idealPeriod()] = {idealPeriod(), 0};
+    return true;
+}
+
+bool VSyncPredictor::updateRegressionModel(nsecs_t timestamp) {
     if (!validate(timestamp)) {
         // VSR could elect to ignore the incongruent timestamp or resetModel(). If ts is ignored,
         // don't insert this ts into mTimestamps ringbuffer. If we are still
@@ -215,12 +297,6 @@ bool VSyncPredictor::addVsyncTimestamp(nsecs_t timestamp) {
 
     // Normalizing to the oldest timestamp cuts down on error in calculating the intercept.
     auto it = mRateMap.find(idealPeriod());
-    // Calculated slope over the period of time can become outdated as the new timestamps are
-    // stored. Using idealPeriod instead provides a rate which is valid at all the times.
-    const bool useIdealPeriod =
-            FlagManager::getInstance().vsync_predictor_predicts_within_threshold() &&
-            (mDisplayModePtr->getVrrConfig() || FlagManager::getInstance().resync_on_tx());
-    auto const currentPeriod = useIdealPeriod ? idealPeriod() : it->second.slope;
 
     // The mean of the ordinals must be precise for the intercept calculation, so scale them up for
     // fixed-point arithmetic.
@@ -238,9 +314,9 @@ bool VSyncPredictor::addVsyncTimestamp(nsecs_t timestamp) {
         vsyncTS[vsyncIndex] = ts;
         meanTS += ts;
 
-        const auto ordinal = currentPeriod == 0
+        const auto ordinal = idealPeriod() == 0
                 ? 0
-                : (vsyncTS[vsyncIndex] + currentPeriod / 2) / currentPeriod * kScalingFactor;
+                : (vsyncTS[vsyncIndex] + idealPeriod() / 2) / idealPeriod() * kScalingFactor;
         ordinals[vsyncIndex] = ordinal;
         meanOrdinal += ordinal;
         ++vsyncIndex;
@@ -295,29 +371,53 @@ nsecs_t VSyncPredictor::snapToVsync(nsecs_t timePoint) const {
     if (mTimestamps.empty()) {
         traceInt64("VSP-mode", 1);
         auto const knownTimestamp = mKnownTimestamp ? *mKnownTimestamp : timePoint;
-        auto const numPeriodsOut = ((timePoint - knownTimestamp) / idealPeriod()) + 1;
-        return knownTimestamp + numPeriodsOut * idealPeriod();
+        if (FlagManager::getInstance().get_display_known_vsync_sample_enabled()) {
+            auto const timeDifference = timePoint - knownTimestamp;
+            auto const period = idealPeriod();
+
+            // Calculate the number of full periods from knownTimestamp to the VSync just before or
+            // at timePoint.
+            nsecs_t numPeriods = timeDifference / period;
+            // Ensure floor division for negative timeDifference.
+            if (timeDifference < 0 && timeDifference % period != 0) {
+                numPeriods--;
+            }
+            // The ordinal for the next VSync is numPeriods + 1.
+            auto const numPeriodsOut = numPeriods + 1;
+
+            return knownTimestamp + numPeriodsOut * idealPeriod();
+        } else {
+            auto const numPeriodsOut = ((timePoint - knownTimestamp) / idealPeriod()) + 1;
+            return knownTimestamp + numPeriodsOut * idealPeriod();
+        }
     }
 
+    // The `zeroPoint` is the time of VSync event 0.
     // See b/145667109, the ordinal calculation must take into account the intercept.
-    const auto oldest =
-            (mDisplayModePtr->getVrrConfig() || FlagManager::getInstance().resync_on_tx()) &&
-                    FlagManager::getInstance().vsync_predictor_predicts_within_threshold()
-            ? mOldestVsync
-            : *std::min_element(mTimestamps.begin(), mTimestamps.end());
-    auto const zeroPoint = oldest + intercept;
-    auto const ordinalRequest = (timePoint - zeroPoint + slope) / slope;
-    auto const prediction = (ordinalRequest * slope) + intercept + oldest;
+    auto const zeroPoint = mOldestVsync + intercept;
+    auto ordinalRequest = (timePoint - zeroPoint + slope) / slope;
+
+    if (FlagManager::getInstance().get_display_known_vsync_sample_enabled()) {
+        // The `numerator` is the timePoint relative to the VSync 0 time, plus a '+1' for correct
+        // index calculation.
+        auto const numerator = timePoint - zeroPoint + 1;
+
+        // Calculate the VSync ordinal number (index) for the timePoint.
+        //      N > 0: (N + D - 1) / D  --> equivalent to ceil(N / D)
+        //      N <= 0: N / D           --> standard floor division
+        ordinalRequest = (numerator > 0) ? (numerator + slope - 1) / slope : numerator / slope;
+    }
+    auto const prediction = (ordinalRequest * slope) + intercept + mOldestVsync;
 
     traceInt64("VSP-mode", 0);
     traceInt64If("VSP-timePoint", timePoint);
     traceInt64If("VSP-prediction", prediction);
 
-    auto const printer = [&, slope = slope, intercept = intercept] {
+    auto const printer = [&, slope = slope, intercept = intercept, oldest = mOldestVsync] {
         std::stringstream str;
-        str << "prediction made from: " << timePoint << "prediction: " << prediction << " (+"
+        str << "prediction made from: " << timePoint << " prediction: " << prediction << " (+"
             << prediction - timePoint << ") slope: " << slope << " intercept: " << intercept
-            << "oldestTS: " << oldest << " ordinal: " << ordinalRequest;
+            << " oldestTS: " << oldest << " ordinal: " << ordinalRequest;
         return str.str();
     };
 
@@ -330,36 +430,26 @@ nsecs_t VSyncPredictor::snapToVsync(nsecs_t timePoint) const {
 
 bool VSyncPredictor::isVsyncWithinThreshold(nsecs_t currentTimestamp,
                                             nsecs_t previousTimestamp) const {
-    if (FlagManager::getInstance().vsync_predictor_predicts_within_threshold() &&
-        (mDisplayModePtr->getVrrConfig() || FlagManager::getInstance().resync_on_tx())) {
-        return currentTimestamp - previousTimestamp <= kPredictorThreshold.ns();
-    }
-    return true;
+    return currentTimestamp - previousTimestamp <= kPredictorThreshold.ns();
 }
 
 std::pair<size_t, nsecs_t> VSyncPredictor::getSampleSizeAndOldestVsync(
         nsecs_t currentTimestamp) const {
-    if (FlagManager::getInstance().vsync_predictor_predicts_within_threshold() &&
-        (mDisplayModePtr->getVrrConfig() || FlagManager::getInstance().resync_on_tx())) {
-        size_t numSamples = 0;
-        nsecs_t oldestTimestamp = currentTimestamp;
-        for (auto vsync : mTimestamps) {
-            if (isVsyncWithinThreshold(currentTimestamp, vsync)) {
-                ++numSamples;
-                if (vsync < oldestTimestamp) {
-                    oldestTimestamp = vsync;
-                }
+    size_t numSamples = 0;
+    nsecs_t oldestTimestamp = currentTimestamp;
+    for (auto vsync : mTimestamps) {
+        if (isVsyncWithinThreshold(currentTimestamp, vsync)) {
+            ++numSamples;
+            if (vsync < oldestTimestamp) {
+                oldestTimestamp = vsync;
             }
         }
-        return {numSamples, oldestTimestamp};
     }
-    return {mTimestamps.size(), *std::min_element(mTimestamps.begin(), mTimestamps.end())};
+    return {numSamples, oldestTimestamp};
 }
 
 size_t VSyncPredictor::getMinSamplesRequiredForPrediction() const {
-    if (FlagManager::getInstance().vsync_predictor_predicts_within_threshold() &&
-        (mDisplayModePtr->getVrrConfig() || FlagManager::getInstance().resync_on_tx()) &&
-        mRenderRateOpt) {
+    if (mRenderRateOpt) {
         const size_t minimumSamplesForPrediction =
                 std::max(static_cast<size_t>(kAbsoluteMinSamplesForPrediction),
                          static_cast<size_t>(kPredictorThreshold.ns() /
@@ -409,6 +499,30 @@ nsecs_t VSyncPredictor::nextAnticipatedVSyncTimeFrom(nsecs_t timePoint,
     }
 
     return vsyncOpt->ns();
+}
+
+VSyncTracker::ModelAccuracy VSyncPredictor::getModelAccuracy(nsecs_t timestamp) const {
+    std::lock_guard lock(mMutex);
+    return getModelAccuracyLocked(timestamp);
+}
+
+VSyncTracker::ModelAccuracy VSyncPredictor::getModelAccuracyLocked(nsecs_t knownVsync) const {
+    const nsecs_t predictedVsync = snapToVsync(knownVsync - idealPeriod() / 2);
+    const nsecs_t modelErrorNs = std::abs(predictedVsync - knownVsync);
+
+    // Calculate the number of ideal VSync periods that have elapsed between the last recorded VSync
+    // signal and the current knownVsync.
+    const std::optional<nsecs_t> lastVsync = !mTimestamps.empty()
+            ? std::make_optional(mTimestamps[mLastTimestampIndex])
+            : mKnownTimestamp;
+    const double vsyncPeriodsElapsed = lastVsync
+            ? static_cast<double>(knownVsync - *lastVsync) / static_cast<double>(idealPeriod())
+            : 0.0;
+
+    const auto stability = calculateVsyncStability(knownVsync);
+
+    return {modelErrorNs,  knownVsync,          predictedVsync,
+            idealPeriod(), vsyncPeriodsElapsed, stability};
 }
 
 /*
@@ -639,6 +753,8 @@ void VSyncPredictor::clearTimestamps(bool clearTimelines) {
         mLastTimestampIndex = 0;
     }
 
+    mVsyncErrors.clear();
+
     mIdealPeriod = Period::fromNs(idealPeriod());
     if (mTimelines.empty()) {
         mLastCommittedVsync = TimePoint::fromNs(0);
@@ -661,6 +777,63 @@ void VSyncPredictor::clearTimestamps(bool clearTimelines) {
 bool VSyncPredictor::needsMoreSamples() const {
     std::lock_guard lock(mMutex);
     return mTimestamps.size() < getMinSamplesRequiredForPrediction();
+}
+
+VSyncTracker::HwVsyncStability VSyncPredictor::calculateVsyncStability(nsecs_t timestamp) const {
+    HwVsyncStability stability;
+
+    // Find the most recent valid timestamp as a reference point for the interval.
+    nsecs_t lastTimestamp = 0;
+    if (!mTimestamps.empty()) {
+        lastTimestamp = mTimestamps[mLastTimestampIndex];
+    } else if (mKnownTimestamp) {
+        lastTimestamp = *mKnownTimestamp;
+    }
+
+    if (lastTimestamp != 0) {
+        // If this is the first sample after a long idle period, the delta will be large and
+        // the stability calculation will be meaningless. Clear the history in this case.
+        if (!isVsyncWithinThreshold(timestamp, lastTimestamp)) {
+            mVsyncErrors.clear();
+            return stability;
+        }
+
+        const nsecs_t delta = timestamp - lastTimestamp;
+        const nsecs_t ideal = idealPeriod();
+        if (ideal > 0) {
+            // Normalization. Find the nearest multiple of the ideal period that fits into the
+            // observed delta.
+            const int64_t n = (delta + ideal / 2) / ideal;
+            if (n > 0) {
+                // Calculate the variance between the observed timestamp and the theoretical ideal.
+                const nsecs_t error = delta - (n * ideal);
+                stability.error = error;
+
+                // Only use consecutive samples (n == 1) for the stability metric.
+                // This isolates immediate jitter from cumulative drift over skipped frames (n > 1).
+                if (n == 1) {
+                    mVsyncErrors.next() = error;
+
+                    // Calculate Standard Deviation. High stddev indicates an inconsistent or
+                    // jittery hardware signal, which makes prediction models unreliable.
+                    if (mVsyncErrors.size() >= kAbsoluteMinSamplesForPrediction) {
+                        double sum = 0;
+                        for (size_t i = 0; i < mVsyncErrors.size(); i++) {
+                            sum += static_cast<double>(mVsyncErrors[i]);
+                        }
+                        const double mean = sum / mVsyncErrors.size();
+                        double sumSqDiff = 0;
+                        for (size_t i = 0; i < mVsyncErrors.size(); i++) {
+                            sumSqDiff += std::pow(static_cast<double>(mVsyncErrors[i]) - mean, 2);
+                        }
+                        const double stddev = std::sqrt(sumSqDiff / mVsyncErrors.size());
+                        stability.stddev = static_cast<nsecs_t>(stddev);
+                    }
+                }
+            }
+        }
+    }
+    return stability;
 }
 
 void VSyncPredictor::resetModel() {
@@ -760,7 +933,9 @@ int64_t VSyncPredictor::VsyncTimeline::getFreezeSequencePhase(
 std::optional<TimePoint> VSyncPredictor::VsyncTimeline::nextAnticipatedVSyncTimeFrom(
         Model model, std::optional<Period> minFramePeriodOpt, nsecs_t vsync,
         MissedVsync missedVsync, std::optional<nsecs_t> lastVsyncOpt) {
-    SFTRACE_FORMAT("renderRate %s", mRenderRateOpt ? to_string(*mRenderRateOpt).c_str() : "NA");
+    if (CC_UNLIKELY(SFTRACE_ENABLED())) {
+        SFTRACE_FORMAT("renderRate %s", mRenderRateOpt ? to_string(*mRenderRateOpt).c_str() : "NA");
+    }
 
     nsecs_t vsyncTime = snapToVsyncAlignedWithRenderRate(model, vsync);
     const auto threshold = model.slope / 2;
@@ -773,7 +948,7 @@ std::optional<TimePoint> VSyncPredictor::VsyncTimeline::nextAnticipatedVSyncTime
         // on whether we skipped the frame (onFrameMissed) or not (onFrameBegin) we apply a
         // different fixup if we are violating the minFramePeriod.
         // There is no need to shift the vsync timeline again.
-        if (vsyncTime - missedVsync.vsync.ns() < minFramePeriodOpt->ns()) {
+        if (minFramePeriodOpt && vsyncTime - missedVsync.vsync.ns() < minFramePeriodOpt->ns()) {
             vsyncTime += missedVsync.fixup.ns();
             SFTRACE_FORMAT_INSTANT("lastFrameMissed");
         }

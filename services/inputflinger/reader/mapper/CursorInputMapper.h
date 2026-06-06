@@ -21,8 +21,10 @@
 #include "InputMapper.h"
 
 #include <android/configuration.h>
+#include <input/Input.h>
 #include <input/VelocityControl.h>
 #include <ui/Rotation.h>
+#include <utils/Timers.h>
 
 namespace android {
 
@@ -69,6 +71,8 @@ public:
 private:
     // Amount that trackball needs to move in order to generate a key event.
     static const int32_t TRACKBALL_MOVEMENT_THRESHOLD = 6;
+
+    const PointerProperties kPointerProperties = {.id = 0, .toolType = ToolType::MOUSE};
 
     // Immutable configuration parameters.
     struct Parameters {
@@ -120,8 +124,8 @@ private:
     float mViewportYDpi{ACONFIGURATION_DENSITY_NONE};
 
     // The button state as of the last sync.
-    int32_t mButtonState;
-    nsecs_t mDownTime;
+    int32_t mButtonState{0};
+    nsecs_t mDownTime{0};
     nsecs_t mLastEventTime;
 
     bool mMouseReverseVerticalScrolling = false;
@@ -130,12 +134,25 @@ private:
                                const InputReaderConfiguration& readerConfig);
     void dumpParameters(std::string& dump);
     void configureBasicParams();
-    void configureOnPointerCapture(const InputReaderConfiguration& config);
+    [[nodiscard]] std::list<NotifyArgs> configureOnPointerCapture(
+            nsecs_t when, const InputReaderConfiguration& config, bool logModeMismatch);
     void configureOnChangePointerSpeed(const InputReaderConfiguration& config);
     void configureOnChangeDisplayInfo(const InputReaderConfiguration& config);
     void configureOnChangeMouseSettings(const InputReaderConfiguration& config);
 
     [[nodiscard]] std::list<NotifyArgs> sync(nsecs_t when, nsecs_t readTime);
+    [[nodiscard]] std::list<NotifyArgs> produceButtonEvents(nsecs_t when, nsecs_t readTime,
+                                                            ftl::Flags<PolicyFlag> policyFlags,
+                                                            int32_t lastButtonState,
+                                                            int32_t currentButtonState,
+                                                            nsecs_t downTime, bool isCancellation,
+                                                            bool synthesizeKeyUps);
+
+    NotifyMotionArgs makeMotionArgs(nsecs_t when, nsecs_t readTime,
+                                    ftl::Flags<PolicyFlag> policyFlags, int32_t action,
+                                    int32_t actionButton, int32_t metaState, int32_t buttonState,
+                                    const PointerCoords& pointerCoords, nsecs_t downTime,
+                                    ftl::Flags<MotionFlag> flags = {});
 
     static Parameters computeParameters(const InputDeviceContext& deviceContext);
 };

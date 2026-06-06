@@ -20,6 +20,7 @@
 #include <android-base/stringprintf.h>
 #include <com_android_input_flags.h>
 #include <ftl/enum.h>
+#include <input/Input.h>
 #include <input/PrintTools.h>
 #include <inttypes.h>
 #include <linux/input-event-codes.h>
@@ -314,13 +315,13 @@ std::vector<NotifyMotionArgs> cancelSuppressedPointers(
             // We are about to remove the last pointer, which means there will be no more gesture
             // remaining. This is identical to canceling all pointers, so just send a single CANCEL
             // event, without any of the preceding POINTER_UP with FLAG_CANCELED events.
-            oldArgs.flags |= AMOTION_EVENT_FLAG_CANCELED;
+            oldArgs.flags |= MotionFlag::CANCELED;
             oldArgs.action = AMOTION_EVENT_ACTION_CANCEL;
             return {oldArgs};
         }
         // Cancel the current pointer
         out.push_back(removedArgs);
-        out.back().flags |= AMOTION_EVENT_FLAG_CANCELED;
+        out.back().flags |= MotionFlag::CANCELED;
         out.back().action = getActionUpForPointerId(out.back(), pointerId);
 
         // Remove the newly canceled pointer from the args
@@ -429,6 +430,16 @@ void UnwantedInteractionBlocker::notifyInputDevicesChanged(
     mQueuedListener.flush();
 }
 
+void UnwantedInteractionBlocker::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
+    mQueuedListener.notify(args);
+    mQueuedListener.flush();
+}
+
+void UnwantedInteractionBlocker::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    mQueuedListener.notify(std::move(args));
+    mQueuedListener.flush();
+}
+
 void UnwantedInteractionBlocker::onInputDevicesChanged(
         const std::vector<InputDeviceInfo>& inputDevices) {
     std::scoped_lock lock(mLock);
@@ -439,7 +450,7 @@ void UnwantedInteractionBlocker::onInputDevicesChanged(
 
     // Let's see which of the existing devices didn't change, so that we can keep them
     // and prevent event stream disruption
-    std::set<int32_t /*deviceId*/> devicesToKeep;
+    std::set<DeviceId> devicesToKeep;
     for (const InputDeviceInfo& device : inputDevices) {
         std::optional<AndroidPalmFilterDeviceInfo> info = createPalmFilterDeviceInfo(device);
         if (!info) {

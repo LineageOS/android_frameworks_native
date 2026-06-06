@@ -18,6 +18,7 @@
 
 #include "RpcState.h"
 
+#include <binder/Binder.h>
 #include <binder/BpBinder.h>
 #include <binder/Functional.h>
 #include <binder/IPCThreadState.h>
@@ -86,12 +87,12 @@ sp<IBinder> RpcState::lookupAddress(uint64_t address) {
     return nullptr;
 }
 
-status_t RpcState::onBinderLeaving(const sp<RpcSession>& session, const sp<IBinder>& binder,
+status_t RpcState::onBinderLeaving(RpcSession& session, const sp<IBinder>& binder,
                                    uint64_t* outAddress) {
     bool isRemote = binder->remoteBinder();
     bool isRpc = isRemote && binder->remoteBinder()->isRpcBinder();
 
-    if (isRpc && binder->remoteBinder()->getPrivateAccessor().rpcSession() != session) {
+    if (isRpc && binder->remoteBinder()->getPrivateAccessor().rpcSession() != &session) {
         // We need to be able to send instructions over the socket for how to
         // connect to a different server, and we also need to let the host
         // process know that this is happening.
@@ -132,7 +133,7 @@ status_t RpcState::onBinderLeaving(const sp<RpcSession>& session, const sp<IBind
     }
     LOG_ALWAYS_FATAL_IF(isRpc, "RPC binder must have known address at this point");
 
-    bool forServer = session->server() != nullptr;
+    bool forServer = session.server() != nullptr;
 
     // arbitrary limit for maximum number of nodes in a process (otherwise we
     // might run out of addresses)
@@ -170,12 +171,11 @@ status_t RpcState::onBinderLeaving(const sp<RpcSession>& session, const sp<IBind
     }
 }
 
-status_t RpcState::cancelBinderLeaving(const sp<RpcSession>& session, uint64_t address) {
+status_t RpcState::cancelBinderLeaving(RpcSession& session, uint64_t address) {
     return doDecStrong(session, address, 1);
 }
 
-status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t address,
-                                    sp<IBinder>* out) {
+status_t RpcState::onBinderEntering(RpcSession& session, uint64_t address, sp<IBinder>* out) {
     // ensure that: if we want to use addresses for something else in the future (for
     //   instance, allowing transitive binder sends), that we don't accidentally
     //   send those addresses to old server. Accidentally ignoring this in that
@@ -192,20 +192,31 @@ status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t addr
         return BAD_VALUE;
     }
 
-    RpcMutexLockGuard _l(mNodeMutex);
-    if (mTerminated) return DEAD_OBJECT;
+    RpcMutexUniqueLock _l(mNodeMutex);
+    for (;;) {
+        if (mTerminated) return DEAD_OBJECT;
 
-    if (auto it = mNodeForAddress.find(address); it != mNodeForAddress.end()) {
-        *out = it->second.binder.promote();
+        auto it = mNodeForAddress.find(address);
+        if (it == mNodeForAddress.end()) {
+            break;
+        }
 
-        // implicitly have strong RPC refcount, since we received this binder
-        it->second.timesRecd++;
-        return OK;
+        sp<IBinder> binder = it->second.binder.promote();
+        if (binder != nullptr) {
+            *out = std::move(binder);
+            // implicitly have strong RPC refcount, since we received this binder
+            it->second.timesRecd++;
+            return OK;
+        }
+
+        // Someone dropped the last strong ref for this binder in this process
+        // but they haven't cleaned it up yet. Wait and retry.
+        mNodeCond.wait(_l);
     }
 
     // we don't know about this binder, so the other side of the connection
     // should have created it.
-    if ((addr.options & RPC_WIRE_ADDRESS_OPTION_FOR_SERVER) == !!session->server()) {
+    if ((addr.options & RPC_WIRE_ADDRESS_OPTION_FOR_SERVER) == !!session.server()) {
         ALOGE("Server received unrecognized address which we should own the creation of %" PRIu64,
               address);
         return BAD_VALUE;
@@ -216,12 +227,13 @@ status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t addr
 
     // Currently, all binders are assumed to be part of the same session (no
     // device global binders in the RPC world).
-    it->second.binder = *out = BpBinder::PrivateAccessor::create(session, it->first);
+    it->second.binder = *out =
+            BpBinder::PrivateAccessor::create(sp<RpcSession>::fromExisting(&session), it->first);
     it->second.timesRecd = 1;
     return OK;
 }
 
-status_t RpcState::flushExcessBinderRefs(const sp<RpcSession>& session, uint64_t address,
+status_t RpcState::flushExcessBinderRefs(RpcSession& session, uint64_t address,
                                          const sp<IBinder>& binder) {
     // We can flush all references when the binder is destroyed. No need to send
     // extra reference counting packets now.
@@ -247,14 +259,13 @@ status_t RpcState::flushExcessBinderRefs(const sp<RpcSession>& session, uint64_t
     // its own decStrong so that it could be removed from this session.
     if (it->second.timesRecd != 0) {
         _l.unlock();
-
-        return session->sendDecStrongToTarget(address, 0);
+        return session.sendDecStrongToTarget(address, 0);
     }
 
     return OK;
 }
 
-status_t RpcState::sendObituaries(const sp<RpcSession>& session) {
+status_t RpcState::sendObituaries(RpcSession& session) {
     RpcMutexUniqueLock _l(mNodeMutex);
 
     // Gather strong pointers to all of the remote binders for this session so
@@ -271,7 +282,7 @@ status_t RpcState::sendObituaries(const sp<RpcSession>& session) {
 
     for (const auto& binder : remoteBinders) {
         if (binder->remoteBinder() &&
-            binder->remoteBinder()->getPrivateAccessor().rpcSession() == session) {
+            binder->remoteBinder()->getPrivateAccessor().rpcSession() == &session) {
             binder->remoteBinder()->sendObituary();
         }
     }
@@ -322,6 +333,7 @@ void RpcState::clear(RpcMutexUniqueLock nodeLock) {
     mNodeForAddress.clear(); // RpcState isn't reusable, but for future/explicit
 
     nodeLock.unlock();
+    mNodeCond.notify_all();
     temp.clear(); // explicit
 }
 
@@ -400,17 +412,17 @@ RpcState::CommandData::CommandData(size_t size) : mSize(size) {
 }
 
 // all transport errors should pass through here
-static inline status_t handleRpcError(const std::unique_ptr<RpcTransport>& transport,
-                                      const sp<RpcSession>& session, status_t status,
-                                      const char* stateContext, const char* what, int niovs) {
+static inline status_t handleRpcError(const RpcTransport& transport, RpcSession& session,
+                                      status_t status, const char* stateContext, const char* what,
+                                      int niovs) {
     if (status == DEAD_OBJECT || status == -ECONNRESET) {
         LOG_RPC_DETAIL("Failed to %s %s (%d iovs) on RpcTransport %p, error: %s", stateContext,
-                       what, niovs, transport.get(), statusToString(status).c_str());
+                       what, niovs, &transport, statusToString(status).c_str());
     } else {
         ALOGE("Failed to %s %s (%d iovs) on RpcTransport %p, error: %s", stateContext, what, niovs,
-              transport.get(), statusToString(status).c_str());
+              &transport, statusToString(status).c_str());
     }
-    (void)session->shutdownAndWait(false);
+    (void)session.shutdownAndWait(false);
 
     if (status == -ECONNRESET) {
         LOG_RPC_DETAIL("Converting -ECONNRESET to DEAD_OBJECT.");
@@ -421,43 +433,40 @@ static inline status_t handleRpcError(const std::unique_ptr<RpcTransport>& trans
 }
 
 // MUST ALWAYS SHUTDOWN ON ERROR, DUE TO CALLER CONSTRAITS
-status_t RpcState::rpcSend(const sp<RpcSession::RpcConnection>& connection,
-                           const sp<RpcSession>& session, const char* what, iovec* iovs, int niovs,
+status_t RpcState::rpcSend(RpcSession::RpcConnection& connection, RpcSession& session,
+                           const char* what, iovec* iovs, int niovs,
                            const std::optional<SmallFunction<status_t()>>& altPoll,
                            const std::vector<std::variant<unique_fd, borrowed_fd>>* ancillaryFds) {
+    auto& rpcTransport = *connection.rpcTransport;
+
     for (int i = 0; i < niovs; i++) {
-        LOG_RPC_DETAIL("Sending %s (part %d of %d) on RpcTransport %p: %s",
-                       what, i + 1, niovs, connection->rpcTransport.get(),
-                       HexString(iovs[i].iov_base, iovs[i].iov_len).c_str());
+        LOG_RPC_DETAIL("Sending %s (part %d of %d) on RpcTransport %p: %s", what, i + 1, niovs,
+                       &rpcTransport, HexString(iovs[i].iov_base, iovs[i].iov_len).c_str());
     }
 
-    if (status_t status =
-                connection->rpcTransport->interruptableWriteFully(session->mShutdownTrigger.get(),
-                                                                  iovs, niovs, altPoll,
-                                                                  ancillaryFds);
+    if (status_t status = rpcTransport.interruptableWriteFully(session.mShutdownTrigger.get(), iovs,
+                                                               niovs, altPoll, ancillaryFds);
         status != OK) {
-        return handleRpcError(connection->rpcTransport, session, status, "write", what, niovs);
+        return handleRpcError(rpcTransport, session, status, "write", what, niovs);
     }
 
     return OK;
 }
 
 // MUST ALWAYS SHUTDOWN ON ERROR, DUE TO CALLER CONSTRAITS
-status_t RpcState::rpcRec(const sp<RpcSession::RpcConnection>& connection,
-                          const sp<RpcSession>& session, const char* what, iovec* iovs, int niovs,
+status_t RpcState::rpcRec(RpcSession::RpcConnection& connection, RpcSession& session,
+                          const char* what, iovec* iovs, int niovs,
                           std::vector<std::variant<unique_fd, borrowed_fd>>* ancillaryFds) {
-    if (status_t status =
-                connection->rpcTransport->interruptableReadFully(session->mShutdownTrigger.get(),
-                                                                 iovs, niovs, std::nullopt,
-                                                                 ancillaryFds);
+    auto& rpcTransport = *connection.rpcTransport;
+    if (status_t status = rpcTransport.interruptableReadFully(session.mShutdownTrigger.get(), iovs,
+                                                              niovs, std::nullopt, ancillaryFds);
         status != OK) {
-        return handleRpcError(connection->rpcTransport, session, status, "read", what, niovs);
+        return handleRpcError(rpcTransport, session, status, "read", what, niovs);
     }
 
     for (int i = 0; i < niovs; i++) {
-        LOG_RPC_DETAIL("Received %s (part %d of %d) on RpcTransport %p: %s",
-                       what, i + 1, niovs, connection->rpcTransport.get(),
-                       HexString(iovs[i].iov_base, iovs[i].iov_len).c_str());
+        LOG_RPC_DETAIL("Received %s (part %d of %d) on RpcTransport %p: %s", what, i + 1, niovs,
+                       &rpcTransport, HexString(iovs[i].iov_base, iovs[i].iov_len).c_str());
     }
     return OK;
 }
@@ -486,8 +495,8 @@ bool RpcState::validateProtocolVersion(uint32_t version) {
     return true;
 }
 
-status_t RpcState::readNewSessionResponse(const sp<RpcSession::RpcConnection>& connection,
-                                          const sp<RpcSession>& session, uint32_t* version) {
+status_t RpcState::readNewSessionResponse(RpcSession::RpcConnection& connection,
+                                          RpcSession& session, uint32_t* version) {
     RpcNewSessionResponse response;
     iovec iov{&response, sizeof(response)};
     if (status_t status = rpcRec(connection, session, "new session response", &iov, 1, nullptr);
@@ -498,8 +507,7 @@ status_t RpcState::readNewSessionResponse(const sp<RpcSession::RpcConnection>& c
     return OK;
 }
 
-status_t RpcState::sendConnectionInit(const sp<RpcSession::RpcConnection>& connection,
-                                      const sp<RpcSession>& session) {
+status_t RpcState::sendConnectionInit(RpcSession::RpcConnection& connection, RpcSession& session) {
     RpcOutgoingConnectionInit init{
             .msg = RPC_CONNECTION_INIT_OKAY,
     };
@@ -507,8 +515,7 @@ status_t RpcState::sendConnectionInit(const sp<RpcSession::RpcConnection>& conne
     return rpcSend(connection, session, "connection init", &iov, 1, std::nullopt);
 }
 
-status_t RpcState::readConnectionInit(const sp<RpcSession::RpcConnection>& connection,
-                                      const sp<RpcSession>& session) {
+status_t RpcState::readConnectionInit(RpcSession::RpcConnection& connection, RpcSession& session) {
     RpcOutgoingConnectionInit init;
     iovec iov{&init, sizeof(init)};
     if (status_t status = rpcRec(connection, session, "connection init", &iov, 1, nullptr);
@@ -524,10 +531,9 @@ status_t RpcState::readConnectionInit(const sp<RpcSession::RpcConnection>& conne
     return OK;
 }
 
-sp<IBinder> RpcState::getRootObject(const sp<RpcSession::RpcConnection>& connection,
-                                    const sp<RpcSession>& session) {
+sp<IBinder> RpcState::getRootObject(RpcSession::RpcConnection& connection, RpcSession& session) {
     Parcel data;
-    data.markForRpc(session);
+    data.markForRpc(sp<RpcSession>::fromExisting(&session));
     Parcel reply;
 
     status_t status = transactInternal(connection, nullptr, RPC_SPECIAL_TRANSACT_GET_ROOT, data,
@@ -540,10 +546,10 @@ sp<IBinder> RpcState::getRootObject(const sp<RpcSession::RpcConnection>& connect
     return reply.readStrongBinder();
 }
 
-status_t RpcState::getMaxThreads(const sp<RpcSession::RpcConnection>& connection,
-                                 const sp<RpcSession>& session, size_t* maxThreadsOut) {
+status_t RpcState::getMaxThreads(RpcSession::RpcConnection& connection, RpcSession& session,
+                                 size_t* maxThreadsOut) {
     Parcel data;
-    data.markForRpc(session);
+    data.markForRpc(sp<RpcSession>::fromExisting(&session));
     Parcel reply;
 
     status_t status = transactInternal(connection, nullptr, RPC_SPECIAL_TRANSACT_GET_MAX_THREADS,
@@ -565,10 +571,10 @@ status_t RpcState::getMaxThreads(const sp<RpcSession::RpcConnection>& connection
     return OK;
 }
 
-status_t RpcState::getSessionId(const sp<RpcSession::RpcConnection>& connection,
-                                const sp<RpcSession>& session, std::vector<uint8_t>* sessionIdOut) {
+status_t RpcState::getSessionId(RpcSession::RpcConnection& connection, RpcSession& session,
+                                std::vector<uint8_t>* sessionIdOut) {
     Parcel data;
-    data.markForRpc(session);
+    data.markForRpc(sp<RpcSession>::fromExisting(&session));
     Parcel reply;
 
     status_t status = transactInternal(connection, nullptr, RPC_SPECIAL_TRANSACT_GET_SESSION_ID,
@@ -581,9 +587,14 @@ status_t RpcState::getSessionId(const sp<RpcSession::RpcConnection>& connection,
     return reply.readByteVector(sessionIdOut);
 }
 
-status_t RpcState::transact(const sp<RpcSession::RpcConnection>& connection,
-                            const sp<IBinder>& binder, uint32_t code, const Parcel& data,
-                            const sp<RpcSession>& session, Parcel* reply, uint32_t flags) {
+static std::string functionNameLog(const sp<IBinder>& binder, size_t code) {
+    return binder->localBinder() ? binder->localBinder()->getFunctionNameAndCode(code)
+                                 : "UNKNOWN_FUNCTION_NAME, code: " + std::to_string(code);
+}
+
+status_t RpcState::transact(RpcSession::RpcConnection& connection, const sp<IBinder>& binder,
+                            uint32_t code, const Parcel& data, RpcSession& session, Parcel* reply,
+                            uint32_t flags) {
     // only internal callers of transactInternal can use special transactions
     LOG_ALWAYS_FATAL_IF(binder == nullptr, "Binder should not be null");
 
@@ -591,22 +602,23 @@ status_t RpcState::transact(const sp<RpcSession::RpcConnection>& connection,
         status != OK) {
         // TODO(b/414720799): this log is added to debug this bug, but it could be a bit noisy, and
         // we may only want to log it from some cases moving forward.
-        ALOGE("RPC protocol error during call to binder: %p code: %" PRIu32 " transaction: %s",
-              binder.get(), code, statusToString(status).c_str());
+        ALOGE("RPC protocol error during call to binder: %p, function: %s, status: %s",
+              binder.get(), functionNameLog(binder, code).c_str(), statusToString(status).c_str());
         return status;
     }
 
     return OK;
 }
 
-status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connection,
+status_t RpcState::transactInternal(RpcSession::RpcConnection& connection,
                                     const sp<IBinder>& maybeBinder, uint32_t code,
-                                    const Parcel& data, const sp<RpcSession>& session,
-                                    Parcel* reply, uint32_t flags) {
+                                    const Parcel& data, RpcSession& session, Parcel* reply,
+                                    uint32_t flags) {
     std::string errorMsg;
     if (status_t status = validateParcel(session, data, &errorMsg); status != OK) {
-        ALOGE("Refusing to send RPC on binder %p code %" PRIu32 ": Parcel %p failed validation: %s",
-              maybeBinder.get(), code, &data, errorMsg.c_str());
+        ALOGE("Refusing to send RPC on binder %p, function: %s: Parcel %p failed validation: %s",
+              maybeBinder.get(), functionNameLog(maybeBinder, code).c_str(), &data,
+              errorMsg.c_str());
         return status;
     }
 
@@ -624,7 +636,7 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
         if (status_t status = cancelBinderLeaving(session, address); status != OK) {
             ALOGE("Failed to fix reference count when canceling transaction %s",
                   statusToString(status).c_str());
-            (void)session->shutdownAndWait(false);
+            (void)session.shutdownAndWait(false);
             // we'd like to return DEAD_OBJECT from the outer function here, but
             // rpcSend will immediately fail
         }
@@ -648,7 +660,7 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
             asyncNumber = it->second.asyncNumber;
             if (!nodeProgressAsyncNumber(&it->second)) {
                 _l.unlock();
-                (void)session->shutdownAndWait(false);
+                (void)session.shutdownAndWait(false);
                 return DEAD_OBJECT;
             }
         }
@@ -669,7 +681,8 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
 
     if (bodySize >= binder::kRpcTransactionLimitBytes - sizeof(RpcWireHeader)) {
         // fail here rather than having client allocate a huge amount of data
-        ALOGE("Transaction for code %d too large: %" PRIu32 " body size bytes.", code, bodySize);
+        ALOGE("Transaction for function %s, too large: %" PRIu32 " body size bytes.",
+              functionNameLog(maybeBinder, code).c_str(), bodySize);
         return FAILED_TRANSACTION;
     }
 
@@ -701,11 +714,11 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
     };
     std::optional<SmallFunction<status_t()>> altPoll = std::nullopt;
     struct {
-        const sp<RpcSession::RpcConnection> connection;
-        const sp<RpcSession> session;
+        RpcSession::RpcConnection* connection;
+        RpcSession* session;
         size_t waitUs;
-    } tmpHeap = {connection, session, 0};
-    if (session->getMaxIncomingThreads() == 0) {
+    } tmpHeap = {&connection, &session, 0};
+    if (session.getMaxIncomingThreads() == 0) {
         altPoll = [this, &tmpHeap] {
             // Oneway calls have no sync point, so if many are sent before, whether this
             // is a twoway or oneway transaction, they may have filled up the socket.
@@ -744,7 +757,7 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
             // This is restricted to "CONTROL_ONLY" because we should not receive any
             // nested transactions until the entire transaction is sent and starts
             // executing.
-            return drainCommands(tmpHeap.connection, tmpHeap.session, CommandType::CONTROL_ONLY);
+            return drainCommands(*tmpHeap.connection, *tmpHeap.session, CommandType::CONTROL_ONLY);
         };
     }
     if (status_t status = rpcSend(connection, session, "transaction", iovs, countof(iovs), altPoll,
@@ -758,7 +771,7 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
 
     if (flags & IBinder::FLAG_ONEWAY) {
         LOG_RPC_DETAIL("Oneway command, so no longer waiting on RpcTransport %p",
-                       connection->rpcTransport.get());
+                       connection.rpcTransport.get());
 
         // Do not wait on result.
         return OK;
@@ -777,14 +790,14 @@ static void cleanup_reply_data(const uint8_t* data, size_t dataSize, const binde
     (void)objectsCount;
 }
 
-status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
-                                const sp<RpcSession>& session, Parcel* reply) {
+status_t RpcState::waitForReply(RpcSession::RpcConnection& connection, RpcSession& session,
+                                Parcel* reply) {
     std::vector<std::variant<unique_fd, borrowed_fd>> ancillaryFds;
     RpcWireHeader command;
     while (true) {
         iovec iov{&command, sizeof(command)};
         if (status_t status = rpcRec(connection, session, "command header (for reply)", &iov, 1,
-                                     enableAncillaryFds(session->getFileDescriptorTransportMode())
+                                     enableAncillaryFds(session.getFileDescriptorTransportMode())
                                              ? &ancillaryFds
                                              : nullptr);
             status != OK)
@@ -801,12 +814,12 @@ status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
         ancillaryFds = decltype(ancillaryFds)();
     }
 
-    const size_t rpcReplyWireSize = RpcWireReply::wireSize(session->getProtocolVersion().value());
+    const size_t rpcReplyWireSize = RpcWireReply::wireSize(*session.mProtocolVersion);
 
     if (command.bodySize < rpcReplyWireSize) {
         ALOGE("Expecting %zu but got %" PRId32 " bytes for RpcWireReply. Terminating!",
               sizeof(RpcWireReply), command.bodySize);
-        (void)session->shutdownAndWait(false);
+        (void)session.shutdownAndWait(false);
         return BAD_VALUE;
     }
 
@@ -818,7 +831,7 @@ status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
         // b/404210068 - if we run out of memory, the wire protocol gets messed up.
         // so shutdown. We would need to read all the transaction data anyway and
         // send a reply still to gracefully recover.
-        (void)session->shutdownAndWait(false);
+        (void)session.shutdownAndWait(false);
         return NO_MEMORY;
     }
 
@@ -838,14 +851,14 @@ status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
 
     Span<const uint8_t> parcelSpan = {data.data(), data.size()};
     Span<const uint32_t> objectTableSpan;
-    if (session->getProtocolVersion().value() >=
+    if (*session.mProtocolVersion >=
         RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE) {
         std::optional<Span<const uint8_t>> objectTableBytes =
                 parcelSpan.splitOff(rpcReply.parcelDataSize);
         if (!objectTableBytes.has_value()) {
             ALOGE("Parcel size larger than available bytes: %" PRId32 " vs %zu. Terminating!",
                   rpcReply.parcelDataSize, parcelSpan.byteSize());
-            (void)session->shutdownAndWait(false);
+            (void)session.shutdownAndWait(false);
             return BAD_VALUE;
         }
         std::optional<Span<const uint32_t>> maybeSpan =
@@ -855,7 +868,7 @@ status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
                   " sizeofHeader=%zu parcelSize=%" PRId32 " objectTableBytesSize=%zu. Terminating!",
                   command.bodySize, rpcReplyWireSize, rpcReply.parcelDataSize,
                   objectTableBytes->size);
-            (void)session->shutdownAndWait(false);
+            (void)session.shutdownAndWait(false);
             return BAD_VALUE;
         }
         objectTableSpan = *maybeSpan;
@@ -867,9 +880,8 @@ status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
                                       std::move(ancillaryFds), cleanup_reply_data);
 }
 
-status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& connection,
-                                         const sp<RpcSession>& session, uint64_t addr,
-                                         size_t target) {
+status_t RpcState::sendDecStrongToTarget(RpcSession::RpcConnection& connection, RpcSession& session,
+                                         uint64_t addr, size_t target) {
     RpcDecStrong body = {
             .address = RpcWireAddress::fromRaw(addr),
     };
@@ -904,17 +916,17 @@ status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& co
     return rpcSend(connection, session, "dec ref", iovs, countof(iovs), std::nullopt);
 }
 
-status_t RpcState::getAndExecuteCommand(const sp<RpcSession::RpcConnection>& connection,
-                                        const sp<RpcSession>& session, CommandType type) {
-    LOG_RPC_DETAIL("getAndExecuteCommand on RpcTransport %p", connection->rpcTransport.get());
+status_t RpcState::getAndExecuteCommand(RpcSession::RpcConnection& connection, RpcSession& session,
+                                        CommandType type) {
+    LOG_RPC_DETAIL("getAndExecuteCommand on RpcTransport %p", connection.rpcTransport.get());
 
     std::vector<std::variant<unique_fd, borrowed_fd>> ancillaryFds;
     RpcWireHeader command;
     iovec iov{&command, sizeof(command)};
     if (status_t status =
                 rpcRec(connection, session, "command header (for server)", &iov, 1,
-                       enableAncillaryFds(session->getFileDescriptorTransportMode()) ? &ancillaryFds
-                                                                                     : nullptr);
+                       enableAncillaryFds(session.getFileDescriptorTransportMode()) ? &ancillaryFds
+                                                                                    : nullptr);
         status != OK) {
         return status;
     }
@@ -925,12 +937,16 @@ status_t RpcState::getAndExecuteCommand(const sp<RpcSession::RpcConnection>& con
     return processCommand(connection, session, command, type, std::move(ancillaryFds));
 }
 
-status_t RpcState::drainCommands(const sp<RpcSession::RpcConnection>& connection,
-                                 const sp<RpcSession>& session, CommandType type) {
+status_t RpcState::drainCommands(RpcSession::RpcConnection& connection, RpcSession& session,
+                                 CommandType type) {
     while (true) {
-        status_t status = connection->rpcTransport->pollRead();
+        status_t status = connection.rpcTransport->pollRead();
         if (status == WOULD_BLOCK) break;
-        if (status != OK) return status;
+
+        if (status != OK) {
+            return handleRpcError(*connection.rpcTransport, session, status, "poll",
+                                  "drainCommands", 0);
+        }
 
         status = getAndExecuteCommand(connection, session, type);
         if (status != OK) return status;
@@ -942,9 +958,8 @@ status_t RpcState::drainCommands(const sp<RpcSession::RpcConnection>& connection
 // THIS FUNCTION MUST ALWAYS READ THE FULL COMMAND, ACCORDING TO getAndExecuteCommand and
 // waitForReply.
 status_t RpcState::processCommand(
-        const sp<RpcSession::RpcConnection>& connection, const sp<RpcSession>& session,
-        const RpcWireHeader& command, CommandType type,
-        std::vector<std::variant<unique_fd, borrowed_fd>>&& ancillaryFds) {
+        RpcSession::RpcConnection& connection, RpcSession& session, const RpcWireHeader& command,
+        CommandType type, std::vector<std::variant<unique_fd, borrowed_fd>>&& ancillaryFds) {
 #ifdef BINDER_WITH_KERNEL_IPC
     IPCThreadState* kernelBinderState = IPCThreadState::selfOrNull();
     IPCThreadState::SpGuard spGuard{
@@ -971,7 +986,7 @@ status_t RpcState::processCommand(
             if (type != CommandType::ANY) {
                 ALOGE("CommandType %d, but got RPC command %d.", static_cast<int>(type),
                       command.command);
-                (void)session->shutdownAndWait(false);
+                (void)session.shutdownAndWait(false);
                 return BAD_TYPE;
             }
             result = processTransact(connection, session, command, std::move(ancillaryFds));
@@ -989,12 +1004,12 @@ status_t RpcState::processCommand(
                   "numFds: %zu",
                   command.command, HexString(&command, sizeof(command)).c_str(),
                   static_cast<int>(type), ancillaryFds.size());
-            (void)session->shutdownAndWait(false);
+            (void)session.shutdownAndWait(false);
             return DEAD_OBJECT;
     }
 
     if (result != OK) {
-        LOG_ALWAYS_FATAL_IF(!session->mShutdownTrigger->isTriggered(),
+        LOG_ALWAYS_FATAL_IF(!session.mShutdownTrigger->isTriggered(),
                             "Error during processing command must trigger shutdown! %s",
                             statusToString(result).c_str());
     }
@@ -1004,8 +1019,7 @@ status_t RpcState::processCommand(
 // THIS FUNCTION MUST SHUTDOWN IF IT ERRORS, ACCORDING TO processCommand.
 // THIS FUNCTION MUST ALWAYS READ THE FULL COMMAND, ACCORDING TO processCommand.
 status_t RpcState::processTransact(
-        const sp<RpcSession::RpcConnection>& connection, const sp<RpcSession>& session,
-        const RpcWireHeader& command,
+        RpcSession::RpcConnection& connection, RpcSession& session, const RpcWireHeader& command,
         std::vector<std::variant<unique_fd, borrowed_fd>>&& ancillaryFds) {
     LOG_ALWAYS_FATAL_IF(command.command != RPC_COMMAND_TRANSACT, "command: %d", command.command);
 
@@ -1014,7 +1028,7 @@ status_t RpcState::processTransact(
         // b/404210068 - if we run out of memory, the wire protocol gets messed up.
         // so shutdown. We would need to read all the transaction data anyway and
         // send a reply still to gracefully recover.
-        (void)session->shutdownAndWait(false);
+        (void)session.shutdownAndWait(false);
         return NO_MEMORY;
     }
     iovec iov{transactionData.data(), transactionData.size()};
@@ -1044,8 +1058,7 @@ static void do_nothing_to_transact_data(const uint8_t* data, size_t dataSize,
 // DUE TO CLIENT CONSTRAINTS, WE CANNOT RETURN AN ERROR WITHOUT SHUTTING DOWN THE CONNECTION
 // UNTIL THE FULL RESPONSE HAS BEEN WRITTEN.
 status_t RpcState::processTransactInternal(
-        const sp<RpcSession::RpcConnection>& connection, const sp<RpcSession>& session,
-        CommandData transactionData,
+        RpcSession::RpcConnection& connection, RpcSession& session, CommandData transactionData,
         std::vector<std::variant<unique_fd, borrowed_fd>>&& ancillaryFds) {
     // for 'recursive' calls to this, we have already read and processed the
     // binder from the transaction data and taken reference counts into account,
@@ -1056,7 +1069,7 @@ processTransactInternalTailCall:
     if (transactionData.size() < sizeof(RpcWireTransaction)) {
         ALOGE("Expecting %zu but got %zu bytes for RpcWireTransaction. Terminating!",
               sizeof(RpcWireTransaction), transactionData.size());
-        (void)session->shutdownAndWait(false);
+        (void)session.shutdownAndWait(false);
         return BAD_VALUE;
     }
     RpcWireTransaction* transaction = reinterpret_cast<RpcWireTransaction*>(transactionData.data());
@@ -1081,13 +1094,13 @@ processTransactInternalTailCall:
             // session.
             ALOGE("While transacting, binder has been deleted at address %" PRIu64 ". Terminating!",
                   addr);
-            (void)session->shutdownAndWait(false);
+            (void)session.shutdownAndWait(false);
             replyStatus = BAD_VALUE;
         } else if (target->localBinder() == nullptr) {
             ALOGE("Unknown binder address or non-local binder, not address %" PRIu64
                   ". Terminating!",
                   addr);
-            (void)session->shutdownAndWait(false);
+            (void)session.shutdownAndWait(false);
             replyStatus = BAD_VALUE;
         } else if (oneway) {
             RpcMutexUniqueLock _l(mNodeMutex);
@@ -1118,7 +1131,7 @@ processTransactInternalTailCall:
                     if (numPending >= kArbitraryOnewayCallTerminateLevel) {
                         ALOGE("WARNING: %zu pending oneway transactions. Terminating!", numPending);
                         _l.unlock();
-                        (void)session->shutdownAndWait(false);
+                        (void)session.shutdownAndWait(false);
                         return FAILED_TRANSACTION;
                     }
 
@@ -1135,21 +1148,21 @@ processTransactInternalTailCall:
     }
 
     Parcel reply;
-    reply.markForRpc(session);
+    reply.markForRpc(sp<RpcSession>::fromExisting(&session));
 
     if (replyStatus == OK) {
         Span<const uint8_t> parcelSpan = {transaction->data,
                                           transactionData.size() -
                                                   offsetof(RpcWireTransaction, data)};
         Span<const uint32_t> objectTableSpan;
-        if (session->getProtocolVersion().value() >=
+        if (*session.mProtocolVersion >=
             RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE) {
             std::optional<Span<const uint8_t>> objectTableBytes =
                     parcelSpan.splitOff(transaction->parcelDataSize);
             if (!objectTableBytes.has_value()) {
                 ALOGE("Parcel size (%" PRId32 ") greater than available bytes (%zu). Terminating!",
                       transaction->parcelDataSize, parcelSpan.byteSize());
-                (void)session->shutdownAndWait(false);
+                (void)session.shutdownAndWait(false);
                 return BAD_VALUE;
             }
             std::optional<Span<const uint32_t>> maybeSpan =
@@ -1160,7 +1173,7 @@ processTransactInternalTailCall:
                       " objectTableBytesSize=%zu. Terminating!",
                       transactionData.size(), sizeof(RpcWireTransaction),
                       transaction->parcelDataSize, objectTableBytes->size);
-                (void)session->shutdownAndWait(false);
+                (void)session.shutdownAndWait(false);
                 return BAD_VALUE;
             }
             objectTableSpan = *maybeSpan;
@@ -1180,12 +1193,12 @@ processTransactInternalTailCall:
 
         if (replyStatus == OK) {
             if (target) {
-                bool origAllowNested = connection->allowNested;
-                connection->allowNested = !oneway;
+                bool origAllowNested = connection.allowNested;
+                connection.allowNested = !oneway;
 
                 replyStatus = target->transact(transaction->code, data, &reply, transaction->flags);
 
-                connection->allowNested = origAllowNested;
+                connection.allowNested = origAllowNested;
             } else {
                 LOG_RPC_DETAIL("Got special transaction %u", transaction->code);
                 LOG_ALWAYS_FATAL_IF(addr != RPC_SPECIAL_TRANSACTION_ADDRESS,
@@ -1193,22 +1206,22 @@ processTransactInternalTailCall:
 
                 switch (transaction->code) {
                     case RPC_SPECIAL_TRANSACT_GET_MAX_THREADS: {
-                        replyStatus = reply.writeInt32(session->getMaxIncomingThreads());
+                        replyStatus = reply.writeInt32(session.getMaxIncomingThreads());
                         break;
                     }
                     case RPC_SPECIAL_TRANSACT_GET_SESSION_ID: {
                         // for client connections, this should always report the value
                         // originally returned from the server, so this is asserting
                         // that it exists
-                        replyStatus = reply.writeByteVector(session->mId);
+                        replyStatus = reply.writeByteVector(session.mId);
                         break;
                     }
                     default: {
-                        sp<RpcServer> server = session->server();
+                        sp<RpcServer> server = session.server();
                         if (server) {
                             switch (transaction->code) {
                                 case RPC_SPECIAL_TRANSACT_GET_ROOT: {
-                                    sp<IBinder> root = session->mSessionSpecificRootObject
+                                    sp<IBinder> root = session.mSessionSpecificRootObject
                                             ?: server->getRootObject();
                                     replyStatus = reply.writeStrongBinder(root);
                                     break;
@@ -1252,7 +1265,7 @@ processTransactInternalTailCall:
 
             if (!nodeProgressAsyncNumber(&it->second)) {
                 _l.unlock();
-                (void)session->shutdownAndWait(false);
+                (void)session.shutdownAndWait(false);
                 return DEAD_OBJECT;
             }
 
@@ -1286,9 +1299,12 @@ processTransactInternalTailCall:
         return OK;
     }
 
-    // No refcounts for root object - it's always held. If an error results
-    // in us not having the binder so that we can't flush refs, then there may
+    // No refcounts for special transactions - they are always available, and there is
+    // no binder object involved.
+    //
+    // If an error results in us not having the binder so that we can't flush refs, then there may
     // be a leak, but the more fundamental problem is the error.
+    //
     // Binder refs are flushed for oneway calls only after all calls which are
     // built up are executed. Otherwise, they fill up the binder buffer.
     if (addr != RPC_SPECIAL_TRANSACTION_ADDRESS && target != nullptr) {
@@ -1304,7 +1320,7 @@ processTransactInternalTailCall:
         ALOGE("Reply Parcel failed validation: %s", errorMsg.c_str());
         // Forward the error to the client of the transaction.
         reply.freeData();
-        reply.markForRpc(session);
+        reply.markForRpc(sp<RpcSession>::fromExisting(&session));
 
         if (replyStatus != OK) {
             ALOGE("Dropping error from transaction (%s) due to more serious error in "
@@ -1318,14 +1334,15 @@ processTransactInternalTailCall:
     // case, so if the bug repros again, we prove that there are missing logs. Try the negative
     // as well to be extra careful. TODO - delete this code anytime in the future.
     if (replyStatus == NO_MEMORY || replyStatus == ENOMEM) {
-        ALOGE("Replying to transaction code: %" PRIo32 " error: %s.", transaction->code,
+        ALOGE("Replying to transaction function: %s, error: %s.",
+              functionNameLog(target, transaction->code).c_str(),
               statusToString(replyStatus).c_str());
     }
 
     auto* rpcFields = reply.maybeRpcFields();
     LOG_ALWAYS_FATAL_IF(rpcFields == nullptr);
 
-    const size_t rpcReplyWireSize = RpcWireReply::wireSize(session->getProtocolVersion().value());
+    const size_t rpcReplyWireSize = RpcWireReply::wireSize(*session.mProtocolVersion);
 
     Span<const uint32_t> objectTableSpan = Span<const uint32_t>{rpcFields->mObjectPositions.data(),
                                                                 rpcFields->mObjectPositions.size()};
@@ -1347,8 +1364,8 @@ processTransactInternalTailCall:
         // entire packet, as +/- a few bytes doesn't matter, this would work even
         // if those are combined, and it errs on making the packet here slightly
         // smaller.
-        ALOGE("Reply transaction for code %d too large: %" PRIu32 " body size bytes.",
-              transaction->code, bodySize);
+        ALOGE("Reply transaction for function %s, too large: %" PRIu32 " body size bytes.",
+              functionNameLog(target, transaction->code).c_str(), bodySize);
         reply.setDataSize(0);
         objectTableSpan.clear();
         replyStatus = FAILED_TRANSACTION; // match kernel binder
@@ -1383,14 +1400,14 @@ processTransactInternalTailCall:
 
 // THIS FUNCTION MUST SHUTDOWN IF IT ERRORS, ACCORDING TO processCommand.
 // THIS FUNCTION MUST ALWAYS READ THE FULL COMMAND, ACCORDING TO processCommand.
-status_t RpcState::processDecStrong(const sp<RpcSession::RpcConnection>& connection,
-                                    const sp<RpcSession>& session, const RpcWireHeader& command) {
+status_t RpcState::processDecStrong(RpcSession::RpcConnection& connection, RpcSession& session,
+                                    const RpcWireHeader& command) {
     LOG_ALWAYS_FATAL_IF(command.command != RPC_COMMAND_DEC_STRONG, "command: %d", command.command);
 
     if (command.bodySize != sizeof(RpcDecStrong)) {
         ALOGE("Expecting %zu but got %" PRId32 " bytes for RpcDecStrong. Terminating!",
               sizeof(RpcDecStrong), command.bodySize);
-        (void)session->shutdownAndWait(false);
+        (void)session.shutdownAndWait(false);
         return BAD_VALUE;
     }
 
@@ -1407,7 +1424,7 @@ status_t RpcState::processDecStrong(const sp<RpcSession::RpcConnection>& connect
     return doDecStrong(session, RpcWireAddress::toRaw(body.address), body.amount);
 }
 
-status_t RpcState::doDecStrong(const sp<RpcSession>& session, uint64_t addr, uint32_t amount) {
+status_t RpcState::doDecStrong(RpcSession& session, uint64_t addr, uint32_t amount) {
     RpcMutexUniqueLock _l(mNodeMutex);
     if (mTerminated) return DEAD_OBJECT;
 
@@ -1415,7 +1432,7 @@ status_t RpcState::doDecStrong(const sp<RpcSession>& session, uint64_t addr, uin
     if (it == mNodeForAddress.end()) {
         ALOGE("Unknown binder address %" PRIu64 " for dec strong. Terminating!", addr);
         _l.unlock();
-        (void)session->shutdownAndWait(false);
+        (void)session.shutdownAndWait(false);
         return BAD_VALUE;
     }
 
@@ -1425,7 +1442,7 @@ status_t RpcState::doDecStrong(const sp<RpcSession>& session, uint64_t addr, uin
               ". Terminating!",
               addr);
         _l.unlock();
-        (void)session->shutdownAndWait(false);
+        (void)session.shutdownAndWait(false);
         return BAD_VALUE;
     }
 
@@ -1434,7 +1451,7 @@ status_t RpcState::doDecStrong(const sp<RpcSession>& session, uint64_t addr, uin
               " of %u. Terminating!",
               it->second.timesSent, addr, amount);
         _l.unlock();
-        (void)session->shutdownAndWait(false);
+        (void)session.shutdownAndWait(false);
         return BAD_VALUE;
     }
 
@@ -1452,7 +1469,7 @@ status_t RpcState::doDecStrong(const sp<RpcSession>& session, uint64_t addr, uin
     return OK;
 }
 
-status_t RpcState::validateParcel(const sp<RpcSession>& session, const Parcel& parcel,
+status_t RpcState::validateParcel(RpcSession& session, const Parcel& parcel,
                                   std::string* errorMsg) {
     auto* rpcFields = parcel.maybeRpcFields();
     if (rpcFields == nullptr) {
@@ -1460,12 +1477,12 @@ status_t RpcState::validateParcel(const sp<RpcSession>& session, const Parcel& p
         return BAD_TYPE;
     }
 
-    if (rpcFields->mSession != session) {
+    if (rpcFields->mSession != &session) {
         *errorMsg = "Parcel's session doesn't match";
         return BAD_TYPE;
     }
 
-    uint32_t protocolVersion = session->getProtocolVersion().value();
+    uint32_t protocolVersion = *session.mProtocolVersion;
     if (protocolVersion < RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE &&
         !rpcFields->mObjectPositions.empty()) {
         *errorMsg = "Parcel has attached objects but the session's protocol version ";
@@ -1477,7 +1494,7 @@ status_t RpcState::validateParcel(const sp<RpcSession>& session, const Parcel& p
     }
 
     if (rpcFields->mImpl && !rpcFields->mImpl->mFds.empty()) {
-        auto fileDescriptorTransportMode = session->getFileDescriptorTransportMode();
+        auto fileDescriptorTransportMode = session.getFileDescriptorTransportMode();
         size_t maxFdsPerMsg = getRpcTransportModeMaxFds(fileDescriptorTransportMode);
         if (RpcSession::FileDescriptorTransportMode::NONE == fileDescriptorTransportMode) {
             *errorMsg = "Parcel has file descriptors, but no file descriptor transport is enabled";
@@ -1496,9 +1513,10 @@ status_t RpcState::validateParcel(const sp<RpcSession>& session, const Parcel& p
     return OK;
 }
 
-sp<IBinder> RpcState::tryEraseNode(const sp<RpcSession>& session, RpcMutexUniqueLock nodeLock,
+sp<IBinder> RpcState::tryEraseNode(RpcSession& session, RpcMutexUniqueLock nodeLock,
                                    std::map<uint64_t, BinderNode>::iterator& it) {
     bool shouldShutdown = false;
+    bool erasedNode = false;
 
     sp<IBinder> ref;
 
@@ -1509,6 +1527,7 @@ sp<IBinder> RpcState::tryEraseNode(const sp<RpcSession>& session, RpcMutexUnique
             LOG_ALWAYS_FATAL_IF(!it->second.asyncTodo.empty(),
                                 "Can't delete binder w/ pending async transactions");
             mNodeForAddress.erase(it);
+            erasedNode = true;
 
             if (mNodeForAddress.size() == 0) {
                 shouldShutdown = true;
@@ -1522,12 +1541,15 @@ sp<IBinder> RpcState::tryEraseNode(const sp<RpcSession>& session, RpcMutexUnique
         clear(std::move(nodeLock));
     } else {
         nodeLock.unlock(); // explicit
+        if (erasedNode) {
+            mNodeCond.notify_all();
+        }
     }
     // LOCK IS RELEASED
 
     if (shouldShutdown) {
         ALOGI("RpcState has no binders left, so triggering shutdown...");
-        (void)session->shutdownAndWait(false);
+        (void)session.shutdownAndWait(false);
     }
 
     return ref;

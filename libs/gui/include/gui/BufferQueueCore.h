@@ -19,11 +19,13 @@
 
 #include <com_android_graphics_libgui_flags.h>
 
+#include <android/native_window.h>
 #include <gui/AdditionalOptions.h>
 #include <gui/BufferItem.h>
 #include <gui/BufferQueueDefs.h>
 #include <gui/BufferSlot.h>
 #include <gui/OccupancyTracker.h>
+#include <system/window.h>
 
 #include <utils/NativeHandle.h>
 #include <utils/RefBase.h>
@@ -87,12 +89,10 @@ public:
     BufferQueueCore();
     virtual ~BufferQueueCore();
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BUFFER_RELEASE_CHANNEL)
 protected:
     // Wake up any threads waiting for a buffer release. The BufferQueue mutex should always held
     // when this method is called.
     virtual void notifyBufferReleased() const;
-#endif
 
 private:
     // Dump our state in a string
@@ -131,10 +131,8 @@ private:
     int getMaxBufferCountLocked(bool asyncMode,
             bool dequeueBufferCannotBlock, int maxBufferCount) const;
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_UNLIMITED_SLOTS)
     // This resizes mSlots to the given size, but only if it's increasing.
     status_t extendSlotCountLocked(int size);
-#endif
     // clearBufferSlotLocked frees the GraphicBuffer and sync resources for the
     // given slot.
     void clearBufferSlotLocked(int slot);
@@ -171,7 +169,10 @@ private:
 
     // mConsumerControlledByApp indicates whether the connected consumer is
     // controlled by the application.
-    bool mConsumerControlledByApp;
+#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(REMOVE_CONTROLLED_BY_APP)
+    const
+#endif
+            bool mConsumerControlledByApp;
 
     // mConsumerName is a string used to identify the BufferQueue in log
     // messages. It is set by the IGraphicBufferConsumer::setConsumerName
@@ -213,6 +214,14 @@ private:
     // callback is registered by the listener. When set to false,
     // mConnectedProducerListener will not trigger onBufferAttached() callback.
     bool mBufferAttachedCbEnabled;
+    //  mBufferAcquiredCbEnabled is used indicate whether onBufferAcquired()
+    //  callback is registered by the listener. When set to false,
+    //  mConnectedProducerListener will not trigger onBufferAcquired() callback.
+    bool mBufferAcquiredCbEnabled;
+    //  mBufferDroppedCbEnabled is used indicate whether onBufferDropped()
+    //  callback is registered by the listener. When set to false,
+    //  mConnectedProducerListener will not trigger onBufferDropped() callback.
+    bool mBufferDroppedCbEnabled;
 
     // mSlots is a collection of buffer slots that must be mirrored on the producer
     // side. This allows buffer ownership to be transferred between the producer
@@ -276,11 +285,9 @@ private:
     // is specified.
     android_dataspace mDefaultBufferDataSpace;
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_UNLIMITED_SLOTS)
     // mAllowExtendedSlotCount is set by the consumer to permit the producer to
     // request an unlimited number of slots.
     bool mAllowExtendedSlotCount;
-#endif
 
     // mMaxBufferCount is the limit on the number of buffers that will be
     // allocated at one time.
@@ -388,12 +395,18 @@ private:
     // will eventually be released or acquired by the consumer.
     bool mAllowExtraAcquire = false;
 
+    // state of producer throttling, see setProducerThrottlingEnabled()
+    bool mProducerThrottlingEnabled = true;
+
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_EXTENDEDALLOCATE)
     // Additional options to pass when allocating GraphicBuffers.
     // GenerationID changes when the options change, indicating reallocation is required
     uint32_t mAdditionalOptionsGenerationId = 0;
     std::vector<gui::AdditionalOptions> mAdditionalOptions;
 #endif
+
+    // mPresentMode indicates which buffer acquisition strategy to use.
+    int32_t mPresentMode;
 
 }; // class BufferQueueCore
 

@@ -17,6 +17,7 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include <android-base/logging.h>
+#include <android-base/properties.h>
 
 #include "LayerHierarchy.h"
 #include "LayerLog.h"
@@ -164,6 +165,10 @@ void LayerHierarchy::dump(std::ostream& out, const std::string& prefix,
         }
 
         out << *mLayer << " pid=" << mLayer->ownerPid.val() << " uid=" << mLayer->ownerUid.val();
+        static const bool kDebuggable = android::base::GetBoolProperty("ro.debuggable", false);
+        if (kDebuggable && mLayer->debugCookie != 0) {
+            out << " cookie=" << std::hex << mLayer->debugCookie << std::dec;
+        }
     }
 
     for (size_t i = 0; i < mChildren.size(); i++) {
@@ -191,6 +196,29 @@ bool LayerHierarchy::hasRelZLoop(uint32_t& outInvalidRelativeRoot) const {
         return true;
     });
     return outInvalidRelativeRoot != UNASSIGNED_LAYER_ID;
+}
+
+bool LayerHierarchy::hasLayerCycle(std::unordered_set<uint32_t>& visited) const {
+    if (!mLayer) {
+        return false;
+    }
+
+    auto const [it, newVisit] = visited.insert(mLayer->id);
+    if (!newVisit) {
+        return true;
+    }
+
+    for (auto& [child, childVariant] : mChildren) {
+        if (childVariant != LayerHierarchy::Variant::Detached && child->hasLayerCycle(visited)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool LayerHierarchy::hasLayerCycle() const {
+    std::unordered_set<uint32_t> visited;
+    return hasLayerCycle(visited);
 }
 
 void LayerHierarchyBuilder::init(const std::vector<std::unique_ptr<RequestedLayerState>>& layers) {

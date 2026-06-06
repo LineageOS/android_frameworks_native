@@ -16,7 +16,6 @@
 
 #pragma once
 
-#include <common/FlagManager.h>
 #include <ui/LayerStack.h>
 
 namespace android {
@@ -34,24 +33,29 @@ struct LayerFilter {
     // means the layer has requested to be skipped in screenshots.
     bool skipScreenshot = false;
 
-    // Returns true if the input filter can be output to this filter.
+    // Bitwise filter that is used by both layers and outputs to exclude certain layers. For layers,
+    // this is set by layer's compositionFilterFlag. For outputs, this is set by the exclusionMask
+    // that is set when the display is created.
+    uint32_t filterMask = 0;
+
+    // Returns true if a layer with the given filter can be rendered on the output
+    // (display, screenshot, etc.) described by this filter.
     bool includes(LayerFilter other) const {
         // The layer stacks must match.
         if (other.layerStack == ui::UNASSIGNED_LAYER_STACK || other.layerStack != layerStack) {
             return false;
         }
-
-        if (FlagManager::getInstance().connected_displays_cursor()) {
-            return !(skipScreenshot && other.skipScreenshot);
+        // Exclude the layer if any of its exclusion flags match the output's exclusion mask.
+        if ((filterMask & other.filterMask) != 0) {
+            return false;
         }
-
-        // The output must be to an internal display if the input filter has that constraint.
-        return !other.toInternalDisplay || toInternalDisplay;
+        return !(skipScreenshot && other.skipScreenshot);
     }
 };
 
 inline bool operator==(LayerFilter lhs, LayerFilter rhs) {
-    return lhs.layerStack == rhs.layerStack && lhs.toInternalDisplay == rhs.toInternalDisplay;
+    return lhs.layerStack == rhs.layerStack && lhs.toInternalDisplay == rhs.toInternalDisplay &&
+            lhs.filterMask == rhs.filterMask;
 }
 
 } // namespace android

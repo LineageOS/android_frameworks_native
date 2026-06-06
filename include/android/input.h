@@ -862,7 +862,13 @@ enum {
     AMOTION_EVENT_BUTTON_FORWARD = 1 << 4,
     AMOTION_EVENT_BUTTON_STYLUS_PRIMARY = 1 << 5,
     AMOTION_EVENT_BUTTON_STYLUS_SECONDARY = 1 << 6,
-    // LINT.ThenChange(/frameworks/native/libs/input/rust/input.rs,/frameworks/native/services/inputflinger/tests/fuzzers/FuzzedInputStream.h)
+    /** extra */
+    AMOTION_EVENT_BUTTON_EXTRA = 1 << 7,
+    /** side */
+    AMOTION_EVENT_BUTTON_SIDE = 1 << 8,
+    /** task */
+    AMOTION_EVENT_BUTTON_TASK = 1 << 9,
+    // LINT.ThenChange(/libs/input/rust/input.rs,/services/inputflinger/tests/fuzzers/FuzzedInputStream.h)
 };
 
 /**
@@ -1466,6 +1472,9 @@ float AMotionEvent_getHistoricalAxisValue(const AInputEvent* motion_event,
  * @see #AMOTION_EVENT_BUTTON_FORWARD
  * @see #AMOTION_EVENT_BUTTON_STYLUS_PRIMARY
  * @see #AMOTION_EVENT_BUTTON_STYLUS_SECONDARY
+ * @see #AMOTION_EVENT_BUTTON_EXTRA
+ * @see #AMOTION_EVENT_BUTTON_SIDE
+ * @see #AMOTION_EVENT_BUTTON_TASK
  */
 int32_t AMotionEvent_getActionButton(const AInputEvent* motion_event)
         __INTRODUCED_IN(__ANDROID_API_T__);

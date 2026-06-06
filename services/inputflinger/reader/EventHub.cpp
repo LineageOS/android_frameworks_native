@@ -38,13 +38,16 @@
 
 // #define LOG_NDEBUG 0
 #include <android-base/file.h>
+#include <android-base/parseint.h>
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android_companion_virtualdevice_flags.h>
 #include <com_android_input_flags.h>
 #include <cutils/properties.h>
 #include <ftl/enum.h>
+#include <input/Input.h>
 #include <input/InputEventLabels.h>
+#include <input/KeyCode.h>
 #include <input/KeyCharacterMap.h>
 #include <input/KeyLayoutMap.h>
 #include <input/PrintTools.h>
@@ -56,6 +59,7 @@
 #include <utils/Timers.h>
 
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <regex>
 #include <utility>
@@ -306,9 +310,15 @@ static std::vector<std::filesystem::path> allFilesInPath(const std::filesystem::
     std::vector<std::filesystem::path> nodes;
     std::error_code errorCode;
     auto iter = std::filesystem::directory_iterator(path, errorCode);
-    while (!errorCode && iter != std::filesystem::directory_iterator()) {
+    if (errorCode) {
+        ALOGE("Could not open directory %s: %s", path.c_str(), errorCode.message().c_str());
+        return nodes;
+    }
+    while (iter != std::filesystem::directory_iterator()) {
         nodes.push_back(iter->path());
-        iter++;
+        iter.increment(errorCode);
+        LOG_ALWAYS_FATAL_IF(errorCode.value() != 0, "Error iterating directory %s: %s",
+                            path.c_str(), errorCode.message().c_str());
     }
     return nodes;
 }
@@ -369,7 +379,7 @@ static base::Result<std::shared_ptr<PropertyMap>> loadConfiguration(
     }
     base::Result<std::shared_ptr<PropertyMap>> propertyMap =
             PropertyMap::load(configurationFile.c_str());
-    if (propertyMap.ok()) {
+    if (propertyMap.has_value()) {
         propertyMap.value()->addProperty("configurationFile", configurationFile);
     }
 
@@ -499,6 +509,28 @@ static std::unordered_map<int32_t /*lightId*/, RawLightInfo> readLightsConfigura
     return lightInfos;
 }
 
+static std::optional<std::filesystem::path> findWakeupEventCountPath(
+        const std::filesystem::path& sysfsRoot) {
+    if (!com::android::input::flags::enable_read_input_device_wakeup_event_count()) {
+        return std::nullopt;
+    }
+    // Search for event_count file in wakeup subdirectories.
+    const auto& paths = findSysfsNodes(sysfsRoot, SysfsClass::WAKEUP);
+    for (const auto& path : paths) {
+        std::filesystem::path eventCountPath = path / "event_count";
+        std::error_code errorCode;
+        if (std::filesystem::exists(eventCountPath, errorCode)) {
+            return eventCountPath;
+        } else if (errorCode) {
+            ALOGW("Could not run filesystem::exists() on %s due to error %d : %s.",
+                  eventCountPath.c_str(), errorCode.value(), errorCode.message().c_str());
+        }
+    }
+
+    // Not found
+    return std::nullopt;
+}
+
 // --- Global Functions ---
 
 ftl::Flags<InputDeviceClass> getAbsAxisUsage(int32_t axis,
@@ -553,18 +585,6 @@ ftl::Flags<InputDeviceClass> getAbsAxisUsage(int32_t axis,
     return deviceClasses & InputDeviceClass::JOYSTICK;
 }
 
-// --- RawAbsoluteAxisInfo ---
-
-std::ostream& operator<<(std::ostream& out, const std::optional<RawAbsoluteAxisInfo>& info) {
-    if (info) {
-        out << "min=" << info->minValue << ", max=" << info->maxValue << ", flat=" << info->flat
-            << ", fuzz=" << info->fuzz << ", resolution=" << info->resolution;
-    } else {
-        out << "unknown range";
-    }
-    return out;
-}
-
 // --- EventHub::Device ---
 
 EventHub::Device::Device(int fd, int32_t id, std::string path, InputDeviceIdentifier identifier,
@@ -597,7 +617,7 @@ void EventHub::Device::close() {
 status_t EventHub::Device::enable() {
     fd = open(path.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
-        ALOGE("could not open %s, %s\n", path.c_str(), strerror(errno));
+        ALOGE("could not enable %s: %s\n", path.c_str(), strerror(errno));
         return -errno;
     }
     enabled = true;
@@ -619,7 +639,7 @@ const std::shared_ptr<KeyCharacterMap> EventHub::Device::getKeyCharacterMap() co
 }
 
 template <std::size_t N>
-status_t EventHub::Device::readDeviceBitMask(unsigned long ioctlCode, BitArray<N>& bitArray) {
+status_t EventHub::Device::readDeviceBitMask(unsigned long ioctlCode, BitArray<N>& bitArray) const {
     if (!hasValidFd()) {
         return BAD_VALUE;
     }
@@ -685,7 +705,7 @@ bool EventHub::Device::populateAbsoluteAxisStates() {
                   identifier.name.c_str(),
                   InputEventLookup::getLinuxEvdevLabel(EV_ABS, axis, 0).code.c_str(), fd,
                   strerror(errno));
-            if (input_flags::abort_device_opening_on_enodev() && errno == ENODEV) {
+            if (errno == ENODEV) {
                 // The device no longer exists. There's no point trying to query any more axes.
                 return false;
             }
@@ -877,6 +897,98 @@ void EventHub::Device::trackInputEvent(const struct input_event& event) {
     }
 }
 
+input_trace::TracedEvdevDevice EventHub::Device::toTracedEvdevDevice(
+        const std::string& devicePath) const {
+    uint32_t nodeNumber = std::numeric_limits<uint32_t>::max();
+    if (!base::ParseUint(devicePath.substr(devicePath.find_last_not_of("0123456789") + 1),
+                         &nodeNumber)) {
+        ALOGW("Couldn't parse evdev node number from device path '%s'; reporting %d instead",
+              devicePath.c_str(), nodeNumber);
+    }
+    BitArray<EV_MAX + 1> evBitmask;
+    readDeviceBitMask(EVIOCGBIT(0, 0), evBitmask);
+    input_trace::TracedEvdevDevice tracedDevice = {
+            .eventHubId = id,
+            .evdevNodeNumber = nodeNumber,
+            .identifier = identifier,
+            .evBitmask = evBitmask.toVector(),
+            .propBitmask = propBitmask.toVector(),
+    };
+
+    // We could check the bits in evBitmask in these if statements, but since the rest of the system
+    // processes events from an axis type whether or not that axis is present in evBitmask, let's
+    // match that behaviour with the data we record in the trace.
+    if (keyBitmask.any()) {
+        tracedDevice.eventTypeBitmasks[EV_KEY] = keyBitmask.toVector();
+        for (size_t i = 0; i <= KEY_MAX; i++) {
+            if (keyBitmask.test(i) && keyState.test(i)) {
+                tracedDevice.axisStates[EV_KEY][i] = 1;
+            }
+        }
+    }
+    if (absBitmask.any()) {
+        tracedDevice.eventTypeBitmasks[EV_ABS] = absBitmask.toVector();
+        for (const auto& [axis, state] : absState) {
+            tracedDevice.absInfos[axis] = state.info;
+            tracedDevice.axisStates[EV_ABS][axis] = state.value;
+        }
+
+        if (auto it = absState.find(ABS_MT_SLOT);
+            absBitmask.test(ABS_MT_SLOT) && it != absState.end()) {
+            const int32_t slotCount = it->second.info.maxValue + 1;
+            for (int32_t axis = ABS_MT_TOUCH_MAJOR; axis <= ABS_MT_TOOL_Y; axis++) {
+                if (!absBitmask.test(axis)) {
+                    continue;
+                }
+                std::vector<int32_t> outValues(slotCount + 1);
+                outValues[0] = axis;
+                if (status_t ret = ioctl(fd, EVIOCGMTSLOTS(outValues.size() * sizeof(int32_t)),
+                                         outValues.data());
+                    ret != OK) {
+                    ALOGW("Couldn't fetch current slot values for %s from device %d for tracing "
+                          "(status %d)",
+                          InputEventLookup::getLinuxEvdevLabel(EV_ABS, axis, 0).code.c_str(), id,
+                          ret);
+                }
+                outValues.erase(outValues.begin());
+                tracedDevice.absMtStates[axis] = outValues;
+            }
+        }
+    }
+    if (relBitmask.any()) {
+        tracedDevice.eventTypeBitmasks[EV_REL] = relBitmask.toVector();
+    }
+    if (swBitmask.any()) {
+        tracedDevice.eventTypeBitmasks[EV_SW] = swBitmask.toVector();
+        for (size_t i = 0; i <= SW_MAX; i++) {
+            if (swBitmask.test(i) && swState.test(i)) {
+                tracedDevice.axisStates[EV_SW][i] = 1;
+            }
+        }
+    }
+    if (ledBitmask.any()) {
+        tracedDevice.eventTypeBitmasks[EV_LED] = ledBitmask.toVector();
+        BitArray<LED_CNT> ledState;
+        if (status_t ret = readDeviceBitMask(EVIOCGLED(0), ledState); ret == OK) {
+            for (size_t i = 0; i <= LED_MAX; i++) {
+                if (ledBitmask.test(i) && ledState.test(i)) {
+                    tracedDevice.axisStates[EV_LED][i] = 1;
+                }
+            }
+        } else {
+            ALOGW("Couldn't fetch LED states from device %d for tracing (status %d)", id, ret);
+        }
+    }
+    if (ffBitmask.any()) {
+        tracedDevice.eventTypeBitmasks[EV_FF] = ffBitmask.toVector();
+    }
+    if (mscBitmask.any()) {
+        tracedDevice.eventTypeBitmasks[EV_MSC] = mscBitmask.toVector();
+    }
+
+    return tracedDevice;
+}
+
 /**
  * Get the capabilities for the current process.
  * Crashes the system if unable to create / check / destroy the capabilities object.
@@ -926,7 +1038,6 @@ EventHub::EventHub(void)
       : mBuiltInKeyboardId(NO_BUILT_IN_KEYBOARD),
         mNextDeviceId(1),
         mControllerNumbers(),
-        mNeedToReopenDevices(false),
         mNeedToScanDevices(true),
         mPendingEventCount(0),
         mPendingEventIndex(0),
@@ -1011,25 +1122,25 @@ void EventHub::addDeviceInotify() {
                         strerror(errno));
 }
 
-InputDeviceIdentifier EventHub::getDeviceIdentifier(int32_t deviceId) const {
+InputDeviceIdentifier EventHub::getDeviceIdentifier(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     return device != nullptr ? device->identifier : InputDeviceIdentifier();
 }
 
-ftl::Flags<InputDeviceClass> EventHub::getDeviceClasses(int32_t deviceId) const {
+ftl::Flags<InputDeviceClass> EventHub::getDeviceClasses(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     return device != nullptr ? device->classes : ftl::Flags<InputDeviceClass>(0);
 }
 
-int32_t EventHub::getDeviceControllerNumber(int32_t deviceId) const {
+int32_t EventHub::getDeviceControllerNumber(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     return device != nullptr ? device->controllerNumber : 0;
 }
 
-std::optional<PropertyMap> EventHub::getConfiguration(int32_t deviceId) const {
+std::optional<PropertyMap> EventHub::getConfiguration(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device == nullptr || device->configuration == nullptr) {
@@ -1038,7 +1149,8 @@ std::optional<PropertyMap> EventHub::getConfiguration(int32_t deviceId) const {
     return *device->configuration;
 }
 
-std::optional<RawAbsoluteAxisInfo> EventHub::getAbsoluteAxisInfo(int32_t deviceId, int axis) const {
+std::optional<RawAbsoluteAxisInfo> EventHub::getAbsoluteAxisInfo(RawDeviceId deviceId,
+                                                                 int axis) const {
     if (axis < 0 || axis > ABS_MAX) {
         return std::nullopt;
     }
@@ -1059,7 +1171,7 @@ std::optional<RawAbsoluteAxisInfo> EventHub::getAbsoluteAxisInfo(int32_t deviceI
     return it->second.info;
 }
 
-bool EventHub::hasRelativeAxis(int32_t deviceId, int axis) const {
+bool EventHub::hasRelativeAxis(RawDeviceId deviceId, int axis) const {
     if (axis >= 0 && axis <= REL_MAX) {
         std::scoped_lock _l(mLock);
         Device* device = getDeviceLocked(deviceId);
@@ -1068,7 +1180,7 @@ bool EventHub::hasRelativeAxis(int32_t deviceId, int axis) const {
     return false;
 }
 
-bool EventHub::hasInputProperty(int32_t deviceId, int property) const {
+bool EventHub::hasInputProperty(RawDeviceId deviceId, int property) const {
     std::scoped_lock _l(mLock);
 
     Device* device = getDeviceLocked(deviceId);
@@ -1077,7 +1189,7 @@ bool EventHub::hasInputProperty(int32_t deviceId, int property) const {
             : false;
 }
 
-bool EventHub::hasMscEvent(int32_t deviceId, int mscEvent) const {
+bool EventHub::hasMscEvent(RawDeviceId deviceId, int mscEvent) const {
     std::scoped_lock _l(mLock);
 
     Device* device = getDeviceLocked(deviceId);
@@ -1086,7 +1198,7 @@ bool EventHub::hasMscEvent(int32_t deviceId, int mscEvent) const {
             : false;
 }
 
-int32_t EventHub::getScanCodeState(int32_t deviceId, int32_t scanCode) const {
+int32_t EventHub::getScanCodeState(RawDeviceId deviceId, int32_t scanCode) const {
     if (scanCode < 0 || scanCode > KEY_MAX) {
         return AKEY_STATE_UNKNOWN;
     }
@@ -1098,7 +1210,7 @@ int32_t EventHub::getScanCodeState(int32_t deviceId, int32_t scanCode) const {
     return device->keyState.test(scanCode) ? AKEY_STATE_DOWN : AKEY_STATE_UP;
 }
 
-int32_t EventHub::getKeyCodeState(int32_t deviceId, int32_t keyCode) const {
+int32_t EventHub::getKeyCodeState(RawDeviceId deviceId, int32_t keyCode) const {
     std::scoped_lock _l(mLock);
     const Device* device = getDeviceLocked(deviceId);
     if (device == nullptr || !device->hasValidFd() || !device->keyMap.haveKeyLayout()) {
@@ -1117,7 +1229,7 @@ int32_t EventHub::getKeyCodeState(int32_t deviceId, int32_t keyCode) const {
             : AKEY_STATE_UP;
 }
 
-int32_t EventHub::getKeyCodeForKeyLocation(int32_t deviceId, int32_t locationKeyCode) const {
+int32_t EventHub::getKeyCodeForKeyLocation(RawDeviceId deviceId, int32_t locationKeyCode) const {
     std::scoped_lock _l(mLock);
 
     Device* device = getDeviceLocked(deviceId);
@@ -1125,8 +1237,14 @@ int32_t EventHub::getKeyCodeForKeyLocation(int32_t deviceId, int32_t locationKey
         device->keyMap.keyLayoutMap == nullptr) {
         return AKEYCODE_UNKNOWN;
     }
+
+    Device* virtualKeyboard = getDeviceLocked(VIRTUAL_KEYBOARD_ID);
+    if (virtualKeyboard == nullptr || virtualKeyboard->keyMap.keyLayoutMap == nullptr) {
+        return AKEYCODE_UNKNOWN;
+    }
+    // Find scancode for key location by lookup into standard QWERTY layout
     std::vector<int32_t> scanCodes =
-            device->keyMap.keyLayoutMap->findScanCodesForKey(locationKeyCode);
+            virtualKeyboard->keyMap.keyLayoutMap->findScanCodesForKey(locationKeyCode);
     if (scanCodes.empty()) {
         ALOGW("Failed to get key code for key location: no scan code maps to key code %d for input"
               "device %d",
@@ -1138,26 +1256,25 @@ int32_t EventHub::getKeyCodeForKeyLocation(int32_t deviceId, int32_t locationKey
               locationKeyCode);
     }
     int32_t outKeyCode;
-    status_t mapKeyRes =
-            device->getKeyCharacterMap()->mapKey(scanCodes[0], /*usageCode=*/0, &outKeyCode);
-    switch (mapKeyRes) {
-        case OK:
-            break;
-        case NAME_NOT_FOUND:
-            // key character map doesn't re-map this scanCode, hence the keyCode remains the same
-            outKeyCode = locationKeyCode;
-            break;
-        default:
-            ALOGW("Failed to get key code for key location: Key character map returned error %s",
-                  statusToString(mapKeyRes).c_str());
-            outKeyCode = AKEYCODE_UNKNOWN;
-            break;
+    status_t result = NAME_NOT_FOUND;
+    if (!device->getKeyCharacterMap()->mapKey(scanCodes[0], /*usageCode=*/0, &outKeyCode)) {
+        result = NO_ERROR;
+    }
+    uint32_t outFlags;
+    // key character map doesn't re-map this scanCode, use key layout file instead
+    if (result != NO_ERROR && !device->keyMap.keyLayoutMap->mapKey(scanCodes[0], /*usageCode=*/0,
+                                                                   &outKeyCode, &outFlags)) {
+        result = NO_ERROR;
+    }
+    if (result != NO_ERROR) {
+        return AKEYCODE_UNKNOWN;
     }
     // Remap if there is a Key remapping added to the KCM and return the remapped key
-    return device->getKeyCharacterMap()->applyKeyRemapping(outKeyCode);
+    outKeyCode = device->getKeyCharacterMap()->applyKeyRemapping(outKeyCode);
+    return outKeyCode;
 }
 
-int32_t EventHub::getSwitchState(int32_t deviceId, int32_t sw) const {
+int32_t EventHub::getSwitchState(RawDeviceId deviceId, int32_t sw) const {
     if (sw < 0 || sw > SW_MAX) {
         return AKEY_STATE_UNKNOWN;
     }
@@ -1169,7 +1286,7 @@ int32_t EventHub::getSwitchState(int32_t deviceId, int32_t sw) const {
     return device->swState.test(sw) ? AKEY_STATE_DOWN : AKEY_STATE_UP;
 }
 
-std::optional<int32_t> EventHub::getAbsoluteAxisValue(int32_t deviceId, int32_t axis) const {
+std::optional<int32_t> EventHub::getAbsoluteAxisValue(RawDeviceId deviceId, int32_t axis) const {
     if (axis < 0 || axis > ABS_MAX) {
         return std::nullopt;
     }
@@ -1185,12 +1302,18 @@ std::optional<int32_t> EventHub::getAbsoluteAxisValue(int32_t deviceId, int32_t 
     return it->second.value;
 }
 
-base::Result<std::vector<int32_t>> EventHub::getMtSlotValues(int32_t deviceId, int32_t axis,
+base::Result<std::vector<int32_t>> EventHub::getMtSlotValues(RawDeviceId deviceId, int32_t axis,
                                                              size_t slotCount) const {
     std::scoped_lock _l(mLock);
     const Device* device = getDeviceLocked(deviceId);
-    if (device == nullptr || !device->hasValidFd() || !device->absBitmask.test(axis)) {
-        return base::ResultError("device problem or axis not supported", NAME_NOT_FOUND);
+    if (device == nullptr) {
+        return base::Error() << "device ID " << deviceId << " not found";
+    }
+    if (!device->hasValidFd()) {
+        return base::Error() << "invalid FD";
+    }
+    if (!device->absBitmask.test(axis)) {
+        return base::Error() << "axis not supported";
     }
     std::vector<int32_t> outValues(slotCount + 1);
     outValues[0] = axis;
@@ -1201,7 +1324,7 @@ base::Result<std::vector<int32_t>> EventHub::getMtSlotValues(int32_t deviceId, i
     return std::move(outValues);
 }
 
-bool EventHub::markSupportedKeyCodes(int32_t deviceId, const std::vector<int32_t>& keyCodes,
+bool EventHub::markSupportedKeyCodes(RawDeviceId deviceId, const std::vector<int32_t>& keyCodes,
                                      uint8_t* outFlags) const {
     std::scoped_lock _l(mLock);
 
@@ -1217,8 +1340,8 @@ bool EventHub::markSupportedKeyCodes(int32_t deviceId, const std::vector<int32_t
     return false;
 }
 
-void EventHub::setKeyRemapping(int32_t deviceId,
-                               const std::map<int32_t, int32_t>& keyRemapping) const {
+void EventHub::setKeyRemapping(RawDeviceId deviceId,
+                               const std::unordered_map<int32_t, int32_t>& keyRemapping) {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device == nullptr) {
@@ -1230,25 +1353,46 @@ void EventHub::setKeyRemapping(int32_t deviceId,
     }
 }
 
-status_t EventHub::mapKey(int32_t deviceId, int32_t scanCode, int32_t usageCode, int32_t metaState,
-                          int32_t* outKeycode, int32_t* outMetaState, uint32_t* outFlags) const {
+void EventHub::setAxisRemapping(RawDeviceId deviceId,
+                                const std::unordered_map<int32_t, int32_t>& axisRemapping) {
+    std::scoped_lock _l(mLock);
+    Device* device = getDeviceLocked(deviceId);
+
+    if (device == nullptr) {
+        ALOGE("Invalid device id=%" PRId32 " provided to %s", deviceId, __func__);
+        return;
+    }
+    if (!device->keyMap.haveKeyLayout()) {
+        ALOGW("Device %d does not have a key layout, cannot set axis remapping.", deviceId);
+        return;
+    }
+    device->keyMap.keyLayoutMap->setAxisRemapping(axisRemapping);
+}
+
+std::optional<MappedKey> EventHub::mapKey(RawDeviceId deviceId, int32_t scanCode, int32_t usageCode,
+                                          int32_t metaState) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     status_t status = NAME_NOT_FOUND;
+
+    int32_t outKeycode = 0;
+    uint32_t outFlags = 0;
+    KeyCode outOriginalKeyCode = KeyCode::UNKNOWN;
+    int32_t outMetaState = metaState;
 
     if (device != nullptr) {
         // Check the key character map first.
         const std::shared_ptr<KeyCharacterMap> kcm = device->getKeyCharacterMap();
         if (kcm) {
-            if (!kcm->mapKey(scanCode, usageCode, outKeycode)) {
-                *outFlags = 0;
+            if (!kcm->mapKey(scanCode, usageCode, &outKeycode)) {
+                outFlags = 0;
                 status = NO_ERROR;
             }
         }
 
         // Check the key layout next.
         if (status != NO_ERROR && device->keyMap.haveKeyLayout()) {
-            if (!device->keyMap.keyLayoutMap->mapKey(scanCode, usageCode, outKeycode, outFlags)) {
+            if (!device->keyMap.keyLayoutMap->mapKey(scanCode, usageCode, &outKeycode, &outFlags)) {
                 status = NO_ERROR;
             }
         }
@@ -1257,27 +1401,30 @@ status_t EventHub::mapKey(int32_t deviceId, int32_t scanCode, int32_t usageCode,
             if (kcm) {
                 // Remap keys based on user-defined key remappings and key behavior defined in the
                 // corresponding kcm file
-                *outKeycode = kcm->applyKeyRemapping(*outKeycode);
+                outOriginalKeyCode = static_cast<KeyCode>(outKeycode);
+                outKeycode = kcm->applyKeyRemapping(outKeycode);
 
                 // Remap keys based on Key behavior defined in KCM file
-                std::tie(*outKeycode, *outMetaState) =
-                        kcm->applyKeyBehavior(*outKeycode, metaState);
+                std::tie(outKeycode, outMetaState) = kcm->applyKeyBehavior(outKeycode, metaState);
             } else {
-                *outMetaState = metaState;
+                outMetaState = metaState;
             }
         }
     }
 
     if (status != NO_ERROR) {
-        *outKeycode = 0;
-        *outFlags = 0;
-        *outMetaState = metaState;
+        return std::nullopt;
     }
 
-    return status;
+    return MappedKey{
+            .keyCode = outKeycode,
+            .originalKeyCode = outOriginalKeyCode,
+            .metaState = outMetaState,
+            .flags = ftl::Flags<PolicyFlag>(outFlags),
+    };
 }
 
-status_t EventHub::mapAxis(int32_t deviceId, int32_t scanCode, AxisInfo* outAxisInfo) const {
+status_t EventHub::mapAxis(RawDeviceId deviceId, int32_t scanCode, AxisInfo* outAxisInfo) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
 
@@ -1292,7 +1439,7 @@ status_t EventHub::mapAxis(int32_t deviceId, int32_t scanCode, AxisInfo* outAxis
     return NO_ERROR;
 }
 
-base::Result<std::pair<InputDeviceSensorType, int32_t>> EventHub::mapSensor(int32_t deviceId,
+base::Result<std::pair<InputDeviceSensorType, int32_t>> EventHub::mapSensor(RawDeviceId deviceId,
                                                                             int32_t absCode) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
@@ -1306,7 +1453,7 @@ base::Result<std::pair<InputDeviceSensorType, int32_t>> EventHub::mapSensor(int3
 // Gets the battery info map from battery ID to RawBatteryInfo of the miscellaneous device
 // associated with the device ID. Returns an empty map if no miscellaneous device found.
 const std::unordered_map<int32_t, RawBatteryInfo>& EventHub::getBatteryInfoLocked(
-        int32_t deviceId) const {
+        RawDeviceId deviceId) const {
     static const std::unordered_map<int32_t, RawBatteryInfo> EMPTY_BATTERY_INFO = {};
     Device* device = getDeviceLocked(deviceId);
     if (device == nullptr || !device->associatedDevice) {
@@ -1315,7 +1462,7 @@ const std::unordered_map<int32_t, RawBatteryInfo>& EventHub::getBatteryInfoLocke
     return device->associatedDevice->batteryInfos;
 }
 
-std::vector<int32_t> EventHub::getRawBatteryIds(int32_t deviceId) const {
+std::vector<int32_t> EventHub::getRawBatteryIds(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     std::vector<int32_t> batteryIds;
 
@@ -1326,7 +1473,7 @@ std::vector<int32_t> EventHub::getRawBatteryIds(int32_t deviceId) const {
     return batteryIds;
 }
 
-std::optional<RawBatteryInfo> EventHub::getRawBatteryInfo(int32_t deviceId,
+std::optional<RawBatteryInfo> EventHub::getRawBatteryInfo(RawDeviceId deviceId,
                                                           int32_t batteryId) const {
     std::scoped_lock _l(mLock);
 
@@ -1343,7 +1490,7 @@ std::optional<RawBatteryInfo> EventHub::getRawBatteryInfo(int32_t deviceId,
 // Gets the light info map from light ID to RawLightInfo of the miscellaneous device associated
 // with the device ID. Returns an empty map if no miscellaneous device found.
 const std::unordered_map<int32_t, RawLightInfo>& EventHub::getLightInfoLocked(
-        int32_t deviceId) const {
+        RawDeviceId deviceId) const {
     static const std::unordered_map<int32_t, RawLightInfo> EMPTY_LIGHT_INFO = {};
     Device* device = getDeviceLocked(deviceId);
     if (device == nullptr || !device->associatedDevice) {
@@ -1352,7 +1499,7 @@ const std::unordered_map<int32_t, RawLightInfo>& EventHub::getLightInfoLocked(
     return device->associatedDevice->lightInfos;
 }
 
-std::vector<int32_t> EventHub::getRawLightIds(int32_t deviceId) const {
+std::vector<int32_t> EventHub::getRawLightIds(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     std::vector<int32_t> lightIds;
 
@@ -1363,7 +1510,7 @@ std::vector<int32_t> EventHub::getRawLightIds(int32_t deviceId) const {
     return lightIds;
 }
 
-std::optional<RawLightInfo> EventHub::getRawLightInfo(int32_t deviceId, int32_t lightId) const {
+std::optional<RawLightInfo> EventHub::getRawLightInfo(RawDeviceId deviceId, int32_t lightId) const {
     std::scoped_lock _l(mLock);
 
     const auto infos = getLightInfoLocked(deviceId);
@@ -1376,7 +1523,7 @@ std::optional<RawLightInfo> EventHub::getRawLightInfo(int32_t deviceId, int32_t 
     return std::nullopt;
 }
 
-std::optional<int32_t> EventHub::getLightBrightness(int32_t deviceId, int32_t lightId) const {
+std::optional<int32_t> EventHub::getLightBrightness(RawDeviceId deviceId, int32_t lightId) const {
     std::scoped_lock _l(mLock);
 
     const auto infos = getLightInfoLocked(deviceId);
@@ -1393,7 +1540,7 @@ std::optional<int32_t> EventHub::getLightBrightness(int32_t deviceId, int32_t li
 }
 
 std::optional<std::unordered_map<LightColor, int32_t>> EventHub::getLightIntensities(
-        int32_t deviceId, int32_t lightId) const {
+        RawDeviceId deviceId, int32_t lightId) const {
     std::scoped_lock _l(mLock);
 
     const auto infos = getLightInfoLocked(deviceId);
@@ -1432,7 +1579,7 @@ std::optional<std::unordered_map<LightColor, int32_t>> EventHub::getLightIntensi
     return intensities;
 }
 
-void EventHub::setLightBrightness(int32_t deviceId, int32_t lightId, int32_t brightness) {
+void EventHub::setLightBrightness(RawDeviceId deviceId, int32_t lightId, int32_t brightness) {
     std::scoped_lock _l(mLock);
 
     const auto infos = getLightInfoLocked(deviceId);
@@ -1449,7 +1596,7 @@ void EventHub::setLightBrightness(int32_t deviceId, int32_t lightId, int32_t bri
     }
 }
 
-void EventHub::setLightIntensities(int32_t deviceId, int32_t lightId,
+void EventHub::setLightIntensities(RawDeviceId deviceId, int32_t lightId,
                                    std::unordered_map<LightColor, int32_t> intensities) {
     std::scoped_lock _l(mLock);
 
@@ -1489,7 +1636,7 @@ void EventHub::setLightIntensities(int32_t deviceId, int32_t lightId,
     }
 }
 
-std::optional<RawLayoutInfo> EventHub::getRawLayoutInfo(int32_t deviceId) const {
+std::optional<RawLayoutInfo> EventHub::getRawLayoutInfo(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device == nullptr || !device->associatedDevice) {
@@ -1504,7 +1651,7 @@ void EventHub::setExcludedDevices(const std::vector<std::string>& devices) {
     mExcludedDevices = devices;
 }
 
-bool EventHub::hasScanCode(int32_t deviceId, int32_t scanCode) const {
+bool EventHub::hasScanCode(RawDeviceId deviceId, int32_t scanCode) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device != nullptr && scanCode >= 0 && scanCode <= KEY_MAX) {
@@ -1513,7 +1660,7 @@ bool EventHub::hasScanCode(int32_t deviceId, int32_t scanCode) const {
     return false;
 }
 
-bool EventHub::hasKeyCode(int32_t deviceId, int32_t keyCode) const {
+bool EventHub::hasKeyCode(RawDeviceId deviceId, int32_t keyCode) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device != nullptr) {
@@ -1522,7 +1669,7 @@ bool EventHub::hasKeyCode(int32_t deviceId, int32_t keyCode) const {
     return false;
 }
 
-bool EventHub::hasLed(int32_t deviceId, int32_t led) const {
+bool EventHub::hasLed(RawDeviceId deviceId, int32_t led) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     int32_t sc;
@@ -1532,7 +1679,7 @@ bool EventHub::hasLed(int32_t deviceId, int32_t led) const {
     return false;
 }
 
-void EventHub::setLedState(int32_t deviceId, int32_t led, bool on) {
+void EventHub::setLedState(RawDeviceId deviceId, int32_t led, bool on) {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device != nullptr && device->hasValidFd()) {
@@ -1540,7 +1687,7 @@ void EventHub::setLedState(int32_t deviceId, int32_t led, bool on) {
     }
 }
 
-void EventHub::getVirtualKeyDefinitions(int32_t deviceId,
+void EventHub::getVirtualKeyDefinitions(RawDeviceId deviceId,
                                         std::vector<VirtualKeyDefinition>& outVirtualKeys) const {
     outVirtualKeys.clear();
 
@@ -1553,7 +1700,7 @@ void EventHub::getVirtualKeyDefinitions(int32_t deviceId,
     }
 }
 
-const std::shared_ptr<KeyCharacterMap> EventHub::getKeyCharacterMap(int32_t deviceId) const {
+const std::shared_ptr<KeyCharacterMap> EventHub::getKeyCharacterMap(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device != nullptr) {
@@ -1563,7 +1710,8 @@ const std::shared_ptr<KeyCharacterMap> EventHub::getKeyCharacterMap(int32_t devi
 }
 
 // If provided map is null, it will reset key character map to default KCM.
-bool EventHub::setKeyboardLayoutOverlay(int32_t deviceId, std::shared_ptr<KeyCharacterMap> map) {
+bool EventHub::setKeyboardLayoutOverlay(RawDeviceId deviceId,
+                                        std::shared_ptr<KeyCharacterMap> map) {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device == nullptr || device->keyMap.keyCharacterMap == nullptr) {
@@ -1681,14 +1829,15 @@ EventHub::AssociatedDevice::AssociatedDevice(const std::filesystem::path& sysfsR
         baseDevConfig(std::move(config)),
         batteryInfos(readBatteryConfiguration(sysfsRootPath)),
         lightInfos(readLightsConfiguration(sysfsRootPath, baseDevConfig)),
-        layoutInfo(readLayoutConfiguration(sysfsRootPath)) {}
+        layoutInfo(readLayoutConfiguration(sysfsRootPath)),
+        kernelWakeupEventCountPath(findWakeupEventCountPath(sysfsRootPath)) {}
 
 std::string EventHub::AssociatedDevice::dump() const {
     return StringPrintf("path=%s, numBatteries=%zu, numLight=%zu", sysfsRootPath.c_str(),
                         batteryInfos.size(), lightInfos.size());
 }
 
-void EventHub::vibrate(int32_t deviceId, const VibrationElement& element) {
+void EventHub::vibrate(RawDeviceId deviceId, const VibrationElement& element) {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device != nullptr && device->hasValidFd()) {
@@ -1723,7 +1872,7 @@ void EventHub::vibrate(int32_t deviceId, const VibrationElement& element) {
     }
 }
 
-void EventHub::cancelVibrate(int32_t deviceId) {
+void EventHub::cancelVibrate(RawDeviceId deviceId) {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device != nullptr && device->hasValidFd()) {
@@ -1745,7 +1894,7 @@ void EventHub::cancelVibrate(int32_t deviceId) {
     }
 }
 
-std::vector<int32_t> EventHub::getVibratorIds(int32_t deviceId) const {
+std::vector<int32_t> EventHub::getVibratorIds(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     std::vector<int32_t> vibrators;
     Device* device = getDeviceLocked(deviceId);
@@ -1775,7 +1924,7 @@ bool EventHub::hasDeviceWithDescriptorLocked(const std::string& descriptor) cons
     return false;
 }
 
-EventHub::Device* EventHub::getDeviceLocked(int32_t deviceId) const {
+EventHub::Device* EventHub::getDeviceLocked(RawDeviceId deviceId) const {
     if (deviceId == ReservedInputDeviceId::BUILT_IN_KEYBOARD_ID) {
         deviceId = mBuiltInKeyboardId;
     }
@@ -1815,7 +1964,7 @@ EventHub::Device* EventHub::getDeviceByFdLocked(int fd) const {
     return nullptr;
 }
 
-std::optional<int32_t> EventHub::getBatteryCapacity(int32_t deviceId, int32_t batteryId) const {
+std::optional<int32_t> EventHub::getBatteryCapacity(RawDeviceId deviceId, int32_t batteryId) const {
     std::filesystem::path batteryPath;
     {
         // Do not read the sysfs node to get the battery state while holding
@@ -1856,7 +2005,7 @@ std::optional<int32_t> EventHub::getBatteryCapacity(int32_t deviceId, int32_t ba
     return std::nullopt;
 }
 
-std::optional<int32_t> EventHub::getBatteryStatus(int32_t deviceId, int32_t batteryId) const {
+std::optional<int32_t> EventHub::getBatteryStatus(RawDeviceId deviceId, int32_t batteryId) const {
     std::filesystem::path batteryPath;
     {
         // Do not read the sysfs node to get the battery state while holding
@@ -1901,17 +2050,6 @@ std::vector<RawEvent> EventHub::getEvents(int timeoutMillis) {
     bool awoken = false;
     for (;;) {
         nsecs_t now = systemTime(SYSTEM_TIME_MONOTONIC);
-
-        // Reopen input devices if needed.
-        if (mNeedToReopenDevices) {
-            mNeedToReopenDevices = false;
-
-            ALOGI("Reopening all input devices due to a configuration change.");
-
-            closeAllDevicesLocked();
-            mNeedToScanDevices = true;
-            break; // return to the caller before we actually rescan
-        }
 
         handleSysfsNodeChangeNotificationsLocked();
 
@@ -1996,7 +2134,7 @@ std::vector<RawEvent> EventHub::getEvents(int timeoutMillis) {
                 } else if ((readSize % sizeof(struct input_event)) != 0) {
                     ALOGE("could not get event (wrong size: %d)", readSize);
                 } else {
-                    const int32_t deviceId = device->id == mBuiltInKeyboardId ? 0 : device->id;
+                    const RawDeviceId deviceId = device->id == mBuiltInKeyboardId ? 0 : device->id;
 
                     const size_t count = size_t(readSize) / sizeof(struct input_event);
                     for (size_t i = 0; i < count; i++) {
@@ -2015,12 +2153,11 @@ std::vector<RawEvent> EventHub::getEvents(int timeoutMillis) {
                         }
                         const nsecs_t readDeltaNs = events.back().readTime - events.back().when;
                         if (readDeltaNs >= SLOW_READ_LOG_THRESHOLD_NS) {
-                            ALOGW(
-                                    "Slow read detected for device '%s', eventTime: %" PRId64 "ns, "
-                                    "readDelta: %" PRId64 " ns (over the threshold of %" PRId64
-                                    " ms)",
-                                    device->identifier.name.c_str(), events.back().when,
-                                    readDeltaNs, ns2ms(SLOW_READ_LOG_THRESHOLD_NS));
+                            ALOGW("Slow read detected for device '%s', eventTime: %" PRId64 "ms, "
+                                  "readDelta: %" PRId64 " ms (over the threshold of %" PRId64
+                                  " ms)",
+                                  device->identifier.name.c_str(), ns2ms(events.back().when),
+                                  ns2ms(readDeltaNs), ns2ms(SLOW_READ_LOG_THRESHOLD_NS));
                         }
                     }
                     if (events.size() >= EVENT_BUFFER_SIZE) {
@@ -2047,7 +2184,7 @@ std::vector<RawEvent> EventHub::getEvents(int timeoutMillis) {
         if (mPendingINotify && mPendingEventIndex >= mPendingEventCount) {
             mPendingINotify = false;
             const auto res = readNotifyLocked();
-            if (!res.ok()) {
+            if (!res.has_value()) {
                 ALOGW("Failed to read from inotify: %s", res.error().message().c_str());
             }
             deviceChanged = true;
@@ -2118,7 +2255,7 @@ void EventHub::handleDeviceChangesLocked(std::vector<RawEvent>& events, nsecs_t 
             // each before moving on to the next. This is to avoid notifying all device
             // removals and additions in one batch, which could cause additional unnecessary
             // device added/removed notifications for merged InputDevices from InputReader.
-            const int32_t deviceId = mDeviceIdsToReopen.back();
+            const RawDeviceId deviceId = mDeviceIdsToReopen.back();
             mDeviceIdsToReopen.erase(mDeviceIdsToReopen.end() - 1);
             if (auto it = mDevices.find(deviceId); it != mDevices.end()) {
                 ALOGI("Reopening input device: id=%d, name=%s", it->second->id,
@@ -2133,7 +2270,7 @@ void EventHub::handleDeviceChangesLocked(std::vector<RawEvent>& events, nsecs_t 
         for (auto it = mClosingDevices.begin(); it != mClosingDevices.end();) {
             std::unique_ptr<Device> device = std::move(*it);
             ALOGV("Reporting device closed: id=%d, name=%s\n", device->id, device->path.c_str());
-            const int32_t deviceId = (device->id == mBuiltInKeyboardId)
+            const RawDeviceId deviceId = (device->id == mBuiltInKeyboardId)
                     ? ReservedInputDeviceId::BUILT_IN_KEYBOARD_ID
                     : device->id;
             events.push_back({
@@ -2156,7 +2293,7 @@ void EventHub::handleDeviceChangesLocked(std::vector<RawEvent>& events, nsecs_t 
             std::unique_ptr<Device> device = std::move(*mOpeningDevices.rbegin());
             mOpeningDevices.pop_back();
             ALOGV("Reporting device opened: id=%d, name=%s\n", device->id, device->path.c_str());
-            const int32_t deviceId = device->id == mBuiltInKeyboardId ? 0 : device->id;
+            const RawDeviceId deviceId = device->id == mBuiltInKeyboardId ? 0 : device->id;
             events.push_back({
                     .when = now,
                     .deviceId = deviceId,
@@ -2187,7 +2324,7 @@ void EventHub::handleDeviceChangesLocked(std::vector<RawEvent>& events, nsecs_t 
     } while (!mDeviceIdsToReopen.empty());
 }
 
-std::vector<TouchVideoFrame> EventHub::getVideoFrames(int32_t deviceId) {
+std::vector<TouchVideoFrame> EventHub::getVideoFrames(RawDeviceId deviceId) {
     std::scoped_lock _l(mLock);
 
     Device* device = getDeviceLocked(deviceId);
@@ -2211,14 +2348,10 @@ void EventHub::wake() {
 }
 
 void EventHub::scanDevicesLocked() {
-    status_t result;
     std::error_code errorCode;
 
     if (std::filesystem::exists(DEVICE_INPUT_PATH, errorCode)) {
-        result = scanDirLocked(DEVICE_INPUT_PATH);
-        if (result < 0) {
-            ALOGE("scan dir failed for %s", DEVICE_INPUT_PATH);
-        }
+        scanDirLocked(DEVICE_INPUT_PATH);
     } else {
         if (errorCode) {
             ALOGW("Could not run filesystem::exists() due to error %d : %s.", errorCode.value(),
@@ -2226,10 +2359,7 @@ void EventHub::scanDevicesLocked() {
         }
     }
     if (isV4lScanningEnabled()) {
-        result = scanVideoDirLocked(DEVICE_PATH);
-        if (result != OK) {
-            ALOGE("scan video dir failed for %s", DEVICE_PATH);
-        }
+        scanVideoDirLocked(DEVICE_PATH);
     }
     if (mDevices.find(ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID) == mDevices.end()) {
         createVirtualKeyboardLocked();
@@ -2416,7 +2546,7 @@ void EventHub::openDeviceLocked(const std::string& devicePath) {
     std::shared_ptr<PropertyMap> configuration = nullptr;
     std::string configFile;
     auto propertyMapResult = loadConfiguration(identifier);
-    if (!propertyMapResult.ok()) {
+    if (!propertyMapResult.has_value()) {
         // Most devices don't specify an input device configuration file, therefore suppress those
         // prints.
         ALOGE_IF(propertyMapResult.error().code() != ENOENT,
@@ -2429,7 +2559,7 @@ void EventHub::openDeviceLocked(const std::string& devicePath) {
     }
 
     // Allocate device.  (The device object takes ownership of the fd at this point.)
-    int32_t deviceId = mNextDeviceId++;
+    RawDeviceId deviceId = mNextDeviceId++;
     std::unique_ptr<Device> device =
             std::make_unique<Device>(fd, deviceId, devicePath, identifier, configuration);
 
@@ -2659,6 +2789,11 @@ void EventHub::openDeviceLocked(const std::string& devicePath) {
           device->keyMap.keyLayoutFile.c_str(), device->keyMap.keyCharacterMapFile.c_str(),
           toString(mBuiltInKeyboardId == deviceId));
 
+    if (mTracer) {
+        mTracer->traceDeviceAddition(systemTime(SYSTEM_TIME_MONOTONIC),
+                                     device->toTracedEvdevDevice(devicePath));
+    }
+
     addDeviceLocked(std::move(device));
 }
 
@@ -2694,7 +2829,7 @@ bool EventHub::tryAddVideoDeviceLocked(EventHub::Device& device,
     return true;
 }
 
-bool EventHub::isDeviceEnabled(int32_t deviceId) const {
+bool EventHub::isDeviceEnabled(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device == nullptr) {
@@ -2704,7 +2839,7 @@ bool EventHub::isDeviceEnabled(int32_t deviceId) const {
     return device->enabled;
 }
 
-status_t EventHub::enableDevice(int32_t deviceId) {
+status_t EventHub::enableDevice(RawDeviceId deviceId) {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device == nullptr) {
@@ -2726,7 +2861,7 @@ status_t EventHub::enableDevice(int32_t deviceId) {
     return registerDeviceForEpollLocked(*device);
 }
 
-status_t EventHub::disableDevice(int32_t deviceId) {
+status_t EventHub::disableDevice(RawDeviceId deviceId) {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device == nullptr) {
@@ -2741,7 +2876,7 @@ status_t EventHub::disableDevice(int32_t deviceId) {
     return device->disable();
 }
 
-std::filesystem::path EventHub::getSysfsRootPath(int32_t deviceId) const {
+std::filesystem::path EventHub::getSysfsRootPath(RawDeviceId deviceId) const {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device == nullptr) {
@@ -2922,6 +3057,10 @@ void EventHub::closeDeviceLocked(Device& device) {
     device.controllerNumber = 0;
     device.close();
 
+    if (mTracer) {
+        mTracer->traceDeviceRemoval(systemTime(SYSTEM_TIME_MONOTONIC), device.id);
+    }
+
     // Try to remove this device from mDevices.
     if (auto it = mDevices.find(device.id); it != mDevices.end()) {
         mClosingDevices.push_back(std::move(mDevices[device.id]));
@@ -2992,34 +3131,39 @@ void EventHub::handleNotifyEventLocked(const inotify_event& event) {
     }
 }
 
-status_t EventHub::scanDirLocked(const std::string& dirname) {
-    for (const auto& entry : std::filesystem::directory_iterator(dirname)) {
-        openDeviceLocked(entry.path());
+void EventHub::scanDirLocked(const std::string& dirname) {
+    std::error_code errorCode;
+    auto iter = std::filesystem::directory_iterator(dirname, errorCode);
+    LOG_ALWAYS_FATAL_IF(errorCode.value() != 0, "Could not open directory %s: %s", dirname.c_str(),
+                        errorCode.message().c_str());
+    while (iter != std::filesystem::directory_iterator()) {
+        openDeviceLocked(iter->path());
+        iter.increment(errorCode);
+        LOG_ALWAYS_FATAL_IF(errorCode.value() != 0, "Error iterating directory %s: %s",
+                            dirname.c_str(), errorCode.message().c_str());
     }
-    return 0;
 }
 
 /**
  * Look for all dirname/v4l-touch* devices, and open them.
  */
-status_t EventHub::scanVideoDirLocked(const std::string& dirname) {
-    for (const auto& entry : std::filesystem::directory_iterator(dirname)) {
-        if (isV4lTouchNode(entry.path())) {
-            ALOGI("Found touch video device %s", entry.path().c_str());
-            openVideoDeviceLocked(entry.path());
+void EventHub::scanVideoDirLocked(const std::string& dirname) {
+    std::error_code errorCode;
+    auto iter = std::filesystem::directory_iterator(dirname, errorCode);
+    LOG_ALWAYS_FATAL_IF(errorCode.value() != 0, "Could not open video directory %s: %s",
+                        dirname.c_str(), errorCode.message().c_str());
+    while (iter != std::filesystem::directory_iterator()) {
+        if (isV4lTouchNode(iter->path())) {
+            ALOGI("Found touch video device %s", iter->path().c_str());
+            openVideoDeviceLocked(iter->path());
         }
+        iter.increment(errorCode);
+        LOG_ALWAYS_FATAL_IF(errorCode.value() != 0, "Error iterating directory %s: %s",
+                            dirname.c_str(), errorCode.message().c_str());
     }
-    return OK;
 }
 
-void EventHub::requestReopenDevices() {
-    ALOGV("requestReopenDevices() called");
-
-    std::scoped_lock _l(mLock);
-    mNeedToReopenDevices = true;
-}
-
-bool EventHub::setKernelWakeEnabled(int32_t deviceId, bool enabled) {
+bool EventHub::setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) {
     std::scoped_lock _l(mLock);
     std::string enabledStr = enabled ? "enabled" : "disabled";
     Device* device = getDeviceLocked(deviceId);
@@ -3032,8 +3176,9 @@ bool EventHub::setKernelWakeEnabled(int32_t deviceId, bool enabled) {
     }
     std::filesystem::path currentPath = device->associatedDevice->sysfsRootPath;
     while (!currentPath.empty() && currentPath != "/") {
+        std::error_code errorCode;
         std::string nodePath = currentPath / "power/wakeup";
-        if (std::filesystem::exists(nodePath)) {
+        if (std::filesystem::exists(nodePath, errorCode)) {
             if (base::WriteStringToFile(enabledStr, nodePath)) {
                 return true;
 
@@ -3042,10 +3187,44 @@ bool EventHub::setKernelWakeEnabled(int32_t deviceId, bool enabled) {
             // higher up may control other subdevices.
             ALOGW("Failed to set power/wakeup node at %s", nodePath.c_str());
             return false;
+        } else if (errorCode) {
+            ALOGW("Could not run filesystem::exists() on %s due to error %d : %s.",
+                  nodePath.c_str(), errorCode.value(), errorCode.message().c_str());
         }
         currentPath = currentPath.parent_path();
     }
     return false;
+}
+
+std::optional<int64_t> EventHub::getKernelWakeupEventCount(RawDeviceId deviceId) const {
+    std::optional<std::filesystem::path> eventCountPath;
+    {
+        std::scoped_lock _l(mLock);
+        Device* device = getDeviceLocked(deviceId);
+        if (device == nullptr) {
+            ALOGE("Device Id %d does not exist for getting wakeup event_count", deviceId);
+            return std::nullopt;
+        }
+        if (device->associatedDevice == nullptr) {
+            ALOGE("Device Id %d has no associated sysfs path for getting wakeup event_count",
+                  deviceId);
+            return std::nullopt;
+        }
+        eventCountPath = device->associatedDevice->kernelWakeupEventCountPath;
+    } // release lock
+
+    if (eventCountPath) {
+        std::string content;
+        if (base::ReadFileToString(*eventCountPath, &content)) {
+            int64_t count;
+            if (android::base::ParseInt(base::Trim(content), &count)) {
+                return count;
+            } else {
+                ALOGE("Failed to parse event_count content: %s", content.c_str());
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 void EventHub::dump(std::string& dump) const {
@@ -3101,6 +3280,10 @@ void EventHub::dump(std::string& dump) const {
                                  device->associatedDevice
                                          ? device->associatedDevice->sysfsRootPath.c_str()
                                          : "<none>");
+            if (device->associatedDevice && device->associatedDevice->kernelWakeupEventCountPath) {
+                dump += StringPrintf(INDENT3 "KernelWakeupEventCountPath: %s\n",
+                                     device->associatedDevice->kernelWakeupEventCountPath->c_str());
+            }
             if (device->keyBitmask.any(0, KEY_MAX + 1)) {
                 const auto pressedKeys = device->keyState.dumpSetIndices(", ", [](int i) {
                     return InputEventLookup::getLinuxEvdevLabel(EV_KEY, i, 1).code;

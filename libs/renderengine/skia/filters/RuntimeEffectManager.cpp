@@ -23,11 +23,14 @@
 #include <android-base/stringprintf.h>
 #include <common/trace.h>
 #include <ftl/concat.h>
+#include <ftl/enum.h>
 #include <log/log.h>
 #include <math/mat4.h>
 #include <shaders/shaders.h>
 #include <ui/DebugUtils.h>
 #include <mutex>
+
+#include <renderengine/ColorSpaces.h>
 
 namespace android {
 namespace renderengine {
@@ -132,9 +135,31 @@ void RuntimeEffectManager::createAndStoreKnownEffects() {
             .fakeOutputDataspace = static_cast<ui::Dataspace>(0x9010000),
             .type = shaders::LinearEffect::SkSLType::Shader,
     });
+
+    mKnownEffects[kBT2020_HLG__UNKNOWN__false__UNKNOWN__Shader] = getOrCreateLinearRuntimeEffect({
+            .inputDataspace = ui::Dataspace::BT2020_HLG,
+            .outputDataspace = ui::Dataspace::UNKNOWN,
+            .undoPremultipliedAlpha = false,
+            .fakeOutputDataspace = ui::Dataspace::UNKNOWN,
+            .type = shaders::LinearEffect::SkSLType::Shader,
+    });
+
+    mKnownEffects[kBT2020_ITU_PQ__DISPLAY_P3__false__0x90a0000__Shader] =
+            getOrCreateLinearRuntimeEffect({
+                    .inputDataspace =
+                            ui::Dataspace::BT2020_ITU_PQ,         // BT2020 SMPTE 2084 Limited range
+                    .outputDataspace = ui::Dataspace::DISPLAY_P3, // DCI-P3 sRGB Full range
+                    .undoPremultipliedAlpha = false,
+                    .fakeOutputDataspace =
+                            static_cast<ui::Dataspace>(0x90a0000), // DCI-P3 gamma 2.2 Full range
+                    .type = shaders::LinearEffect::SkSLType::Shader,
+            });
 }
 
 void RuntimeEffectManager::dump(std::string& result) {
+    StringAppendF(&result, "RenderEngine chosen blur algorithm: %s\n",
+                  ftl::enum_string(getChosenBlurAlgorithm()).c_str());
+
     // LinearEffects are ordered (by hash value) when dumped to reduce churn when iterating on the
     // set of precompiled effects.
     std::vector<shaders::LinearEffect> orderedLinearEffects;
@@ -198,7 +223,8 @@ sk_sp<SkShader> RuntimeEffectManager::createLinearEffectShader(
         sk_sp<SkShader> shader, const shaders::LinearEffect& linearEffect,
         sk_sp<SkRuntimeEffect> runtimeEffect, const mat4& colorTransform, float maxDisplayLuminance,
         float currentDisplayLuminanceNits, float maxLuminance, AHardwareBuffer* buffer,
-        aidl::android::hardware::graphics::composer3::RenderIntent renderIntent) {
+        aidl::android::hardware::graphics::composer3::RenderIntent renderIntent,
+        ftl::Flags<ColorSpaceOptions> options) {
     SFTRACE_CALL();
     SkRuntimeShaderBuilder effectBuilder(runtimeEffect);
 
@@ -213,7 +239,28 @@ sk_sp<SkShader> RuntimeEffectManager::createLinearEffectShader(
         effectBuilder.uniform(uniform.name.c_str()).set(uniform.value.data(), uniform.value.size());
     }
 
-    return effectBuilder.makeShader();
+    shader = effectBuilder.makeShader();
+    if (shader) {
+        // The linear effect SkSL assumes it operates in with a linear gamma in the source gamut.
+        // Wrapping it in a working color space shader satisfies this requirement and will
+        // automatically convert the linear effect's output (in the linear source space) to
+        // linearEffect.outputDataspace (which is assumed to be the dst CS of the SkSurface this
+        // shader will be drawn into).
+        //
+        // The only exception is when there is a custom OETF, in which case the working color space
+        // be the final output data space, since the linear effect will manage converting to
+        // the output gamut and apply the custom OETF. Using the final output space disables Skia's
+        // color management post OETF.
+        sk_sp<SkColorSpace> inputSpace =
+                renderengine::toSkColorSpace(linearEffect.inputDataspace, options)
+                        ->makeLinearGamma();
+        sk_sp<SkColorSpace> outputSpace = nullptr;
+        if ((linearEffect.fakeOutputDataspace & HAL_DATASPACE_TRANSFER_MASK)) {
+            outputSpace = renderengine::toSkColorSpace(linearEffect.outputDataspace, options);
+        }
+        shader = shader->makeWithWorkingColorSpace(inputSpace, outputSpace);
+    }
+    return shader;
 }
 
 } // namespace skia

@@ -52,6 +52,10 @@ bool isSameStack(const std::vector<const LayerState*>& incomingLayers,
             return false;
         }
 
+        if (incomingLayers[i]->isMoving() || incomingLayers[i]->isNewTopLayer()) {
+            continue;
+        }
+
         // Do not unflatten if source crop is only moved.
         if (FlagManager::getInstance().cache_when_source_crop_layer_only_moved() &&
             incomingLayers[i]->isSourceCropSizeEqual(*(existingLayers[i])) &&
@@ -70,7 +74,9 @@ bool isSameStack(const std::vector<const LayerState*>& incomingLayers,
 } // namespace
 
 Flattener::Flattener(renderengine::RenderEngine& renderEngine, const Tunables& tunables)
-      : mRenderEngine(renderEngine), mTunables(tunables), mTexturePool(mRenderEngine) {}
+      : mRenderEngine(renderEngine),
+        mTunables(tunables),
+        mTexturePool(mRenderEngine, mTunables.mMinPoolSize, mTunables.mMaxPoolSize) {}
 
 NonBufferHash Flattener::flattenLayers(const std::vector<const LayerState*>& layers,
                                        NonBufferHash hash, time_point now) {
@@ -386,7 +392,6 @@ bool Flattener::mergeWithCachedSets(const std::vector<const LayerState*>& layers
             currentLayerIter->updateAge(now);
             merged.emplace_back(*currentLayerIter);
             ++incomingLayerIter;
-          priorBlurLayer = currentLayerIter->getBlurLayer();
         }
         ++currentLayerIter;
     }
@@ -410,14 +415,16 @@ std::vector<Flattener::Run> Flattener::findCandidateRuns(time_point now) const {
     for (auto currentSet = mLayers.cbegin(); currentSet != mLayers.cend(); ++currentSet) {
         bool layerIsInactive = now - currentSet->getLastUpdate() > mTunables.mActiveLayerTimeout;
         const bool layerHasBlur = currentSet->hasBlurBehind();
-        const bool layerDeniedFromCaching = currentSet->cachingHintExcludesLayers();
+        const bool layerDeniedFromCaching = currentSet->cachingHintExcludesLayers() ||
+                                            currentSet->hasProtectedLayers();
 
         // Layers should also be considered inactive whenever their framerate is lower than 1fps.
         if (!layerIsInactive && currentSet->getLayerCount() == kNumLayersFpsConsideration) {
-            auto layerFps = currentSet->getFirstLayer().getState()->getFps();
-            if (layerFps > 0 && layerFps <= kFpsActiveThreshold) {
+            auto layerFps = Fps::fromValue(currentSet->getFirstLayer().getState()->getFps());
+            using namespace fps_approx_ops;
+            if (layerFps.isValid() && layerFps <= mTunables.mActiveFpsThreshold) {
                 SFTRACE_FORMAT("layer is considered inactive due to low FPS [%s] %f",
-                               currentSet->getFirstLayer().getName().c_str(), layerFps);
+                               currentSet->getFirstLayer().getName().c_str(), layerFps.getValue());
                 layerIsInactive = true;
             }
         }
@@ -441,8 +448,7 @@ std::vector<Flattener::Run> Flattener::findCandidateRuns(time_point now) const {
             // that there is exactly one layer. Blur radius currently is part of layer stack
             // geometry, so we're also guaranteed that the background blur radius hasn't changed for
             // at least as long as this new inactive cached set.
-            if (runHasFirstLayer && layerHasBlur &&
-                currentSet->getFirstLayer().getBackgroundBlurRadius() > 0) {
+            if (runHasFirstLayer && layerHasBlur && currentSet->hasBlurBehind()) {
                 builder.setBlurringLayer(&(*currentSet));
             }
             if (auto run = builder.validateAndBuild(); run) {
@@ -490,11 +496,13 @@ void Flattener::buildCachedSets(time_point now) {
         return;
     }
 
-    for (const CachedSet& layer : mLayers) {
-        // TODO (b/191997217): make it less aggressive, and sync with findCandidateRuns
-        if (layer.hasProtectedLayers()) {
-            SFTRACE_NAME("layer->hasProtectedLayers()");
-            return;
+    if (!FlagManager::getInstance().layer_caching_allow_excluded_protected_layers() ||
+        !mTunables.mEnableExcludedProtectedLayers) {
+        for (const CachedSet& layer : mLayers) {
+            if (layer.hasProtectedLayers()) {
+                SFTRACE_NAME("layer->hasProtectedLayers()");
+                return;
+            }
         }
     }
 

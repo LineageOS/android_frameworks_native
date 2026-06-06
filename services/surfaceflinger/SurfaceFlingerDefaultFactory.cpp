@@ -25,7 +25,6 @@
 #include "DisplayDevice.h"
 #include "FrameTracer/FrameTracer.h"
 #include "Layer.h"
-#include "NativeWindowSurface.h"
 #include "SurfaceFlingerDefaultFactory.h"
 #include "SurfaceFlingerProperties.h"
 
@@ -62,17 +61,6 @@ sp<GraphicBuffer> DefaultFactory::createGraphicBuffer(uint32_t width, uint32_t h
     return sp<GraphicBuffer>::make(width, height, format, layerCount, usage, requestorName);
 }
 
-void DefaultFactory::createBufferQueue(sp<IGraphicBufferProducer>* outProducer,
-                                       sp<IGraphicBufferConsumer>* outConsumer,
-                                       bool consumerIsSurfaceFlinger) {
-    BufferQueue::createBufferQueue(outProducer, outConsumer, consumerIsSurfaceFlinger);
-}
-
-std::unique_ptr<surfaceflinger::NativeWindowSurface> DefaultFactory::createNativeWindowSurface(
-        const sp<IGraphicBufferProducer>& producer) {
-    return surfaceflinger::impl::createNativeWindowSurface(producer);
-}
-
 std::unique_ptr<compositionengine::CompositionEngine> DefaultFactory::createCompositionEngine() {
     return compositionengine::impl::createCompositionEngine();
 }
@@ -90,7 +78,7 @@ std::unique_ptr<FrameTracer> DefaultFactory::createFrameTracer() {
 }
 
 std::unique_ptr<scheduler::FrameTimeline> DefaultFactory::createFrameTimeline(
-        std::shared_ptr<TimeStats> timeStats, pid_t surfaceFlingerPid) {
+        std::shared_ptr<TimeStats> timeStats, gui::Pid surfaceFlingerPid) {
     return std::make_unique<scheduler::impl::FrameTimeline>(timeStats, surfaceFlingerPid);
 }
 

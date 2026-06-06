@@ -21,8 +21,8 @@
 #include "TouchInputMapper.h"
 
 #include <algorithm>
-#include <cinttypes>
 #include <chrono>
+#include <cinttypes>
 #include <cmath>
 #include <cstddef>
 #include <sstream>
@@ -37,6 +37,7 @@
 #include <android/input.h>
 #include <com_android_input_flags.h>
 #include <ftl/enum.h>
+#include <input/Input.h>
 #include <input/PrintTools.h>
 #include <input/PropertyMap.h>
 #include <input/VirtualKeyMap.h>
@@ -81,13 +82,6 @@ static bool isPointInRect(const Rect& rect, vec2 p) {
 
 static std::string toString(const InputDeviceUsiVersion& v) {
     return base::StringPrintf("%d.%d", v.majorVersion, v.minorVersion);
-}
-
-template <typename T>
-inline static void swap(T& a, T& b) {
-    T temp = a;
-    a = b;
-    b = temp;
 }
 
 inline static int32_t signExtendNybble(int32_t value) {
@@ -286,10 +280,11 @@ std::list<NotifyArgs> TouchInputMapper::reconfigure(nsecs_t when,
 
     mConfig = config;
 
-    // Full configuration should happen the first time configure is called and
-    // when the device type is changed. Changing a device type can affect
-    // various other parameters so should result in a reconfiguration.
-    if (!changes.any() || changes.test(InputReaderConfiguration::Change::DEVICE_TYPE)) {
+    // Full configuration should happen the first time configure is called or when the overrides
+    // for the .idc properties of the device have changed. Changing a device configuration can
+    // affect various other parameters so should result in a total reconfiguration.
+    if (!changes.any() ||
+        changes.test(InputReaderConfiguration::Change::DEVICE_CONFIGURATION_OVERRIDES)) {
         // Configure basic parameters.
         mParameters = computeParameters(getDeviceContext());
 
@@ -317,7 +312,7 @@ std::list<NotifyArgs> TouchInputMapper::reconfigure(nsecs_t when,
                     InputReaderConfiguration::Change::POINTER_CAPTURE |
                     InputReaderConfiguration::Change::POINTER_GESTURE_ENABLEMENT |
                     InputReaderConfiguration::Change::EXTERNAL_STYLUS_PRESENCE |
-                    InputReaderConfiguration::Change::DEVICE_TYPE)) {
+                    InputReaderConfiguration::Change::DEVICE_CONFIGURATION_OVERRIDES)) {
         // Configure device sources, display dimensions, orientation and
         // scaling factors.
         configureInputDevice(when, &resetNeeded);
@@ -325,7 +320,7 @@ std::list<NotifyArgs> TouchInputMapper::reconfigure(nsecs_t when,
 
     if (changes.any() && resetNeeded) {
         // Touches should be aborted using the previous display id, so that the stream is consistent
-        out += abortTouches(when, when, /*policyFlags=*/0, previousDisplayId);
+        out += abortTouches(when, when, /*policyFlags=*/{}, previousDisplayId);
         out += reset(when);
 
         // Send reset, unless this is the first time the device has been configured,
@@ -379,21 +374,10 @@ TouchInputMapper::Parameters TouchInputMapper::computeParameters(
         }
     }
 
-    parameters.hasAssociatedDisplay = false;
     parameters.associatedDisplayIsExternal = false;
-    if (parameters.orientationAware ||
-        parameters.deviceType == Parameters::DeviceType::TOUCH_SCREEN ||
-        parameters.deviceType == Parameters::DeviceType::POINTER ||
-        (parameters.deviceType == Parameters::DeviceType::TOUCH_NAVIGATION &&
-         deviceContext.getAssociatedViewport())) {
-        parameters.hasAssociatedDisplay = true;
-        if (parameters.deviceType == Parameters::DeviceType::TOUCH_SCREEN) {
-            parameters.associatedDisplayIsExternal = deviceContext.isExternal();
-            parameters.uniqueDisplayId = config.getString("touch.displayId").value_or("").c_str();
-        }
-    }
-    if (deviceContext.getAssociatedDisplayPort()) {
-        parameters.hasAssociatedDisplay = true;
+    if (parameters.deviceType == Parameters::DeviceType::TOUCH_SCREEN) {
+        parameters.associatedDisplayIsExternal = deviceContext.isExternal();
+        parameters.uniqueDisplayId = config.getString("touch.displayId").value_or("").c_str();
     }
 
     // Initial downs on external touch devices should wake the device.
@@ -453,9 +437,7 @@ void TouchInputMapper::dumpParameters(std::string& dump) {
 
     dump += INDENT4 "DeviceType: " + ftl::enum_string(mParameters.deviceType) + "\n";
 
-    dump += StringPrintf(INDENT4 "AssociatedDisplay: hasAssociatedDisplay=%s, isExternal=%s, "
-                                 "displayId='%s'\n",
-                         toString(mParameters.hasAssociatedDisplay),
+    dump += StringPrintf(INDENT4 "AssociatedDisplay: isExternal=%s, displayId='%s'\n",
                          toString(mParameters.associatedDisplayIsExternal),
                          mParameters.uniqueDisplayId.c_str());
     dump += StringPrintf(INDENT4 "OrientationAware: %s\n", toString(mParameters.orientationAware));
@@ -493,60 +475,54 @@ bool TouchInputMapper::hasExternalStylus() const {
 
 /**
  * Determine which DisplayViewport to use.
- * 1. If a device has associated display, get the matching viewport.
- * 2. Always use the suggested viewport from WindowManagerService for pointers.
- * 3. Get the matching viewport by either unique id in idc file or by the display type
- * (internal or external).
- * 4. Otherwise, use a non-display viewport.
  */
 std::optional<DisplayViewport> TouchInputMapper::findViewport() {
-    if (mParameters.hasAssociatedDisplay) {
-        if (getDeviceContext().getAssociatedViewport()) {
-            return getDeviceContext().getAssociatedViewport();
-        }
+    // 1. If a device has associated display, always use the matching viewport.
+    if (getDeviceContext().getAssociatedViewport()) {
+        return getDeviceContext().getAssociatedViewport();
+    }
 
-        if (mDeviceMode == DeviceMode::POINTER) {
-            std::optional<DisplayViewport> viewport =
-                    mConfig.getDisplayViewportById(mConfig.defaultPointerDisplayId);
-            if (viewport) {
-                return viewport;
-            } else {
-                ALOGW("Can't find designated display viewport with ID %s for pointers.",
-                      mConfig.defaultPointerDisplayId.toString().c_str());
-            }
-        }
-
-        // Check if uniqueDisplayId is specified in idc file.
-        if (!mParameters.uniqueDisplayId.empty()) {
-            return mConfig.getDisplayViewportByUniqueId(mParameters.uniqueDisplayId);
-        }
-
-        ViewportType viewportTypeToUse;
-        if (mParameters.associatedDisplayIsExternal) {
-            viewportTypeToUse = ViewportType::EXTERNAL;
-        } else {
-            viewportTypeToUse = ViewportType::INTERNAL;
-        }
-
+    // 2. Try to use the suggested viewport from WindowManagerService for pointers.
+    if (mDeviceMode == DeviceMode::POINTER) {
         std::optional<DisplayViewport> viewport =
-                mConfig.getDisplayViewportByType(viewportTypeToUse);
-        if (!viewport && viewportTypeToUse == ViewportType::EXTERNAL) {
-            ALOGW("Input device %s should be associated with external display, "
-                  "fallback to internal one for the external viewport is not found.",
-                  getDeviceName().c_str());
-            viewport = mConfig.getDisplayViewportByType(ViewportType::INTERNAL);
+                mConfig.getDisplayViewportById(mConfig.defaultPointerDisplayId);
+        if (viewport) {
+            return viewport;
+        } else {
+            ALOGW("Can't find designated display viewport with ID %s for pointers.",
+                  mConfig.defaultPointerDisplayId.toString().c_str());
         }
+    }
 
+    // 3. Get the matching viewport if uniqueDisplayId is specified in idc file.
+    if (!mParameters.uniqueDisplayId.empty()) {
+        return mConfig.getDisplayViewportByUniqueId(mParameters.uniqueDisplayId);
+    }
+
+    // 4. Use a non-display viewport for touch navigation devices.
+    if (mParameters.deviceType == Parameters::DeviceType::TOUCH_NAVIGATION) {
+        // Touch navigation devices can work without being associated with a display since they
+        // are focus-dispatched events, so use a non-display viewport.
+        DisplayViewport viewport;
+        viewport.setNonDisplayViewport(mRawPointerAxes.getRawWidth(),
+                                       mRawPointerAxes.getRawHeight());
         return viewport;
     }
 
-    // No associated display, return a non-display viewport.
-    DisplayViewport newViewport;
-    // Raw width and height in the natural orientation.
-    int32_t rawWidth = mRawPointerAxes.getRawWidth();
-    int32_t rawHeight = mRawPointerAxes.getRawHeight();
-    newViewport.setNonDisplayViewport(rawWidth, rawHeight);
-    return std::make_optional(newViewport);
+    // 5. Fall back to using any appropriate viewport based on the display type
+    //    (internal or external).
+    const ViewportType viewportTypeToUse = mParameters.associatedDisplayIsExternal
+            ? ViewportType::EXTERNAL
+            : ViewportType::INTERNAL;
+    std::optional<DisplayViewport> viewport = mConfig.getDisplayViewportByType(viewportTypeToUse);
+    if (!viewport && viewportTypeToUse == ViewportType::EXTERNAL) {
+        ALOGW("Input device %s should be associated with external display, "
+              "fallback to internal one for the external viewport is not found.",
+              getDeviceName().c_str());
+        viewport = mConfig.getDisplayViewportByType(ViewportType::INTERNAL);
+    }
+
+    return viewport;
 }
 
 int32_t TouchInputMapper::clampResolution(const char* axisName, int32_t resolution) const {
@@ -1036,17 +1012,13 @@ void TouchInputMapper::configureVirtualKeys() {
         VirtualKey virtualKey;
 
         virtualKey.scanCode = virtualKeyDefinition.scanCode;
-        int32_t keyCode;
-        int32_t dummyKeyMetaState;
-        uint32_t flags;
-        if (getDeviceContext().mapKey(virtualKey.scanCode, 0, 0, &keyCode, &dummyKeyMetaState,
-                                      &flags)) {
+        std::optional<MappedKey> mappedKey = getDeviceContext().mapKey(virtualKey.scanCode, 0, 0);
+        if (!mappedKey) {
             ALOGW(INDENT "VirtualKey %d: could not obtain key code, ignoring", virtualKey.scanCode);
             continue; // drop the key
         }
 
-        virtualKey.keyCode = keyCode;
-        virtualKey.flags = flags;
+        virtualKey.keyCode = mappedKey->keyCode;
 
         // convert the key definition's display coordinates into touch coordinates for a hit box
         int32_t halfWidth = virtualKeyDefinition.width / 2;
@@ -1471,11 +1443,11 @@ std::list<NotifyArgs> TouchInputMapper::cookAndDispatch(nsecs_t when, nsecs_t re
     bool initialDown = mLastRawState.rawPointerData.pointerCount == 0 &&
             mCurrentRawState.rawPointerData.pointerCount != 0;
 
-    uint32_t policyFlags = 0;
+    ftl::Flags<PolicyFlag> policyFlags = {};
     bool buttonsPressed = mCurrentRawState.buttonState & ~mLastRawState.buttonState;
     if (initialDown || buttonsPressed) {
         if (mParameters.wake) {
-            policyFlags |= POLICY_FLAG_WAKE;
+            policyFlags |= PolicyFlag::WAKE;
         }
     }
 
@@ -1497,9 +1469,10 @@ std::list<NotifyArgs> TouchInputMapper::cookAndDispatch(nsecs_t when, nsecs_t re
     applyExternalStylusTouchState(when);
 
     // Synthesize key down from raw buttons if needed.
-    out += synthesizeButtonKeys(getContext(), AKEY_EVENT_ACTION_DOWN, when, readTime, getDeviceId(),
-                                mSource, mViewport.displayId, policyFlags,
-                                mLastCookedState.buttonState, mCurrentCookedState.buttonState);
+    out += synthesizeButtonKeyEvents(getContext(), AKEY_EVENT_ACTION_DOWN, when, readTime,
+                                     getDeviceId(), mSource, mViewport.displayId, policyFlags,
+                                     /*flags=*/0, mLastCookedState.buttonState,
+                                     mCurrentCookedState.buttonState);
 
     // Dispatch the touches directly.
     if (!mCurrentMotionAborted) {
@@ -1515,9 +1488,10 @@ std::list<NotifyArgs> TouchInputMapper::cookAndDispatch(nsecs_t when, nsecs_t re
     }
 
     // Synthesize key up from raw buttons if needed.
-    out += synthesizeButtonKeys(getContext(), AKEY_EVENT_ACTION_UP, when, readTime, getDeviceId(),
-                                mSource, mViewport.displayId, policyFlags,
-                                mLastCookedState.buttonState, mCurrentCookedState.buttonState);
+    out += synthesizeButtonKeyEvents(getContext(), AKEY_EVENT_ACTION_UP, when, readTime,
+                                     getDeviceId(), mSource, mViewport.displayId, policyFlags,
+                                     /*flags=*/0, mLastCookedState.buttonState,
+                                     mCurrentCookedState.buttonState);
 
     if (mCurrentCookedState.cookedPointerData.pointerCount == 0) {
         mCurrentStreamModifiedByExternalStylus = false;
@@ -1530,8 +1504,7 @@ std::list<NotifyArgs> TouchInputMapper::cookAndDispatch(nsecs_t when, nsecs_t re
 }
 
 bool TouchInputMapper::isTouchScreen() {
-    return mParameters.deviceType == Parameters::DeviceType::TOUCH_SCREEN &&
-            mParameters.hasAssociatedDisplay;
+    return mParameters.deviceType == Parameters::DeviceType::TOUCH_SCREEN;
 }
 
 ui::LogicalDisplayId TouchInputMapper::resolveDisplayId() const {
@@ -1663,7 +1636,8 @@ std::list<NotifyArgs> TouchInputMapper::updateExternalStylusState(const StylusSt
 }
 
 std::list<NotifyArgs> TouchInputMapper::consumeRawTouches(nsecs_t when, nsecs_t readTime,
-                                                          uint32_t policyFlags, bool& outConsumed) {
+                                                          ftl::Flags<PolicyFlag> policyFlags,
+                                                          bool& outConsumed) {
     outConsumed = false;
     std::list<NotifyArgs> out;
     // Check for release of a virtual key.
@@ -1793,13 +1767,13 @@ std::list<NotifyArgs> TouchInputMapper::consumeRawTouches(nsecs_t when, nsecs_t 
 }
 
 NotifyKeyArgs TouchInputMapper::dispatchVirtualKey(nsecs_t when, nsecs_t readTime,
-                                                   uint32_t policyFlags, int32_t keyEventAction,
-                                                   int32_t keyEventFlags) {
+                                                   ftl::Flags<PolicyFlag> policyFlags,
+                                                   int32_t keyEventAction, int32_t keyEventFlags) {
     int32_t keyCode = mCurrentVirtualKey.keyCode;
     int32_t scanCode = mCurrentVirtualKey.scanCode;
     nsecs_t downTime = mCurrentVirtualKey.downTime;
     int32_t metaState = getContext()->getGlobalMetaState();
-    policyFlags |= POLICY_FLAG_VIRTUAL;
+    policyFlags |= PolicyFlag::VIRTUAL;
 
     return NotifyKeyArgs(getContext()->getNextId(), when, readTime, getDeviceId(),
                          AINPUT_SOURCE_KEYBOARD, mViewport.displayId, policyFlags, keyEventAction,
@@ -1807,7 +1781,7 @@ NotifyKeyArgs TouchInputMapper::dispatchVirtualKey(nsecs_t when, nsecs_t readTim
 }
 
 std::list<NotifyArgs> TouchInputMapper::abortTouches(
-        nsecs_t when, nsecs_t readTime, uint32_t policyFlags,
+        nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
         std::optional<ui::LogicalDisplayId> currentGestureDisplayId) {
     std::list<NotifyArgs> out;
     if (mCurrentMotionAborted) {
@@ -1818,14 +1792,13 @@ std::list<NotifyArgs> TouchInputMapper::abortTouches(
     if (!currentIdBits.isEmpty()) {
         int32_t metaState = getContext()->getGlobalMetaState();
         int32_t buttonState = mCurrentCookedState.buttonState;
-        out.push_back(dispatchMotion(when, readTime, policyFlags,
-                                     currentGestureDisplayId.value_or(resolveDisplayId()),
-                                     AMOTION_EVENT_ACTION_CANCEL, 0, AMOTION_EVENT_FLAG_CANCELED,
-                                     metaState, buttonState,
-                                     mCurrentCookedState.cookedPointerData.pointerProperties,
-                                     mCurrentCookedState.cookedPointerData.pointerCoords,
-                                     mCurrentCookedState.cookedPointerData.idToIndex, currentIdBits,
-                                     -1));
+        out.push_back(
+                dispatchMotion(when, readTime, policyFlags,
+                               currentGestureDisplayId.value_or(resolveDisplayId()),
+                               AMOTION_EVENT_ACTION_CANCEL, 0, MotionFlag::CANCELED, metaState,
+                               buttonState, mCurrentCookedState.cookedPointerData.pointerProperties,
+                               mCurrentCookedState.cookedPointerData.pointerCoords,
+                               mCurrentCookedState.cookedPointerData.idToIndex, currentIdBits, -1));
         mCurrentMotionAborted = true;
     }
     return out;
@@ -1862,7 +1835,7 @@ static bool updateMovedPointers(const PropertiesArray& inProperties, CoordsArray
 }
 
 std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t readTime,
-                                                        uint32_t policyFlags) {
+                                                        ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     BitSet32 currentIdBits = mCurrentCookedState.cookedPointerData.touchingIdBits;
     BitSet32 lastIdBits = mLastCookedState.cookedPointerData.touchingIdBits;
@@ -1874,7 +1847,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t re
             // No pointer id changes so this is a move event.
             // The listener takes care of batching moves so we don't have to deal with that here.
             out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                         AMOTION_EVENT_ACTION_MOVE, 0, 0, metaState, buttonState,
+                                         AMOTION_EVENT_ACTION_MOVE, 0, {}, metaState, buttonState,
                                          mCurrentCookedState.cookedPointerData.pointerProperties,
                                          mCurrentCookedState.cookedPointerData.pointerCoords,
                                          mCurrentCookedState.cookedPointerData.idToIndex,
@@ -1908,14 +1881,15 @@ std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t re
             if (isCanceled) {
                 ALOGI("Canceling pointer %d for the palm event was detected.", upId);
             }
-            out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                         AMOTION_EVENT_ACTION_POINTER_UP, 0,
-                                         isCanceled ? AMOTION_EVENT_FLAG_CANCELED : 0, metaState,
-                                         buttonState,
-                                         mLastCookedState.cookedPointerData.pointerProperties,
-                                         mLastCookedState.cookedPointerData.pointerCoords,
-                                         mLastCookedState.cookedPointerData.idToIndex,
-                                         dispatchedIdBits, upId));
+            out.push_back(
+                    dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
+                                   AMOTION_EVENT_ACTION_POINTER_UP, 0,
+                                   isCanceled ? MotionFlag::CANCELED : ftl::Flags<MotionFlag>{},
+                                   metaState, buttonState,
+                                   mLastCookedState.cookedPointerData.pointerProperties,
+                                   mLastCookedState.cookedPointerData.pointerCoords,
+                                   mLastCookedState.cookedPointerData.idToIndex, dispatchedIdBits,
+                                   upId));
             dispatchedIdBits.clearBit(upId);
             mCurrentCookedState.cookedPointerData.canceledIdBits.clearBit(upId);
         }
@@ -1926,7 +1900,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t re
         if (moveNeeded && !moveIdBits.isEmpty()) {
             ALOG_ASSERT(moveIdBits.value == dispatchedIdBits.value);
             out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                         AMOTION_EVENT_ACTION_MOVE, 0, 0, metaState, buttonState,
+                                         AMOTION_EVENT_ACTION_MOVE, 0, {}, metaState, buttonState,
                                          mCurrentCookedState.cookedPointerData.pointerProperties,
                                          mCurrentCookedState.cookedPointerData.pointerCoords,
                                          mCurrentCookedState.cookedPointerData.idToIndex,
@@ -1943,27 +1917,28 @@ std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t re
                 mDownTime = when;
             }
 
-            out.push_back(
-                    dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                   AMOTION_EVENT_ACTION_POINTER_DOWN, 0, 0, metaState, buttonState,
-                                   mCurrentCookedState.cookedPointerData.pointerProperties,
-                                   mCurrentCookedState.cookedPointerData.pointerCoords,
-                                   mCurrentCookedState.cookedPointerData.idToIndex,
-                                   dispatchedIdBits, downId));
+            out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
+                                         AMOTION_EVENT_ACTION_POINTER_DOWN, 0, {}, metaState,
+                                         buttonState,
+                                         mCurrentCookedState.cookedPointerData.pointerProperties,
+                                         mCurrentCookedState.cookedPointerData.pointerCoords,
+                                         mCurrentCookedState.cookedPointerData.idToIndex,
+                                         dispatchedIdBits, downId));
         }
     }
     return out;
 }
 
 std::list<NotifyArgs> TouchInputMapper::dispatchHoverExit(nsecs_t when, nsecs_t readTime,
-                                                          uint32_t policyFlags) {
+                                                          ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     if (mSentHoverEnter &&
-        (mCurrentCookedState.cookedPointerData.hoveringIdBits.isEmpty() ||
+        (mCurrentCookedState.cookedPointerData.hoveringIdBits !=
+                 mLastCookedState.cookedPointerData.hoveringIdBits ||
          !mCurrentCookedState.cookedPointerData.touchingIdBits.isEmpty())) {
         int32_t metaState = getContext()->getGlobalMetaState();
         out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                     AMOTION_EVENT_ACTION_HOVER_EXIT, 0, 0, metaState,
+                                     AMOTION_EVENT_ACTION_HOVER_EXIT, 0, {}, metaState,
                                      mLastCookedState.buttonState,
                                      mLastCookedState.cookedPointerData.pointerProperties,
                                      mLastCookedState.cookedPointerData.pointerCoords,
@@ -1974,15 +1949,15 @@ std::list<NotifyArgs> TouchInputMapper::dispatchHoverExit(nsecs_t when, nsecs_t 
     return out;
 }
 
-std::list<NotifyArgs> TouchInputMapper::dispatchHoverEnterAndMove(nsecs_t when, nsecs_t readTime,
-                                                                  uint32_t policyFlags) {
+std::list<NotifyArgs> TouchInputMapper::dispatchHoverEnterAndMove(
+        nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     if (mCurrentCookedState.cookedPointerData.touchingIdBits.isEmpty() &&
         !mCurrentCookedState.cookedPointerData.hoveringIdBits.isEmpty()) {
         int32_t metaState = getContext()->getGlobalMetaState();
         if (!mSentHoverEnter) {
             out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                         AMOTION_EVENT_ACTION_HOVER_ENTER, 0, 0, metaState,
+                                         AMOTION_EVENT_ACTION_HOVER_ENTER, 0, {}, metaState,
                                          mCurrentRawState.buttonState,
                                          mCurrentCookedState.cookedPointerData.pointerProperties,
                                          mCurrentCookedState.cookedPointerData.pointerCoords,
@@ -1992,7 +1967,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchHoverEnterAndMove(nsecs_t when, 
         }
 
         out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                     AMOTION_EVENT_ACTION_HOVER_MOVE, 0, 0, metaState,
+                                     AMOTION_EVENT_ACTION_HOVER_MOVE, 0, {}, metaState,
                                      mCurrentRawState.buttonState,
                                      mCurrentCookedState.cookedPointerData.pointerProperties,
                                      mCurrentCookedState.cookedPointerData.pointerCoords,
@@ -2003,7 +1978,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchHoverEnterAndMove(nsecs_t when, 
 }
 
 std::list<NotifyArgs> TouchInputMapper::dispatchButtonRelease(nsecs_t when, nsecs_t readTime,
-                                                              uint32_t policyFlags) {
+                                                              ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     BitSet32 releasedButtons(mLastCookedState.buttonState & ~mCurrentCookedState.buttonState);
     const BitSet32& idBits = findActiveIdBits(mLastCookedState.cookedPointerData);
@@ -2013,7 +1988,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchButtonRelease(nsecs_t when, nsec
         int32_t actionButton = BitSet32::valueForBit(releasedButtons.clearFirstMarkedBit());
         buttonState &= ~actionButton;
         out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                     AMOTION_EVENT_ACTION_BUTTON_RELEASE, actionButton, 0,
+                                     AMOTION_EVENT_ACTION_BUTTON_RELEASE, actionButton, {},
                                      metaState, buttonState,
                                      mLastCookedState.cookedPointerData.pointerProperties,
                                      mLastCookedState.cookedPointerData.pointerCoords,
@@ -2023,7 +1998,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchButtonRelease(nsecs_t when, nsec
 }
 
 std::list<NotifyArgs> TouchInputMapper::dispatchButtonPress(nsecs_t when, nsecs_t readTime,
-                                                            uint32_t policyFlags) {
+                                                            ftl::Flags<PolicyFlag> policyFlags) {
     std::list<NotifyArgs> out;
     BitSet32 pressedButtons(mCurrentCookedState.buttonState & ~mLastCookedState.buttonState);
     const BitSet32& idBits = findActiveIdBits(mCurrentCookedState.cookedPointerData);
@@ -2033,7 +2008,7 @@ std::list<NotifyArgs> TouchInputMapper::dispatchButtonPress(nsecs_t when, nsecs_
         int32_t actionButton = BitSet32::valueForBit(pressedButtons.clearFirstMarkedBit());
         buttonState |= actionButton;
         out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                     AMOTION_EVENT_ACTION_BUTTON_PRESS, actionButton, 0, metaState,
+                                     AMOTION_EVENT_ACTION_BUTTON_PRESS, actionButton, {}, metaState,
                                      buttonState,
                                      mCurrentCookedState.cookedPointerData.pointerProperties,
                                      mCurrentCookedState.cookedPointerData.pointerCoords,
@@ -2056,6 +2031,11 @@ void TouchInputMapper::cookPointerData() {
     mCurrentCookedState.cookedPointerData.pointerCount = currentPointerCount;
     mCurrentCookedState.cookedPointerData.hoveringIdBits =
             mCurrentRawState.rawPointerData.hoveringIdBits;
+    if (mCurrentCookedState.cookedPointerData.hoveringIdBits.count() > 1) {
+        // Android does not support multiple hovering pointers.
+        LOG(DEBUG) << "Multi-pointer hover detected. Suppressing hover events.";
+        mCurrentCookedState.cookedPointerData.hoveringIdBits.clear();
+    }
     mCurrentCookedState.cookedPointerData.touchingIdBits =
             mCurrentRawState.rawPointerData.touchingIdBits;
     mCurrentCookedState.cookedPointerData.canceledIdBits =
@@ -2274,8 +2254,9 @@ void TouchInputMapper::cookPointerData() {
 }
 
 NotifyMotionArgs TouchInputMapper::dispatchMotion(
-        nsecs_t when, nsecs_t readTime, uint32_t policyFlags, ui::LogicalDisplayId displayId,
-        int32_t action, int32_t actionButton, int32_t flags, int32_t metaState, int32_t buttonState,
+        nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
+        ui::LogicalDisplayId displayId, int32_t action, int32_t actionButton,
+        ftl::Flags<MotionFlag> flags, int32_t metaState, int32_t buttonState,
         const PropertiesArray& properties, const CoordsArray& coords,
         const IdToIndexArray& idToIndex, BitSet32 idBits, int32_t changedId) const {
     std::vector<PointerCoords> pointerCoords;
@@ -2303,7 +2284,7 @@ NotifyMotionArgs TouchInputMapper::dispatchMotion(
         if (action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
             action = AMOTION_EVENT_ACTION_DOWN;
         } else if (action == AMOTION_EVENT_ACTION_POINTER_UP) {
-            if ((flags & AMOTION_EVENT_FLAG_CANCELED) != 0) {
+            if (flags.test(MotionFlag::CANCELED)) {
                 action = AMOTION_EVENT_ACTION_CANCEL;
             } else {
                 action = AMOTION_EVENT_ACTION_UP;
@@ -2318,11 +2299,11 @@ NotifyMotionArgs TouchInputMapper::dispatchMotion(
         source |= AINPUT_SOURCE_BLUETOOTH_STYLUS;
     }
     if (mOrientedRanges.orientation.has_value()) {
-        flags |= AMOTION_EVENT_PRIVATE_FLAG_SUPPORTS_ORIENTATION;
+        flags |= MotionFlag::SUPPORTS_ORIENTATION;
         if (mOrientedRanges.tilt.has_value()) {
             // In the current implementation, only devices that report a value for tilt supports
             // directional orientation.
-            flags |= AMOTION_EVENT_PRIVATE_FLAG_SUPPORTS_DIRECTIONAL_ORIENTATION;
+            flags |= MotionFlag::SUPPORTS_DIRECTIONAL_ORIENTATION;
         }
     }
 
@@ -2346,7 +2327,7 @@ NotifyMotionArgs TouchInputMapper::dispatchMotion(
 }
 
 std::list<NotifyArgs> TouchInputMapper::cancelTouch(nsecs_t when, nsecs_t readTime) {
-    return abortTouches(when, readTime, /* policyFlags=*/0, std::nullopt);
+    return abortTouches(when, readTime, /*policyFlags=*/{}, std::nullopt);
 }
 
 bool TouchInputMapper::isPointInsidePhysicalFrame(int32_t x, int32_t y) const {
@@ -2458,7 +2439,7 @@ void TouchInputMapper::assignPointerIds(const RawState& last, RawState& current)
                 break;
             }
 
-            swap(heap[parentIndex], heap[childIndex]);
+            std::swap(heap[parentIndex], heap[childIndex]);
             parentIndex = childIndex;
         }
     }
@@ -2504,7 +2485,7 @@ void TouchInputMapper::assignPointerIds(const RawState& last, RawState& current)
                         break;
                     }
 
-                    swap(heap[parentIndex], heap[childIndex]);
+                    std::swap(heap[parentIndex], heap[childIndex]);
                     parentIndex = childIndex;
                 }
 
@@ -2604,8 +2585,10 @@ bool TouchInputMapper::markSupportedKeyCodes(uint32_t sourceMask,
 }
 
 std::optional<ui::LogicalDisplayId> TouchInputMapper::getAssociatedDisplayId() const {
-    return mParameters.hasAssociatedDisplay ? std::make_optional(mViewport.displayId)
-                                            : std::nullopt;
+    if (mViewport == kUninitializedViewport) {
+        return std::nullopt;
+    }
+    return mViewport.displayId;
 }
 
 } // namespace android

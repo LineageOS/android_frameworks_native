@@ -28,11 +28,11 @@
  * The InputConsumer is used by the application to receive events from the input dispatcher.
  */
 
+#include <expected>
 #include <string>
 #include <unordered_map>
 
 #include <android-base/chrono_utils.h>
-#include <android-base/result.h>
 #include <android-base/unique_fd.h>
 
 #include <android/os/InputChannelCore.h>
@@ -198,6 +198,8 @@ struct InputMessage {
             float y;
             bool isExiting;
             uint8_t empty[3];
+            uint32_t source;
+            int32_t metaState;
 
             inline size_t size() const { return sizeof(Drag); }
         } drag;
@@ -250,7 +252,7 @@ public:
                                          std::unique_ptr<InputChannel>& outServerChannel,
                                          std::unique_ptr<InputChannel>& outClientChannel);
 
-    inline std::string getName() const { return name; }
+    inline const std::string& getName() const { return name; }
     inline int getFd() const { return fd.get(); }
 
     /* Send a message to the other endpoint.
@@ -276,7 +278,7 @@ public:
      * Return DEAD_OBJECT if the channel's peer has been closed.
      * Other errors probably indicate that the channel is broken.
      */
-    virtual android::base::Result<InputMessage> receiveMessage();
+    virtual std::expected<InputMessage, status_t> receiveMessage();
 
     /* Tells whether there is a message in the channel available to be received.
      *
@@ -338,7 +340,7 @@ private:
 class InputPublisher {
 public:
     /* Creates a publisher associated with an input channel. */
-    explicit InputPublisher(const std::shared_ptr<InputChannel>& channel);
+    explicit InputPublisher(std::unique_ptr<InputChannel> channel);
 
     /* Destroys the publisher and releases its input channel. */
     ~InputPublisher();
@@ -354,7 +356,7 @@ public:
      * Returns BAD_VALUE if seq is 0.
      * Other errors probably indicate that the channel is broken.
      */
-    status_t publishKeyEvent(uint32_t seq, int32_t eventId, int32_t deviceId, int32_t source,
+    status_t publishKeyEvent(uint32_t seq, int32_t eventId, DeviceId deviceId, int32_t source,
                              ui::LogicalDisplayId displayId, std::array<uint8_t, 32> hmac,
                              int32_t action, int32_t flags, int32_t keyCode, int32_t scanCode,
                              int32_t metaState, int32_t repeatCount, nsecs_t downTime,
@@ -369,9 +371,9 @@ public:
      * or if the verifier is enabled and the event failed verification upon publishing.
      * Other errors probably indicate that the channel is broken.
      */
-    status_t publishMotionEvent(uint32_t seq, int32_t eventId, int32_t deviceId, int32_t source,
+    status_t publishMotionEvent(uint32_t seq, int32_t eventId, DeviceId deviceId, int32_t source,
                                 ui::LogicalDisplayId displayId, std::array<uint8_t, 32> hmac,
-                                int32_t action, int32_t actionButton, int32_t flags,
+                                int32_t action, int32_t actionButton, ftl::Flags<MotionFlag> flags,
                                 int32_t metaState, int32_t buttonState,
                                 MotionClassification classification, const ui::Transform& transform,
                                 float xPrecision, float yPrecision, float xCursorPosition,
@@ -405,7 +407,8 @@ public:
      * Returns DEAD_OBJECT if the channel's peer has been closed.
      * Other errors probably indicate that the channel is broken.
      */
-    status_t publishDragEvent(uint32_t seq, int32_t eventId, float x, float y, bool isExiting);
+    status_t publishDragEvent(uint32_t seq, int32_t eventId, float x, float y, bool isExiting,
+                              uint32_t source, int32_t metaState);
 
     /* Publishes a touch mode event to the input channel.
      *
@@ -448,10 +451,10 @@ public:
      *         DEAD_OBJECT if the channel's peer has been closed.
      *         Other errors probably indicate that the channel is broken.
      */
-    android::base::Result<ConsumerResponse> receiveConsumerResponse();
+    std::expected<ConsumerResponse, status_t> receiveConsumerResponse();
 
 private:
-    std::shared_ptr<InputChannel> mChannel;
+    std::unique_ptr<InputChannel> mChannel;
     InputVerifier mInputVerifier;
 };
 

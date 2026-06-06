@@ -23,6 +23,9 @@
       "name": "libscheduler_test"
     },
     {
+      "name": "transactiontrace_testsuite"
+    },
+    {
       "name": "CtsGraphicsTestCases",
       // flaky on mixed gsi builds
       "options": [
@@ -39,6 +42,15 @@
     },
     {
       "name": "CtsSurfaceControlTestsStaging"
+    },
+    {
+      "name": "CtsScreenRecordTestCases"
+    },
+    {
+      "name": "SurfaceFlingerOOPR_test"
+    },
+    {
+      "name": "MirrorWithCropTest"
     }
   ],
   "hwasan-presubmit": [
@@ -47,6 +59,28 @@
     },
     {
       "name": "libsurfaceflinger_unittest"
+    }
+  ],
+  "presubmit": [
+    {
+      "name": "SurfaceFlingerOOPR_test"
+    },
+    {
+      "name": "libipcrenderbuffer_test"
+    }
+  ],
+  "hwasan-postsubmit": [
+    {
+      "name": "SurfaceFlingerOOPR_test"
+    }
+  ],
+  "postsubmit": [
+    {
+      "name": "SurfaceFlingerOOPR_test",
+      "keywords": [ "primary-device" ]
+    },
+    {
+      "name": "libipcrenderbuffer_test"
     }
   ]
 }

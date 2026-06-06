@@ -16,9 +16,12 @@
 
 #include "TestInputListener.h"
 
+#include <com_android_input_flags.h>
 #include <gtest/gtest.h>
 
 namespace android {
+
+namespace input_flags = com::android::input::flags;
 
 // --- TestInputListener ---
 
@@ -29,15 +32,31 @@ TestInputListener::TestInputListener(std::chrono::milliseconds eventHappenedTime
 
 TestInputListener::~TestInputListener() {}
 
-void TestInputListener::assertNotifyInputDevicesChangedWasCalled(
-        NotifyInputDevicesChangedArgs* outEventArgs) {
+void TestInputListener::assertNotifyInputDevicesChangedWasCalled() {
     ASSERT_NO_FATAL_FAILURE(
-            assertCalled<NotifyInputDevicesChangedArgs>(outEventArgs,
+            assertCalled<NotifyInputDevicesChangedArgs>(nullptr,
                                                         "Expected notifyInputDevicesChanged() "
                                                         "to have been called."));
 }
 
+void TestInputListener::assertNotifyWindowInfosWasCalled() {
+    ASSERT_NO_FATAL_FAILURE(
+            assertCalled<
+                    NotifyWindowInfosArgs>(nullptr,
+                                           "Expected notifyWindowInfos() to have been called."));
+}
+
+void TestInputListener::assertNotifyDisplayTopologyWasCalled() {
+    ASSERT_NO_FATAL_FAILURE(
+            assertCalled<NotifyDisplayTopologyArgs>(nullptr,
+                                                    "Expected notifyDisplayTopology() to have been "
+                                                    "called."));
+}
+
 void TestInputListener::assertNotifyDeviceResetWasCalled(NotifyDeviceResetArgs* outEventArgs) {
+    if (input_flags::stop_sending_device_reset()) {
+        return;
+    }
     ASSERT_NO_FATAL_FAILURE(
             assertCalled<
                     NotifyDeviceResetArgs>(outEventArgs,
@@ -51,6 +70,9 @@ void TestInputListener::clearNotifyDeviceResetCalls() {
 
 void TestInputListener::assertNotifyDeviceResetWasCalled(
         const ::testing::Matcher<NotifyDeviceResetArgs>& matcher) {
+    if (input_flags::stop_sending_device_reset()) {
+        return;
+    }
     NotifyDeviceResetArgs outEventArgs;
     ASSERT_NO_FATAL_FAILURE(assertNotifyDeviceResetWasCalled(&outEventArgs));
     ASSERT_THAT(outEventArgs, matcher);
@@ -96,30 +118,34 @@ void TestInputListener::assertNotifyMotionWasNotCalled(std::optional<TimePoint> 
             assertNotCalled<NotifyMotionArgs>("notifyMotion() should not be called.", waitUntil));
 }
 
-void TestInputListener::assertNotifySwitchWasCalled(NotifySwitchArgs* outEventArgs) {
+void TestInputListener::assertNotifySwitchWasCalled(
+        const ::testing::Matcher<NotifySwitchArgs>& matcher) {
+    NotifySwitchArgs args;
     ASSERT_NO_FATAL_FAILURE(
-            assertCalled<NotifySwitchArgs>(outEventArgs,
-                                           "Expected notifySwitch() to have been called."));
+            assertCalled<NotifySwitchArgs>(&args, "Expected notifySwitch() to have been called."));
+    ASSERT_THAT(args, matcher);
 }
 
-void TestInputListener::assertNotifySensorWasCalled(NotifySensorArgs* outEventArgs) {
+void TestInputListener::assertNotifySensorWasCalled() {
     ASSERT_NO_FATAL_FAILURE(
-            assertCalled<NotifySensorArgs>(outEventArgs,
+            assertCalled<NotifySensorArgs>(nullptr,
                                            "Expected notifySensor() to have been called."));
 }
 
-void TestInputListener::assertNotifyVibratorStateWasCalled(NotifyVibratorStateArgs* outEventArgs) {
-    ASSERT_NO_FATAL_FAILURE(assertCalled<NotifyVibratorStateArgs>(outEventArgs,
+void TestInputListener::assertNotifyVibratorStateWasCalled() {
+    ASSERT_NO_FATAL_FAILURE(assertCalled<NotifyVibratorStateArgs>(nullptr,
                                                                   "Expected notifyVibratorState() "
                                                                   "to have been called."));
 }
 
 void TestInputListener::assertNotifyCaptureWasCalled(
-        NotifyPointerCaptureChangedArgs* outEventArgs) {
+        const ::testing::Matcher<NotifyPointerCaptureChangedArgs>& matcher) {
+    NotifyPointerCaptureChangedArgs args;
     ASSERT_NO_FATAL_FAILURE(
-            assertCalled<NotifyPointerCaptureChangedArgs>(outEventArgs,
+            assertCalled<NotifyPointerCaptureChangedArgs>(&args,
                                                           "Expected notifyPointerCaptureChanged() "
                                                           "to have been called."));
+    ASSERT_THAT(args, matcher);
 }
 
 void TestInputListener::assertNotifyCaptureWasNotCalled() {
@@ -177,6 +203,14 @@ void TestInputListener::addToQueue(const NotifyArgsType& args) {
 
 void TestInputListener::notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) {
     addToQueue<NotifyInputDevicesChangedArgs>(args);
+}
+
+void TestInputListener::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
+    addToQueue<NotifyWindowInfosArgs>(args);
+}
+
+void TestInputListener::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    addToQueue<NotifyDisplayTopologyArgs>(std::move(args));
 }
 
 void TestInputListener::notifyDeviceReset(const NotifyDeviceResetArgs& args) {

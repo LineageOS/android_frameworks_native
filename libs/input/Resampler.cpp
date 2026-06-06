@@ -19,17 +19,16 @@
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
+#include <map>
 #include <ostream>
 
 #include <android-base/logging.h>
 #include <android-base/properties.h>
-#include <com_android_input_flags.h>
 #include <ftl/enum.h>
 
+#include <com_android_input_flags.h>
 #include <input/Resampler.h>
 #include <utils/Timers.h>
-
-namespace input_flags = com::android::input::flags;
 
 namespace android {
 namespace {
@@ -76,17 +75,19 @@ inline float lerp(float a, float b, float alpha) {
 }
 
 // These axis values are relative to the previous event. When synthesizing a resampled event,
-// they are set to zero, so that consumers of these axis values can correctly accumulate the delta.
+// they are reset to their default values, so that consumers of these axis values can correctly
+// accumulate the delta.
 // Note that they are not cleared in `LegacyResampler::overwriteMotionEventSamples` because the
 // overwritten event there is a real event containing delta from the last real event.
-constexpr std::array<int32_t, 7> relativeAxesToClearOnResample{
-        AMOTION_EVENT_AXIS_RELATIVE_X,
-        AMOTION_EVENT_AXIS_RELATIVE_Y,
-        AMOTION_EVENT_AXIS_GESTURE_X_OFFSET,
-        AMOTION_EVENT_AXIS_GESTURE_Y_OFFSET,
-        AMOTION_EVENT_AXIS_GESTURE_SCROLL_X_DISTANCE,
-        AMOTION_EVENT_AXIS_GESTURE_SCROLL_Y_DISTANCE,
-        AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR,
+const std::map<int32_t, float> relativeAxesDefaultValues = {
+        {AMOTION_EVENT_AXIS_RELATIVE_X, 0.0f},
+        {AMOTION_EVENT_AXIS_RELATIVE_Y, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_X_OFFSET, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_Y_OFFSET, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_SCROLL_X_DISTANCE, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_SCROLL_Y_DISTANCE, 0.0f},
+        // Scale factor is multiplicative, so reset to 1.0.
+        {AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.0f},
 };
 
 PointerCoords calculateResampledCoords(const PointerCoords& a, const PointerCoords& b,
@@ -96,10 +97,8 @@ PointerCoords calculateResampledCoords(const PointerCoords& a, const PointerCoor
     resampledCoords.isResampled = true;
     resampledCoords.setAxisValue(AMOTION_EVENT_AXIS_X, lerp(a.getX(), b.getX(), alpha));
     resampledCoords.setAxisValue(AMOTION_EVENT_AXIS_Y, lerp(a.getY(), b.getY(), alpha));
-    if (input_flags::clear_relative_axes_in_resampled_coords()) {
-        for (int32_t axis : relativeAxesToClearOnResample) {
-            resampledCoords.setAxisValue(axis, 0);
-        }
+    for (const auto& [axis, defaultValue] : relativeAxesDefaultValues) {
+        resampledCoords.setAxisValue(axis, defaultValue);
     }
     return resampledCoords;
 }
@@ -129,6 +128,10 @@ std::ostream& operator<<(std::ostream& os, const PointerCoords& pointerCoords) {
 }
 
 } // namespace
+
+LegacyResampler::LegacyResampler(const InputMessage& initialMsg) {
+    mLatestSamples.pushBack(messageToSample(initialMsg));
+}
 
 void LegacyResampler::updateLatestSamples(const MotionEvent& motionEvent) {
     const size_t numSamples = motionEvent.getHistorySize() + 1;
@@ -200,6 +203,57 @@ bool LegacyResampler::canInterpolate(const InputMessage& message) const {
     return true;
 }
 
+/**
+ * Returns the coordinates from the previous prediction for a pointer if it has been
+ * stationary.
+ *
+ * A pointer is considered stationary if its X and Y coordinates are identical in the last two
+ * samples of `mLatestSamples`. If this condition is met, and the pointer exists in
+ * `mPreviousPrediction`, this function returns the coordinates from `mPreviousPrediction`.
+ *
+ * This helps prevent jumps when a pointer stops moving but extrapolation had already
+ * predicted it further.
+ *
+ * Returns `std::nullopt` if:
+ * - There is no `mPreviousPrediction`.
+ * - `mLatestSamples` has fewer than 2 samples.
+ * - The pointer is missing from either of the last two samples in `mLatestSamples` or from
+ *   `mPreviousPrediction`.
+ * - The pointer's coordinates differ between the last two samples in `mLatestSamples`.
+ */
+std::optional<PointerCoords> LegacyResampler::getStationaryPrediction(int32_t id) const {
+    // Reuses prediction if pointer stayed stationary between the last two raw samples.
+    if (!mPreviousPrediction.has_value() || !mResampleValidPointers.test(id)) {
+        return std::nullopt;
+    }
+    if (mLatestSamples.size() < 2) {
+        return std::nullopt;
+    }
+    const Sample& sample2 = *(mLatestSamples.end() - 2);
+    const Sample& sample1 = *(mLatestSamples.end() - 1);
+
+    const auto p2 = sample2.pointerMap.find(PointerMap::PointerId{id});
+    const auto p1 = sample1.pointerMap.find(PointerMap::PointerId{id});
+
+    if (!p2.has_value() || !p1.has_value()) {
+        return std::nullopt;
+    }
+
+    if (!equalXY(p2->coords, p1->coords)) {
+        return std::nullopt;
+    }
+
+    const auto predPointer = mPreviousPrediction->pointerMap.find(PointerMap::PointerId{id});
+    if (!predPointer.has_value()) {
+        return std::nullopt;
+    }
+
+    LOG_IF(INFO, debugResampling())
+            << "Pointer ID: " << id << " stationary. Reusing prediction: ("
+            << predPointer->coords.getX() << ", " << predPointer->coords.getY() << ")";
+    return predPointer->coords;
+}
+
 std::optional<LegacyResampler::Sample> LegacyResampler::attemptInterpolation(
         nanoseconds resampleTime, const InputMessage& futureMessage) const {
     if (!canInterpolate(futureMessage)) {
@@ -220,6 +274,13 @@ std::optional<LegacyResampler::Sample> LegacyResampler::attemptInterpolation(
         if (std::optional<Pointer> futureSamplePointer =
                     futureSample.pointerMap.find(PointerMap::PointerId{pointer.properties.id});
             futureSamplePointer.has_value()) {
+            if (const auto stationaryCoords = getStationaryPrediction(pointer.properties.id);
+                stationaryCoords.has_value()) {
+                // Reuse prediction for stationary pointers.
+                resampledPointerMap.insert(Pointer{pointer.properties, *stationaryCoords});
+                continue;
+            }
+
             const PointerCoords& resampledCoords =
                     calculateResampledCoords(pointer.coords, futureSamplePointer->coords, alpha);
             resampledPointerMap.insert(Pointer{pointer.properties, resampledCoords});
@@ -292,6 +353,13 @@ std::optional<LegacyResampler::Sample> LegacyResampler::attemptExtrapolation(
         if (std::optional<Pointer> pastSamplePointer =
                     pastSample.pointerMap.find(PointerMap::PointerId{pointer.properties.id});
             pastSamplePointer.has_value()) {
+            if (const auto stationaryCoords = getStationaryPrediction(pointer.properties.id);
+                stationaryCoords.has_value()) {
+                // Reuse prediction for stationary pointers.
+                resampledPointerMap.insert(Pointer{pointer.properties, *stationaryCoords});
+                continue;
+            }
+
             const PointerCoords& resampledCoords =
                     calculateResampledCoords(pastSamplePointer->coords, pointer.coords, alpha);
             resampledPointerMap.insert(Pointer{pointer.properties, resampledCoords});
@@ -316,96 +384,143 @@ nanoseconds LegacyResampler::getResampleLatency() const {
  * MotionEvent actions. That way, both ACTION_DOWN and ACTION_UP will be visible; therefore,
  * facilitating pointer tracking between samples.
  */
-void LegacyResampler::overwriteMotionEventSamples(MotionEvent& motionEvent) const {
-    const size_t numSamples = motionEvent.getHistorySize() + 1;
-    for (size_t sampleIndex = 0; sampleIndex < numSamples; ++sampleIndex) {
-        overwriteStillPointers(motionEvent, sampleIndex);
-        overwriteOldPointers(motionEvent, sampleIndex);
-    }
-}
-
-void LegacyResampler::overwriteStillPointers(MotionEvent& motionEvent, size_t sampleIndex) const {
-    if (!mLastRealSample.has_value() || !mPreviousPrediction.has_value()) {
+void LegacyResampler::overwriteMotionEventSamples(MotionEvent& motionEvent) {
+    if (!mPreviousPrediction.has_value()) {
         LOG_IF(INFO, debugResampling()) << "Still pointers not overwritten. Not enough data.";
         return;
     }
+
     for (size_t pointerIndex = 0; pointerIndex < motionEvent.getPointerCount(); ++pointerIndex) {
-        const std::optional<Pointer> lastRealPointer = mLastRealSample->pointerMap.find(
-                PointerMap::PointerId{motionEvent.getPointerId(pointerIndex)});
+        const uint32_t id = motionEvent.getPointerId(pointerIndex);
+
+        // Resolve pointer properties from preceding batch and the previous prediction.
+        const std::optional<Pointer> lastRealPointer = mLastRealSample.has_value()
+                ? mLastRealSample->pointerMap.find(PointerMap::PointerId{static_cast<int32_t>(id)})
+                : std::nullopt;
         const std::optional<Pointer> previousPointer = mPreviousPrediction->pointerMap.find(
-                PointerMap::PointerId{motionEvent.getPointerId(pointerIndex)});
-        // This could happen because resampler only receives ACTION_MOVE events.
-        if (!lastRealPointer.has_value() || !previousPointer.has_value()) {
+                PointerMap::PointerId{static_cast<int32_t>(id)});
+
+        // Skip pointers without active prediction (no trajectory to smooth against).
+        if (!previousPointer.has_value()) {
             continue;
         }
+
+        // Store the raw coordinates of the previous sample, to allow us to detect stillness.
+        const std::optional<PointerCoords> rawPrevCoords =
+                lastRealPointer ? std::make_optional(lastRealPointer->coords) : std::nullopt;
+
+        overwritePointerSamples(motionEvent, pointerIndex, id, previousPointer->coords,
+                                rawPrevCoords);
+    }
+}
+
+void LegacyResampler::overwritePointerSamples(MotionEvent& motionEvent, size_t pointerIndex,
+                                              uint32_t id, const PointerCoords& previousCoords,
+                                              std::optional<PointerCoords> rawPrevCoords) {
+    const size_t numSamples = motionEvent.getHistorySize() + 1;
+
+    for (size_t sampleIndex = 0; sampleIndex < numSamples; ++sampleIndex) {
         const PointerCoords& pointerCoords =
                 *(motionEvent.getHistoricalRawPointerCoords(pointerIndex, sampleIndex));
-        if (equalXY(pointerCoords, lastRealPointer->coords)) {
-            LOG_IF(INFO, debugResampling())
-                    << "Pointer ID: " << motionEvent.getPointerId(pointerIndex)
-                    << " did not move. Overwriting its coordinates from " << pointerCoords << " to "
-                    << previousPointer->coords;
-            setMotionEventPointerCoords(motionEvent, sampleIndex, pointerIndex,
-                                        previousPointer->coords);
-        }
-    }
-}
 
-void LegacyResampler::overwriteOldPointers(MotionEvent& motionEvent, size_t sampleIndex) const {
-    if (!mPreviousPrediction.has_value()) {
-        LOG_IF(INFO, debugResampling()) << "Old sample not overwritten. Not enough data.";
-        return;
-    }
-    if (nanoseconds{motionEvent.getHistoricalEventTime(sampleIndex)} <
-        mPreviousPrediction->eventTime) {
-        LOG_IF(INFO, debugResampling())
-                << "Motion event sample older than predicted sample. Overwriting event time from "
-                << std::setprecision(3)
-                << std::chrono::duration<double,
-                                         std::milli>{nanoseconds{motionEvent.getHistoricalEventTime(
-                                                             sampleIndex)}}
-                           .count()
-                << "ms to "
-                << std::chrono::duration<double, std::milli>{mPreviousPrediction->eventTime}.count()
-                << "ms";
-        for (size_t pointerIndex = 0; pointerIndex < motionEvent.getPointerCount();
-             ++pointerIndex) {
-            const std::optional<Pointer> previousPointer = mPreviousPrediction->pointerMap.find(
-                    PointerMap::PointerId{motionEvent.getPointerId(pointerIndex)});
-            // This could happen because resampler only receives ACTION_MOVE events.
-            if (!previousPointer.has_value()) {
-                continue;
+        PointerCoords currentRawCoords = pointerCoords;
+
+        // Smooth historical pointer coordinates using the previous prediction to prevent jumps
+        // when a stationary pointer has a valid prediction bit.
+        if (mResampleValidPointers.test(id)) {
+            const bool isOlderThanPrediction =
+                    nanoseconds{motionEvent.getHistoricalEventTime(sampleIndex)} <
+                    mPreviousPrediction->eventTime;
+            if (isOlderThanPrediction ||
+                (rawPrevCoords.has_value() && equalXY(pointerCoords, *rawPrevCoords))) {
+                LOG_IF(INFO, debugResampling())
+                        << "Pointer ID: " << id
+                        << " did not move. Overwriting its coordinates from " << pointerCoords
+                        << " to " << previousCoords;
+                setMotionEventPointerCoords(motionEvent, sampleIndex, pointerIndex, previousCoords);
+            } else {
+                // The pointer has started moving again. Clear its prediction bit to stop
+                // history overwriting until the next valid prediction pass.
+                mResampleValidPointers.reset(id);
             }
-            setMotionEventPointerCoords(motionEvent, sampleIndex, pointerIndex,
-                                        previousPointer->coords);
         }
+
+        rawPrevCoords = currentRawCoords;
     }
 }
 
-void LegacyResampler::resampleMotionEvent(nanoseconds frameTime, MotionEvent& motionEvent,
-                                          const InputMessage* futureSample) {
+void LegacyResampler::resampleWithFrameTime(nanoseconds frameTime, MotionEvent& motionEvent,
+                                            const InputMessage* futureSample) {
     const nanoseconds resampleTime = frameTime - RESAMPLE_LATENCY;
+
+    if (mPreviousPrediction.has_value()) {
+        overwriteMotionEventSamples(motionEvent);
+    }
 
     if (resampleTime.count() == motionEvent.getEventTime()) {
         LOG_IF(INFO, debugResampling()) << "Not resampled. Resample time equals motion event time.";
         return;
     }
 
-    updateLatestSamples(motionEvent);
-
     const std::optional<Sample> sample = (futureSample != nullptr)
             ? (attemptInterpolation(resampleTime, *futureSample))
             : (attemptExtrapolation(resampleTime));
     if (sample.has_value()) {
         addSampleToMotionEvent(*sample, motionEvent);
-        if (mPreviousPrediction.has_value()) {
-            overwriteMotionEventSamples(motionEvent);
+        mPreviousPrediction = sample;
+
+        mResampleValidPointers.reset();
+        for (const auto& pointer : sample->pointerMap) {
+            mResampleValidPointers.set(pointer.properties.id);
         }
-        // mPreviousPrediction is only updated whenever extrapolation occurs because extrapolation
-        // is about predicting upcoming scenarios.
-        if (futureSample == nullptr) {
-            mPreviousPrediction = sample;
+    }
+}
+
+void LegacyResampler::resampleWithoutFrameTime(MotionEvent& motionEvent) {
+    LOG_IF(INFO, debugResampling())
+            << "resampleMotionEvent (flush) called: action=" << motionEvent.getAction();
+    if (!mPreviousPrediction.has_value()) {
+        return;
+    }
+
+    const int32_t action = motionEvent.getAction() & AMOTION_EVENT_ACTION_MASK;
+    const bool isUpEvent = (action == AMOTION_EVENT_ACTION_UP);
+    const bool isPointerUpEvent = (action == AMOTION_EVENT_ACTION_POINTER_UP);
+
+    // Rewrite terminal UP coordinates to align with the last prediction under flag.
+    bool shouldFixUp = com::android::input::flags::fix_action_up_resampling() &&
+            (isUpEvent || isPointerUpEvent);
+
+    LOG_IF(INFO, debugResampling())
+            << "shouldFixUp=" << shouldFixUp
+            << ", mPreviousPrediction time=" << mPreviousPrediction->eventTime.count();
+
+    if (shouldFixUp) {
+        for (size_t i = 0; i < motionEvent.getPointerCount(); ++i) {
+            const uint32_t id = motionEvent.getPointerId(i);
+            const auto previousPointer = mPreviousPrediction->pointerMap.find(
+                    PointerMap::PointerId{static_cast<int32_t>(id)});
+            if (previousPointer.has_value()) {
+                LOG_IF(INFO, debugResampling()) << "Rewriting ACTION_UP pointer " << id << " to ("
+                                                << previousPointer->coords.getX() << ", "
+                                                << previousPointer->coords.getY() << ")";
+                setMotionEventPointerCoords(motionEvent, 0, i, previousPointer->coords);
+            }
         }
+    } else {
+        overwriteMotionEventSamples(motionEvent);
+    }
+}
+
+void LegacyResampler::resampleMotionEvent(std::optional<nanoseconds> frameTime,
+                                          MotionEvent& motionEvent,
+                                          const InputMessage* futureSample) {
+    updateLatestSamples(motionEvent);
+
+    if (frameTime.has_value()) {
+        resampleWithFrameTime(*frameTime, motionEvent, futureSample);
+    } else {
+        resampleWithoutFrameTime(motionEvent);
     }
     LOG_IF(FATAL, mLatestSamples.empty()) << "mLatestSamples must contain at least one sample.";
     mLastRealSample = *(mLatestSamples.end() - 1);
@@ -413,12 +528,13 @@ void LegacyResampler::resampleMotionEvent(nanoseconds frameTime, MotionEvent& mo
 
 // --- FilteredLegacyResampler ---
 
-FilteredLegacyResampler::FilteredLegacyResampler(float minCutoffFreq, float beta)
-      : mResampler{}, mMinCutoffFreq{minCutoffFreq}, mBeta{beta} {}
+FilteredLegacyResampler::FilteredLegacyResampler(const InputMessage& initialMsg,
+                                                 float minCutoffFreq, float beta)
+      : mResampler(initialMsg), mMinCutoffFreq(minCutoffFreq), mBeta(beta) {}
 
-void FilteredLegacyResampler::resampleMotionEvent(std::chrono::nanoseconds requestedFrameTime,
-                                                  MotionEvent& motionEvent,
-                                                  const InputMessage* futureSample) {
+void FilteredLegacyResampler::resampleMotionEvent(
+        std::optional<std::chrono::nanoseconds> requestedFrameTime, MotionEvent& motionEvent,
+        const InputMessage* futureSample) {
     mResampler.resampleMotionEvent(requestedFrameTime, motionEvent, futureSample);
     const size_t numSamples = motionEvent.getHistorySize() + 1;
     for (size_t sampleIndex = 0; sampleIndex < numSamples; ++sampleIndex) {

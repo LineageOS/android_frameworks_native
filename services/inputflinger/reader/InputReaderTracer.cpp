@@ -16,7 +16,14 @@
 
 #include "include/InputReaderTracer.h"
 
+#include <android-base/logging.h>
+#include <gui/WindowInfosUpdate.h>
+#include <input/Input.h>
+#include <utils/StrongPointer.h>
+
+#include <algorithm>
 #include <memory>
+#include <mutex>
 
 #include "InputTracingBackendInterface.h"
 #include "RawEvent.h"
@@ -28,7 +35,61 @@ InputReaderTracer::InputReaderTracer(
       : mBackend(backend) {}
 
 void InputReaderTracer::traceRawEvent(const RawEvent& event) {
-    mBackend->traceRawEvent(event);
+    input_trace::TracedEventMetadata metadata;
+    {
+        std::scoped_lock lock(mLock);
+        metadata.isSecure = mSecureWindowVisible;
+        metadata.isImeConnectionActive = mImeConnectionActive;
+    }
+    metadata.processingTimestamp = event.readTime;
+    mBackend->traceRawEvent(event, metadata);
+}
+
+void InputReaderTracer::traceDeviceAddition(nsecs_t timestamp,
+                                            const input_trace::TracedEvdevDevice& device) {
+    input_trace::TracedEventMetadata metadata;
+    {
+        std::scoped_lock lock(mLock);
+        metadata.isSecure = mSecureWindowVisible;
+        metadata.isImeConnectionActive = mImeConnectionActive;
+    }
+    metadata.processingTimestamp = timestamp;
+    mBackend->traceEvdevDeviceAddition(device, metadata);
+}
+
+void InputReaderTracer::traceDeviceRemoval(nsecs_t timestamp, RawDeviceId deviceId) {
+    input_trace::TracedEventMetadata metadata;
+    {
+        std::scoped_lock lock(mLock);
+        metadata.isSecure = mSecureWindowVisible;
+        metadata.isImeConnectionActive = mImeConnectionActive;
+    }
+    metadata.processingTimestamp = timestamp;
+    mBackend->traceEvdevDeviceRemoval(deviceId, metadata);
+}
+
+void InputReaderTracer::setSecureWindowVisible(bool visible) {
+    std::scoped_lock lock(mLock);
+    mSecureWindowVisible = visible;
+}
+
+void InputReaderTracer::onWindowInfosChanged(const gui::WindowInfosUpdate& update) {
+    // Since we trace raw events before we know what window(s) they will result in events being
+    // dispatched to, we calculate the trace level for them by assuming that they will go to all
+    // visible windows. So, if there is any secure window visible on the screen, we'll set isSecure
+    // in the metadata.
+    const bool secureWindowVisible =
+            std::ranges::any_of(update.windowInfos, [](const gui::WindowInfo& info) {
+                return !info.inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE) &&
+                        !info.inputConfig.test(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL) &&
+                        info.inputConfig.test(gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY);
+            });
+    setSecureWindowVisible(secureWindowVisible);
+}
+
+void InputReaderTracer::setImeConnectionActive(bool active) {
+    std::scoped_lock lock(mLock);
+    mImeConnectionActive = active;
 }
 
 } // namespace android

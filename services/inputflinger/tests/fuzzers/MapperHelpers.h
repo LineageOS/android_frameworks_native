@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include "ftl/enum.h"
 
 #include <EventHub.h>
 #include <InputDevice.h>
@@ -25,6 +26,7 @@
 #include <InputReader.h>
 #include <InputReaderTracer.h>
 #include <ThreadSafeFuzzedDataProvider.h>
+#include <input/Input.h>
 
 constexpr size_t kValidTypes[] = {EV_SW,
                                   EV_SYN,
@@ -91,11 +93,11 @@ constexpr size_t kMaxSize = 256;
 
 namespace android {
 
-template<class Fdp>
+template <class Fdp>
 ToolType getFuzzedToolType(Fdp& fdp) {
-    const int32_t toolType = fdp.template ConsumeIntegralInRange<int32_t>(
-                            static_cast<int32_t>(ToolType::ftl_first),
-                            static_cast<int32_t>(ToolType::ftl_last));
+    const int32_t toolType =
+            fdp.template ConsumeIntegralInRange<int32_t>(static_cast<int32_t>(ToolType::ftl_first),
+                                                         static_cast<int32_t>(ToolType::ftl_last));
     return static_cast<ToolType>(toolType);
 }
 
@@ -175,9 +177,18 @@ public:
         return mFdp->ConsumeBool();
     }
     bool hasMscEvent(int32_t deviceId, int mscEvent) const override { return mFdp->ConsumeBool(); }
-    status_t mapKey(int32_t deviceId, int32_t scanCode, int32_t usageCode, int32_t metaState,
-                    int32_t* outKeycode, int32_t* outMetaState, uint32_t* outFlags) const override {
-        return mFdp->ConsumeIntegral<status_t>();
+    std::optional<MappedKey> mapKey(int32_t deviceId, int32_t scanCode, int32_t usageCode,
+                                    int32_t metaState) const override {
+        if (mFdp->ConsumeBool()) {
+            return MappedKey{
+                    .keyCode = mFdp->ConsumeIntegral<int32_t>(),
+                    .originalKeyCode = static_cast<KeyCode>(
+                            mFdp->ConsumeIntegral<std::underlying_type_t<KeyCode>>()),
+                    .metaState = mFdp->ConsumeIntegral<int32_t>(),
+                    .flags = ftl::Flags<PolicyFlag>(mFdp->ConsumeIntegral<uint32_t>()),
+            };
+        }
+        return std::nullopt;
     }
     status_t mapAxis(int32_t deviceId, int32_t scanCode, AxisInfo* outAxisInfo) const override {
         return mFdp->ConsumeIntegral<status_t>();
@@ -234,7 +245,9 @@ public:
         return mFdp->ConsumeIntegral<int32_t>();
     }
     void setKeyRemapping(int32_t deviceId,
-                         const std::map<int32_t, int32_t>& keyRemapping) const override {}
+                         const std::unordered_map<int32_t, int32_t>& keyRemapping) override {}
+    void setAxisRemapping(int32_t deviceId,
+                          const std::unordered_map<int32_t, int32_t>& axisRemapping) override {}
     int32_t getKeyCodeForKeyLocation(int32_t deviceId, int32_t locationKeyCode) const override {
         return mFdp->ConsumeIntegral<int32_t>();
     }
@@ -292,7 +305,6 @@ public:
         return std::nullopt;
     };
 
-    void requestReopenDevices() override {}
     void wake() override {}
     void dump(std::string& dump) const override {}
     void monitor() const override {}
@@ -303,6 +315,11 @@ public:
     void sysfsNodeChanged(const std::string& sysfsNodePath) override {}
     bool setKernelWakeEnabled(int32_t deviceId, bool enabled) override {
         return mFdp->ConsumeBool();
+    }
+
+    /* Get the wakeup event count for an input device, if it is available. */
+    std::optional<int64_t> getKernelWakeupEventCount(RawDeviceId deviceId) const override {
+        return std::nullopt;
     }
 };
 
@@ -318,8 +335,8 @@ public:
     void getReaderConfiguration(InputReaderConfiguration* outConfig) override {}
     void notifyInputDevicesChanged(const std::vector<InputDeviceInfo>& inputDevices) override {}
     void notifyTouchpadHardwareState(const SelfContainedHardwareState& schs,
-                                     int32_t deviceId) override {}
-    void notifyTouchpadGestureInfo(GestureType type, int32_t deviceId) override {}
+                                     DeviceId deviceId) override {}
+    void notifyTouchpadGestureInfo(GestureType type, DeviceId deviceId) override {}
     void notifyTouchpadThreeFingerTap() override {}
     std::shared_ptr<KeyCharacterMap> getKeyboardLayoutOverlay(
             const InputDeviceIdentifier& identifier,
@@ -334,7 +351,7 @@ public:
         return mTransform;
     }
     void setTouchAffineTransformation(const TouchAffineTransformation t) { mTransform = t; }
-    void notifyStylusGestureStarted(int32_t, nsecs_t) {}
+    void notifyStylusGestureStarted(DeviceId, nsecs_t) {}
     bool isInputMethodConnectionActive() override { return mFdp->ConsumeBool(); }
     std::optional<DisplayViewport> getPointerViewportForAssociatedDisplay(
             ui::LogicalDisplayId associatedDisplayId) override {
@@ -345,6 +362,8 @@ public:
 class FuzzInputListener : public virtual InputListenerInterface {
 public:
     void notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) override {}
+    void notifyWindowInfos(const NotifyWindowInfosArgs& args) override {}
+    void notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) override {}
     void notifyKey(const NotifyKeyArgs& args) override {}
     void notifyMotion(const NotifyMotionArgs& args) override {}
     void notifySwitch(const NotifySwitchArgs& args) override {}
@@ -417,7 +436,7 @@ void configureAndResetDevice(Fdp& fdp, InputDevice& device) {
 
 template <class Fdp, class T, typename... Args>
 T& getMapperForDevice(Fdp& fdp, InputDevice& device, Args... args) {
-    int32_t eventhubId = fdp.template ConsumeIntegral<int32_t>();
+    RawDeviceId eventhubId = fdp.template ConsumeIntegral<int32_t>();
     // ensure a device entry exists for this eventHubId
     device.addEmptyEventHubDevice(eventhubId);
     configureAndResetDevice(fdp, device);

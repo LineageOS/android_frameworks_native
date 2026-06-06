@@ -16,11 +16,13 @@
 
 #define LOG_TAG "SurfaceComposerClient"
 
+#include <com_android_graphics_libgui_flags.h>
 #include <semaphore.h>
 #include <stdint.h>
 #include <sys/types.h>
 #include <algorithm>
 
+#include <android-base/logging.h>
 #include <android/gui/BnWindowInfosReportedListener.h>
 #include <android/gui/DisplayState.h>
 #include <android/gui/EdgeExtensionParameters.h>
@@ -29,6 +31,7 @@
 #include <android/gui/TrustedPresentationThresholds.h>
 #include <android/os/IInputConstants.h>
 #include <com_android_graphics_libgui_flags.h>
+#include <com_android_graphics_surfaceflinger_flags.h>
 #include <gui/DisplayLuts.h>
 #include <gui/FrameRateUtils.h>
 #include <gui/TraceUtils.h>
@@ -55,6 +58,7 @@
 #include <gui/Surface.h>
 #include <gui/SurfaceComposerClient.h>
 #include <gui/WindowInfo.h>
+#include <gui/view/Surface.h>
 #include <private/gui/ParcelUtils.h>
 #include <ui/DisplayMode.h>
 #include <ui/DisplayState.h>
@@ -242,7 +246,7 @@ binder::Status JankDataListenerFanOut::onJankData(const std::vector<gui::JankDat
 
     // Fan out the jank data callback.
     std::vector<wp<JankDataListener>> listenersToRemove;
-    for (auto listener : getActiveListeners()) {
+    for (const auto& listener : getActiveListeners()) {
         if (!listener->onJankDataAvailable(jankData) ||
             (listener->mRemoveAfter >= 0 && listener->mRemoveAfter <= lastVsync)) {
             listenersToRemove.push_back(listener);
@@ -254,7 +258,8 @@ binder::Status JankDataListenerFanOut::onJankData(const std::vector<gui::JankDat
             : binder::Status::fromExceptionCode(binder::Status::EX_NULL_POINTER);
 }
 
-status_t JankDataListenerFanOut::addListener(sp<SurfaceControl> sc, sp<JankDataListener> listener) {
+status_t JankDataListenerFanOut::addListener(const sp<SurfaceControl>& sc,
+                                             const sp<JankDataListener>& listener) {
     sp<IBinder> layer = sc->getHandle();
     if (layer == nullptr) {
         return UNEXPECTED_NULL;
@@ -286,7 +291,7 @@ status_t JankDataListenerFanOut::addListener(sp<SurfaceControl> sc, sp<JankDataL
     return OK;
 }
 
-status_t JankDataListenerFanOut::removeListener(sp<JankDataListener> listener) {
+status_t JankDataListenerFanOut::removeListener(const sp<JankDataListener>& listener) {
     int32_t layerId = listener->mLayerId;
     if (layerId == -1) {
         return INVALID_OPERATION;
@@ -339,7 +344,7 @@ bool JankDataListenerFanOut::removeListeners(const std::vector<wp<JankDataListen
     std::scoped_lock<std::mutex> fanoutLock(sFanoutInstanceMutex);
     std::scoped_lock<std::mutex> listenersLock(mMutex);
 
-    for (auto listener : listeners) {
+    for (const auto& listener : listeners) {
         mListeners.erase(listener);
     }
 
@@ -437,15 +442,16 @@ CallbackId TransactionCompletedListener::addCallbackFunction(
 void TransactionCompletedListener::setReleaseBufferCallback(const ReleaseCallbackId& callbackId,
                                                             ReleaseBufferCallback listener) {
     std::scoped_lock<std::mutex> lock(mMutex);
-    mReleaseBufferCallbacks[callbackId] = listener;
+    mReleaseBufferCallbacks[callbackId] = std::move(listener);
 }
 
 void TransactionCompletedListener::addSurfaceStatsListener(void* context, void* cookie,
-                                                           sp<SurfaceControl> surfaceControl,
+                                                           const sp<SurfaceControl>& surfaceControl,
                                                            SurfaceStatsCallback listener) {
     std::scoped_lock<std::recursive_mutex> lock(mSurfaceStatsListenerMutex);
     mSurfaceStatsListeners.insert(
-            {surfaceControl->getLayerId(), SurfaceStatsCallbackEntry(context, cookie, listener)});
+            {surfaceControl->getLayerId(),
+             SurfaceStatsCallbackEntry(context, cookie, std::move(listener))});
 }
 
 void TransactionCompletedListener::removeSurfaceStatsListener(void* context, void* cookie) {
@@ -465,7 +471,7 @@ void TransactionCompletedListener::addSurfaceControlToCallbacks(
         const std::unordered_set<CallbackId, CallbackIdHash>& callbackIds) {
     std::lock_guard<std::mutex> lock(mMutex);
 
-    for (auto callbackId : callbackIds) {
+    for (const auto& callbackId : callbackIds) {
         mCallbacks[callbackId].surfaceControls.emplace(std::piecewise_construct,
                                                        std::forward_as_tuple(
                                                                surfaceControl->getHandle()),
@@ -489,16 +495,16 @@ void TransactionCompletedListener::onTransactionCompleted(ListenerStats listener
          * for all the callbackIds to generate one super map that contains all the sp<IBinder> to
          * sp<SurfaceControl> that could possibly exist for the callbacks.
          */
-        callbacksMap = mCallbacks;
         for (const auto& transactionStats : listenerStats.transactionStats) {
             for (auto& callbackId : transactionStats.callbackIds) {
-                mCallbacks.erase(callbackId);
+                auto node = mCallbacks.extract(callbackId);
+                callbacksMap.insert(std::move(node));
             }
         }
     }
     for (const auto& transactionStats : listenerStats.transactionStats) {
         // handle on commit callbacks
-        for (auto callbackId : transactionStats.callbackIds) {
+        for (const auto& callbackId : transactionStats.callbackIds) {
             if (callbackId.type != CallbackId::Type::ON_COMMIT) {
                 continue;
             }
@@ -507,6 +513,7 @@ void TransactionCompletedListener::onTransactionCompleted(ListenerStats listener
                 continue;
             }
             std::vector<SurfaceControlStats> surfaceControlStats;
+            surfaceControlStats.reserve(transactionStats.surfaceStats.size());
             for (const auto& surfaceStats : transactionStats.surfaceStats) {
                 surfaceControlStats
                         .emplace_back(callbacksMap[callbackId]
@@ -529,7 +536,7 @@ void TransactionCompletedListener::onTransactionCompleted(ListenerStats listener
         }
 
         // handle on complete callbacks
-        for (auto callbackId : transactionStats.callbackIds) {
+        for (const auto& callbackId : transactionStats.callbackIds) {
             if (callbackId.type != CallbackId::Type::ON_COMPLETE) {
                 continue;
             }
@@ -587,7 +594,7 @@ void TransactionCompletedListener::onTransactionCompleted(ListenerStats listener
             // layerId. Since we don't know which callback contains the SurfaceControl, iterate
             // through all until the SC is found.
             int32_t layerId = -1;
-            for (auto callbackId : transactionStats.callbackIds) {
+            for (const auto& callbackId : transactionStats.callbackIds) {
                 if (callbackId.type != CallbackId::Type::ON_COMPLETE) {
                     // We only want to run the stats callback for ON_COMPLETE
                     continue;
@@ -629,7 +636,7 @@ void TransactionCompletedListener::onTransactionQueueStalled(const String8& reas
 void TransactionCompletedListener::addQueueStallListener(
         std::function<void(const std::string&)> stallListener, void* id) {
     std::scoped_lock<std::mutex> lock(mMutex);
-    mQueueStallListeners[id] = stallListener;
+    mQueueStallListeners[id] = std::move(stallListener);
 }
 
 void TransactionCompletedListener::removeQueueStallListener(void* id) {
@@ -693,7 +700,7 @@ SurfaceComposerClient::PresentationCallbackRAII::~PresentationCallbackRAII() {
 }
 
 sp<SurfaceComposerClient::PresentationCallbackRAII>
-TransactionCompletedListener::addTrustedPresentationCallback(TrustedPresentationCallback tpc,
+TransactionCompletedListener::addTrustedPresentationCallback(const TrustedPresentationCallback& tpc,
                                                              int id, void* context) {
     std::scoped_lock<std::mutex> lock(mMutex);
     mTrustedPresentationCallbacks[id] =
@@ -830,7 +837,7 @@ void removeDeadBufferCallback(void* /*context*/, uint64_t graphicBufferId) {
 
 // ---------------------------------------------------------------------------
 
-SurfaceComposerClient::Transaction::Transaction() {
+SurfaceComposerClient::Transaction::Transaction() : mState(gui::Pid(getpid())) {
     mState.mId = generateId();
     mTransactionCompletedListener = TransactionCompletedListener::getInstance();
 }
@@ -857,15 +864,15 @@ void SurfaceComposerClient::Transaction::sanitize(int pid, int uid) {
 }
 
 std::unique_ptr<SurfaceComposerClient::Transaction>
-SurfaceComposerClient::Transaction::createFromParcel(const Parcel* parcel) {
+SurfaceComposerClient::Transaction::createFromParcelWithoutPresence(const Parcel* parcel) {
     auto transaction = std::make_unique<Transaction>();
-    if (transaction->readFromParcel(parcel) == NO_ERROR) {
+    if (transaction->readFromParcelWithoutPresence(parcel) == NO_ERROR) {
         return transaction;
     }
     return nullptr;
 }
 
-status_t SurfaceComposerClient::Transaction::readFromParcel(const Parcel* parcel) {
+status_t SurfaceComposerClient::Transaction::readFromParcelWithoutPresence(const Parcel* parcel) {
     TransactionState state;
     SAFE_PARCEL(state.readFromParcel, parcel);
     const bool logCallPoints = parcel->readBool();
@@ -909,7 +916,17 @@ status_t SurfaceComposerClient::Transaction::readFromParcel(const Parcel* parcel
     return NO_ERROR;
 }
 
-status_t SurfaceComposerClient::Transaction::writeToParcel(Parcel* parcel) const {
+status_t SurfaceComposerClient::Transaction::readFromParcel(const Parcel* parcel) {
+    if (parcel->readInt32() == 0) {
+        ALOGE("SurfaceComposerClient::Transaction::readFromParcel - Transaction is empty, "
+              "did you call Transaction.close()?");
+        return BAD_VALUE;
+    }
+
+    return readFromParcelWithoutPresence(parcel);
+}
+
+status_t SurfaceComposerClient::Transaction::writeToParcelWithoutPresence(Parcel* parcel) const {
     // If we write the Transaction to a parcel, we want to ensure the Buffers are cached
     // before crossing the IPC boundary. Otherwise the receiving party will cache the buffers
     // but is unlikely to use them again as they are owned by the other process.
@@ -931,16 +948,25 @@ status_t SurfaceComposerClient::Transaction::writeToParcel(Parcel* parcel) const
     for (auto const& [listener, callbackInfo] : mListenerCallbacks) {
         parcel->writeStrongBinder(ITransactionCompletedListener::asBinder(listener));
         parcel->writeUint32(static_cast<uint32_t>(callbackInfo.callbackIds.size()));
-        for (auto callbackId : callbackInfo.callbackIds) {
+        for (const auto& callbackId : callbackInfo.callbackIds) {
             parcel->writeParcelable(callbackId);
         }
         parcel->writeUint32(static_cast<uint32_t>(callbackInfo.surfaceControls.size()));
-        for (auto surfaceControl : callbackInfo.surfaceControls) {
+        for (const auto& surfaceControl : callbackInfo.surfaceControls) {
             SAFE_PARCEL(surfaceControl->writeToParcel, *parcel);
         }
     }
 
     return NO_ERROR;
+}
+
+status_t SurfaceComposerClient::Transaction::writeToParcel(Parcel* parcel) const {
+    // The presence flag is only necessary to support the Java-side implementation of the
+    // Transaction (which has a nullable native object pointer). When [un]parceling on the native
+    // side, the object is never null, so we can always set the presence flag to true
+    parcel->writeInt32(1);
+
+    return writeToParcelWithoutPresence(parcel);
 }
 
 void SurfaceComposerClient::Transaction::releaseBufferIfOverwriting(const layer_state_t& state) {
@@ -1033,7 +1059,8 @@ std::vector<uint64_t> SurfaceComposerClient::Transaction::getMergedTransactionId
 void SurfaceComposerClient::doUncacheBufferTransaction(uint64_t cacheId) {
     sp<ISurfaceComposer> sf(ComposerService::getComposerService());
 
-    TransactionState state(generateId(), ISurfaceComposer::eOneWay, systemTime(), true);
+    TransactionState state(generateId(), ISurfaceComposer::eOneWay, systemTime(), true,
+                           gui::Pid(getpid()));
     client_cache_t uncacheBuffer;
     uncacheBuffer.token = BufferCache::getInstance().getToken();
     uncacheBuffer.id = cacheId;
@@ -1154,7 +1181,7 @@ status_t SurfaceComposerClient::Transaction::apply(bool synchronous, bool oneWay
     listenerCallbacks.mHasListenerCallbacks = !mListenerCallbacks.empty();
     // For every listener with registered callbacks
     for (const auto& [listener, callbackInfo] : mListenerCallbacks) {
-        auto& [callbackIds, surfaceControls] = callbackInfo;
+        const auto& [callbackIds, surfaceControls] = callbackInfo;
         if (callbackIds.empty()) {
             continue;
         }
@@ -1162,7 +1189,7 @@ status_t SurfaceComposerClient::Transaction::apply(bool synchronous, bool oneWay
         if (surfaceControls.empty()) {
             listenerCallbacks.mFlattenedListenerCallbacks.emplace_back(IInterface::asBinder(
                                                                                listener),
-                                                                       std::move(callbackIds));
+                                                                       callbackIds);
         } else {
             // If the listener has any SurfaceControls set on this Transaction update the surface
             // state
@@ -1253,7 +1280,7 @@ void SurfaceComposerClient::Transaction::enableDebugLogCallPoints() {
 
 sp<IBinder> SurfaceComposerClient::createVirtualDisplay(const std::string& displayName,
                                                         bool isSecure, bool optimizeForPower,
-                                                        const std::string& uniqueId,
+                                                        const std::string& uniqueId, uid_t ownerUid,
                                                         float requestedRefreshRate) {
     const gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy = optimizeForPower
             ? gui::ISurfaceComposer::OptimizationPolicy::optimizeForPower
@@ -1262,7 +1289,7 @@ sp<IBinder> SurfaceComposerClient::createVirtualDisplay(const std::string& displ
     binder::Status status =
             ComposerServiceAIDL::getComposerService()->createVirtualDisplay(displayName, isSecure,
                                                                             optimizationPolicy,
-                                                                            uniqueId,
+                                                                            uniqueId, ownerUid,
                                                                             requestedRefreshRate,
                                                                             &display);
     return status.isOk() ? display : nullptr;
@@ -1397,6 +1424,16 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setFlags
 
     registerSurfaceControlForCallback(sc);
     return *this;
+}
+
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setRoundedCornerOpt(
+        const sp<SurfaceControl>& sc, bool enable) {
+    if (enable) {
+        return setFlags(sc, 0, layer_state_t::eRoundedCornerOptDisabled);
+    } else {
+        return setFlags(sc, layer_state_t::eRoundedCornerOptDisabled,
+                        layer_state_t::eRoundedCornerOptDisabled);
+    }
 }
 
 SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setTransparentRegionHint(
@@ -1551,6 +1588,18 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setBackg
     return *this;
 }
 
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setBlurThrottlingTargetFps(
+        const sp<SurfaceControl>& sc, int blurThrottlingTargetFps) {
+    layer_state_t* s = getLayerState(sc);
+    if (!s) {
+        mStatus = BAD_INDEX;
+        return *this;
+    }
+    s->what |= layer_state_t::eBlurThrottlingTargetFpsChanged;
+    s->blurThrottlingTargetFps = blurThrottlingTargetFps;
+    return *this;
+}
+
 SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setBackgroundBlurScale(
         const sp<SurfaceControl>& sc, float backgroundBlurScale) {
     layer_state_t* s = getLayerState(sc);
@@ -1685,7 +1734,7 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setBuffe
 SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setBuffer(
         const sp<SurfaceControl>& sc, const sp<GraphicBuffer>& buffer,
         const std::optional<sp<Fence>>& fence, const std::optional<uint64_t>& optFrameNumber,
-        uint32_t producerId, ReleaseBufferCallback callback, nsecs_t dequeueTime) {
+        uint32_t producerId, const ReleaseBufferCallback& callback, nsecs_t dequeueTime) {
     layer_state_t* s = getLayerState(sc);
     if (!s) {
         mStatus = BAD_INDEX;
@@ -1752,8 +1801,8 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::unsetBuf
     return *this;
 }
 
-void SurfaceComposerClient::Transaction::setReleaseBufferCallback(BufferData* bufferData,
-                                                                  ReleaseBufferCallback callback) {
+void SurfaceComposerClient::Transaction::setReleaseBufferCallback(
+        BufferData* bufferData, const ReleaseBufferCallback& callback) {
     if (!callback) {
         return;
     }
@@ -1808,6 +1857,20 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setDesir
     }
     s->what |= layer_state_t::eDesiredHdrHeadroomChanged;
     s->desiredHdrSdrRatio = desiredRatio;
+
+    registerSurfaceControlForCallback(sc);
+    return *this;
+}
+
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setDesiredMaxHdrHeadroom(
+        const sp<SurfaceControl>& sc, float maxDesiredHdrSdrRatio) {
+    layer_state_t* s = getLayerState(sc);
+    if (!s) {
+        mStatus = BAD_INDEX;
+        return *this;
+    }
+    s->what |= layer_state_t::eDesiredMaxHdrHeadroomChanged;
+    s->maxDesiredHdrSdrRatio = maxDesiredHdrSdrRatio;
 
     registerSurfaceControlForCallback(sc);
     return *this;
@@ -1983,7 +2046,7 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::notifyPr
 }
 
 SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setInputWindowInfo(
-        const sp<SurfaceControl>& sc, sp<WindowInfoHandle> info) {
+        const sp<SurfaceControl>& sc, const sp<WindowInfoHandle>& info) {
     layer_state_t* s = getLayerState(sc);
     if (!s) {
         mStatus = BAD_INDEX;
@@ -2001,7 +2064,7 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setFocus
 
 SurfaceComposerClient::Transaction&
 SurfaceComposerClient::Transaction::addWindowInfosReportedListener(
-        sp<gui::IWindowInfosReportedListener> windowInfosReportedListener) {
+        const sp<gui::IWindowInfosReportedListener>& windowInfosReportedListener) {
     mState.mInputWindowCommands.addWindowInfosReportedListener(windowInfosReportedListener);
     return *this;
 }
@@ -2107,7 +2170,7 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setBorde
     }
 
     s->what |= layer_state_t::eBorderSettingsChanged;
-    s->borderSettings = settings;
+    s->borderSettings = std::move(settings);
     return *this;
 }
 
@@ -2120,7 +2183,7 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setBoxSh
     }
 
     s->what |= layer_state_t::eBoxShadowSettingsChanged;
-    s->boxShadowSettings = settings;
+    s->boxShadowSettings = std::move(settings);
     return *this;
 }
 
@@ -2393,6 +2456,27 @@ DisplayState& SurfaceComposerClient::Transaction::getDisplayState(const sp<IBind
     return mState.getDisplayState(token);
 }
 
+status_t SurfaceComposerClient::Transaction::setDisplaySurface(const sp<IBinder>& token,
+                                                               const sp<Surface>& surface) {
+    if (surface.get() != nullptr) {
+        // Make sure that composition can never be stalled by a virtual display
+        // consumer that isn't processing buffers fast enough.
+        status_t err = surface->setAsyncMode(true);
+        if (err != NO_ERROR) {
+            ALOGE("Composer::setDisplaySurface Failed to enable async mode on the "
+                  "BufferQueue. This BufferQueue cannot be used for virtual "
+                  "display. (%d)",
+                  err);
+            return err;
+        }
+    }
+    DisplayState& s(getDisplayState(token));
+    s.surface = view::Surface::fromSurface(surface);
+    s.what |= DisplayState::eSurfaceChanged;
+    return NO_ERROR;
+}
+
+#if !COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_SURFACECOMPOSER)
 status_t SurfaceComposerClient::Transaction::setDisplaySurface(
         const sp<IBinder>& token, const sp<IGraphicBufferProducer>& bufferProducer) {
     if (bufferProducer.get() != nullptr) {
@@ -2408,10 +2492,11 @@ status_t SurfaceComposerClient::Transaction::setDisplaySurface(
         }
     }
     DisplayState& s(getDisplayState(token));
-    s.surface = bufferProducer;
+    s.surface.graphicBufferProducer = bufferProducer;
     s.what |= DisplayState::eSurfaceChanged;
     return NO_ERROR;
 }
+#endif
 
 void SurfaceComposerClient::Transaction::setDisplayLayerStack(const sp<IBinder>& token,
                                                               ui::LayerStack layerStack) {
@@ -2424,6 +2509,13 @@ void SurfaceComposerClient::Transaction::setDisplayFlags(const sp<IBinder>& toke
     DisplayState& s(getDisplayState(token));
     s.flags = flags;
     s.what |= DisplayState::eFlagsChanged;
+}
+
+void SurfaceComposerClient::Transaction::setDisplayExclusionMask(const sp<IBinder>& token,
+                                                                 uint32_t mask) {
+    DisplayState& s(getDisplayState(token));
+    s.exclusionMask = mask;
+    s.what |= DisplayState::eExclusionMaskChanged;
 }
 
 void SurfaceComposerClient::Transaction::setDisplayProjection(const sp<IBinder>& token,
@@ -2445,6 +2537,31 @@ void SurfaceComposerClient::Transaction::setDisplaySize(const sp<IBinder>& token
     s.what |= DisplayState::eDisplaySizeChanged;
 }
 
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setCompositionFilterFlag(
+        const sp<SurfaceControl>& sc, uint32_t compositionFilterFlag) {
+    layer_state_t* s = getLayerState(sc);
+    if (!s) {
+        mStatus = BAD_INDEX;
+        return *this;
+    }
+    s->what |= layer_state_t::eCompositionFilterFlagChanged;
+    s->compositionFilterFlag = compositionFilterFlag;
+    registerSurfaceControlForCallback(sc);
+    return *this;
+}
+
+std::string SurfaceComposerClient::Transaction::toString() const {
+    return std::format("Transaction [id={}, flags={}]", mState.mId, mState.mFlags);
+}
+
+bool SurfaceComposerClient::Transaction::operator==(const Transaction& other) const {
+    return mState == other.mState;
+}
+
+bool SurfaceComposerClient::Transaction::operator<(const Transaction& other) const {
+    return mState.getId() < other.mState.getId();
+}
+
 // copied from FrameTimelineInfo::merge()
 void SurfaceComposerClient::Transaction::mergeFrameTimelineInfo(FrameTimelineInfo& t,
                                                                 const FrameTimelineInfo& other) {
@@ -2461,7 +2578,7 @@ void SurfaceComposerClient::Transaction::mergeFrameTimelineInfo(FrameTimelineInf
 
 SurfaceComposerClient::Transaction&
 SurfaceComposerClient::Transaction::setTrustedPresentationCallback(
-        const sp<SurfaceControl>& sc, TrustedPresentationCallback cb,
+        const sp<SurfaceControl>& sc, const TrustedPresentationCallback& cb,
         const TrustedPresentationThresholds& thresholds, void* context,
         sp<SurfaceComposerClient::PresentationCallbackRAII>& outCallbackRef) {
     outCallbackRef =
@@ -2495,6 +2612,60 @@ SurfaceComposerClient::Transaction::clearTrustedPresentationCallback(const sp<Su
     s->trustedPresentationThresholds = TrustedPresentationThresholds();
     s->trustedPresentationListener.clear();
 
+    return *this;
+}
+
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setRenderCommandBuffer(
+        const sp<SurfaceControl>& sc,
+        const std::shared_ptr<RenderCommandBufferProducer>& producer) {
+    layer_state_t* s = getLayerState(sc);
+    if (!s) {
+        mStatus = BAD_INDEX;
+        return *this;
+    }
+    s->what |= layer_state_t::eRenderCommandBufferChanged;
+    s->renderCommandBufferProducer = producer;
+    return *this;
+}
+
+SurfaceComposerClient::Transaction&
+SurfaceComposerClient::Transaction::setRenderCommandBufferFrameId(const sp<SurfaceControl>& sc,
+                                                                  uint64_t frameId) {
+    layer_state_t* s = getLayerState(sc);
+    if (!s) {
+        mStatus = BAD_INDEX;
+        return *this;
+    }
+    s->what |= layer_state_t::eRenderCommandBufferFrameIdChanged;
+    s->renderCommandBufferFrameId = frameId;
+    s->renderCommandBufferFrameIdQueueTime = systemTime();
+    return *this;
+}
+
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setPostProcess(
+        const sp<SurfaceControl>& sc, const sp<IBinder>& shader,
+        const std::shared_ptr<std::vector<uint8_t>>& uniforms, layer_state_t::SampleTarget target) {
+    layer_state_t* s = getLayerState(sc);
+    if (!s) {
+        mStatus = BAD_INDEX;
+        return *this;
+    }
+    s->what |= layer_state_t::ePostProcessChanged;
+    s->postProcessShader = shader;
+    s->postProcessUniforms = uniforms;
+    s->postProcessTarget = target;
+    return *this;
+}
+
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setRenderResourceToken(
+        const sp<SurfaceControl>& sc, const sp<IBinder>& token) {
+    layer_state_t* s = getLayerState(sc);
+    if (!s) {
+        mStatus = BAD_INDEX;
+        return *this;
+    }
+    s->what |= layer_state_t::eRenderResourceTokenChanged;
+    s->renderResourceToken = token;
     return *this;
 }
 
@@ -2561,11 +2732,10 @@ status_t SurfaceComposerClient::bootFinished() {
 sp<SurfaceControl> SurfaceComposerClient::createSurface(const String8& name, uint32_t w, uint32_t h,
                                                         PixelFormat format, int32_t flags,
                                                         const sp<IBinder>& parentHandle,
-                                                        LayerMetadata metadata,
+                                                        const LayerMetadata& metadata,
                                                         uint32_t* outTransformHint) {
     sp<SurfaceControl> s;
-    createSurfaceChecked(name, w, h, format, &s, flags, parentHandle, std::move(metadata),
-                         outTransformHint);
+    createSurfaceChecked(name, w, h, format, &s, flags, parentHandle, metadata, outTransformHint);
     return s;
 }
 
@@ -2577,7 +2747,7 @@ status_t SurfaceComposerClient::createSurfaceChecked(const String8& name, uint32
                                                      PixelFormat format,
                                                      sp<SurfaceControl>* outSurface, int32_t flags,
                                                      const sp<IBinder>& parentHandle,
-                                                     LayerMetadata metadata,
+                                                     const LayerMetadata& metadata,
                                                      uint32_t* outTransformHint) {
     Mutex::Autolock _lm(mLock);
     status_t err = mStatus;
@@ -2585,7 +2755,7 @@ status_t SurfaceComposerClient::createSurfaceChecked(const String8& name, uint32
     if (mStatus == NO_ERROR) {
         gui::CreateSurfaceResult result;
         binder::Status status = mClient->createSurface(std::string(name.c_str()), flags,
-                                                       parentHandle, std::move(metadata), &result);
+                                                       parentHandle, metadata, &result);
         err = statusTFromBinderStatus(status);
         if (outTransformHint) {
             *outTransformHint = result.transformHint;
@@ -2602,8 +2772,14 @@ status_t SurfaceComposerClient::createSurfaceChecked(const String8& name, uint32
 }
 
 sp<SurfaceControl> SurfaceComposerClient::mirrorSurface(SurfaceControl* mirrorFromSurface,
-                                                        SurfaceControl* stopAt) {
+                                                        SurfaceControl* stopAt,
+                                                        SurfaceControl* cropBy) {
     if (mirrorFromSurface == nullptr) {
+        return nullptr;
+    }
+
+    if (!com_android_graphics_surfaceflinger_flags_mirror_with_crop() && cropBy) {
+        LOG(ERROR) << "Mirroring with cropBy is currently unsupported.";
         return nullptr;
     }
 
@@ -2611,8 +2787,12 @@ sp<SurfaceControl> SurfaceComposerClient::mirrorSurface(SurfaceControl* mirrorFr
 
     sp<IBinder> mirrorFromHandle = mirrorFromSurface->getHandle();
     sp<IBinder> stopAtHandle = stopAt ? stopAt->getHandle() : nullptr;
+    sp<IBinder> cropByHandle = cropBy ? cropBy->getHandle() : nullptr;
+
     gui::CreateSurfaceResult result;
-    const binder::Status status = mClient->mirrorSurface(mirrorFromHandle, stopAtHandle, &result);
+
+    const binder::Status status = mClient->mirrorSurface(mirrorFromHandle, stopAtHandle,
+        cropByHandle, &result);
     const status_t err = statusTFromBinderStatus(status);
     if (err == NO_ERROR) {
         return sp<SurfaceControl>::make(sp<SurfaceComposerClient>::fromExisting(this),
@@ -2621,17 +2801,34 @@ sp<SurfaceControl> SurfaceComposerClient::mirrorSurface(SurfaceControl* mirrorFr
     return nullptr;
 }
 
-sp<SurfaceControl> SurfaceComposerClient::mirrorDisplay(DisplayId displayId) {
-    Mutex::Autolock _lm(mLock);
+sp<SurfaceControl> SurfaceComposerClient::mirrorLayerStack(DisplayId displayId) {
+    const Mutex::Autolock lock(mLock);
 
-    gui::CreateSurfaceResult result;
-    const binder::Status status = mClient->mirrorDisplay(displayId.value, &result);
-    const status_t err = statusTFromBinderStatus(status);
-    if (err == NO_ERROR) {
-        return sp<SurfaceControl>::make(sp<SurfaceComposerClient>::fromExisting(this),
-                                        result.handle, result.layerId, toString(result.layerName));
+    gui::CreateSurfaceResult outSurfaceResult;
+    const binder::Status status = mClient->mirrorLayerStack(displayId.value, &outSurfaceResult);
+    if (const status_t errorCode = statusTFromBinderStatus(status); errorCode != OK) {
+        LOG(ERROR) << "Failed to mirror layer stack for display ID " << to_string(displayId)
+                   << ". Error: " << statusToString(errorCode);
+        return nullptr;
     }
-    return nullptr;
+    return sp<SurfaceControl>::make(sp<SurfaceComposerClient>::fromExisting(this),
+                                    outSurfaceResult.handle, outSurfaceResult.layerId,
+                                    toString(outSurfaceResult.layerName));
+}
+
+sp<SurfaceControl> SurfaceComposerClient::mirrorDisplay(DisplayId displayId) {
+    const Mutex::Autolock lock(mLock);
+
+    gui::CreateSurfaceResult outSurfaceResult;
+    const binder::Status status = mClient->mirrorDisplay(displayId.value, &outSurfaceResult);
+    if (const status_t errorCode = statusTFromBinderStatus(status); errorCode != OK) {
+        LOG(ERROR) << "Failed to mirror display ID " << to_string(displayId)
+                   << ". Error: " << statusToString(errorCode);
+        return nullptr;
+    }
+    return sp<SurfaceControl>::make(sp<SurfaceComposerClient>::fromExisting(this),
+                                    outSurfaceResult.handle, outSurfaceResult.layerId,
+                                    toString(outSurfaceResult.layerName));
 }
 
 status_t SurfaceComposerClient::clearLayerFrameStats(const sp<IBinder>& token) const {
@@ -2840,11 +3037,15 @@ status_t SurfaceComposerClient::getActiveDisplayMode(const sp<IBinder>& display,
     return NAME_NOT_FOUND;
 }
 
-status_t SurfaceComposerClient::setDesiredDisplayModeSpecs(const sp<IBinder>& displayToken,
-                                                           const gui::DisplayModeSpecs& specs) {
+status_t SurfaceComposerClient::setDesiredDisplayModeSpecs(
+        const sp<IBinder>& applyToken, const std::vector<gui::DisplayModeSpecs>& specs,
+        gui::ISurfaceComposerDefault::ModeSpecsUpdateResult* result) {
     binder::Status status =
-            ComposerServiceAIDL::getComposerService()->setDesiredDisplayModeSpecs(displayToken,
-                                                                                  specs);
+            ComposerServiceAIDL::getComposerService()->setDesiredDisplayModeSpecs(applyToken, specs,
+                                                                                  result);
+    if (!status.isOk()) {
+        *result = gui::ISurfaceComposerDefault::ModeSpecsUpdateResult::failure;
+    }
     return statusTFromBinderStatus(status);
 }
 
@@ -2925,7 +3126,8 @@ status_t SurfaceComposerClient::getHdrConversionCapabilities(
 }
 
 status_t SurfaceComposerClient::setHdrConversionStrategy(
-        gui::HdrConversionStrategy hdrConversionStrategy, ui::Hdr* outPreferredHdrOutputType) {
+        const gui::HdrConversionStrategy& hdrConversionStrategy,
+        ui::Hdr* outPreferredHdrOutputType) {
     int hdrType;
     binder::Status status = ComposerServiceAIDL::getComposerService()
                                     ->setHdrConversionStrategy(hdrConversionStrategy, &hdrType);
@@ -3004,6 +3206,12 @@ status_t SurfaceComposerClient::getCompositionPreference(
 bool SurfaceComposerClient::getProtectedContentSupport() {
     bool supported = false;
     ComposerServiceAIDL::getComposerService()->getProtectedContentSupport(&supported);
+    return supported;
+}
+
+bool SurfaceComposerClient::getMultiDisplayModeSetSupport() {
+    bool supported = false;
+    ComposerServiceAIDL::getComposerService()->getMultiDisplayModeSetSupport(&supported);
     return supported;
 }
 
@@ -3199,6 +3407,20 @@ status_t SurfaceComposerClient::removeTunnelModeEnabledListener(
     return statusTFromBinderStatus(status);
 }
 
+status_t SurfaceComposerClient::addDisplayEventListener(
+        const sp<gui::IDisplayEventListener>& listener) {
+    binder::Status status =
+            ComposerServiceAIDL::getComposerService()->addDisplayEventListener(listener);
+    return statusTFromBinderStatus(status);
+}
+
+status_t SurfaceComposerClient::removeDisplayEventListener(
+        const sp<gui::IDisplayEventListener>& listener) {
+    binder::Status status =
+            ComposerServiceAIDL::getComposerService()->removeDisplayEventListener(listener);
+    return statusTFromBinderStatus(status);
+}
+
 bool SurfaceComposerClient::getDisplayBrightnessSupport(const sp<IBinder>& displayToken) {
     bool support = false;
     binder::Status status =
@@ -3243,6 +3465,22 @@ status_t SurfaceComposerClient::removeActivePictureListener(
     binder::Status status =
             ComposerServiceAIDL::getComposerService()->removeActivePictureListener(listener);
     return statusTFromBinderStatus(status);
+}
+
+sp<IBinder> SurfaceComposerClient::registerShader(const std::string& uniqueShaderName,
+                                                  const std::string& shaderString) {
+    if (!com_android_graphics_libgui_flags_composition_shaders()) {
+        return nullptr;
+    }
+    sp<IBinder> token = sp<BBinder>::make();
+    binder::Status status =
+            ComposerServiceAIDL::getComposerService()->registerShader(token, uniqueShaderName,
+                                                                      shaderString);
+    return status.isOk() ? token : nullptr;
+}
+
+void SurfaceComposerClient::unregisterShader(const sp<IBinder> shader) {
+    ComposerServiceAIDL::getComposerService()->unregisterShader(shader);
 }
 
 status_t SurfaceComposerClient::notifyPowerBoost(int32_t boostId) {
@@ -3363,7 +3601,7 @@ status_t ScreenshotClient::captureLayers(const LayerCaptureArgs& captureArgs,
 
 // ---------------------------------------------------------------------------------
 
-void ReleaseCallbackThread::addReleaseCallback(const ReleaseCallbackId callbackId,
+void ReleaseCallbackThread::addReleaseCallback(const ReleaseCallbackId& callbackId,
                                                sp<Fence> releaseFence, bool removeFromCache) {
     std::scoped_lock<std::mutex> lock(mMutex);
     if (!mStarted) {
@@ -3388,8 +3626,7 @@ void ReleaseCallbackThread::threadMain() {
 
         while (!callbackInfos.empty()) {
             auto [callbackId, releaseFence, removeFromCache] = callbackInfos.front();
-            listener->onReleaseBuffer(callbackId, std::move(releaseFence), UINT_MAX,
-                                      removeFromCache);
+            listener->onReleaseBuffer(callbackId, releaseFence, UINT_MAX, removeFromCache);
             callbackInfos.pop();
         }
 

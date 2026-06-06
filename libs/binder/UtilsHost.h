@@ -18,7 +18,6 @@
 
 #include <functional>
 #include <optional>
-#include <ostream>
 #include <string>
 #include <variant>
 #include <vector>
@@ -72,8 +71,6 @@ private:
     CommandResult(const CommandResult&) = delete;
     void operator=(const CommandResult&) = delete;
 };
-
-LIBBINDER_EXPORTED std::ostream& operator<<(std::ostream& os, const CommandResult& res);
 
 // Execute a command using tokens specified in @a argStringVec.
 //

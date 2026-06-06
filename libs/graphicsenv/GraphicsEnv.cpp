@@ -30,7 +30,7 @@
 #include <android/dlext.h>
 #include <binder/IServiceManager.h>
 #include <bionic/dlext_namespaces.h>
-#include <com_android_graphics_graphicsenv_flags.h>
+#include <com_android_graphics_egl_flags.h>
 #include <graphicsenv/IGpuService.h>
 #include <log/log.h>
 #include <sys/prctl.h>
@@ -70,7 +70,7 @@ static bool isVndkEnabled() {
 }
 } // namespace
 
-namespace graphicsenv_flags = com::android::graphics::graphicsenv::flags;
+namespace egl_flags = com::android::graphics::egl::flags;
 
 namespace android {
 
@@ -200,6 +200,14 @@ static sp<IGpuService> getGpuService() {
     }
 
     return interface_cast<IGpuService>(binder);
+}
+
+GraphicsEnv::GraphicsEnv() : mZygoteDisableGlPreload(false) {
+    // RO properties cannot change at runtime, so it only needs to be queried once.
+    auto disableGlPreload = base::GetProperty("ro.zygote.disable_gl_preload", "");
+    if (!disableGlPreload.empty() && disableGlPreload == "true") {
+        mZygoteDisableGlPreload = true;
+    }
 }
 
 /*static*/ GraphicsEnv& GraphicsEnv::getInstance() {
@@ -619,10 +627,6 @@ void GraphicsEnv::setAngleInfo(const std::string& path, const bool shouldUseNati
         mShouldUseAngle = true;
     }
     mShouldUseNativeDriver = shouldUseNativeDriver;
-
-    if (mShouldUseAngle) {
-        updateAngleFeatureOverrides();
-    }
 }
 
 std::string& GraphicsEnv::getPackageName() {
@@ -637,10 +641,6 @@ const std::vector<std::string>& GraphicsEnv::getAngleEglFeatures() {
 // List of ANGLE features to override (enabled or disable).
 // The list of overrides is loaded and parsed by GpuService.
 void GraphicsEnv::updateAngleFeatureOverrides() {
-    if (!graphicsenv_flags::angle_feature_overrides()) {
-        return;
-    }
-
     const sp<IGpuService> gpuService = getGpuService();
     if (!gpuService) {
         ALOGE("No GPU service");
@@ -652,10 +652,6 @@ void GraphicsEnv::updateAngleFeatureOverrides() {
 
 void GraphicsEnv::getAngleFeatureOverrides(std::vector<const char*>& enabled,
                                            std::vector<const char*>& disabled) {
-    if (!graphicsenv_flags::angle_feature_overrides()) {
-        return;
-    }
-
     for (const FeatureConfig& feature : mFeatureOverrides.mGlobalFeatures) {
         if (feature.mEnabled) {
             enabled.push_back(feature.mFeatureName.c_str());
@@ -664,7 +660,7 @@ void GraphicsEnv::getAngleFeatureOverrides(std::vector<const char*>& enabled,
         }
     }
 
-    if (mFeatureOverrides.mPackageFeatures.count(mPackageName)) {
+    if (!mPackageName.empty() && mFeatureOverrides.mPackageFeatures.count(mPackageName)) {
         for (const FeatureConfig& feature : mFeatureOverrides.mPackageFeatures[mPackageName]) {
             if (feature.mEnabled) {
                 enabled.push_back(feature.mFeatureName.c_str());
@@ -693,46 +689,58 @@ android_namespace_t* GraphicsEnv::getAngleNamespace() {
         return nullptr;
     }
 
-    // Construct the search paths for system ANGLE.
-    const char* const defaultLibraryPaths =
+    if (!egl_flags::egl_clean_up_angle_name_space()) {
+        // Construct the search paths for system ANGLE.
+        const char* const defaultLibraryPaths =
 #if defined(__LP64__)
-            "/vendor/lib64/egl:/system/lib64";
+                "/vendor/lib64/egl:/system/lib64";
 #else
-            "/vendor/lib/egl:/system/lib";
+                "/vendor/lib/egl:/system/lib";
 #endif
+        // If the application process will run on top of system ANGLE, construct the namespace
+        // with sphal namespace being the parent namespace so that search paths and libraries
+        // are properly inherited.
+        mAngleNamespace =
+                android_create_namespace("ANGLE",
+                                         mShouldUseSystemAngle
+                                                 ? defaultLibraryPaths
+                                                 : mAnglePath.c_str(), // ld_library_path
+                                         mShouldUseSystemAngle
+                                                 ? defaultLibraryPaths
+                                                 : mAnglePath.c_str(), // default_library_path
+                                         ANDROID_NAMESPACE_TYPE_SHARED_ISOLATED,
+                                         nullptr, // permitted_when_isolated_path
+                                         mShouldUseSystemAngle
+                                                 ? android_get_exported_namespace("sphal")
+                                                 : nullptr); // parent
 
-    // If the application process will run on top of system ANGLE, construct the namespace
-    // with sphal namespace being the parent namespace so that search paths and libraries
-    // are properly inherited.
-    mAngleNamespace =
-            android_create_namespace("ANGLE",
-                                     mShouldUseSystemAngle ? defaultLibraryPaths
-                                                           : mAnglePath.c_str(), // ld_library_path
-                                     mShouldUseSystemAngle
-                                             ? defaultLibraryPaths
-                                             : mAnglePath.c_str(), // default_library_path
-                                     ANDROID_NAMESPACE_TYPE_SHARED_ISOLATED,
-                                     nullptr, // permitted_when_isolated_path
-                                     mShouldUseSystemAngle ? android_get_exported_namespace("sphal")
-                                                           : nullptr); // parent
+        ALOGD_IF(!mAngleNamespace, "Could not create ANGLE namespace from default");
 
-    ALOGD_IF(!mAngleNamespace, "Could not create ANGLE namespace from default");
+        if (!mShouldUseSystemAngle) {
+            return mAngleNamespace;
+        }
 
-    if (!mShouldUseSystemAngle) {
+        auto vndkNamespace = android_get_exported_namespace(isVndkEnabled() ? "vndk" : "sphal");
+        if (!vndkNamespace) {
+            mAngleNamespace = nullptr;
+            return mAngleNamespace;
+        }
+
+        if (!linkDriverNamespaceLocked(mAngleNamespace, vndkNamespace, "")) {
+            mAngleNamespace = nullptr;
+        }
+        return mAngleNamespace;
+    } else {
+        mAngleNamespace = android_create_namespace("ANGLE", mAnglePath.c_str(), // ld_library_path
+                                                   mAnglePath.c_str(), // default_library_path
+                                                   ANDROID_NAMESPACE_TYPE_SHARED_ISOLATED,
+                                                   nullptr,  // permitted_when_isolated_path
+                                                   nullptr); // parent
+
+        ALOGD_IF(!mAngleNamespace, "Could not create ANGLE namespace from default");
+
         return mAngleNamespace;
     }
-
-    auto vndkNamespace = android_get_exported_namespace(isVndkEnabled() ? "vndk" : "sphal");
-    if (!vndkNamespace) {
-        mAngleNamespace = nullptr;
-        return mAngleNamespace;
-    }
-
-    if (!linkDriverNamespaceLocked(mAngleNamespace, vndkNamespace, "")) {
-        mAngleNamespace = nullptr;
-    }
-
-    return mAngleNamespace;
 }
 
 void GraphicsEnv::nativeToggleAngleAsSystemDriver(bool enabled) {
@@ -745,9 +753,6 @@ void GraphicsEnv::nativeToggleAngleAsSystemDriver(bool enabled) {
 }
 
 std::string GraphicsEnv::nativeGetPersistGraphicsEgl() {
-    if (!graphicsenv_flags::query_persist_graphics_egl()) {
-        return "";
-    }
     const sp<IGpuService> gpuService = getGpuService();
     if (!gpuService) {
         ALOGE("No GPU service");
@@ -762,6 +767,10 @@ bool GraphicsEnv::shouldUseSystemAngle() {
 
 bool GraphicsEnv::shouldUseNativeDriver() {
     return mShouldUseNativeDriver;
+}
+
+bool GraphicsEnv::isZygoteDisableGlPreload() {
+    return mZygoteDisableGlPreload;
 }
 
 /**

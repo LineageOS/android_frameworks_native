@@ -14,19 +14,19 @@
  * limitations under the License.
  */
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <SurfaceFlingerProperties.h>
 #include <android/gui/IActivePictureListener.h>
 #include <android/gui/IDisplayEventConnection.h>
 #include <android/gui/ISurfaceComposer.h>
-#include <android/hardware/configstore/1.0/ISurfaceFlingerConfigs.h>
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
 #include <binder/ProcessState.h>
 #include <com_android_graphics_libgui_flags.h>
-#include <configstore/Utils.h>
 #include <gui/AidlUtil.h>
+#include <gui/BLASTBufferQueue.h>
 #include <gui/BufferItemConsumer.h>
 #include <gui/BufferQueue.h>
 #include <gui/CpuConsumer.h>
@@ -39,6 +39,8 @@
 #include <gui/SurfaceComposerClient.h>
 #include <gui/SyncScreenCaptureListener.h>
 #include <gui/TransactionState.h>
+#include <gui/mock/GraphicBufferProducer.h>
+#include <gui/mock/IBLASTBufferQueue.h>
 #include <gui/view/Surface.h>
 #include <nativebase/nativebase.h>
 #include <private/gui/ComposerService.h>
@@ -54,6 +56,7 @@
 #include <utils/String8.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <future>
@@ -69,9 +72,6 @@
 namespace android {
 
 using namespace std::chrono_literals;
-// retrieve wide-color and hdr settings from configstore
-using namespace android::hardware::configstore;
-using namespace android::hardware::configstore::V1_0;
 using aidl::android::hardware::graphics::common::DisplayDecorationSupport;
 using gui::IDisplayEventConnection;
 using gui::IRegionSamplingListener;
@@ -103,7 +103,7 @@ public:
     virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& buffers) {
         mDiscardedBuffers.insert(mDiscardedBuffers.end(), buffers.begin(), buffers.end());
     }
-    virtual void onBufferDetached(int /*slot*/) {}
+    virtual void onBufferDetached(uint64_t /*bufferId*/) {}
     int getReleaseNotifyCount() const {
         return mBuffersReleased;
     }
@@ -357,6 +357,127 @@ TEST_F(SurfaceTest, SettingGenerationNumber) {
     ASSERT_EQ(NO_ERROR, window->dequeueBuffer(window.get(), &buffer, &fenceFd));
     graphicBuffer = static_cast<GraphicBuffer*>(buffer);
     ASSERT_EQ(1U, graphicBuffer->getGenerationNumber());
+}
+
+TEST_F(SurfaceTest, AutoGenerationUpdate) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+
+    // Allocate a buffer.
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(NO_ERROR, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(NO_ERROR, surface->cancelBuffer(buffer, fence));
+
+    // Detach the buffer and check its generation number.
+    sp<GraphicBuffer> graphicBuffer;
+    ASSERT_EQ(NO_ERROR, surface->detachNextBuffer(&graphicBuffer, &fence));
+    ASSERT_EQ(0U, graphicBuffer->getGenerationNumber());
+
+    // Auto-generation is on by default. Attaching should update the generation number.
+    ASSERT_EQ(NO_ERROR, surface->setGenerationNumber(1));
+    ASSERT_EQ(NO_ERROR, surface->attachBuffer(graphicBuffer));
+    ASSERT_EQ(NO_ERROR, surface->cancelBuffer(graphicBuffer, fence));
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(1U, buffer->getGenerationNumber());
+    ASSERT_EQ(NO_ERROR, surface->cancelBuffer(buffer, fence));
+    ASSERT_EQ(NO_ERROR, surface->detachNextBuffer(&graphicBuffer, &fence));
+    ASSERT_EQ(1U, graphicBuffer->getGenerationNumber());
+
+    // Turn auto-generation off. Attaching should not update the generation number. And,
+    // importantly, attaching should fail for generation number mismatch.
+    surface->setAutoGenerationUpdate(false);
+    ASSERT_EQ(NO_ERROR, surface->setGenerationNumber(2));
+    ASSERT_EQ(BAD_VALUE, surface->attachBuffer(graphicBuffer));
+
+    graphicBuffer->setGenerationNumber(2);
+    ASSERT_EQ(NO_ERROR, surface->attachBuffer(graphicBuffer));
+    ASSERT_EQ(NO_ERROR, surface->cancelBuffer(graphicBuffer, fence));
+
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(2U, buffer->getGenerationNumber());
+    ASSERT_EQ(NO_ERROR, surface->cancelBuffer(buffer, fence));
+    ASSERT_EQ(NO_ERROR, surface->detachNextBuffer(&graphicBuffer, &fence));
+    ASSERT_EQ(2U, graphicBuffer->getGenerationNumber());
+
+    // Turn auto-generation back on. Attaching should update the generation number again.
+    surface->setAutoGenerationUpdate(true);
+    ASSERT_EQ(NO_ERROR, surface->setGenerationNumber(3));
+    ASSERT_EQ(NO_ERROR, surface->attachBuffer(graphicBuffer));
+    ASSERT_EQ(NO_ERROR, surface->cancelBuffer(graphicBuffer, fence));
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(3U, buffer->getGenerationNumber());
+    ASSERT_EQ(NO_ERROR, surface->cancelBuffer(buffer, fence));
+}
+
+TEST_F(SurfaceTest, IsDroppableTest) {
+    // Use bufferCount=1 to ensure the queue is "full" after one buffer is queued.
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN, 1, false);
+    ASSERT_EQ(NO_ERROR, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+
+    sp<GraphicBuffer> buffer1;
+    sp<GraphicBuffer> buffer2;
+    sp<Fence> fence;
+
+    // Queue buffer1 as droppable
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer1, &fence));
+    SurfaceQueueBufferInput input;
+    input.isDroppable = true;
+    input.fence = fence;
+    input.timestamp = NATIVE_WINDOW_TIMESTAMP_AUTO;
+    SurfaceQueueBufferOutput output;
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer1, input, &output));
+    EXPECT_FALSE(output.bufferReplaced);
+
+    // Queue buffer2 (non-droppable).
+    // This should replace buffer1 because the queue is full and buffer1 was droppable.
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer2, &fence));
+    SurfaceQueueBufferInput input2;
+    input2.isDroppable = false;
+    input2.fence = fence;
+    input2.timestamp = NATIVE_WINDOW_TIMESTAMP_AUTO;
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer2, input2, &output));
+
+    // If replacement worked, bufferReplaced should be true
+    EXPECT_TRUE(output.bufferReplaced);
+
+    BufferItem item;
+    ASSERT_EQ(NO_ERROR, consumer->acquireBuffer(&item, 0));
+    // If replacement worked, we should get buffer2
+    EXPECT_EQ(buffer2->handle, item.mGraphicBuffer->handle);
+    consumer->releaseBuffer(item);
+}
+
+TEST_F(SurfaceTest, SetAllowBufferDroppingTest) {
+    // Use bufferCount=1 to ensure the queue is "full" after one buffer is queued.
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN, 1, false);
+    ASSERT_EQ(NO_ERROR, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+
+    surface->setAllowBufferDropping(true);
+
+    sp<GraphicBuffer> buffer1;
+    sp<GraphicBuffer> buffer2;
+    sp<Fence> fence;
+
+    // Queue buffer1
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer1, &fence));
+    SurfaceQueueBufferOutput output;
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer1, fence, &output));
+    EXPECT_FALSE(output.bufferReplaced);
+
+    // Queue buffer2.
+    // This should replace buffer1 because the queue is full and buffer1 was droppable.
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer2, &fence));
+    ASSERT_EQ(NO_ERROR, surface->queueBuffer(buffer2, fence, &output));
+
+    // If replacement worked, bufferReplaced should be true
+    EXPECT_TRUE(output.bufferReplaced);
+
+    BufferItem item;
+    ASSERT_EQ(NO_ERROR, consumer->acquireBuffer(&item, 0));
+    // If replacement worked, we should get buffer2
+    EXPECT_EQ(buffer2->handle, item.mGraphicBuffer->handle);
+    consumer->releaseBuffer(item);
 }
 
 TEST_F(SurfaceTest, GetConsumerName) {
@@ -682,6 +803,10 @@ public:
         return NO_ERROR;
     }
 
+    status_t registerGraphicBuffers(const gui::GraphicBuffersRegisterInfo&) override {
+        return NO_ERROR;
+    }
+
 protected:
     IBinder* onAsBinder() override { return nullptr; }
 
@@ -696,9 +821,8 @@ public:
     void setSupportsPresent(bool supportsPresent) { mSupportsPresent = supportsPresent; }
 
     binder::Status bootFinished() override { return binder::Status::ok(); }
-
     binder::Status createDisplayEventConnection(
-            VsyncSource /*vsyncSource*/, EventRegistration /*eventRegistration*/,
+            gui::ISurfaceComposer::EventRegistration /*eventRegistration*/,
             const sp<IBinder>& /*layerHandle*/,
             sp<gui::IDisplayEventConnection>* outConnection) override {
         *outConnection = nullptr;
@@ -713,7 +837,7 @@ public:
     binder::Status createVirtualDisplay(
             const std::string& /*displayName*/, bool /*isSecure*/,
             gui::ISurfaceComposer::OptimizationPolicy /*optimizationPolicy*/,
-            const std::string& /*uniqueId*/, float /*requestedRefreshRate*/,
+            const std::string& /*uniqueId*/, int32_t /*ownerUid*/, float /*requestedRefreshRate*/,
             sp<IBinder>* /*outDisplay*/) override {
         return binder::Status::ok();
     }
@@ -794,6 +918,11 @@ public:
     }
 
     binder::Status getBootDisplayModeSupport(bool* /*outMode*/) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status setDebugDisplayModeConstraints(
+            const std::optional<std::string>& /*constraints*/) override {
         return binder::Status::ok();
     }
 
@@ -925,13 +1054,28 @@ public:
         return binder::Status::ok();
     }
 
-    binder::Status setDesiredDisplayModeSpecs(const sp<IBinder>& /*displayToken*/,
-                                              const gui::DisplayModeSpecs&) override {
+    binder::Status setDesiredDisplayModeSpecs(
+            const sp<IBinder>& /*applyToken*/, const std::vector<gui::DisplayModeSpecs>&,
+            gui::ISurfaceComposerDefault::ModeSpecsUpdateResult*) override {
         return binder::Status::ok();
     }
 
     binder::Status getDesiredDisplayModeSpecs(const sp<IBinder>& /*displayToken*/,
                                               gui::DisplayModeSpecs*) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status getMultiDisplayModeSetSupport(bool* /*outSupport*/) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status addDisplayEventListener(
+            const sp<gui::IDisplayEventListener>& /*listener*/) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status removeDisplayEventListener(
+            const sp<gui::IDisplayEventListener>& /*listener*/) override {
         return binder::Status::ok();
     }
 
@@ -994,11 +1138,11 @@ public:
     }
 
     binder::Status updateSmallAreaDetection(const std::vector<int32_t>& /*appIds*/,
-                                            const std::vector<float>& /*thresholds*/) {
+                                            const std::vector<float>& /*thresholds*/) override {
         return binder::Status::ok();
     }
 
-    binder::Status setSmallAreaDetectionThreshold(int32_t /*appId*/, float /*threshold*/) {
+    binder::Status setSmallAreaDetectionThreshold(int32_t /*appId*/, float /*threshold*/) override {
         return binder::Status::ok();
     }
 
@@ -1049,22 +1193,31 @@ public:
         return binder::Status::ok();
     }
 
-    binder::Status addActivePictureListener(const sp<gui::IActivePictureListener>&) {
+    binder::Status addActivePictureListener(const sp<gui::IActivePictureListener>&) override {
         return binder::Status::ok();
     }
 
-    binder::Status removeActivePictureListener(const sp<gui::IActivePictureListener>&) {
+    binder::Status removeActivePictureListener(const sp<gui::IActivePictureListener>&) override {
         return binder::Status::ok();
     }
 
     binder::Status getMaxLayerPictureProfiles(const sp<IBinder>& /*display*/,
-                                              int32_t* /*outMaxProfiles*/) {
+                                              int32_t* /*outMaxProfiles*/) override {
         return binder::Status::ok();
     }
 
-    binder::Status forcePacesetter(int64_t) { return binder::Status::ok(); }
+    binder::Status forcePacesetter(int64_t) override { return binder::Status::ok(); }
 
-    binder::Status resetForcedPacesetter() { return binder::Status::ok(); }
+    binder::Status resetForcedPacesetter() override { return binder::Status::ok(); }
+
+    binder::Status registerShader(const sp<IBinder>& shaderToken, const std::string& debugName,
+                                  const std::string& shaderString) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status unregisterShader(const sp<IBinder>& shader) override {
+        return binder::Status::ok();
+    }
 
 protected:
     IBinder* onAsBinder() override { return nullptr; }
@@ -2370,7 +2523,7 @@ TEST_F(SurfaceTest, QueueAcquireReleaseDequeue_CalledInStack_DoesNotDeadlock) {
 
         virtual bool needsReleaseNotify() override { return true; }
         virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>&) override {}
-        virtual void onBufferDetached(int) override {}
+        virtual void onBufferDetached(uint64_t) override {}
 
         sp<GraphicBuffer> mBuffer;
         sp<Fence> mFence;
@@ -2584,7 +2737,53 @@ TEST_F(SurfaceTest, QueueBufferOutput_TracksReplacements_Plural) {
     EXPECT_TRUE(outputs[1].bufferReplaced);
 }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_UNLIMITED_SLOTS)
+TEST_F(SurfaceTest, QueueBufferInputOutput) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    ASSERT_EQ(OK, consumer->setDefaultBufferSize(20, 20));
+    surface->connect(NATIVE_WINDOW_API_CPU, nullptr, false);
+
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+
+    SurfaceQueueBufferInput input;
+    input.fence = fence;
+    input.crop = Rect(0, 0, 10, 10);
+    input.transform = NATIVE_WINDOW_TRANSFORM_ROT_90;
+    input.timestamp = 12345;
+
+    SurfaceQueueBufferOutput output;
+    ASSERT_EQ(OK, surface->queueBuffer(buffer, input, &output));
+
+    EXPECT_GE(output.nextFrameNumber, 1u);
+}
+
+TEST_F(SurfaceTest, CancelBuffer_GraphicBuffer_Fence) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    surface->connect(NATIVE_WINDOW_API_CPU, nullptr, false);
+
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+
+    ASSERT_EQ(OK, surface->cancelBuffer(buffer, fence));
+}
+
+TEST_F(SurfaceTest, AttachBuffer_GraphicBuffer) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    surface->connect(NATIVE_WINDOW_API_CPU, nullptr, false);
+
+    // We need a detached buffer.
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(OK, surface->detachBuffer(buffer));
+
+    ASSERT_EQ(OK, surface->attachBuffer(buffer));
+    // Can cancel/queue after attach
+    ASSERT_EQ(OK, surface->cancelBuffer(buffer, fence));
+}
+
 TEST_F(SurfaceTest, UnlimitedSlots_FailsOnIncompatibleConsumer) {
     sp<IGraphicBufferProducer> producer;
     sp<IGraphicBufferConsumer> consumer;
@@ -2707,7 +2906,61 @@ TEST_F(SurfaceTest, UnlimitedSlots_BatchOperations) {
     EXPECT_EQ(OK, surface->queueBuffers(queuedBuffers, &outputs));
     EXPECT_EQ(128u, outputs.size());
 }
-#endif // COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_UNLIMITED_SLOTS)
+
+TEST_F(SurfaceTest, UnlimitedSlots_SetMaxDequeuedBufferCount_EdgeCase) {
+    auto [consumer, surface] = BufferItemConsumer::create(TEST_PRODUCER_USAGE_BITS);
+
+    sp<SurfaceListener> listener = sp<StubSurfaceListener>::make();
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, listener));
+
+    // We carefully configure the BufferQueue so that it's bigger than the old max of 64, but the
+    // max dequeued count is smaller than it. Previously, this would lead to us not extending the BQ
+    // before setting the max.
+    const int kDequeableBufferCount = 60;
+    const int kAcquireableBufferCount = 10;
+    ASSERT_EQ(OK, consumer->setMaxAcquiredBufferCount(kAcquireableBufferCount));
+    ASSERT_EQ(OK, surface->setMaxDequeuedBufferCount(kDequeableBufferCount));
+
+    // Do a single round of operations so that the BQ will actually check max dequeued:
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    BufferItem item;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer, fence));
+    ASSERT_EQ(OK, consumer->acquireBuffer(&item, 0));
+    ASSERT_EQ(OK, consumer->releaseBuffer(item));
+
+    // Verify that we can actually dequeue all kDequeableBufferCount at once:
+    for (int i = 0; i < kDequeableBufferCount; i++) {
+        ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence)) << "Failed to dequeue buffer #" << i;
+    }
+}
+
+TEST_F(SurfaceTest, UnlimitedSlots_SecondSurface_UnderstandsExtraSlots) {
+    auto [consumer, surface] = BufferItemConsumer::create(TEST_PRODUCER_USAGE_BITS);
+    ASSERT_NE(nullptr, surface.get());
+
+    // We can set the max dequeued count before connecting.
+    ASSERT_EQ(NO_ERROR, surface->setMaxDequeuedBufferCount(32));
+
+    // 100 is more than the default 64
+    ASSERT_EQ(NO_ERROR, surface->setMaxDequeuedBufferCount(100));
+
+    sp<Surface> surface2 = sp<Surface>::make(surface->getIGraphicBufferProducer());
+    ASSERT_EQ(NO_ERROR, surface2->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make()));
+
+    sp<GraphicBuffer> buffers[100];
+    for (int i = 0; i < 100; i++) {
+        sp<Fence> fence;
+        ASSERT_EQ(NO_ERROR, surface2->dequeueBuffer(&buffers[i], &fence));
+    }
+
+    for (int i = 0; i < 100; i++) {
+        ASSERT_EQ(NO_ERROR, surface2->cancelBuffer(buffers[i], Fence::NO_FENCE));
+    }
+
+    ASSERT_EQ(NO_ERROR, surface2->disconnect(NATIVE_WINDOW_API_CPU));
+}
 
 TEST_F(SurfaceTest, isBufferOwned) {
     const int TEST_USAGE_FLAGS = GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_HW_RENDER;
@@ -2937,4 +3190,683 @@ TEST_F(SurfaceTest, DisconnectWhileDequeued_ReconnectDoesNotAffectLeakedBuffers)
     ASSERT_EQ(OK, anw->cancelBuffer(anw, bufferA, fenceA));
     ASSERT_EQ(nullptr, wpBufferA.promote());
 }
+
+TEST_F(SurfaceTest, Detach_BufferIsNotLeaked) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make(), false));
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+
+    wp<GraphicBuffer> weakBuffer = buffer;
+    buffer = nullptr;
+    ASSERT_EQ(OK, surface->detachBuffer(weakBuffer.promote()));
+    ASSERT_EQ(nullptr, weakBuffer.promote());
+}
+
+TEST_F(SurfaceTest, DiscardDetach_DoesNotDeadlock) {
+    constexpr size_t kLotsOfBuffers = 512;
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+
+    consumer->setName(String8("DetachDeadlockTest"));
+
+    sp<SurfaceListener> surfaceListener = sp<StubSurfaceListener>::make();
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, surfaceListener));
+
+    //
+    // Set up a large number of buffers to increase the likelihood that a deadlock might get caught:
+    //
+    ASSERT_EQ(OK, surface->setMaxDequeuedBufferCount(kLotsOfBuffers));
+
+    std::vector<std::tuple<sp<GraphicBuffer>, sp<Fence>>> buffers(kLotsOfBuffers);
+    for (size_t i = 0; i < kLotsOfBuffers; i++) {
+        auto& [buffer, fence] = buffers[i];
+        ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    }
+
+    BufferItem item;
+    for (auto& [buffer, fence] : buffers) {
+        ASSERT_EQ(OK, surface->queueBuffer(buffer, fence));
+        ASSERT_EQ(OK, consumer->acquireBuffer(&item, 0));
+        ASSERT_EQ(OK, consumer->releaseBuffer(item));
+    }
+
+    //
+    // Do work in two threads simultaneously (as simultaneously as humanly possible). The cv helps
+    // thread us not get caught in synchronous thread creation.
+    //
+    std::condition_variable cv;
+    auto surfaceThread = std::jthread([&] {
+        std::mutex m;
+        std::unique_lock l(m);
+        cv.wait(l);
+        sp<GraphicBuffer> buffer;
+        sp<Fence> fence;
+        status_t ret = surface->detachNextBuffer(&buffer, &fence);
+        ASSERT_TRUE(ret == OK || ret == NO_MEMORY);
+    });
+    auto consumerThread = std::jthread([&] {
+        std::mutex m;
+        std::unique_lock l(m);
+        cv.wait(l);
+        ASSERT_EQ(OK, consumer->discardFreeBuffers());
+    });
+
+    std::this_thread::sleep_for(2s);
+    cv.notify_all();
+}
+
+TEST_F(SurfaceTest, DisconnectDetach_DoesNotDeadlock) {
+    constexpr size_t kLotsOfBuffers = 512;
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+
+    consumer->setName(String8("DisconnectDeadlockTest"));
+
+    sp<SurfaceListener> surfaceListener = sp<StubSurfaceListener>::make();
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, surfaceListener));
+
+    //
+    // Set up a large number of buffers to increase the likelihood that a deadlock might get caught:
+    //
+    ASSERT_EQ(OK, surface->setMaxDequeuedBufferCount(kLotsOfBuffers));
+
+    std::vector<std::tuple<sp<GraphicBuffer>, sp<Fence>>> buffers(kLotsOfBuffers);
+    for (size_t i = 0; i < kLotsOfBuffers; i++) {
+        auto& [buffer, fence] = buffers[i];
+        ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    }
+
+    BufferItem item;
+    for (auto& [buffer, fence] : buffers) {
+        ASSERT_EQ(OK, surface->queueBuffer(buffer, fence));
+        ASSERT_EQ(OK, consumer->acquireBuffer(&item, 0));
+        ASSERT_EQ(OK, consumer->releaseBuffer(item));
+    }
+
+    //
+    // Do work in two threads simultaneously (as simultaneously as humanly possible). The cv helps
+    // thread us not get caught in synchronous thread creation.
+    //
+    std::condition_variable cv;
+    auto surfaceThread = std::jthread([&] {
+        std::mutex m;
+        std::unique_lock l(m);
+        cv.wait(l);
+        sp<GraphicBuffer> buffer;
+        sp<Fence> fence;
+        ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+    });
+    auto consumerThread = std::jthread([&] {
+        std::mutex m;
+        std::unique_lock l(m);
+        cv.wait(l);
+        ASSERT_EQ(OK, consumer->discardFreeBuffers());
+    });
+
+    // Give some time for the threads to be ready.
+    std::this_thread::sleep_for(2s);
+    cv.notify_all();
+}
+
+TEST_F(SurfaceTest, DisconnectWithBadApi) {
+    const android_dataspace kDataspace = HAL_DATASPACE_V0_SRGB_LINEAR;
+    const int kFormat = PIXEL_FORMAT_RGB_565;
+
+    // This test ensures that the internal surface state isn't disrupted in the weird case that the
+    // wrong api is set--the underlying IGBP will still be connected with no state changes within
+    // itself.
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    ANativeWindow* anw = static_cast<ANativeWindow*>(surface.get());
+
+    consumer->setName(String8("DisconnectWithBadApi"));
+
+    struct NotifyingListener : public StubSurfaceListener {
+        virtual bool needsReleaseNotify() override { return true; }
+        virtual void onBufferReleased() override { mReleasedCount++; }
+
+        uint32_t mReleasedCount = 0;
+    };
+
+    sp<NotifyingListener> surfaceListener = sp<NotifyingListener>::make();
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, surfaceListener));
+
+    //
+    // Prepare two buffers, one we'll acquire and one we won't.
+    //
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer, fence));
+
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer, fence));
+
+    //
+    // Set some values that should be cleared by a correct disconnect
+    //
+    ASSERT_EQ(NO_ERROR, native_window_set_buffers_data_space(anw, kDataspace));
+    ASSERT_EQ(NO_ERROR, native_window_set_buffers_format(anw, kFormat));
+
+    //
+    // This disconnect will fail, leaving everything the same and functional.
+    //
+    ASSERT_EQ(BAD_VALUE, surface->disconnect(NATIVE_WINDOW_API_CAMERA));
+
+    int value;
+    ASSERT_EQ(NO_ERROR, anw->query(anw, NATIVE_WINDOW_DATASPACE, &value));
+    EXPECT_EQ(kDataspace, value);
+    ASSERT_EQ(NO_ERROR, anw->query(anw, NATIVE_WINDOW_FORMAT, &value));
+    EXPECT_EQ(kFormat, value);
+
+    BufferItem item;
+    ASSERT_EQ(OK, consumer->acquireBuffer(&item, 0));
+    ASSERT_EQ(OK, consumer->releaseBuffer(item));
+
+    ASSERT_EQ(1u, surfaceListener->mReleasedCount);
+
+    //
+    // This disconnect will succeed, cleaning up the state.
+    //
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+    ASSERT_EQ(NO_ERROR, anw->query(anw, NATIVE_WINDOW_DATASPACE, &value));
+    EXPECT_NE(kDataspace, value);
+    ASSERT_EQ(NO_ERROR, anw->query(anw, NATIVE_WINDOW_FORMAT, &value));
+    EXPECT_NE(kFormat, value);
+
+    ASSERT_EQ(OK, consumer->acquireBuffer(&item, 0));
+    ASSERT_EQ(IGraphicBufferConsumer::STALE_BUFFER_SLOT, consumer->releaseBuffer(item));
+    ASSERT_EQ(1u, surfaceListener->mReleasedCount);
+}
+
+enum class LegacyBufferDropMode : uint8_t {
+    Disabled = 0,
+    Enabled = 1,
+};
+
+void CheckLegacyBufferDropMode(sp<BufferItemConsumer> consumer, sp<Surface> surface,
+                               LegacyBufferDropMode mode) {
+    // Clear all the buffers for a fresh queue.
+    for (;;) {
+        BufferItem item;
+        status_t ret = consumer->acquireBuffer(&item, 0);
+        if (ret == BufferItemConsumer::NO_BUFFER_AVAILABLE) {
+            break;
+        }
+        EXPECT_EQ(OK, consumer->releaseBuffer(item));
+    }
+
+    sp<GraphicBuffer> bufferA, bufferB, bufferC, bufferD;
+    sp<Fence> fenceA, fenceB, fenceC, fenceD;
+    EXPECT_EQ(OK, surface->dequeueBuffer(&bufferA, &fenceA));
+    EXPECT_EQ(OK, surface->queueBuffer(bufferA, fenceA));
+    EXPECT_EQ(OK, surface->dequeueBuffer(&bufferB, &fenceB));
+    EXPECT_EQ(OK, surface->queueBuffer(bufferB, fenceB));
+    EXPECT_EQ(OK, surface->dequeueBuffer(&bufferC, &fenceC));
+    EXPECT_EQ(OK, surface->queueBuffer(bufferC, fenceC));
+    EXPECT_EQ(OK, surface->dequeueBuffer(&bufferD, &fenceD));
+    EXPECT_EQ(OK, surface->queueBuffer(bufferD, fenceD));
+
+    switch (mode) {
+        case LegacyBufferDropMode::Enabled: {
+            // The queue will replace the last buffer.
+            EXPECT_NE(bufferA, bufferB);
+            EXPECT_EQ(bufferA, bufferC);
+            EXPECT_EQ(bufferB, bufferD);
+            break;
+        }
+        case LegacyBufferDropMode::Disabled: {
+            EXPECT_NE(bufferA, bufferB);
+            EXPECT_NE(bufferA, bufferC);
+            EXPECT_NE(bufferA, bufferD);
+            EXPECT_NE(bufferB, bufferC);
+            EXPECT_NE(bufferB, bufferD);
+            EXPECT_NE(bufferC, bufferD);
+            break;
+        }
+        default: {
+            FAIL() << "Unknown LegacyBufferDropMode: " << static_cast<uint8_t>(mode);
+            break;
+        }
+    }
+}
+
+TEST_F(SurfaceTest, LegacyBufferDrop_AppOwned) {
+    auto [consumer, surface] =
+            BufferItemConsumer::create(TEST_PRODUCER_USAGE_BITS, 10, /* controlledByApp */ true);
+
+    sp<SurfaceListener> listener = sp<StubSurfaceListener>::make();
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, listener));
+
+    // Legacy buffer drop starts out true.
+    CheckLegacyBufferDropMode(consumer, surface, LegacyBufferDropMode::Enabled);
+
+    ASSERT_EQ(OK, surface->setLegacyBufferDrop(false));
+
+    CheckLegacyBufferDropMode(consumer, surface, LegacyBufferDropMode::Disabled);
+}
+
+TEST_F(SurfaceTest, LegacyBufferDrop_PresentMode) {
+    auto [consumer, surface] =
+            BufferItemConsumer::create(TEST_PRODUCER_USAGE_BITS, 10, /* controlledByApp */ true);
+    sp<ANativeWindow> window(surface);
+
+    sp<SurfaceListener> listener = sp<StubSurfaceListener>::make();
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, listener));
+
+    // In default mode, legacy buffer mode should be enabled
+    ASSERT_EQ(NO_ERROR,
+              native_window_set_present_mode(window.get(), ANATIVEWINDOW_PRESENT_DEFAULT));
+    CheckLegacyBufferDropMode(consumer, surface, LegacyBufferDropMode::Enabled);
+
+    // With fifo latest ready, legacy buffer mode should be disabled
+    ASSERT_EQ(NO_ERROR,
+              native_window_set_present_mode(window.get(),
+                                             ANATIVEWINDOW_PRESENT_FIFO_LATEST_READY));
+    CheckLegacyBufferDropMode(consumer, surface, LegacyBufferDropMode::Disabled);
+}
+
+// Test for native_window_get_last_replaced_frame_id, which is used by Vulkan's
+// vkWaitForPresent2KHR to know when a frame has been replaced in the queue.
+TEST_F(SurfaceTest, PresentWaitANWGetLastReplacedFrameIdIsCorrect) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    sp<ANativeWindow> window(surface);
+
+    // Async mode is required for buffers to be dropped.
+    ASSERT_EQ(OK, surface->setAsyncMode(true));
+
+    // We don't need a listener for this test.
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr, false));
+
+    uint64_t lastReplacedFrameId = 0;
+    // Before any buffers are queued, the last replaced frame ID should be NOT_ENOUGH_DATA
+    ASSERT_EQ(NOT_ENOUGH_DATA,
+              native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(0u, lastReplacedFrameId);
+
+    sp<GraphicBuffer> buffer1;
+    sp<Fence> fence1;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer1, &fence1));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer1, fence1)); // frame 1
+
+    ASSERT_EQ(NOT_ENOUGH_DATA,
+              native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(0u, lastReplacedFrameId);
+
+    sp<GraphicBuffer> buffer2;
+    sp<Fence> fence2;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer2, &fence2));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer2, fence2)); // frame 2, replaces frame 1
+
+    ASSERT_EQ(OK, native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(1u, lastReplacedFrameId);
+
+    sp<GraphicBuffer> buffer3;
+    sp<Fence> fence3;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer3, &fence3));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer3, fence3)); // frame 3, replaces frame 2
+
+    ASSERT_EQ(OK, native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(2u, lastReplacedFrameId);
+
+    // Acquire the buffer to make sure the queue is not empty.
+    BufferItem item;
+    ASSERT_EQ(OK, consumer->acquireBuffer(&item, 0));
+    // The acquired buffer should be buffer3, with frame number 3.
+    ASSERT_EQ(item.mFrameNumber, 3u);
+
+    // The last replaced frame ID should not change after acquiring a buffer.
+    ASSERT_EQ(OK, native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(2u, lastReplacedFrameId);
+
+    ASSERT_EQ(OK, consumer->releaseBuffer(item));
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
+TEST_F(SurfaceTest, FrameNumberIsResetAfterReconnect) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    sp<ANativeWindow> window(surface);
+
+    // Async mode is required for buffers to be dropped.
+    ASSERT_EQ(OK, surface->setAsyncMode(true));
+
+    // We don't need a listener for this test.
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr, false));
+
+    uint64_t lastReplacedFrameId = 0;
+    // Before any buffers are queued, the last replaced frame ID should be 0.
+    ASSERT_EQ(NOT_ENOUGH_DATA,
+              native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(0u, lastReplacedFrameId);
+
+    sp<GraphicBuffer> buffer1;
+    sp<Fence> fence1;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer1, &fence1));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer1, fence1)); // frame 1
+
+    ASSERT_EQ(NOT_ENOUGH_DATA,
+              native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(0u, lastReplacedFrameId);
+
+    sp<GraphicBuffer> buffer2;
+    sp<Fence> fence2;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer2, &fence2));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer2, fence2)); // frame 2, replaces frame 1
+
+    ASSERT_EQ(OK, native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(1u, lastReplacedFrameId);
+
+    // Disconnect and reconnect
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr, false));
+
+    // Check value resets
+    ASSERT_EQ(NOT_ENOUGH_DATA,
+              native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(1u, lastReplacedFrameId);
+}
+
+// Test for native_window_get_last_replaced_frame_id, which is used by Vulkan's
+// vkWaitForPresent2KHR to know when a frame has been replaced in the queue.
+TEST_F(SurfaceTest, PresentWaitANWGetLastReplacedFrameIdIsCorrect_Plural) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    sp<ANativeWindow> window(surface);
+
+    // Async mode is required for buffers to be dropped.
+    ASSERT_EQ(OK, surface->setAsyncMode(true));
+
+    // We don't need a listener for this test.
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr, false));
+    ASSERT_EQ(OK, surface->setMaxDequeuedBufferCount(2));
+
+    uint64_t lastReplacedFrameId = 0;
+    // Before any buffers are queued, the last replaced frame ID should be NOT_ENOUGH_DATA
+    ASSERT_EQ(NOT_ENOUGH_DATA,
+              native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(0u, lastReplacedFrameId);
+
+    std::vector<Surface::BatchBuffer> buffers(2);
+    std::vector<Surface::BatchQueuedBuffer> queuedBuffers;
+
+    ASSERT_EQ(OK, surface->dequeueBuffers(&buffers));
+    for (const auto& b : buffers) {
+        queuedBuffers.push_back({b.buffer, b.fenceFd, NATIVE_WINDOW_TIMESTAMP_AUTO});
+    }
+    ASSERT_EQ(OK, surface->queueBuffers(queuedBuffers)); // frames 1 and 2. frame 2 replaces 1.
+
+    ASSERT_EQ(OK, native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(1u, lastReplacedFrameId);
+
+    queuedBuffers.clear();
+    ASSERT_EQ(OK, surface->dequeueBuffers(&buffers));
+    for (const auto& b : buffers) {
+        queuedBuffers.push_back({b.buffer, b.fenceFd, NATIVE_WINDOW_TIMESTAMP_AUTO});
+    }
+    // frames 3 and 4. frame 3 replaces 2, frame 4 replaces 3.
+    ASSERT_EQ(OK, surface->queueBuffers(queuedBuffers));
+
+    ASSERT_EQ(OK, native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(3u, lastReplacedFrameId);
+
+    // Acquire the buffer to make sure the queue is not empty.
+    BufferItem item;
+    ASSERT_EQ(OK, consumer->acquireBuffer(&item, 0));
+    // The acquired buffer should be buffer with frame number 4.
+    ASSERT_EQ(4u, item.mFrameNumber);
+
+    // The last replaced frame ID should not change after acquiring a buffer.
+    ASSERT_EQ(OK, native_window_get_last_replaced_frame_id(window.get(), &lastReplacedFrameId));
+    ASSERT_EQ(3u, lastReplacedFrameId);
+
+    ASSERT_EQ(OK, consumer->releaseBuffer(item));
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
+namespace {
+
+struct OnAcquiredCallbackState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool called = false;
+    uint64_t bufferId = 0;
+    uint64_t frameId = 0;
+};
+
+void onAcquiredCallback(uint64_t bufferId, uint64_t frameId, void* data) {
+    OnAcquiredCallbackState* state = static_cast<OnAcquiredCallbackState*>(data);
+    std::unique_lock<std::mutex> lock(state->mutex);
+    state->called = true;
+    state->bufferId = bufferId;
+    state->frameId = frameId;
+    state->cv.notify_one();
+}
+
+} // namespace
+
+class OnAcquiredListener : public StubSurfaceListener {};
+
+//  Test for ANativeWindow_OnAcquiredCallback, which is used by Vulkan's
+//  vkWaitForPresent2KHR to know when a frame has been presented.
+TEST_F(SurfaceTest, PresentWaitANWOnBufferAcquiredCallbackIsCalled) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    sp<ANativeWindow> window(surface);
+
+    sp<OnAcquiredListener> listener = sp<OnAcquiredListener>::make();
+    native_window_api_connect_with_listener(window.get(), NATIVE_WINDOW_API_CPU, false, true, true);
+
+    OnAcquiredCallbackState state;
+    native_window_set_on_acquired_callback(window.get(), onAcquiredCallback, &state);
+
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer, fence));
+
+    BufferItem item;
+    ASSERT_EQ(OK, consumer->acquireBuffer(&item, 0));
+
+    // Wait for callback
+    {
+        using namespace std::chrono_literals;
+        std::unique_lock<std::mutex> lock(state.mutex);
+        ASSERT_TRUE(state.cv.wait_for(lock, 1s, [&state] { return state.called; }));
+        ASSERT_TRUE(state.called);
+        ASSERT_EQ(state.bufferId, buffer->getId());
+        // frame number should be 1 for the first buffer
+        ASSERT_EQ(state.frameId, 1u);
+    }
+
+    ASSERT_EQ(OK, consumer->releaseBuffer(item));
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
+namespace {
+
+struct OnDroppedCallbackState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool called = false;
+    uint64_t bufferId = 0;
+    uint64_t frameId = 0;
+};
+
+void onDroppedCallback(uint64_t bufferId, uint64_t frameId, void* data) {
+    OnDroppedCallbackState* state = static_cast<OnDroppedCallbackState*>(data);
+    std::unique_lock<std::mutex> lock(state->mutex);
+    state->called = true;
+    state->bufferId = bufferId;
+    state->frameId = frameId;
+    state->cv.notify_one();
+}
+
+} // namespace
+
+class OnDroppedListener : public StubSurfaceListener {};
+
+// Test for ANativeWindow_OnDroppedCallback, which is used by Vulkan's
+// vkWaitForPresent2KHR to know when a frame has been dropped.
+TEST_F(SurfaceTest, PresentWaitANWOnBufferDroppedCallbackIsCalled) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    sp<ANativeWindow> window(surface);
+
+    sp<OnDroppedListener> listener = sp<OnDroppedListener>::make();
+    native_window_api_connect_with_listener(window.get(), NATIVE_WINDOW_API_CPU, false, true, true);
+
+    OnDroppedCallbackState state;
+    native_window_set_on_dropped_callback(window.get(), onDroppedCallback, &state);
+    native_window_set_present_mode(window.get(), ANATIVEWINDOW_PRESENT_FIFO_LATEST_READY);
+    sp<GraphicBuffer> bufferToDrop;
+    sp<Fence> fenceToDrop;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&bufferToDrop, &fenceToDrop));
+    ASSERT_EQ(OK, surface->queueBuffer(bufferToDrop, fenceToDrop));
+
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer, fence));
+
+    BufferItem item;
+    // The dropped buffer is gone, so acquire should get the second buffer.
+    ASSERT_EQ(OK, consumer->acquireBuffer(&item, 0));
+    ASSERT_EQ(item.mGraphicBuffer->getId(), buffer->getId());
+
+    // Wait for callback
+    {
+        using namespace std::chrono_literals;
+        std::unique_lock<std::mutex> lock(state.mutex);
+        ASSERT_TRUE(state.cv.wait_for(lock, 1s, [&state] { return state.called; }));
+        ASSERT_TRUE(state.called);
+        ASSERT_EQ(state.bufferId, bufferToDrop->getId());
+        // frame number should be 1 for the first buffer
+        ASSERT_EQ(state.frameId, 1u);
+    }
+
+    ASSERT_EQ(OK, consumer->releaseBuffer(item));
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
+class SurfaceRemoteBBQTest : public ::testing::Test {
+public:
+    void SetUp() override {
+        Surface::setForceRemoteBBQForTest(true);
+        mMockProducer = sp<mock::GraphicBufferProducer>::make();
+        mMockHostBBQ = sp<gui::MockIBLASTBufferQueue>::make();
+        mMockHostBBQ->mIsLocal = false; // Make it look remote
+
+        EXPECT_CALL(*mMockProducer, getBLASTBufferQueue())
+                .WillRepeatedly(testing::Return(mMockHostBBQ));
+    }
+
+    void TearDown() override {
+        Surface::setForceRemoteBBQForTest(false);
+    }
+
+    static sp<BLASTBufferQueue> getLocalBBQ(const sp<Surface>& s) {
+        return s->mLocalBLASTBufferQueue;
+    }
+
+    static sp<gui::IBLASTBufferQueue> getHostBBQ(const sp<Surface>& s) {
+        return s->mHostBLASTBufferQueue;
+    }
+
+    static void setHostSurfaceControlHandle(const sp<Surface>& s, const sp<IBinder>& handle) {
+        s->mHostSurfaceControlHandle = handle;
+    }
+
+    static void setHostIGraphicBufferProducer(const sp<Surface>& s,
+                                              const sp<IGraphicBufferProducer>& producer) {
+        s->mHostIGraphicBufferProducer = producer;
+    }
+
+    sp<mock::GraphicBufferProducer> mMockProducer;
+    sp<gui::MockIBLASTBufferQueue> mMockHostBBQ;
+};
+
+TEST_F(SurfaceRemoteBBQTest, CreateSetsUpRemoteBBQ) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    ASSERT_NE(nullptr, surface);
+    ASSERT_NE(nullptr, getLocalBBQ(surface));
+    ASSERT_EQ(mMockHostBBQ, getHostBBQ(surface));
+}
+
+TEST_F(SurfaceRemoteBBQTest, ConnectSetsAsRemoteFor) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+
+    EXPECT_CALL(*mMockHostBBQ, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+}
+
+TEST_F(SurfaceRemoteBBQTest, DisconnectUnsetsRemoteBBQ) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+
+    EXPECT_CALL(*mMockHostBBQ, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+    surface->connect(NATIVE_WINDOW_API_CPU, nullptr);
+
+    EXPECT_CALL(*mMockHostBBQ, clearRemote(testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
+TEST_F(SurfaceRemoteBBQTest, CreateEvilTwinWithLocalBBQCrashes) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    ASSERT_NE(nullptr, getLocalBBQ(surface));
+
+    // Surface backed by BBQ should crash when createEvilTwin is called
+    ASSERT_DEATH(surface->createEvilTwin(),
+                 "createEvilTwin called on a Surface with a local BLASTBufferQueue");
+}
+
+TEST_F(SurfaceRemoteBBQTest, ViewSurfaceFromSurfaceWithLocalBBQ) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    sp<IBinder> mockControlHandle = sp<BBinder>::make();
+    setHostSurfaceControlHandle(surface, mockControlHandle);
+    setHostIGraphicBufferProducer(surface, mMockProducer);
+
+    view::Surface viewSurface = view::Surface::fromSurface(surface);
+    EXPECT_EQ(IInterface::asBinder(mMockProducer),
+              IInterface::asBinder(viewSurface.graphicBufferProducer));
+    EXPECT_EQ(mockControlHandle, viewSurface.surfaceControlHandle);
+}
+
+TEST_F(SurfaceRemoteBBQTest, ViewSurfaceParcelStandard) {
+    sp<IGraphicBufferProducer> producer;
+    sp<IGraphicBufferConsumer> consumer;
+    BufferQueue::createBufferQueue(&producer, &consumer);
+    sp<Surface> surface = sp<Surface>::make(producer);
+
+    view::Surface viewSurface = view::Surface::fromSurface(surface);
+    Parcel parcel;
+    viewSurface.writeToParcel(&parcel);
+    parcel.setDataPosition(0);
+
+    view::Surface parceledSurface;
+    parceledSurface.readFromParcel(&parcel);
+
+    EXPECT_EQ(IInterface::asBinder(producer),
+              IInterface::asBinder(parceledSurface.graphicBufferProducer));
+}
+
+TEST_F(SurfaceRemoteBBQTest, ViewSurfaceParcelWithBLASTBufferQueue) {
+    sp<Surface> surface = Surface::create(mMockProducer);
+    sp<IBinder> mockControlHandle = sp<BBinder>::make();
+    setHostSurfaceControlHandle(surface, mockControlHandle);
+    setHostIGraphicBufferProducer(surface, mMockProducer);
+
+    view::Surface viewSurface = view::Surface::fromSurface(surface);
+    Parcel parcel;
+    viewSurface.writeToParcel(&parcel);
+    parcel.setDataPosition(0);
+
+    view::Surface parceledSurface;
+    parceledSurface.readFromParcel(&parcel);
+
+    EXPECT_EQ(IInterface::asBinder(mMockProducer),
+              IInterface::asBinder(parceledSurface.graphicBufferProducer));
+    EXPECT_EQ(mockControlHandle, parceledSurface.surfaceControlHandle);
+}
+
 } // namespace android

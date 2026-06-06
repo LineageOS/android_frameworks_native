@@ -28,6 +28,8 @@
 #include <input/Input.h>
 #include <input/InputDevice.h>
 #include <input/InputTransport.h>
+#include <chrono>
+#include <flat_set>
 #include <unordered_map>
 
 namespace android {
@@ -162,6 +164,14 @@ public:
                                         ui::LogicalDisplayId displayId) = 0;
 
     /**
+     * Block until the InputDispatcher is aware of the provided window, or timeout occurs.
+     *
+     * Returns true if the window is known, false if timed out.
+     */
+    virtual bool waitForWindow(const sp<IBinder>& windowToken,
+                               std::chrono::nanoseconds timeout) const = 0;
+
+    /**
      * Sets focus on the specified window.
      */
     virtual void setFocusedWindow(const gui::FocusRequest&) = 0;
@@ -184,7 +194,8 @@ public:
      * This method may be called on any thread (usually by the input manager).
      */
     virtual base::Result<std::unique_ptr<InputChannel>> createFocusInputMonitor(
-            ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid) = 0;
+            ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid,
+            std::chrono::nanoseconds timeout) = 0;
 
     /* Removes input channels that will no longer receive input events.
      *
@@ -251,6 +262,9 @@ public:
      * Notify the dispatcher of the latest DisplayTopology.
      */
     virtual void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph) = 0;
+
+    virtual void setNonInteractiveDisplays(
+            const std::flat_set<ui::LogicalDisplayId>& displayIds) = 0;
 };
 
 } // namespace android

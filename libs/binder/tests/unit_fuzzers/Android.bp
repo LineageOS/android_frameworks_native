@@ -54,8 +54,7 @@ cc_defaults {
     },
     fuzz_config: {
         cc: [
-            "smoreland@google.com",
-            "waghpawan@google.com",
+            "devinmoore@google.com",
         ],
         componentid: 32456,
         description: "The fuzzer targets the APIs of libbinder",

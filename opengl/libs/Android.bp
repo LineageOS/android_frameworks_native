@@ -8,11 +8,6 @@ package {
     default_applicable_licenses: ["frameworks_native_license"],
 }
 
-cc_aconfig_library {
-    name: "libegl_flags_c_lib",
-    aconfig_declarations: "graphicsenv_flags",
-}
-
 cc_library {
     name: "libETC1",
     srcs: ["ETC1/etc1.cpp"],
@@ -52,6 +47,13 @@ ndk_library {
     symbol_file: "libGLESv1_CM.map.txt",
     first_version: "9",
     unversioned_until: "current",
+    // Lower GLES have an empty denylist because some of the symbols conflict
+    // with GLESv3.
+    //
+    // This means that we will have incomplete denylist coverage for apps
+    // that link to GLESv1CM or GLESv2, but these are rare, and GPU does
+    // not work in isolated processes anyway.
+    bypass_artless_denylist: true,
 }
 
 ndk_library {
@@ -59,6 +61,7 @@ ndk_library {
     symbol_file: "libGLESv2.map.txt",
     first_version: "9",
     unversioned_until: "current",
+    bypass_artless_denylist: true,
 }
 
 ndk_library {
@@ -161,7 +164,6 @@ cc_library_static {
 cc_library_shared {
     name: "libEGL",
     defaults: [
-        "aconfig_lib_cc_static_link.defaults",
         "egl_libs_defaults",
     ],
     llndk: {
@@ -183,9 +185,8 @@ cc_library_shared {
         "EGL/egl_angle_platform.cpp",
     ],
     shared_libs: [
+        "libapexsupport",
         "libvndksupport",
-        "android.hardware.configstore@1.0",
-        "android.hardware.configstore-utils",
         "libbase",
         "libegl_flags",
         "libhidlbase",
@@ -199,7 +200,6 @@ cc_library_shared {
     static_libs: [
         "libEGL_getProcAddress",
         "libEGL_blobCache",
-        "libegl_flags_c_lib",
     ],
     ldflags: [
         "-Wl,--exclude-libs=libEGL_getProcAddress.a",
@@ -228,6 +228,36 @@ cc_test {
         "libegl_flags",
         "libutils",
         "libz",
+    ],
+}
+
+cc_test {
+    name: "libEGL_loader_test",
+    team: "trendy_team_android_gpu",
+    srcs: [
+        "EGL/Loader_test.cpp",
+        "EGL/Loader.cpp",
+    ],
+    shared_libs: [
+        "libapexsupport",
+        "libbase",
+        "libvndksupport",
+        "libegl_flags",
+        "libdl_android",
+        "libutils",
+        "libz",
+    ],
+    static_libs: [
+        "libflagtest",
+    ],
+    include_dirs: [
+        "frameworks/native/libs/graphicsenv/include",
+    ],
+    cflags: [
+        "-DLOG_TAG=\"libEGL_loader_test\"",
+        "-Wno-error=deprecated-register",
+        "-Wno-error=unknown-attributes",
+        "-Wno-unused-variable",
     ],
 }
 

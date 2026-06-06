@@ -15,12 +15,12 @@
  */
 
 #include <gtest/gtest.h>
+#include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
-#include <unistd.h>
 #include <sys/time.h>
 #include <sys/types.h>
-#include <stdio.h>
-#include <poll.h>
+#include <unistd.h>
 
 #include <memory>
 
@@ -34,6 +34,7 @@
 #include <binder/Parcel.h>
 #include <binder/ProcessState.h>
 
+#include <gui/BufferQueue.h>
 #include <gui/IConsumerListener.h>
 #include <gui/IGraphicBufferConsumer.h>
 #include <gui/ISurfaceComposer.h>
@@ -123,9 +124,10 @@ public:
             if (!result.isOk()) {
                 ADD_FAILURE() << "binder call to createInputChannel failed";
             }
-            mClientChannel = InputChannel::create(std::move(tempChannel));
-            mInputInfo->editInfo()->token = mClientChannel->getConnectionToken();
-            mInputConsumer = new InputConsumer(mClientChannel);
+
+            mInputConsumer =
+                    std::make_unique<InputConsumer>(InputChannel::create(std::move(tempChannel)));
+            mInputInfo->editInfo()->token = mInputConsumer->getInputChannelToken();
         }
 
         mInputInfo->editInfo()->name = "Test info";
@@ -277,8 +279,8 @@ public:
     }
 
     virtual ~InputSurface() {
-        if (mClientChannel) {
-            mInputFlinger->removeInputChannel(mClientChannel->getConnectionToken());
+        if (mInputConsumer) {
+            mInputFlinger->removeInputChannel(mInputConsumer->getInputChannelToken());
         }
     }
 
@@ -321,24 +323,35 @@ public:
     sp<SurfaceControl> mSurfaceControl;
 
 private:
-    std::shared_ptr<InputChannel> mClientChannel;
     sp<IInputFlinger> mInputFlinger;
 
     PreallocatedInputEventFactory mInputEventFactory;
-    InputConsumer* mInputConsumer;
+    std::unique_ptr<InputConsumer> mInputConsumer;
 
     InputEvent* consumeEvent(std::chrono::milliseconds timeout = 3000ms) {
-        mClientChannel->waitForMessage(timeout);
-
         InputEvent* ev;
         uint32_t seqId;
-        status_t consumed = mInputConsumer->consume(&mInputEventFactory, true, -1, &seqId, &ev);
-        if (consumed != OK) {
-            return nullptr;
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < timeout) {
+            mInputConsumer->waitForMessage(timeout);
+
+            auto [result, unfinishedInputMessages] =
+                    mInputConsumer->consume(&mInputEventFactory, true, -1, &seqId, &ev);
+            if (!result.has_value()) {
+                return nullptr;
+            }
+            status_t status = mInputConsumer->sendFinishedSignal(seqId, true);
+            EXPECT_EQ(OK, status) << "Could not send finished signal";
+
+            if (ev->getType() == InputEventType::TOUCH_MODE) {
+                // Ignore TouchModeEvent as it is dispatched asynchronously by the system
+                // to sync touch mode state. It is not relevant to the surface cropping
+                // and visibility logic being tested and can cause flakiness.
+                continue;
+            }
+            return ev;
         }
-        status_t status = mInputConsumer->sendFinishedSignal(seqId, true);
-        EXPECT_EQ(OK, status) << "Could not send finished signal";
-        return ev;
+        return nullptr;
     }
 };
 
@@ -1244,7 +1257,7 @@ public:
         name += std::to_string(mVirtualDisplays.size());
         sp<IBinder> token = SurfaceComposerClient::createVirtualDisplay(name, isSecure);
         SurfaceComposerClient::Transaction t;
-        t.setDisplaySurface(token, producer);
+        t.setDisplaySurface(token, sp<Surface>::make(producer));
         t.setDisplayFlags(token, receivesInput ? 0x01 /* DisplayDevice::eReceivesInput */ : 0);
         t.setDisplayLayerStack(token, layerStack);
         t.setDisplayProjection(token, ui::ROTATION_0, {0, 0, width, height},

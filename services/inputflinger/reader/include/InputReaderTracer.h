@@ -16,7 +16,14 @@
 
 #pragma once
 
+#include <android-base/thread_annotations.h>
+#include <gui/WindowInfosListener.h>
+#include <input/Input.h>
+#include <utils/RefBase.h>
+#include <utils/StrongPointer.h>
+
 #include <memory>
+#include <mutex>
 
 #include "InputTracingBackendInterface.h"
 #include "RawEvent.h"
@@ -29,14 +36,26 @@ namespace android {
 class InputReaderTracer {
 public:
     explicit InputReaderTracer(std::shared_ptr<input_trace::InputTracingBackendInterface> backend);
-    ~InputReaderTracer() = default;
     InputReaderTracer(const InputReaderTracer&) = delete;
     InputReaderTracer& operator=(const InputReaderTracer&) = delete;
 
     void traceRawEvent(const RawEvent& event);
+    void traceDeviceAddition(nsecs_t timestamp, const input_trace::TracedEvdevDevice& device);
+    void traceDeviceRemoval(nsecs_t timestamp, RawDeviceId deviceId);
+
+    void onWindowInfosChanged(const gui::WindowInfosUpdate& update);
+
+    /** Informs the tracer of a change in IME connection state, to be recorded in trace metadata. */
+    void setImeConnectionActive(bool active);
 
 private:
     std::shared_ptr<input_trace::InputTracingBackendInterface> mBackend;
+
+    std::mutex mLock;
+    bool mSecureWindowVisible GUARDED_BY(mLock) = false;
+    bool mImeConnectionActive GUARDED_BY(mLock) = false;
+
+    void setSecureWindowVisible(bool visible);
 };
 
 } // namespace android

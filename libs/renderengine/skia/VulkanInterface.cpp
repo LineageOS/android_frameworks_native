@@ -16,10 +16,14 @@
 
 #include "VulkanInterface.h"
 
+#include <include/android/vk/AndroidVulkanMemoryAllocator.h>
 #include <include/gpu/GpuTypes.h>
 #include <include/gpu/vk/VulkanBackendContext.h>
+#include <include/gpu/vk/VulkanMemoryAllocator.h>
 
 #include <android-base/stringprintf.h>
+#include <common/FlagManager.h>
+#include <common/ThreadStateCrashLogger.h>
 #include <log/log_main.h>
 #include <utils/Timers.h>
 
@@ -27,13 +31,15 @@
 #include <cstring>
 #include <sstream>
 
+#include "skia/VulkanMemoryTracker.h"
+
 namespace android {
 namespace renderengine {
 namespace skia {
 
 using base::StringAppendF;
 
-VulkanBackendContext VulkanInterface::createSkiaVulkanBackendContext() {
+VulkanBackendContext VulkanInterface::createSkiaVulkanBackendContext(bool threadSafeVMA) {
     VulkanBackendContext backendContext;
     backendContext.fInstance = mInstance;
     backendContext.fPhysicalDevice = mPhysicalDevice;
@@ -47,6 +53,13 @@ VulkanBackendContext VulkanInterface::createSkiaVulkanBackendContext() {
     backendContext.fProtectedContext = mIsProtected ? Protected::kYes : Protected::kNo;
     backendContext.fDeviceLostContext = this; // VulkanInterface is long-lived
     backendContext.fDeviceLostProc = onVkDeviceFault;
+
+    if (!mSkiaVma) {
+        SkiaVMA::Options opts{.fThreadSafe = threadSafeVMA};
+        mSkiaVma = SkiaVMA::Make(backendContext, opts);
+    }
+    backendContext.fMemoryAllocator = mSkiaVma;
+
     return backendContext;
 };
 
@@ -67,6 +80,7 @@ VkSemaphore VulkanInterface::createExportableSemaphore() {
         ALOGE("%s: failed to create semaphore. err %d\n", __func__, err);
         return VK_NULL_HANDLE;
     }
+    mMemoryTracker->setVkObjectLabel(semaphore, "ExportedSemaphore");
 
     return semaphore;
 }
@@ -84,6 +98,7 @@ VkSemaphore VulkanInterface::importSemaphoreFromSyncFd(int syncFd) {
         ALOGE("%s: failed to create import semaphore", __func__);
         return VK_NULL_HANDLE;
     }
+    mMemoryTracker->setVkObjectLabel(semaphore, "ImportedSemaphore");
 
     VkImportSemaphoreFdInfoKHR importInfo;
     importInfo.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR;
@@ -120,6 +135,7 @@ int VulkanInterface::exportSemaphoreSyncFd(VkSemaphore semaphore) {
 }
 
 void VulkanInterface::destroySemaphore(VkSemaphore semaphore) {
+    mMemoryTracker->unsetVkObjectLabel(semaphore);
     mFuncs.vkDestroySemaphore(mDevice, semaphore, nullptr);
 }
 
@@ -128,6 +144,13 @@ void VulkanInterface::onVkDeviceFault(void* callbackContext, const std::string& 
                                       const std::vector<VkDeviceFaultVendorInfoEXT>& vendorInfos,
                                       const std::vector<std::byte>& vendorBinaryData) {
     VulkanInterface* interface = static_cast<VulkanInterface*>(callbackContext);
+    // TODO(b/404524722): Check vendorFaultCode to differentiate the fault is due to a protected
+    // context teardown.
+    if (interface->mIsProtected && interface->isProtectedInterfaceRecoverable()) {
+        interface->setProtectedInTeardown();
+        ALOGI("Attempting to recovery from device fault");
+        return;
+    }
     const std::string protectedStr = interface->mIsProtected ? "protected" : "non-protected";
     // The final crash string should contain as much differentiating info as possible, up to 1024
     // bytes. As this final message is constructed, the same information is also dumped to the logs
@@ -178,7 +201,7 @@ void VulkanInterface::onVkDeviceFault(void* callbackContext, const std::string& 
     }
 
     crashMsg << "): " << description;
-    LOG_ALWAYS_FATAL("%s", crashMsg.str().c_str());
+    LOG_THREAD_STATE_AND_CRASH("%s", crashMsg.str().c_str());
 };
 
 static skgpu::VulkanGetProc sGetProc = [](const char* proc_name,
@@ -217,13 +240,33 @@ static skgpu::VulkanGetProc sGetProc = [](const char* proc_name,
     PFN_vk##F vk##F = (PFN_vk##F)vkGetDeviceProcAddr(device, "vk" #F); \
     CHECK_NONNULL(vk##F)
 
-void VulkanInterface::init(bool protectedContent) {
+namespace {
+template <typename VulkanStruct1, typename VulkanStruct2>
+void prependToChain(VulkanStruct1* chainStart, VulkanStruct2* ptr) {
+    // Make sure this function is not called with `&pointer` instead of `pointer`.
+    static_assert(!std::is_pointer<VulkanStruct1>::value);
+    static_assert(!std::is_pointer<VulkanStruct2>::value);
+
+    LOG_ALWAYS_FATAL_IF(ptr->pNext != nullptr);
+
+    VkBaseOutStructure* localPtr = reinterpret_cast<VkBaseOutStructure*>(chainStart);
+    ptr->pNext = localPtr->pNext;
+    localPtr->pNext = reinterpret_cast<VkBaseOutStructure*>(ptr);
+}
+} // namespace
+
+void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
     if (isInitialized()) {
         ALOGW("Called init on already initialized VulkanInterface");
         return;
     }
 
     const nsecs_t timeBefore = systemTime();
+
+    const bool protectedContent =
+        options.test(VulkanInterfaceOptions::ProtectedContentEnabled);
+    const bool protectedInterfaceRecoverable =
+        options.test(VulkanInterfaceOptions::ProtectedInterfaceRecoverable);
 
     VK_GET_PROC(EnumerateInstanceVersion);
     uint32_t instanceVersion;
@@ -239,29 +282,23 @@ void VulkanInterface::init(bool protectedContent) {
             VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr, "surfaceflinger", 0, "android platform", 0,
             VK_API_VERSION_1_1,
     };
-
-    VK_GET_PROC(EnumerateInstanceExtensionProperties);
-
-    uint32_t extensionCount = 0;
-    VK_CHECK(vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr));
-    std::vector<VkExtensionProperties> instanceExtensions(extensionCount);
-    VK_CHECK(vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount,
-                                                    instanceExtensions.data()));
-    std::vector<const char*> enabledInstanceExtensionNames;
-    enabledInstanceExtensionNames.reserve(instanceExtensions.size());
-    for (const auto& instExt : instanceExtensions) {
-        enabledInstanceExtensionNames.push_back(instExt.extensionName);
-    }
-
-    // Let Skia enable instance extensions.
+    // Initialize Skia's VulkanPreferredFeatures.
     mVulkanFeatures.init(appInfo.apiVersion);
-    mVulkanFeatures.addToInstanceExtensions(instanceExtensions.data(), instanceExtensions.size(),
-                                            enabledInstanceExtensionNames);
 
-    mInstanceExtensionNames.reserve(enabledInstanceExtensionNames.size());
-    for (const char* instExt : enabledInstanceExtensionNames) {
-        mInstanceExtensionNames.push_back(instExt);
-    }
+    // Query available instance extensions
+    VK_GET_PROC(EnumerateInstanceExtensionProperties);
+    uint32_t extCount = 0;
+    VK_CHECK(vkEnumerateInstanceExtensionProperties(nullptr, &extCount, nullptr));
+    std::vector<VkExtensionProperties> availInstanceExts(extCount);
+    VK_CHECK(vkEnumerateInstanceExtensionProperties(nullptr, &extCount, availInstanceExts.data()));
+
+    // Let Skia add to the list of enabled instance extensions. RenderEngine does not use any, so
+    // just pass in the empty enabledInstanceExtensionNames (but with ample space reserved for any
+    // extensions Skia might add).
+    std::vector<const char*> enabledInstanceExtensionNames;
+    enabledInstanceExtensionNames.reserve(availInstanceExts.size());
+    mVulkanFeatures.addToInstanceExtensions(availInstanceExts.data(), availInstanceExts.size(),
+                                            enabledInstanceExtensionNames);
 
     const VkInstanceCreateInfo instanceCreateInfo = {
             VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -278,15 +315,16 @@ void VulkanInterface::init(bool protectedContent) {
     VkInstance instance;
     VK_CHECK(vkCreateInstance(&instanceCreateInfo, nullptr, &instance));
 
-    VK_GET_INST_PROC(instance, DestroyInstance);
-    mFuncs.vkDestroyInstance = vkDestroyInstance;
-    VK_GET_INST_PROC(instance, EnumeratePhysicalDevices);
-    VK_GET_INST_PROC(instance, EnumerateDeviceExtensionProperties);
-    VK_GET_INST_PROC(instance, GetPhysicalDeviceProperties2);
-    VK_GET_INST_PROC(instance, GetPhysicalDeviceExternalSemaphoreProperties);
-    VK_GET_INST_PROC(instance, GetPhysicalDeviceQueueFamilyProperties2);
-    VK_GET_INST_PROC(instance, GetPhysicalDeviceFeatures2);
     VK_GET_INST_PROC(instance, CreateDevice);
+    VK_GET_INST_PROC(instance, DestroyInstance);
+    VK_GET_INST_PROC(instance, EnumerateDeviceExtensionProperties);
+    VK_GET_INST_PROC(instance, EnumeratePhysicalDevices);
+    VK_GET_INST_PROC(instance, GetPhysicalDeviceExternalSemaphoreProperties);
+    VK_GET_INST_PROC(instance, GetPhysicalDeviceFeatures2);
+    VK_GET_INST_PROC(instance, GetPhysicalDeviceMemoryProperties);
+    VK_GET_INST_PROC(instance, GetPhysicalDeviceProperties2);
+    VK_GET_INST_PROC(instance, GetPhysicalDeviceQueueFamilyProperties2);
+    mFuncs.vkDestroyInstance = vkDestroyInstance;
 
     uint32_t physdevCount;
     VK_CHECK(vkEnumeratePhysicalDevices(instance, &physdevCount, nullptr));
@@ -408,44 +446,74 @@ void VulkanInterface::init(bool protectedContent) {
         BAIL("Could not find a graphics queue family");
     }
 
-    uint32_t deviceExtensionCount;
-    VK_CHECK(vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &deviceExtensionCount,
-                                                  nullptr));
-    std::vector<VkExtensionProperties> deviceExtensions(deviceExtensionCount);
-    VK_CHECK(vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &deviceExtensionCount,
-                                                  deviceExtensions.data()));
-
-    std::vector<const char*> enabledDeviceExtensionNames;
-    enabledDeviceExtensionNames.reserve(deviceExtensions.size());
-    for (const auto& devExt : deviceExtensions) {
-        enabledDeviceExtensionNames.push_back(devExt.extensionName);
-    }
-
     mPhysicalDeviceFeatures2 = {};
     mPhysicalDeviceFeatures2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    void** tailPnext = &mPhysicalDeviceFeatures2.pNext;
 
     if (protectedContent) {
-        mProtectedMemoryFeatures = {};
-        mProtectedMemoryFeatures.sType =
-                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES;
-        *tailPnext = &mProtectedMemoryFeatures;
-        tailPnext = &mProtectedMemoryFeatures.pNext;
+        mProtectedMemoryFeatures = {
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES,
+        };
+        prependToChain(&mPhysicalDeviceFeatures2, &mProtectedMemoryFeatures);
     }
 
-    for (const VkExtensionProperties& ext : deviceExtensions) {
-        if (strcmp(ext.extensionName, VK_EXT_DEVICE_FAULT_EXTENSION_NAME) == 0) {
-            mDeviceFaultFeatures = {};
-            mDeviceFaultFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
-            *tailPnext = &mDeviceFaultFeatures;
-            tailPnext = &mDeviceFaultFeatures.pNext;
+    // Query available device extensions
+    uint32_t deviceExtCount;
+    VK_CHECK(vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &deviceExtCount,
+                                                  nullptr));
+    std::vector<VkExtensionProperties> availDeviceExts(deviceExtCount);
+    VK_CHECK(vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &deviceExtCount,
+                                                  availDeviceExts.data()));
 
-            break;
+    // Device extensions that RenderEngine utilizes
+    std::vector<const char*> renderEngineDesiredDevExtNames = {
+            VK_EXT_DEVICE_FAULT_EXTENSION_NAME,
+            VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME,
+            VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
+    };
+    const bool tryTrackingVulkanGpuMemory =
+            FlagManager::getInstance().renderengine_track_vulkan_gpu_memory();
+    if (tryTrackingVulkanGpuMemory) {
+        renderEngineDesiredDevExtNames.push_back(VK_EXT_DEVICE_MEMORY_REPORT_EXTENSION_NAME);
+    }
+    // Helper to check whether an extension should be enabled
+    auto shouldEnableExtension = [renderEngineDesiredDevExtNames](const char* extensionName) {
+        for (const auto& renderEngineDevExtName : renderEngineDesiredDevExtNames) {
+            if (!strcmp(renderEngineDevExtName, extensionName)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // Add any requested and available extensions to the list of enabled extensions
+    std::vector<const char*> enabledDeviceExtensionNames;
+    enabledDeviceExtensionNames.reserve(availDeviceExts.size());
+    for (const auto& devExt : availDeviceExts) {
+        if (shouldEnableExtension(devExt.extensionName)) {
+            enabledDeviceExtensionNames.push_back(devExt.extensionName);
+
+            // Initialize device fault extension attributes if VK_EXT_DEVICE_FAULT is found
+            if (!strcmp(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, devExt.extensionName)) {
+                mDeviceFaultFeatures = {
+                        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT,
+                };
+                prependToChain(&mPhysicalDeviceFeatures2, &mDeviceFaultFeatures);
+                continue;
+            }
+            if (!strcmp(VK_EXT_DEVICE_MEMORY_REPORT_EXTENSION_NAME, devExt.extensionName) &&
+                tryTrackingVulkanGpuMemory) {
+                mMemoryReportFeatures = {
+                        .sType =
+                                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_MEMORY_REPORT_FEATURES_EXT,
+                };
+                prependToChain(&mPhysicalDeviceFeatures2, &mMemoryReportFeatures);
+                continue;
+            }
         }
     }
 
-    // Let Skia add features to be queried.
-    mVulkanFeatures.addFeaturesToQuery(deviceExtensions.data(), deviceExtensions.size(),
+    // After RenderEngine has added its own, allow Skia to add features + device extension
+    // availabilities to be queried.
+    mVulkanFeatures.addFeaturesToQuery(availDeviceExts.data(), availDeviceExts.size(),
                                        mPhysicalDeviceFeatures2);
 
     vkGetPhysicalDeviceFeatures2(physicalDevice, &mPhysicalDeviceFeatures2);
@@ -453,22 +521,46 @@ void VulkanInterface::init(bool protectedContent) {
     // RenderEngine.
     mPhysicalDeviceFeatures2.features.robustBufferAccess = VK_FALSE;
 
-    // Let Skia enable extensions and features.
-    mVulkanFeatures.addFeaturesToEnable(enabledDeviceExtensionNames, mPhysicalDeviceFeatures2);
-
-    mDeviceExtensionNames.reserve(enabledDeviceExtensionNames.size());
-    for (const char* devExt : enabledDeviceExtensionNames) {
-        mDeviceExtensionNames.push_back(devExt);
+    if (tryTrackingVulkanGpuMemory && mMemoryReportFeatures.deviceMemoryReport) {
+        mMemoryTracker = std::make_unique<VulkanMemoryTracker>(/*isLabelTrackingEnabled=*/true,
+                                                               protectedContent,
+                                                               &mPhysicalDeviceMemoryProperties);
+        mMemoryCallbackInfo = {
+                .sType = VK_STRUCTURE_TYPE_DEVICE_DEVICE_MEMORY_REPORT_CREATE_INFO_EXT,
+                .flags = 0,
+                .pfnUserCallback = VulkanMemoryTracker::DeviceMemoryReportCallback,
+                .pUserData = mMemoryTracker.get(),
+        };
+        prependToChain(&mPhysicalDeviceFeatures2, &mMemoryCallbackInfo);
+    } else {
+        // mMemoryTracker still needs to be initialized so that callers don't need to check, but if
+        // !deviceMemoryReport then label tracking is unnecessary.
+        mMemoryTracker = std::make_unique<VulkanMemoryTracker>(/*isLabelTrackingEnabled=*/false,
+                                                               protectedContent,
+                                                               &mPhysicalDeviceMemoryProperties);
     }
+
+    // Let Skia enable extensions and features. Any enabled features will be appended on to
+    // enabledDeviceExtensionNames.
+    mVulkanFeatures.addFeaturesToEnable(enabledDeviceExtensionNames, mPhysicalDeviceFeatures2);
 
     mVulkanExtensions.init(sGetProc, instance, physicalDevice, enabledInstanceExtensionNames.size(),
                            enabledInstanceExtensionNames.data(), enabledDeviceExtensionNames.size(),
                            enabledDeviceExtensionNames.data());
 
+    // Copy extension names to locally-stored list whose lifetime matches that of this class
+    mEnabledDeviceExtNames.reserve(enabledDeviceExtensionNames.size());
+    for (const char* devExt : enabledDeviceExtensionNames) {
+        mEnabledDeviceExtNames.push_back(devExt);
+    }
+    mEnabledInstanceExtNames.reserve(enabledInstanceExtensionNames.size());
+    for (const char* instExt : enabledInstanceExtensionNames) {
+        mEnabledInstanceExtNames.push_back(instExt);
+    }
+
     if (!mVulkanExtensions.hasExtension(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME, 1)) {
         BAIL("Vulkan driver doesn't support external semaphore fd");
     }
-
     if (protectedContent && !mProtectedMemoryFeatures.protectedMemory) {
         BAIL("Protected memory not supported");
     }
@@ -477,10 +569,10 @@ void VulkanInterface::init(bool protectedContent) {
     void* queueNextPtr = nullptr;
 
     VkDeviceQueueGlobalPriorityCreateInfoEXT queuePriorityCreateInfo = {
-            VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
-            nullptr,
+            .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
+            .pNext = nullptr,
             // If queue priority is supported, RE should always have realtime priority.
-            queuePriority,
+            .globalPriority = queuePriority,
     };
 
     if (mVulkanExtensions.hasExtension(VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME, 2)) {
@@ -524,6 +616,8 @@ void VulkanInterface::init(bool protectedContent) {
                                                  (uint32_t)graphicsQueueIndex, 0};
     vkGetDeviceQueue2(device, &deviceQueueInfo2, &graphicsQueue);
 
+    vkGetPhysicalDeviceMemoryProperties(physicalDevice, &mPhysicalDeviceMemoryProperties);
+
     VK_GET_DEV_PROC(device, DeviceWaitIdle);
     VK_GET_DEV_PROC(device, DestroyDevice);
     mFuncs.vkDeviceWaitIdle = vkDeviceWaitIdle;
@@ -550,8 +644,16 @@ void VulkanInterface::init(bool protectedContent) {
     // feature pointers already constructed
     mGrGetProc = sGetProc;
     mIsProtected = protectedContent;
+    mIsProtectedInterfaceRecoverable = protectedInterfaceRecoverable;
+    mIsProtectedInTeardown = false;
     // mIsRealtimePriority already initialized by constructor
     // funcs already initialized
+
+    // Assign debug names to underlying GPU memory objects.
+    mMemoryTracker->setVkObjectLabel(mInstance, "VkInstance");
+    mMemoryTracker->setVkObjectLabel(mPhysicalDevice, "VkPhysicalDevice");
+    mMemoryTracker->setVkObjectLabel(mDevice, "VkDevice");
+    mMemoryTracker->setVkObjectLabel(mQueue, "VkQueue");
 
     const nsecs_t timeAfter = systemTime();
     const float initTimeMs = static_cast<float>(timeAfter - timeBefore) / 1.0E6;
@@ -567,6 +669,9 @@ bool VulkanInterface::takeOwnership() {
 }
 
 void VulkanInterface::teardown() {
+    // Release VMA resources before destroying any Vulkan objects.
+    mSkiaVma.reset();
+
     // Core resources that must be destroyed using Vulkan functions.
     if (mDevice != VK_NULL_HANDLE) {
         mFuncs.vkDeviceWaitIdle(mDevice);
@@ -593,11 +698,21 @@ void VulkanInterface::teardown() {
     mPhysicalDeviceFeatures2 = {};
     mProtectedMemoryFeatures = {};
     mDeviceFaultFeatures = {};
+    mMemoryReportFeatures = {};
+    mMemoryCallbackInfo = {};
 
     mFuncs = VulkanFuncs();
 
-    mInstanceExtensionNames.clear();
-    mDeviceExtensionNames.clear();
+    mEnabledInstanceExtNames.clear();
+    mEnabledDeviceExtNames.clear();
+
+    // Destroy VulkanMemoryTracker after any possibility of other GPU frees causing callbacks.
+    mMemoryTracker.reset();
+}
+
+void VulkanInterface::setProtectedInTeardown() {
+     mIsProtectedInTeardown = true;
+     mInitialized = false;
 }
 
 void VulkanInterface::appendVulkanInfoToDump(std::string& result) const {
@@ -612,17 +727,25 @@ void VulkanInterface::appendVulkanInfoToDump(std::string& result) const {
                   VK_VERSION_PATCH(mPhysicalDeviceProperties.apiVersion));
     StringAppendF(&result, "]\n");
 
-    StringAppendF(&result, "Instance extensions: [\n");
-    for (const auto& name : mInstanceExtensionNames) {
+    StringAppendF(&result, "Enabled instance extensions: [%s",
+                  mEnabledInstanceExtNames.empty() ? "" : "\n");
+    for (const auto& name : mEnabledInstanceExtNames) {
         StringAppendF(&result, "  %s\n", name.c_str());
     }
     StringAppendF(&result, "]\n");
 
-    StringAppendF(&result, "Device extensions: [\n");
-    for (const auto& name : mDeviceExtensionNames) {
+    StringAppendF(&result, "Enabled device extensions: [%s",
+                  mEnabledDeviceExtNames.empty() ? "" : "\n");
+    for (const auto& name : mEnabledDeviceExtNames) {
         StringAppendF(&result, "  %s\n", name.c_str());
     }
     StringAppendF(&result, "]\n");
+}
+
+void VulkanInterface::appendMemoryReportToDump(std::string& result) const {
+    if (isInitialized() && FlagManager::getInstance().renderengine_track_vulkan_gpu_memory()) {
+        mMemoryTracker->appendMemoryReportToDump(result, mSkiaVma.get());
+    }
 }
 
 } // namespace skia

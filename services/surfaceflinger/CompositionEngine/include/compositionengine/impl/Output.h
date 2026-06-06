@@ -105,9 +105,9 @@ public:
     GpuCompositionResult prepareFrameAsync() override;
     void devOptRepaintFlash(const CompositionRefreshArgs&) override;
     void finishFrame(GpuCompositionResult&&) override;
-    std::optional<base::unique_fd> composeSurfaces(const Region&,
-                                                   std::shared_ptr<renderengine::ExternalTexture>,
-                                                   base::unique_fd&) override;
+    base::expected<base::unique_fd, status_t> composeSurfaces(const Region&,
+                                                             std::shared_ptr<renderengine::ExternalTexture>,
+                                                             base::unique_fd&) override;
     void presentFrameAndReleaseLayers(bool flushEvenWhenDisabled) override;
     void renderCachedSets(const CompositionRefreshArgs&) override;
     void cacheClientCompositionRequests(uint32_t) override;
@@ -123,6 +123,7 @@ public:
     bool plannerEnabled() const { return mPlanner != nullptr; }
     bool plannerTexturePoolEnabled() const override;
     virtual bool anyLayersRequireClientComposition() const;
+    virtual size_t numLayersRequiringClientComposition() const;
     virtual void updateProtectedContentState();
     virtual bool dequeueRenderBuffer(base::unique_fd*,
                                      std::shared_ptr<renderengine::ExternalTexture>*);
@@ -140,7 +141,7 @@ protected:
     bool chooseCompositionStrategy(
             std::optional<android::HWComposer::DeviceRequestedChanges>*) override {
         return true;
-    };
+    }
     void applyCompositionStrategy(const std::optional<DeviceRequestedChanges>&) override{};
     bool getSkipColorTransform() const override;
     compositionengine::Output::FrameFences presentFrame() override;
@@ -156,7 +157,6 @@ protected:
     void setHintSessionGpuFence(std::unique_ptr<FenceTime>&& gpuFence) override;
     void setHintSessionRequiresRenderEngine(bool requiresRenderEngine) override;
     bool isPowerHintSessionEnabled() override;
-    bool isPowerHintSessionGpuReportingEnabled() override;
     bool hasPictureProcessing() const override;
     int32_t getMaxLayerPictureProfiles() const override;
     void applyPictureProfile() override;
@@ -201,6 +201,7 @@ private:
 
     bool mPredictCompositionStrategy = false;
     bool mOffloadPresent = false;
+    bool mRecomposeUnprotected = false;
 
     // Whether the content must be recomposed this frame.
     bool mMustRecompose = false;
@@ -283,7 +284,7 @@ std::shared_ptr<BaseOutput> createOutputTemplated(const CompositionEngine& compo
         // Note: This is declared as a private virtual non-override so it can be
         // an override implementation in the unit tests, but otherwise is not an
         // accessible override for the normal implementation.
-        virtual void injectOutputLayerForTest(std::unique_ptr<OutputLayer> outputLayer) {
+        void injectOutputLayerForTest(std::unique_ptr<OutputLayer> outputLayer) {
             mCurrentOutputLayersOrderedByZ.emplace_back(std::move(outputLayer));
         }
 

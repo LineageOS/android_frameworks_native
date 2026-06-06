@@ -45,8 +45,15 @@ std::pair<std::optional<uint32_t>, std::unique_ptr<InputEvent>> FakeInputReceive
     status_t status = WOULD_BLOCK;
     while (status == WOULD_BLOCK) {
         InputEvent* rawEventPtr = nullptr;
-        status = mConsumer.consume(&mEventFactory, /*consumeBatches=*/true, -1, &consumeSeq,
-                                   &rawEventPtr);
+        auto [result, unfinishedInputMessages] =
+                mConsumer.consume(&mEventFactory, /*consumeBatches=*/true, -1, &consumeSeq,
+                                  &rawEventPtr);
+        if (result.has_value()) {
+            status = OK;
+        } else {
+            status = result.error();
+        }
+
         event = std::unique_ptr<InputEvent>(rawEventPtr);
         std::chrono::duration elapsed = std::chrono::steady_clock::now() - start;
         if (elapsed > timeout) {
@@ -211,6 +218,21 @@ void FakeInputReceiver::consumeDragEvent(bool isExiting, float x, float y) {
     EXPECT_EQ(y, dragEvent.getY());
 }
 
+void FakeInputReceiver::consumeDragEvent(const ::testing::Matcher<DragEvent>& matcher) {
+    std::unique_ptr<InputEvent> event = consume(CONSUME_TIMEOUT_EVENT_EXPECTED);
+    if (event == nullptr) {
+        FAIL() << mName << ": expected a DragEvent, but didn't get one.";
+        return;
+    }
+
+    if (event->getType() != InputEventType::DRAG) {
+        FAIL() << mName << ": expected a DragEvent, got " << *event;
+        return;
+    }
+    const auto dragEvent = std::unique_ptr<DragEvent>(static_cast<DragEvent*>(event.release()));
+    ASSERT_THAT(*dragEvent, matcher);
+}
+
 void FakeInputReceiver::consumeTouchModeEvent(bool inTouchMode) {
     std::unique_ptr<InputEvent> event = consume(CONSUME_TIMEOUT_EVENT_EXPECTED);
     ASSERT_NE(nullptr, event) << mName.c_str() << ": consumer should have returned non-NULL event.";
@@ -252,11 +274,11 @@ void FakeInputReceiver::assertNoEvents(std::chrono::milliseconds timeout) {
 }
 
 sp<IBinder> FakeInputReceiver::getToken() {
-    return mConsumer.getChannel()->getConnectionToken();
+    return mConsumer.getInputChannelToken();
 }
 
 int FakeInputReceiver::getChannelFd() {
-    return mConsumer.getChannel()->getFd();
+    return mConsumer.getInputChannelFd();
 }
 
 // --- FakeWindowHandle ---
@@ -303,6 +325,7 @@ sp<FakeWindowHandle> FakeWindowHandle::clone(ui::LogicalDisplayId displayId) {
     handle->mInfo.displayId = displayId;
     handle->mInfo.id = sId++;
     handle->mInputReceiver = mInputReceiver;
+    handle->mInfo.setInputConfig(InputConfig::CLONE, true);
     return handle;
 }
 

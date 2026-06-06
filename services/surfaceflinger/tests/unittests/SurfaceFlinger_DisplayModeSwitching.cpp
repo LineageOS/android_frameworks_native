@@ -42,24 +42,7 @@ namespace {
 using android::hardware::graphics::composer::V2_4::Error;
 using android::hardware::graphics::composer::V2_4::VsyncPeriodChangeTimeline;
 
-MATCHER_P2(ModeSettledTo, dmc, modeId, "") {
-    const auto displayId = arg->getPhysicalId();
-
-    if (const auto desiredOpt = dmc->getDesiredMode(displayId)) {
-        *result_listener << "Unsettled desired mode "
-                         << ftl::to_underlying(desiredOpt->mode.modePtr->getId());
-        return false;
-    }
-
-    if (dmc->getActiveMode(displayId).modePtr->getId() != modeId) {
-        *result_listener << "Settled to unexpected active mode " << ftl::to_underlying(modeId);
-        return false;
-    }
-
-    return true;
-}
-
-MATCHER_P2(ModeSwitchingTo, flinger, modeId, "") {
+MATCHER_P2(HasDesiredMode, flinger, modeId, "") {
     const auto displayId = arg->getPhysicalId();
     auto& dmc = flinger->mutableDisplayModeController();
 
@@ -83,16 +66,54 @@ MATCHER_P2(ModeSwitchingTo, flinger, modeId, "") {
     return true;
 }
 
+MATCHER_P2(HasPendingMode, flinger, modeId, "") {
+    const auto displayId = arg->getPhysicalId();
+    auto& dmc = flinger->mutableDisplayModeController();
+
+    ftl::FakeGuard guard(kMainThreadContext);
+
+    if (!dmc.getPendingMode(displayId)) {
+        *result_listener << "No pending mode";
+        return false;
+    }
+
+    if (dmc.getPendingMode(displayId)->mode.modePtr->getId() != modeId) {
+        *result_listener << "Unexpected pending mode " << ftl::to_underlying(modeId);
+        return false;
+    }
+
+    return true;
+}
+
+MATCHER_P2(HasActiveMode, dmc, modeId, "") {
+    const auto displayId = arg->getPhysicalId();
+
+    if (const auto desiredOpt = dmc->getDesiredMode(displayId)) {
+        *result_listener << "Unsettled desired mode "
+                         << ftl::to_underlying(desiredOpt->mode.modePtr->getId());
+        return false;
+    }
+
+    ftl::FakeGuard guard(kMainThreadContext);
+
+    if (const auto pendingOpt = dmc->getPendingMode(displayId)) {
+        *result_listener << "Unsettled pending mode "
+                         << ftl::to_underlying(pendingOpt->mode.modePtr->getId());
+        return false;
+    }
+
+    if (dmc->getActiveMode(displayId)->modePtr->getId() != modeId) {
+        *result_listener << "Settled to unexpected active mode " << ftl::to_underlying(modeId);
+        return false;
+    }
+
+    return true;
+}
+
 class DisplayModeSwitchingTest : public DisplayTransactionTest {
 public:
     void SetUp() override {
-        injectFakeBufferQueueFactory();
-        injectFakeNativeWindowSurfaceFactory();
-
         PrimaryDisplayVariant::setupHwcHotplugCallExpectations(this);
-        PrimaryDisplayVariant::setupFramebufferConsumerBufferQueueCallExpectations(this);
-        PrimaryDisplayVariant::setupFramebufferProducerBufferQueueCallExpectations(this);
-        PrimaryDisplayVariant::setupNativeWindowSurfaceCreationCallExpectations(this);
         PrimaryDisplayVariant::setupHwcGetActiveConfigCallExpectations(this);
 
         auto selectorPtr = std::make_shared<scheduler::RefreshRateSelector>(kModes, kModeId60);
@@ -163,6 +184,14 @@ protected:
 
     auto& dmc() { return mFlinger.mutableDisplayModeController(); }
 
+    template <typename... Args>
+    void setDesiredDisplayModeSpecs(const sp<DisplayDevice>& display, const Args&... args) {
+        EXPECT_EQ(NO_ERROR,
+                  mFlinger.setDesiredDisplayModeSpecs(
+                          mock::createDisplayModeSpecs(display->getDisplayToken().promote(),
+                                                       args...)));
+    }
+
     sp<DisplayDevice> mDisplay, mOuterDisplay;
     PhysicalDisplayId mDisplayId;
 
@@ -178,26 +207,20 @@ protected:
     static inline const DisplayModePtr kMode90 = createDisplayMode(kModeId90, 90_Hz, 1);
     static inline const DisplayModePtr kMode120 = createDisplayMode(kModeId120, 120_Hz, 2);
 
-    static constexpr ui::Size kResolution4K{3840, 2160};
-    static constexpr ui::Size kResolution8K{7680, 4320};
-
     static inline const DisplayModePtr kMode90_4K =
-            createDisplayMode(kModeId90_4K, 90_Hz, 3, kResolution4K);
+            createDisplayMode(kModeId90_4K, 90_Hz, 3, mock::kResolution4K);
     static inline const DisplayModePtr kMode60_8K =
-            createDisplayMode(kModeId60_8K, 60_Hz, 4, kResolution8K);
+            createDisplayMode(kModeId60_8K, 60_Hz, 4, mock::kResolution8K);
 
     static inline const DisplayModes kModes =
             makeModes(kMode60, kMode90, kMode120, kMode90_4K, kMode60_8K);
 
     void setupChangeRefreshRateTests(bool allowGroupSwitching = false) {
-        EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId60));
+        EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId60));
 
-        EXPECT_EQ(NO_ERROR,
-                  mFlinger.setDesiredDisplayModeSpecs(
-                          mDisplay->getDisplayToken().promote(),
-                          mock::createDisplayModeSpecs(kModeId90, 120_Hz, allowGroupSwitching)));
+        setDesiredDisplayModeSpecs(mDisplay, kModeId90, 120_Hz, allowGroupSwitching);
 
-        EXPECT_THAT(mDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
+        EXPECT_THAT(mDisplay, HasDesiredMode(&mFlinger, kModeId90));
 
         // Verify that next commit will call setActiveConfigWithConstraints in HWC
         const VsyncPeriodChangeTimeline timeline{.refreshRequired = true};
@@ -206,25 +229,19 @@ protected:
         mFlinger.commit();
         Mock::VerifyAndClearExpectations(mComposer);
 
-        EXPECT_THAT(mDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
+        EXPECT_THAT(mDisplay, HasPendingMode(&mFlinger, kModeId90));
     }
 
     void setupChangeRefreshRateOnTwoDisplays(sp<DisplayDevice> innerDisplay,
                                              sp<DisplayDevice> outerDisplay) {
-        EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-        EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId120));
+        EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+        EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 
-        EXPECT_EQ(NO_ERROR,
-                  mFlinger.setDesiredDisplayModeSpecs(innerDisplay->getDisplayToken().promote(),
-                                                      mock::createDisplayModeSpecs(kModeId90,
-                                                                                   120_Hz, true)));
-        EXPECT_EQ(NO_ERROR,
-                  mFlinger.setDesiredDisplayModeSpecs(outerDisplay->getDisplayToken().promote(),
-                                                      mock::createDisplayModeSpecs(kModeId60, 60_Hz,
-                                                                                   true)));
+        setDesiredDisplayModeSpecs(innerDisplay, kModeId90, 120_Hz, true);
+        setDesiredDisplayModeSpecs(outerDisplay, kModeId60, 60_Hz, true);
 
-        EXPECT_THAT(innerDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
-        EXPECT_THAT(outerDisplay, ModeSwitchingTo(&mFlinger, kModeId60));
+        EXPECT_THAT(innerDisplay, HasDesiredMode(&mFlinger, kModeId90));
+        EXPECT_THAT(outerDisplay, HasDesiredMode(&mFlinger, kModeId60));
 
         // Verify that next commit will call setActiveConfigWithConstraints in HWC
         // and complete the mode change.
@@ -238,7 +255,6 @@ void DisplayModeSwitchingTest::setupScheduler(
         std::shared_ptr<scheduler::RefreshRateSelector> selectorPtr) {
     auto eventThread = std::make_unique<mock::EventThread>();
     mAppEventThread = eventThread.get();
-    auto sfEventThread = std::make_unique<mock::EventThread>();
 
     auto vsyncController = std::make_unique<mock::VsyncController>();
     auto vsyncTracker = std::make_shared<mock::VSyncTracker>();
@@ -252,60 +268,29 @@ void DisplayModeSwitchingTest::setupScheduler(
                     TestableSurfaceFlinger::FakeHwcDisplayInjector::DEFAULT_VSYNC_PERIOD)));
     EXPECT_CALL(*vsyncTracker, nextAnticipatedVSyncTimeFrom(_, _)).WillRepeatedly(Return(0));
     mFlinger.setupScheduler(std::move(vsyncController), std::move(vsyncTracker),
-                            std::move(eventThread), std::move(sfEventThread),
-                            std::move(selectorPtr),
+                            std::move(eventThread), std::move(selectorPtr),
                             TestableSurfaceFlinger::SchedulerCallbackImpl::kNoOp);
 }
 
 TEST_F(DisplayModeSwitchingTest, changeRefreshRateWithRefreshRequired) {
-    SET_FLAG_FOR_TEST(flags::unify_refresh_rate_callbacks, false);
     EXPECT_NO_FATAL_FAILURE(setupChangeRefreshRateTests());
 
     // Verify that the next commit will complete the mode change and send
-    // a onModeChanged event to the framework.
+    // a onModeAndFrameRateOverridesChanged event to the framework.
     EXPECT_CALL(*mAppEventThread,
-                onModeChanged(scheduler::FrameRateMode{90_Hz, ftl::as_non_null(kMode90)}, _));
+                onModeAndFrameRateOverridesChanged(_,
+                                                   scheduler::FrameRateMode{90_Hz,
+                                                                            ftl::as_non_null(
+                                                                                    kMode90)},
+                                                   _, _, _));
 
     mFlinger.commit();
     Mock::VerifyAndClearExpectations(mAppEventThread);
 
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId90));
+    EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId90));
 }
 
 TEST_F(DisplayModeSwitchingTest, changeRefreshRateWithoutRefreshRequired) {
-    SET_FLAG_FOR_TEST(flags::unify_refresh_rate_callbacks, false);
-    EXPECT_NO_FATAL_FAILURE(setupChangeRefreshRateTests(true));
-
-    EXPECT_CALL(*mAppEventThread,
-                onModeChanged(scheduler::FrameRateMode{90_Hz, ftl::as_non_null(kMode90)}, _));
-
-    mFlinger.commit();
-
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId90));
-}
-
-TEST_F(DisplayModeSwitchingTest, changeRefreshRateWithRefreshRequired_unifyRefreshRateCallbacks) {
-    SET_FLAG_FOR_TEST(flags::unify_refresh_rate_callbacks, true);
-    EXPECT_NO_FATAL_FAILURE(setupChangeRefreshRateTests());
-
-    // Verify that the next commit will complete the mode change and send
-    // a onModeChanged event to the framework.
-    EXPECT_CALL(*mAppEventThread,
-                onModeAndFrameRateOverridesChanged(_,
-                                                   scheduler::FrameRateMode{90_Hz,
-                                                                            ftl::as_non_null(
-                                                                                    kMode90)},
-                                                   _, _));
-
-    mFlinger.commit();
-    Mock::VerifyAndClearExpectations(mAppEventThread);
-
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId90));
-}
-
-TEST_F(DisplayModeSwitchingTest,
-       changeRefreshRateWithoutRefreshRequired_unifyRefreshRateCallbacks) {
-    SET_FLAG_FOR_TEST(flags::unify_refresh_rate_callbacks, true);
     EXPECT_NO_FATAL_FAILURE(setupChangeRefreshRateTests(true));
 
     EXPECT_CALL(*mAppEventThread,
@@ -313,84 +298,66 @@ TEST_F(DisplayModeSwitchingTest,
                                                    scheduler::FrameRateMode{90_Hz,
                                                                             ftl::as_non_null(
                                                                                     kMode90)},
-                                                   _, _));
+                                                   _, _, _));
 
     mFlinger.commit();
 
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId90));
+    EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId90));
 }
 
 TEST_F(DisplayModeSwitchingTest, changeRefreshRateOnTwoDisplaysWithoutRefreshRequired) {
-    SET_FLAG_FOR_TEST(flags::unify_refresh_rate_callbacks, false);
     const auto [innerDisplay, outerDisplay] = injectOuterDisplay();
     EXPECT_NO_FATAL_FAILURE(setupChangeRefreshRateOnTwoDisplays(innerDisplay, outerDisplay));
 
-    EXPECT_CALL(*mAppEventThread, onModeChanged(_, _)).Times(2);
+    EXPECT_CALL(*mAppEventThread, onModeAndFrameRateOverridesChanged(_, _, _, _, _)).Times(2);
 
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId90));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 }
 
-TEST_F(DisplayModeSwitchingTest,
-       changeRefreshRateOnTwoDisplaysWithoutRefreshRequired_unifyRefreshRateCallbacks) {
-    SET_FLAG_FOR_TEST(flags::unify_refresh_rate_callbacks, true);
-    const auto [innerDisplay, outerDisplay] = injectOuterDisplay();
-    EXPECT_NO_FATAL_FAILURE(setupChangeRefreshRateOnTwoDisplays(innerDisplay, outerDisplay));
-
-    EXPECT_CALL(*mAppEventThread, onModeAndFrameRateOverridesChanged(_, _, _, _)).Times(2);
-
-    mFlinger.commit();
-
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId60));
+TEST_F(DisplayModeSwitchingTest, errorsOnInvalidDisplay) {
+    static const std::string kDisplayName("fakeDisplay");
+    sp<IBinder> displayToken = mFlinger.createVirtualDisplay(kDisplayName, /*isSecure=*/false);
+    gui::DisplayModeSpecs specs = mock::createDisplayModeSpecs(displayToken, kModeId60, 60_Hz);
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs), NAME_NOT_FOUND);
 }
 
 TEST_F(DisplayModeSwitchingTest, twoConsecutiveSetDesiredDisplayModeSpecs) {
     // Test that if we call setDesiredDisplayModeSpecs while a previous mode change
     // is still being processed the later call will be respected.
 
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId60));
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(mDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId90, 120_Hz)));
+    setDesiredDisplayModeSpecs(mDisplay, kModeId90, 120_Hz);
 
     const VsyncPeriodChangeTimeline timeline{.refreshRequired = true};
     EXPECT_SET_ACTIVE_CONFIG(kInnerDisplayHwcId, kModeId90);
 
     mFlinger.commit();
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(mDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId120,
-                                                                               180_Hz)));
-
-    EXPECT_THAT(mDisplay, ModeSwitchingTo(&mFlinger, kModeId120));
+    setDesiredDisplayModeSpecs(mDisplay, kModeId120, 180_Hz);
+    EXPECT_THAT(mDisplay, HasDesiredMode(&mFlinger, kModeId120));
 
     EXPECT_SET_ACTIVE_CONFIG(kInnerDisplayHwcId, kModeId120);
 
     mFlinger.commit();
 
-    EXPECT_THAT(mDisplay, ModeSwitchingTo(&mFlinger, kModeId120));
+    EXPECT_THAT(mDisplay, HasPendingMode(&mFlinger, kModeId120));
 
     mFlinger.commit();
 
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId120));
+    EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId120));
 }
 
 TEST_F(DisplayModeSwitchingTest, changeResolutionWithoutRefreshRequired) {
     SET_FLAG_FOR_TEST(flags::synced_resolution_switch, false);
 
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId60));
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(mDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId90_4K,
-                                                                               120_Hz)));
-
-    EXPECT_THAT(mDisplay, ModeSwitchingTo(&mFlinger, kModeId90_4K));
+    setDesiredDisplayModeSpecs(mDisplay, kModeId90_4K, 120_Hz);
+    EXPECT_THAT(mDisplay, HasDesiredMode(&mFlinger, kModeId90_4K));
 
     // Verify that next commit will call setActiveConfigWithConstraints in HWC
     // and complete the mode change.
@@ -400,59 +367,46 @@ TEST_F(DisplayModeSwitchingTest, changeResolutionWithoutRefreshRequired) {
     EXPECT_CALL(*mAppEventThread, onHotplugReceived(mDisplayId, true));
 
     // Override expectations set up by PrimaryDisplayVariant.
-    EXPECT_CALL(*mConsumer,
-                setDefaultBufferSize(static_cast<uint32_t>(kResolution4K.getWidth()),
-                                     static_cast<uint32_t>(kResolution4K.getHeight())))
-            .WillOnce(Return(NO_ERROR));
-    EXPECT_CALL(*mConsumer, consumerConnect(_, false)).WillOnce(Return(NO_ERROR));
     EXPECT_CALL(*mComposer, setClientTargetSlotCount(_)).WillOnce(Return(hal::Error::NONE));
-
-    // Create a new native surface to be used by the recreated display.
-    mNativeWindowSurface = nullptr;
-    injectFakeNativeWindowSurfaceFactory();
-    PrimaryDisplayVariant::setupNativeWindowSurfaceCreationCallExpectations(this);
 
     mFlinger.commit();
 
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId90_4K));
+    EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId90_4K));
 }
 
 TEST_F(DisplayModeSwitchingTest, changeResolutionSynced) {
     SET_FLAG_FOR_TEST(flags::synced_resolution_switch, true);
 
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId60));
 
     // PrimaryDisplayVariant has a 4K size, so switch to 8K.
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(mDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId60_8K,
-                                                                               60_Hz)));
+    setDesiredDisplayModeSpecs(mDisplay, kModeId60_8K, 60_Hz);
 
-    EXPECT_THAT(mDisplay, ModeSwitchingTo(&mFlinger, kModeId60_8K));
+    EXPECT_THAT(mDisplay, HasDesiredMode(&mFlinger, kModeId60_8K));
 
     // The mode should not be set until the commit that resizes the display.
     mFlinger.commit();
-    EXPECT_THAT(mDisplay, ModeSwitchingTo(&mFlinger, kModeId60_8K));
+    EXPECT_THAT(mDisplay, HasDesiredMode(&mFlinger, kModeId60_8K));
     mFlinger.commit();
-    EXPECT_THAT(mDisplay, ModeSwitchingTo(&mFlinger, kModeId60_8K));
+    EXPECT_THAT(mDisplay, HasDesiredMode(&mFlinger, kModeId60_8K));
 
     // Set the display size to match the resolution.
     DisplayState state;
     state.what = DisplayState::eDisplaySizeChanged;
     state.token = mDisplay->getDisplayToken().promote();
-    state.width = static_cast<uint32_t>(kResolution8K.width);
-    state.height = static_cast<uint32_t>(kResolution8K.height);
+    state.width = static_cast<uint32_t>(mock::kResolution8K.width);
+    state.height = static_cast<uint32_t>(mock::kResolution8K.height);
 
     // The next commit should set the mode and resize the framebuffer.
     const VsyncPeriodChangeTimeline timeline{.refreshRequired = false};
-    EXPECT_CALL(*mDisplaySurface, resizeBuffers(kResolution8K));
+    EXPECT_CALL(*mDisplaySurface, resizeBuffers(mock::kResolution8K));
     EXPECT_SET_ACTIVE_CONFIG(kInnerDisplayHwcId, kModeId60_8K);
 
     constexpr bool kModeset = true;
     mFlinger.setDisplayStateLocked(state);
     mFlinger.configureAndCommit(kModeset);
 
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId60_8K));
+    EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId60_8K));
 }
 
 TEST_F(DisplayModeSwitchingTest, innerXorOuterDisplay) {
@@ -461,25 +415,20 @@ TEST_F(DisplayModeSwitchingTest, innerXorOuterDisplay) {
     EXPECT_TRUE(innerDisplay->isPoweredOn());
     EXPECT_FALSE(outerDisplay->isPoweredOn());
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId120));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 
     mFlinger.setPhysicalDisplayPowerMode(outerDisplay, hal::PowerMode::OFF);
     mFlinger.setPhysicalDisplayPowerMode(innerDisplay, hal::PowerMode::ON);
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId120));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(innerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId90, 120_Hz)));
+    setDesiredDisplayModeSpecs(innerDisplay, kModeId90, 120_Hz);
+    setDesiredDisplayModeSpecs(outerDisplay, kModeId60, 120_Hz);
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(outerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId60, 120_Hz)));
-
-    EXPECT_THAT(innerDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSwitchingTo(&mFlinger, kModeId60));
+    EXPECT_THAT(innerDisplay, HasDesiredMode(&mFlinger, kModeId90));
+    EXPECT_THAT(outerDisplay, HasDesiredMode(&mFlinger, kModeId60));
 
     const VsyncPeriodChangeTimeline timeline{.refreshRequired = true};
     EXPECT_SET_ACTIVE_CONFIG(kInnerDisplayHwcId, kModeId90);
@@ -487,36 +436,34 @@ TEST_F(DisplayModeSwitchingTest, innerXorOuterDisplay) {
 
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSwitchingTo(&mFlinger, kModeId60));
+    EXPECT_THAT(innerDisplay, HasPendingMode(&mFlinger, kModeId90));
+    EXPECT_THAT(outerDisplay, HasPendingMode(&mFlinger, kModeId60));
 
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId90));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 
     mFlinger.setPhysicalDisplayPowerMode(innerDisplay, hal::PowerMode::OFF);
     mFlinger.setPhysicalDisplayPowerMode(outerDisplay, hal::PowerMode::ON);
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId90));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(innerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId60, 120_Hz)));
+    setDesiredDisplayModeSpecs(innerDisplay, kModeId60, 120_Hz);
 
-    EXPECT_THAT(innerDisplay, ModeSwitchingTo(&mFlinger, kModeId60));
+    EXPECT_THAT(innerDisplay, HasDesiredMode(&mFlinger, kModeId60));
     EXPECT_SET_ACTIVE_CONFIG(kInnerDisplayHwcId, kModeId60);
 
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSwitchingTo(&mFlinger, kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(innerDisplay, HasPendingMode(&mFlinger, kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 }
 
 TEST_F(DisplayModeSwitchingTest, innerAndOuterDisplay) {
@@ -525,25 +472,20 @@ TEST_F(DisplayModeSwitchingTest, innerAndOuterDisplay) {
     EXPECT_TRUE(innerDisplay->isPoweredOn());
     EXPECT_FALSE(outerDisplay->isPoweredOn());
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId120));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 
     mFlinger.setPhysicalDisplayPowerMode(innerDisplay, hal::PowerMode::ON);
     mFlinger.setPhysicalDisplayPowerMode(outerDisplay, hal::PowerMode::ON);
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId120));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(innerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId90, 120_Hz)));
+    setDesiredDisplayModeSpecs(innerDisplay, kModeId90, 120_Hz);
+    setDesiredDisplayModeSpecs(outerDisplay, kModeId60, 120_Hz);
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(outerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId60, 120_Hz)));
-
-    EXPECT_THAT(innerDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSwitchingTo(&mFlinger, kModeId60));
+    EXPECT_THAT(innerDisplay, HasDesiredMode(&mFlinger, kModeId90));
+    EXPECT_THAT(outerDisplay, HasDesiredMode(&mFlinger, kModeId60));
 
     const VsyncPeriodChangeTimeline timeline{.refreshRequired = true};
     EXPECT_SET_ACTIVE_CONFIG(kInnerDisplayHwcId, kModeId90);
@@ -551,24 +493,22 @@ TEST_F(DisplayModeSwitchingTest, innerAndOuterDisplay) {
 
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSwitchingTo(&mFlinger, kModeId60));
+    EXPECT_THAT(innerDisplay, HasPendingMode(&mFlinger, kModeId90));
+    EXPECT_THAT(outerDisplay, HasPendingMode(&mFlinger, kModeId60));
 
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId90));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 }
 
 TEST_F(DisplayModeSwitchingTest, powerOffDuringModeSet) {
     EXPECT_TRUE(mDisplay->isPoweredOn());
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId60));
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(mDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId90, 120_Hz)));
+    setDesiredDisplayModeSpecs(mDisplay, kModeId90, 120_Hz);
 
-    EXPECT_THAT(mDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
+    EXPECT_THAT(mDisplay, HasDesiredMode(&mFlinger, kModeId90));
 
     // Power off the display before the mode has been set.
     mFlinger.setPhysicalDisplayPowerMode(mDisplay, hal::PowerMode::OFF);
@@ -580,11 +520,11 @@ TEST_F(DisplayModeSwitchingTest, powerOffDuringModeSet) {
 
     // Powering off should not abort the mode set.
     EXPECT_FALSE(mDisplay->isPoweredOn());
-    EXPECT_THAT(mDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
+    EXPECT_THAT(mDisplay, HasPendingMode(&mFlinger, kModeId90));
 
     mFlinger.commit();
 
-    EXPECT_THAT(mDisplay, ModeSettledTo(&dmc(), kModeId90));
+    EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId90));
 }
 
 TEST_F(DisplayModeSwitchingTest, powerOffDuringConcurrentModeSet) {
@@ -593,30 +533,26 @@ TEST_F(DisplayModeSwitchingTest, powerOffDuringConcurrentModeSet) {
     EXPECT_TRUE(innerDisplay->isPoweredOn());
     EXPECT_FALSE(outerDisplay->isPoweredOn());
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId120));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 
     mFlinger.setPhysicalDisplayPowerMode(innerDisplay, hal::PowerMode::ON);
     mFlinger.setPhysicalDisplayPowerMode(outerDisplay, hal::PowerMode::ON);
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId120));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 
     // Manually designate the inner display as the pacesetter to prevent pacesetter change when the
     // outer display is powered off. A pacesetter change cancels the refresh rate change on the
     // VsyncModulator which breaks the early phase check in ModeSwitchingTo().
-    mFlinger.scheduler()->designatePacesetterDisplay(innerDisplay->getPhysicalId());
+    ftl::FakeGuard guard(kMainThreadContext);
+    mFlinger.scheduler()->forcePacesetterDisplay(innerDisplay->getPhysicalId());
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(innerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId90, 120_Hz)));
+    setDesiredDisplayModeSpecs(innerDisplay, kModeId90, 120_Hz);
+    setDesiredDisplayModeSpecs(outerDisplay, kModeId60, 120_Hz);
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(outerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId60, 120_Hz)));
-
-    EXPECT_THAT(innerDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSwitchingTo(&mFlinger, kModeId60));
+    EXPECT_THAT(innerDisplay, HasDesiredMode(&mFlinger, kModeId90));
+    EXPECT_THAT(outerDisplay, HasDesiredMode(&mFlinger, kModeId60));
 
     // Power off the outer display before the mode has been set.
     mFlinger.setPhysicalDisplayPowerMode(outerDisplay, hal::PowerMode::OFF);
@@ -628,39 +564,35 @@ TEST_F(DisplayModeSwitchingTest, powerOffDuringConcurrentModeSet) {
     mFlinger.commit();
 
     // Powering off the inactive display should not abort the mode set.
-    EXPECT_THAT(innerDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSwitchingTo(&mFlinger, kModeId60));
+    EXPECT_THAT(innerDisplay, HasPendingMode(&mFlinger, kModeId90));
+    EXPECT_THAT(outerDisplay, HasPendingMode(&mFlinger, kModeId60));
 
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId90));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 
     mFlinger.setPhysicalDisplayPowerMode(innerDisplay, hal::PowerMode::OFF);
     mFlinger.setPhysicalDisplayPowerMode(outerDisplay, hal::PowerMode::ON);
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(outerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId120,
-                                                                               120_Hz)));
+    setDesiredDisplayModeSpecs(outerDisplay, kModeId120, 120_Hz);
+
+    EXPECT_THAT(outerDisplay, HasDesiredMode(&mFlinger, kModeId120));
 
     EXPECT_SET_ACTIVE_CONFIG(kOuterDisplayHwcId, kModeId120);
 
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSwitchingTo(&mFlinger, kModeId120));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId90));
+    EXPECT_THAT(outerDisplay, HasPendingMode(&mFlinger, kModeId120));
 
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId120));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId90));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 }
 
 TEST_F(DisplayModeSwitchingTest, changeRefreshRateTriggersPacesetterChange) {
-    SET_FLAG_FOR_TEST(flags::connected_display, true);
-    SET_FLAG_FOR_TEST(flags::pacesetter_selection, true);
-
     const auto [innerDisplay, outerDisplay] = injectOuterDisplay();
 
     EXPECT_TRUE(innerDisplay->isPoweredOn());
@@ -669,52 +601,113 @@ TEST_F(DisplayModeSwitchingTest, changeRefreshRateTriggersPacesetterChange) {
     ASSERT_EQ(mFlinger.scheduler()->getDisplayPowerMode(innerDisplay->getPhysicalId()),
               hal::PowerMode::ON);
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId120));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 
     mFlinger.setPhysicalDisplayPowerMode(innerDisplay, hal::PowerMode::ON);
     mFlinger.setPhysicalDisplayPowerMode(outerDisplay, hal::PowerMode::ON);
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId120));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(innerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId90, 120_Hz)));
+    setDesiredDisplayModeSpecs(innerDisplay, kModeId90, 120_Hz);
+    setDesiredDisplayModeSpecs(outerDisplay, kModeId60, 120_Hz);
 
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(outerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId60, 120_Hz)));
-
-    EXPECT_THAT(innerDisplay, ModeSwitchingTo(&mFlinger, kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSwitchingTo(&mFlinger, kModeId60));
+    EXPECT_THAT(innerDisplay, HasDesiredMode(&mFlinger, kModeId90));
+    EXPECT_THAT(outerDisplay, HasDesiredMode(&mFlinger, kModeId60));
 
     mFlinger.commit();
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId90));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId60));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId90));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 
     mFlinger.commit();
 
     EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), innerDisplay->getPhysicalId());
 
     // Switch back
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(innerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId60, 120_Hz)));
-
-    EXPECT_EQ(NO_ERROR,
-              mFlinger.setDesiredDisplayModeSpecs(outerDisplay->getDisplayToken().promote(),
-                                                  mock::createDisplayModeSpecs(kModeId90, 120_Hz)));
+    setDesiredDisplayModeSpecs(innerDisplay, kModeId60, 120_Hz);
+    setDesiredDisplayModeSpecs(outerDisplay, kModeId90, 120_Hz);
 
     mFlinger.commit();
     mFlinger.commit();
 
-    EXPECT_THAT(innerDisplay, ModeSettledTo(&dmc(), kModeId60));
-    EXPECT_THAT(outerDisplay, ModeSettledTo(&dmc(), kModeId90));
+    EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
+    EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId90));
 
     EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), outerDisplay->getPhysicalId());
+}
+
+TEST_F(DisplayModeSwitchingTest, updateWorkDuration) {
+    SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
+
+    gui::DisplayModeSpecs specs =
+            mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 60_Hz);
+
+    gui::DisplayModeSpecs::WorkDuration workDuration;
+    workDuration.minSfDurationNanos = 12345;
+    workDuration.maxSfDurationNanos = 54321;
+    workDuration.appDurationNanos = 67890;
+    specs.workDuration = workDuration;
+
+    EXPECT_EQ(NO_ERROR, mFlinger.setDesiredDisplayModeSpecs(specs));
+
+    const auto vsyncConfigSet = mFlinger.scheduler()->getVsyncConfigsForRefreshRate(60_Hz);
+
+    EXPECT_EQ(vsyncConfigSet.late.sfWorkDuration,
+              std::chrono::nanoseconds(workDuration.minSfDurationNanos));
+    EXPECT_EQ(vsyncConfigSet.late.appWorkDuration,
+              std::chrono::nanoseconds(workDuration.appDurationNanos));
+    EXPECT_EQ(vsyncConfigSet.early.sfWorkDuration,
+              std::chrono::nanoseconds(workDuration.maxSfDurationNanos));
+}
+
+TEST_F(DisplayModeSwitchingTest, sameSpecResultsInUnchanged) {
+    SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
+
+    // set display for next part of test.
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(
+                      mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId90,
+                                                   120_Hz)),
+              NO_ERROR);
+
+    mFlinger.commit();
+    mFlinger.commit();
+
+    gui::DisplayModeSpecs specs =
+            mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 60_Hz);
+
+    gui::ISurfaceComposerDefault::ModeSpecsUpdateResult result;
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged);
+
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged);
+}
+
+TEST_F(DisplayModeSwitchingTest, closeSpecResultsInUnchanged) {
+    SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
+
+    // set display for next part of test.
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(
+                      mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId90,
+                                                   120_Hz)),
+              NO_ERROR);
+
+    mFlinger.commit();
+    mFlinger.commit();
+
+    gui::DisplayModeSpecs specs60 =
+            mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 60_Hz);
+    gui::ISurfaceComposerDefault::ModeSpecsUpdateResult result;
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs60, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesChanged);
+
+    gui::DisplayModeSpecs specs59 =
+            mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 61_Hz);
+    EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs59, &result), NO_ERROR);
+    EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged);
 }
 
 } // namespace

@@ -15,6 +15,7 @@ cc_fuzz {
     ],
     host_supported: true,
     static_libs: [
+        "libsensor_aidl-cpp",
         "libsensorserviceaidl",
         "libpermission",
         "android.companion.virtual.virtualdevice_aidl-cpp",
@@ -27,7 +28,6 @@ cc_fuzz {
         "libfakeservicemanager",
         "libcutils",
         "liblog",
-        "libsensor_flags_c_lib",
     ],
     shared_libs: [
         "libaconfig_storage_read_api_cc",

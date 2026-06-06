@@ -15,7 +15,11 @@
  */
 #pragma once
 
+#include <stddef.h>
+
 #include <lib/tipc/tipc_srv.h>
+#include <trusty_ipc.h>
+#include <uapi/trusty_peer_id.h>
 
 #if defined(__cplusplus)
 extern "C" {
@@ -24,14 +28,20 @@ extern "C" {
 struct AIBinder;
 struct ARpcServerTrusty;
 
-struct ARpcServerTrusty* ARpcServerTrusty_newPerSession(struct AIBinder* (*)(const void*, size_t,
-                                                                             char*),
-                                                        char*, void (*)(char*));
-void ARpcServerTrusty_delete(struct ARpcServerTrusty*);
-int ARpcServerTrusty_handleConnect(struct ARpcServerTrusty*, handle_t, const void*, size_t, void**);
-int ARpcServerTrusty_handleMessage(void*);
-void ARpcServerTrusty_handleDisconnect(void*);
-void ARpcServerTrusty_handleChannelCleanup(void*);
+typedef struct AIBinder* (*ARpcServerTrusty_CreateRootCb)(const struct trusty_peer_id* peer,
+                                                          size_t peer_len, void* create_root_arg);
+
+struct ARpcServerTrusty* ARpcServerTrusty_newPerSession(ARpcServerTrusty_CreateRootCb create_root,
+                                                        void* create_root_arg,
+                                                        void (*delete_create_root_arg)(void*));
+void ARpcServerTrusty_delete(struct ARpcServerTrusty* rpcServer);
+
+int ARpcServerTrusty_handleConnect(struct ARpcServerTrusty* rpcServer, handle_t chan,
+                                   const struct trusty_peer_id* peer, size_t peer_len,
+                                   void** ctx_p);
+int ARpcServerTrusty_handleMessage(void* ctx);
+void ARpcServerTrusty_handleDisconnect(void* ctx);
+void ARpcServerTrusty_handleChannelCleanup(void* ctx);
 
 #if defined(__cplusplus)
 }

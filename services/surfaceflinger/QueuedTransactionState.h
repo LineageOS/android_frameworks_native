@@ -36,6 +36,14 @@ enum TraverseBuffersReturnValues {
     DELETE_AND_CONTINUE_TRAVERSAL,
 };
 
+enum class LatchedFenceState {
+    Unset,
+    LatchedSignaled,           // The fence state was signaled when latched
+    LatchedUnsignaled,         // The fence state was unsignaled when latched (latched unsignaled)
+    DelayLatchFenceUnsignaled, // The fence was unsignaled which caused a delay in latching the
+                               // buffer (latched signaled)
+};
+
 // Extends the client side composer state by resolving buffer.
 class ResolvedComposerState : public ComposerState {
 public:
@@ -62,8 +70,8 @@ struct QueuedTransactionState {
                            std::vector<uint64_t> uncacheBufferIds, int64_t postTime,
                            bool hasListenerCallbacks,
                            std::vector<ListenerCallbacks> listenerCallbacks, int originPid,
-                           int originUid, uint64_t transactionId,
-                           std::vector<uint64_t> mergedTransactionIds,
+                           int originUid, gui::Pid callingPidForFrameTimeline,
+                           uint64_t transactionId, std::vector<uint64_t> mergedTransactionIds,
                            std::vector<gui::EarlyWakeupInfo> earlyWakeupInfos,
                            std::vector<gui::TransactionBarrier> transactionBarriers)
           : frameTimelineInfo(frameTimelineInfo),
@@ -80,6 +88,7 @@ struct QueuedTransactionState {
             listenerCallbacks(std::move(listenerCallbacks)),
             originPid(originPid),
             originUid(originUid),
+            callingPidForFrameTimeline(callingPidForFrameTimeline),
             id(transactionId),
             mergedTransactionIds(std::move(mergedTransactionIds)),
             earlyWakeupInfos(std::move(earlyWakeupInfos)),
@@ -110,7 +119,7 @@ struct QueuedTransactionState {
         }
     }
 
-    // TODO(b/185535769): Remove FrameHint. Instead, reset the idle timer (of the relevant physical
+    // TODO: b/430651973 - Remove FrameHint. Instead, reset the idle timer (of the relevant physical
     // display) on the main thread if commit leads to composite. Then, RefreshRateOverlay should be
     // able to setFrameRate once, rather than for each transaction.
     bool isFrameActive() const {
@@ -147,8 +156,10 @@ struct QueuedTransactionState {
     std::vector<ListenerCallbacks> listenerCallbacks;
     int originPid;
     int originUid;
+    gui::Pid callingPidForFrameTimeline = gui::Pid::INVALID;
     uint64_t id;
     bool sentFenceTimeoutWarning = false;
+    LatchedFenceState latchedFenceState = LatchedFenceState::Unset;
     std::vector<uint64_t> mergedTransactionIds;
     std::vector<gui::EarlyWakeupInfo> earlyWakeupInfos;
     std::vector<gui::TransactionBarrier> transactionBarriers;

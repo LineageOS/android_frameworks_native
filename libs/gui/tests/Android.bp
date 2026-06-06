@@ -53,9 +53,12 @@ cc_test {
         "-Wthread-safety",
         // Allow access to buffer queue core private members
         "-DENABLE_BQC_TESTING",
+        "-fexceptions",
+        "-Wno-unused-parameter",
     ],
 
     srcs: [
+        "BitSet_test.cpp",
         "BLASTBufferQueue_test.cpp",
         "BufferItemConsumer_test.cpp",
         "BufferQueue_test.cpp",
@@ -71,12 +74,16 @@ cc_test {
         "FrameRateUtilsTest.cpp",
         "GLTest.cpp",
         "IGraphicBufferProducer_test.cpp",
+        "LayerState_test.cpp",
         "LibGuiMain.cpp", // Custom gtest entrypoint
         "Malicious.cpp",
         "MultiTextureConsumer_test.cpp",
         "RegionSampling_test.cpp",
+        "OoprQueue_test.cpp",
         "StreamSplitter_test.cpp",
         "Surface_test.cpp",
+        "Surface2HGraphicBufferProducer_test.cpp",
+        "Surface2HGraphicBufferProducer10_test.cpp",
         "SurfaceTextureClient_test.cpp",
         "SurfaceTextureFBO_test.cpp",
         "SurfaceTextureGL_test.cpp",
@@ -94,13 +101,12 @@ cc_test {
     ],
 
     shared_libs: [
-        "android.hardware.configstore@1.0",
-        "android.hardware.configstore-utils",
         "libSurfaceFlingerProp",
         "libGLESv1_CM",
         "libgui",
         "libgui_test_server_aidl-cpp",
         "libinput",
+        "libjnigraphics",
         "libnativedisplay",
     ],
 
@@ -112,6 +118,7 @@ cc_test {
 
     static_libs: [
         "libgmock",
+        "libgui_mocks",
     ],
 
     header_libs: ["libsurfaceflinger_headers"],

@@ -20,7 +20,9 @@
 #include "EGL/Loader.h"
 
 #include <android-base/properties.h>
+#include <android/apexsupport.h>
 #include <android/dlext.h>
+#include <com_android_graphics_egl_flags.h>
 #include <cutils/properties.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -35,6 +37,8 @@
 #include "egl_platform_entries.h"
 #include "egl_trace.h"
 #include "egldefs.h"
+
+namespace egl_flags = com::android::graphics::egl::flags;
 
 namespace android {
 
@@ -163,38 +167,66 @@ Loader::~Loader() {
 }
 
 // Check whether the loaded system drivers should be unloaded in order to
-// load ANGLE or the updatable graphics drivers.
-// If ANGLE namespace is set, it means the application is identified to run on top of ANGLE.
-// If updatable graphics driver namespace is set, it means the application is identified to
-// run on top of updatable graphics drivers.
-static bool should_unload_system_driver(egl_connection_t* cnx) {
+// load the driver that the app requests, for example:
+// 1. app requests to use ANGLE in an apk
+// 2. app requests to use an updated driver
+// 3. system driver is not ANGLE, but app requests to use ANGLE
+// 4. system driver is ANGLE, but app requests to use non-ANGLE
+// 5. system driver is ANGLE in vendor partition, but app requests to use ANGLE in system partition
+bool Loader::should_unload_system_driver(egl_connection_t* cnx,
+                                         const std::string& nativeDriverSuffix) {
     // Return false if the system driver has been unloaded once.
     if (cnx->systemDriverUnloaded) {
         return false;
     }
 
-    // Return true if ANGLE namespace is set.
+    // The driver preloaded by the system should never be the driver in the ANGLE apk or updatable
+    // driver apk. If the existing driver is loaded from ANGLE apk or updatable graphics driver apk,
+    // it means it is the driver already loaded once by the current process, and the rest of the
+    // process should keep using the same driver and not unload it.
+    if (cnx->driverInUpdatableApkLoaded) {
+        return false;
+    }
+
+    // Return true if ANGLE namespace is set. It means app requests to use ANGLE packaged in an apk
     android_namespace_t* ns = android::GraphicsEnv::getInstance().getAngleNamespace();
     if (ns) {
         // Unless the default GLES driver is ANGLE and the process should use system ANGLE, since
         // the intended GLES driver is already loaded.
         // This should be updated in a later patch that cleans up namespaces
-        if (!(cnx->angleLoaded && android::GraphicsEnv::getInstance().shouldUseSystemAngle())) {
+        if (!egl_flags::egl_clean_up_angle_name_space()) {
+            if (!(cnx->angleLoaded && android::GraphicsEnv::getInstance().shouldUseSystemAngle())) {
+                return true;
+            }
+        } else {
             return true;
         }
     }
 
     // Return true if app requests to use ANGLE, but ANGLE is not loaded.
-    // Difference with the case above is on devices that don't have an ANGLE apk installed,
-    // ANGLE namespace is not set. In that case if ANGLE in system partition is not loaded,
-    // we should unload the system driver first, and then load ANGLE from system partition.
     if (!cnx->angleLoaded && android::GraphicsEnv::getInstance().shouldUseAngle()) {
         return true;
     }
 
-    // Return true if native GLES drivers should be used and ANGLE is already loaded.
+    // Return true if native GLES drivers should be used and ANGLE is already loaded,
+    // unless the loaded ANGLE is the native driver.
     if (android::GraphicsEnv::getInstance().shouldUseNativeDriver() && cnx->angleLoaded) {
-        return true;
+        if (egl_flags::egl_loader_cache_loaded_driver_suffix()) {
+            if (cnx->driverLoadedSuffix != nativeDriverSuffix) {
+                return true;
+            }
+        } else {
+            return true;
+        }
+    }
+
+    if (egl_flags::egl_loader_cache_loaded_driver_suffix()) {
+        // Return true if app requests to use System ANGLE, but ANGLE in vendor is loaded
+        if (android::GraphicsEnv::getInstance().shouldUseSystemAngle() && cnx->angleLoaded) {
+            if (cnx->driverLoadedSuffix != ANGLE_SUFFIX_VALUE) {
+                return true;
+            }
+        }
     }
 
     // Return true if updated driver namespace is set.
@@ -249,12 +281,24 @@ void* Loader::open(egl_connection_t* cnx) {
     ATRACE_CALL();
     const nsecs_t openTime = systemTime();
 
-    if (cnx->dso && should_unload_system_driver(cnx)) {
+    const std::string nativeDriverSuffix = base::GetProperty(RO_DRIVER_SUFFIX_PROPERTY, "");
+    if (cnx->dso && should_unload_system_driver(cnx, nativeDriverSuffix)) {
         unload_system_driver(cnx);
     }
 
     // If a driver has been loaded, return the driver directly.
     if (cnx->dso) {
+        // ANGLE feature overrides need to be configured for both system services and apps.
+        // However, updateAngleFeatureOverrides() issues Binder calls, which Zygote cannot do.
+        // Instead, take advantage of the fact that Zygote preloads the GLES driver so when
+        // cnx->dso is valid, then Zygote must have completed initialization and this is now
+        // executing as a fork of Zygote (and can issue Binder calls). This allows us to skip
+        // the expensive IsZygote() check on every app launch. Further, cnx->angleLoaded
+        // restricts this to only when ANGLE is the GLES driver for this process.
+        if (cnx->angleLoaded) {
+            android::GraphicsEnv::getInstance().updateAngleFeatureOverrides();
+        }
+
         return cnx->dso;
     }
 
@@ -263,6 +307,11 @@ void* Loader::open(egl_connection_t* cnx) {
     if (android::GraphicsEnv::getInstance().shouldUseAngle()) {
         hnd = attempt_to_load_angle(cnx);
         LOG_ALWAYS_FATAL_IF(!hnd, "Failed to load ANGLE.");
+        if (android::GraphicsEnv::getInstance().getAngleNamespace() != nullptr) {
+            cnx->driverInUpdatableApkLoaded = true;
+        } else if (egl_flags::egl_loader_cache_loaded_driver_suffix()) {
+            cnx->driverLoadedSuffix = ANGLE_SUFFIX_VALUE;
+        }
     }
 
     if (!hnd) {
@@ -273,18 +322,20 @@ void* Loader::open(egl_connection_t* cnx) {
         LOG_ALWAYS_FATAL_IF(android::GraphicsEnv::getInstance().getDriverNamespace() && !hnd,
                             "couldn't find an OpenGL ES implementation from %s",
                             android::GraphicsEnv::getInstance().getDriverPath().c_str());
+        if (android::GraphicsEnv::getInstance().getDriverNamespace() != nullptr) {
+            cnx->driverInUpdatableApkLoaded = true;
+        }
     }
 
     // Attempt to load native GLES drivers specified by ro.hardware.egl if native is selected.
     // If native is selected but fail to load, abort.
     if (!hnd && android::GraphicsEnv::getInstance().shouldUseNativeDriver()) {
-        auto driverSuffix = base::GetProperty(RO_DRIVER_SUFFIX_PROPERTY, "");
-        LOG_ALWAYS_FATAL_IF(driverSuffix.empty(),
+        LOG_ALWAYS_FATAL_IF(nativeDriverSuffix.empty(),
                             "Native GLES driver is selected but not specified in %s",
                             RO_DRIVER_SUFFIX_PROPERTY);
-        hnd = attempt_to_load_system_driver(cnx, driverSuffix.c_str(), true);
+        hnd = attempt_to_load_system_driver(cnx, nativeDriverSuffix.c_str(), true);
         LOG_ALWAYS_FATAL_IF(!hnd, "Native GLES driver is selected but failed to load. %s=%s",
-                            RO_DRIVER_SUFFIX_PROPERTY, driverSuffix.c_str());
+                            RO_DRIVER_SUFFIX_PROPERTY, nativeDriverSuffix.c_str());
     }
 
     // Finally, try to load default driver.
@@ -502,6 +553,22 @@ static void* load_system_driver(const char* kind, const char* suffix, const bool
     void* dso = nullptr;
 
     const bool isSuffixAngle = suffix != nullptr && strcmp(suffix, ANGLE_SUFFIX_VALUE) == 0;
+
+    // When ro.egl.apex is set, load the driver from the APEX.
+    std::string eglApex = android::base::GetProperty("ro.egl.apex", "");
+    if (eglApex != "") {
+        libraryName = libraryName + ".so";
+        dso = AApexSupport_loadLibrary(libraryName.c_str(), eglApex.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (dso == nullptr) {
+            const char* err = dlerror();
+            ALOGE("load_driver(%s) from %s: %s", libraryName.c_str(), eglApex.c_str(),
+                  err ? err : "unknown");
+        } else {
+            ALOGV("loaded %s from %s", libraryName.c_str(), eglApex.c_str());
+        }
+        return dso;
+    }
+
     const std::string absolutePath =
             findLibrary(libraryName, isSuffixAngle ? SYSTEM_LIB_PATH : VENDOR_LIB_EGL_DIR, exact);
     if (absolutePath.empty()) {
@@ -630,6 +697,16 @@ void Loader::attempt_to_init_angle_backend(void* dso, egl_connection_t* cnx) {
         ALOGV("ANGLE GLES library loaded");
         cnx->angleLoaded = true;
         android::GraphicsEnv::getInstance().setDriverToLoad(android::GpuStatsInfo::Driver::ANGLE);
+        // ANGLE feature overrides need to be configured for both system services and apps. This
+        // is normally done in Loader::open() because the Zygote preloads the GL driver.
+        // However, when GL preloading is disabled, it needs to be done on every driver load.
+        // Also, it needs to be done when the system driver is unloaded to (for example) load
+        // ANGLE from an APK, which is safe because the Zygote can never unload the system
+        // driver.
+        if (android::GraphicsEnv::getInstance().isZygoteDisableGlPreload() ||
+            cnx->systemDriverUnloaded) {
+            android::GraphicsEnv::getInstance().updateAngleFeatureOverrides();
+        }
     } else {
         ALOGV("Native GLES library loaded");
         cnx->angleLoaded = false;
@@ -673,6 +750,7 @@ Loader::driver_t* Loader::attempt_to_load_updated_driver(egl_connection_t* cnx) 
 Loader::driver_t* Loader::attempt_to_load_system_driver(egl_connection_t* cnx, const char* suffix,
                                                         const bool exact) {
     ATRACE_CALL();
+
     if (suffix && strcmp(suffix, "angle") == 0) {
         // use system ANGLE driver
         android::GraphicsEnv::getInstance().setDriverToLoad(android::GpuStatsInfo::Driver::ANGLE);
@@ -685,6 +763,9 @@ Loader::driver_t* Loader::attempt_to_load_system_driver(egl_connection_t* cnx, c
     if (dso) {
         initialize_api(dso, cnx, EGL | GLESv1_CM | GLESv2);
         hnd = new driver_t(dso);
+        if (egl_flags::egl_loader_cache_loaded_driver_suffix()) {
+            cnx->driverLoadedSuffix = suffix ? suffix : "";
+        }
         return hnd;
     }
     dso = load_system_driver("EGL", suffix, exact);
@@ -699,6 +780,9 @@ Loader::driver_t* Loader::attempt_to_load_system_driver(egl_connection_t* cnx, c
         dso = load_system_driver("GLESv2", suffix, exact);
         initialize_api(dso, cnx, GLESv2);
         hnd->set(dso, GLESv2);
+        if (egl_flags::egl_loader_cache_loaded_driver_suffix()) {
+            cnx->driverLoadedSuffix = suffix ? suffix : "";
+        }
     }
     return hnd;
 }

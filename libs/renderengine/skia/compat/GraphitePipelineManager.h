@@ -18,6 +18,8 @@
 
 #include <include/gpu/graphite/PrecompileContext.h>
 
+#include "PipelineCallbackHandler.h"
+
 namespace android::renderengine::skia {
 
 using namespace skgpu;
@@ -43,6 +45,35 @@ public:
     // thread-safe in Graphite.
     static void PrecompilePipelines(std::unique_ptr<graphite::PrecompileContext> precompileContext,
                                     RuntimeEffectManager& effectManager);
+
+    // Should be invoked on a thread dedicated to precompilation, as execution may take several
+    // seconds. Drawing work may occur in parallel, as precompilation and drawing operations are
+    // thread-safe in Graphite.
+    // This entry point only precompiles the provided serialized keys.
+    static void PrecompileSerializedKeys(
+            std::unique_ptr<graphite::PrecompileContext> unprotectedPrecompileContext,
+            std::span<const PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys,
+            std::unique_ptr<graphite::PrecompileContext> protectedPrecompileContext,
+            std::span<const PipelineCallbackHandler::SerializedKeyInfo> protectedKeys);
+
+    static bool SentinelFileExists();
+    static bool RemoveSentinelFile();
+
+private:
+    // This will return false if the sentinel file already exists (or if some
+    // other, real failure occurs).
+    static bool CreateSentinelFile();
+
+    friend class PipelineManagerTestUtils;
+    // This allows testing code to create a sentinel file w/o interfering with normal
+    // RenderEngine behavior.
+    static void OverrideSentinelFilename(const std::string& filename); // for testing only
+    // This sets a flag that causes serialized-key-based precompilation to abort w/o
+    // removing the sentinel file.
+    static void SetAbortKeyBasedPrecompile(bool abortKeyBasedPrecompile); // for testing only
+
+    static std::string sSentinelFilename;
+    static bool sAbortKeyBasedPrecompile; // for testing only
 };
 
 } // namespace android::renderengine::skia

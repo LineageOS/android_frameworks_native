@@ -99,6 +99,7 @@ cc_defaults {
         "libasync_safe",
         "libdiskusage",
         "libext2_uuid",
+        "libgmock",
         "libinstalld",
         "libziparchive",
         "liblog",
@@ -206,6 +207,5 @@ cc_fuzz {
         cc: [
             "android-package-manager-team@google.com",
         ],
-        triage_assignee: "waghpawan@google.com",
     },
 }

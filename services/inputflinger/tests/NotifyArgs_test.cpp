@@ -37,14 +37,13 @@ TEST(NotifyMotionArgsTest, TestCopyAssignmentOperator) {
     int32_t deviceId = 7;
     uint32_t source = AINPUT_SOURCE_TOUCHSCREEN;
     ui::LogicalDisplayId displayId = ui::LogicalDisplayId{42};
-    uint32_t policyFlags = POLICY_FLAG_GESTURE;
+    ftl::Flags<PolicyFlag> policyFlags = PolicyFlag::GESTURE;
     int32_t action = AMOTION_EVENT_ACTION_HOVER_MOVE;
     int32_t actionButton = AMOTION_EVENT_BUTTON_PRIMARY;
-    int32_t flags = AMOTION_EVENT_FLAG_WINDOW_IS_OBSCURED;
+    ftl::Flags<MotionFlag> flags = MotionFlag::WINDOW_IS_OBSCURED;
     int32_t metaState = AMETA_SCROLL_LOCK_ON;
     uint32_t buttonState = AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_SECONDARY;
     MotionClassification classification = MotionClassification::DEEP_PRESS;
-    int32_t edgeFlags = AMOTION_EVENT_EDGE_FLAG_TOP;
     uint32_t pointerCount = 2;
     PointerProperties pointerProperties[pointerCount];
     PointerCoords pointerCoords[pointerCount];

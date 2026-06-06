@@ -17,19 +17,26 @@
 #include "EventHub.h"
 
 #include "UinputDevice.h"
+#include "android/keycodes.h"
+#include "linux/input-event-codes.h"
+
+#include <chrono>
+#include <string>
 
 #include <gtest/gtest.h>
 #include <inttypes.h>
+#include <input/KeyCode.h>
 #include <linux/uinput.h>
 #include <log/log.h>
-#include <chrono>
 
 #define TAG "EventHub_test"
 
+using android::KeyCode;
 using android::createUinputDevice;
 using android::EventHub;
 using android::EventHubInterface;
 using android::InputDeviceIdentifier;
+using android::RawDeviceId;
 using android::RawEvent;
 using android::sp;
 using android::UinputHomeKey;
@@ -62,7 +69,7 @@ protected:
     std::unique_ptr<EventHubInterface> mEventHub;
     // We are only going to emulate a single input device currently.
     std::unique_ptr<UinputHomeKey> mKeyboard;
-    int32_t mDeviceId;
+    RawDeviceId mDeviceId;
 
     virtual void SetUp() override {
 #if !defined(__ANDROID__)
@@ -85,8 +92,8 @@ protected:
     /**
      * Return the device id of the created device.
      */
-    int32_t waitForDeviceCreation();
-    void waitForDeviceClose(int32_t deviceId);
+    RawDeviceId waitForDeviceCreation();
+    void waitForDeviceClose(RawDeviceId deviceId);
     void consumeInitialDeviceAddedEvents();
     void assertNoMoreEvents();
     /**
@@ -132,7 +139,7 @@ std::vector<RawEvent> EventHubTest::getEvents(std::optional<size_t> expectedEven
  */
 void EventHubTest::consumeInitialDeviceAddedEvents() {
     std::vector<RawEvent> events = getEvents();
-    std::set<int32_t /*deviceId*/> existingDevices;
+    std::set<RawDeviceId> existingDevices;
     // All of the events should be DEVICE_ADDED type, except the last one.
     for (size_t i = 0; i < events.size() - 1; i++) {
         const RawEvent& event = events[i];
@@ -144,7 +151,7 @@ void EventHubTest::consumeInitialDeviceAddedEvents() {
     EXPECT_EQ(existingDevices.size(), events.size() - 1);
 }
 
-int32_t EventHubTest::waitForDeviceCreation() {
+RawDeviceId EventHubTest::waitForDeviceCreation() {
     // Wait a little longer than usual, to ensure input device has time to be created
     std::vector<RawEvent> events = getEvents(2);
     if (events.size() != 1) {
@@ -154,12 +161,12 @@ int32_t EventHubTest::waitForDeviceCreation() {
     const RawEvent& deviceAddedEvent = events[0];
     EXPECT_EQ(static_cast<int32_t>(EventHubInterface::DEVICE_ADDED), deviceAddedEvent.type);
     InputDeviceIdentifier identifier = mEventHub->getDeviceIdentifier(deviceAddedEvent.deviceId);
-    const int32_t deviceId = deviceAddedEvent.deviceId;
+    const RawDeviceId deviceId = deviceAddedEvent.deviceId;
     EXPECT_EQ(identifier.name, mKeyboard->getName());
     return deviceId;
 }
 
-void EventHubTest::waitForDeviceClose(int32_t deviceId) {
+void EventHubTest::waitForDeviceClose(RawDeviceId deviceId) {
     std::vector<RawEvent> events = getEvents(2);
     ASSERT_EQ(1U, events.size());
     const RawEvent& deviceRemovedEvent = events[0];
@@ -177,7 +184,7 @@ void EventHubTest::assertNoMoreEvents() {
  */
 TEST_F(EventHubTest, DevicesWithMatchingUniqueIdsAreUnique) {
     std::unique_ptr<UinputHomeKey> keyboard2 = createUinputDevice<UinputHomeKey>();
-    int32_t deviceId2;
+    RawDeviceId deviceId2;
     ASSERT_NO_FATAL_FAILURE(deviceId2 = waitForDeviceCreation());
 
     ASSERT_NE(mEventHub->getDeviceIdentifier(mDeviceId).descriptor,
@@ -205,6 +212,61 @@ TEST_F(EventHubTest, InputEvent_TimestampIsMonotonic) {
                 << "Event times are too far apart";
         lastEventTime = event.when; // Ensure all returned events are monotonic
     }
+}
+
+TEST_F(EventHubTest, MapKey) {
+    auto mappedKey = mEventHub->mapKey(mDeviceId, BTN_SOUTH, 0, 0);
+
+    ASSERT_TRUE(mappedKey);
+    ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_A);
+    ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_A);
+    ASSERT_EQ(mappedKey->metaState, 0);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
+
+    mappedKey = mEventHub->mapKey(mDeviceId, BTN_EAST, 0, 0);
+
+    ASSERT_TRUE(mappedKey);
+    ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_B);
+    ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_B);
+    ASSERT_EQ(mappedKey->metaState, 0);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
+}
+
+TEST_F(EventHubTest, MapKey_withKeyRemapping) {
+    mEventHub->setKeyRemapping(mDeviceId,
+                               {{AKEYCODE_BUTTON_A, AKEYCODE_BUTTON_X},
+                                {AKEYCODE_BUTTON_B, AKEYCODE_BUTTON_Y}});
+
+    auto mappedKey = mEventHub->mapKey(mDeviceId, BTN_SOUTH, 0, 0);
+
+    ASSERT_TRUE(mappedKey);
+    ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_X);
+    ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_A);
+    ASSERT_EQ(mappedKey->metaState, 0);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
+
+    mappedKey = mEventHub->mapKey(mDeviceId, BTN_EAST, 0, 0);
+    ASSERT_TRUE(mappedKey);
+    ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_Y);
+    ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_B);
+    ASSERT_EQ(mappedKey->metaState, 0);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
+
+    mEventHub->setKeyRemapping(mDeviceId, {{AKEYCODE_BUTTON_A, AKEYCODE_BUTTON_L1}});
+
+    mappedKey = mEventHub->mapKey(mDeviceId, BTN_SOUTH, 0, 0);
+    ASSERT_TRUE(mappedKey);
+    ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_L1);
+    ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_A);
+    ASSERT_EQ(mappedKey->metaState, 0);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
+
+    mappedKey = mEventHub->mapKey(mDeviceId, BTN_EAST, 0, 0);
+    ASSERT_TRUE(mappedKey);
+    ASSERT_EQ(mappedKey->keyCode, AKEYCODE_BUTTON_B);
+    ASSERT_EQ(mappedKey->originalKeyCode, KeyCode::BUTTON_B);
+    ASSERT_EQ(mappedKey->metaState, 0);
+    ASSERT_EQ(mappedKey->flags, android::ftl::Flags<android::PolicyFlag>{});
 }
 
 // --- BitArrayTest ---
@@ -278,4 +340,29 @@ TEST_F(BitArrayTest, AnyBit_InvalidBitIndex) {
     ASSERT_FALSE(mBitmaskMulti.any(256, 256));
     ASSERT_FALSE(mBitmaskMulti.any(257, 258));
     ASSERT_FALSE(mBitmaskMulti.any(0, 0));
+}
+
+TEST_F(BitArrayTest, DumpSetIndices) {
+    android::BitArray<32> arr;
+    arr.loadFromBuffer({0x80000004UL});
+    ASSERT_EQ("2, 31", arr.dumpSetIndices(", ", [](int i) { return std::to_string(i); }));
+}
+
+TEST_F(BitArrayTest, DumpSetIndices_EmptySet) {
+    android::BitArray<32> empty;
+    empty.loadFromBuffer({0x00000000UL});
+    ASSERT_EQ("<none>", empty.dumpSetIndices(", ", [](int i) { return std::to_string(i); }));
+}
+
+TEST_F(BitArrayTest, ToVector) {
+    android::BitArray<70> bitArray;
+    bitArray.set(1, true);
+    bitArray.set(33, true);
+    bitArray.set(65, true);
+
+    std::vector<uint32_t> vec = bitArray.toVector();
+    ASSERT_EQ(3u, vec.size());
+    EXPECT_EQ(1u << 1, vec[0]);
+    EXPECT_EQ(1u << 1, vec[1]);
+    EXPECT_EQ(1u << 1, vec[2]);
 }

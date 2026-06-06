@@ -20,8 +20,9 @@
 #include <attestation/HmacKeyManager.h>
 #include <cutils/compiler.h>
 #include <inttypes.h>
-#include <string.h>
 #include <optional>
+#include <string>
+#include <string_view>
 
 #include <android-base/file.h>
 #include <android-base/logging.h>
@@ -268,6 +269,12 @@ bool isFromSource(uint32_t source, uint32_t test) {
     return (source & test) == test;
 }
 
+bool isPointerDown(int32_t buttonState) {
+    return buttonState &
+            (AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_SECONDARY |
+             AMOTION_EVENT_BUTTON_TERTIARY);
+}
+
 bool isStylusToolType(ToolType toolType) {
     return toolType == ToolType::STYLUS || toolType == ToolType::ERASER;
 }
@@ -394,15 +401,20 @@ std::ostream& operator<<(std::ostream& out, const InputEvent& event) {
 
 // --- KeyEvent ---
 
-const char* KeyEvent::getLabel(int32_t keyCode) {
+std::optional<std::string_view> KeyEvent::getLabel(int32_t keyCode) {
     return InputEventLookup::getLabelByKeyCode(keyCode);
+}
+
+std::string KeyEvent::getLabelOrCode(int32_t keyCode) {
+    std::optional<std::string_view> label = getLabel(keyCode);
+    return label.has_value() ? std::string(label.value()) : std::to_string(keyCode);
 }
 
 std::optional<int> KeyEvent::getKeyCodeFromLabel(const char* label) {
     return InputEventLookup::getKeyCodeByLabel(label);
 }
 
-void KeyEvent::initialize(int32_t id, int32_t deviceId, uint32_t source,
+void KeyEvent::initialize(int32_t id, DeviceId deviceId, uint32_t source,
                           ui::LogicalDisplayId displayId, std::array<uint8_t, 32> hmac,
                           int32_t action, int32_t flags, int32_t keyCode, int32_t scanCode,
                           int32_t metaState, int32_t repeatCount, nsecs_t downTime,
@@ -446,8 +458,8 @@ const char* KeyEvent::actionToString(int32_t action) {
 std::ostream& operator<<(std::ostream& out, const KeyEvent& event) {
     out << "KeyEvent { action=" << KeyEvent::actionToString(event.getAction());
 
-    out << ", keycode=" << event.getKeyCode() << "(" << KeyEvent::getLabel(event.getKeyCode())
-        << ")";
+    out << ", keycode=" << event.getKeyCode() << "("
+        << KeyEvent::getLabel(event.getKeyCode()).value_or("unknown") << ")";
 
     if (event.getMetaState() != 0) {
         out << ", metaState=" << event.getMetaState();
@@ -581,7 +593,7 @@ bool PointerCoords::operator==(const PointerCoords& other) const {
 
 // --- MotionEvent ---
 
-void MotionEvent::initialize(int32_t id, int32_t deviceId, uint32_t source,
+void MotionEvent::initialize(int32_t id, DeviceId deviceId, uint32_t source,
                              ui::LogicalDisplayId displayId, std::array<uint8_t, 32> hmac,
                              int32_t action, int32_t actionButton, ftl::Flags<MotionFlag> flags,
                              int32_t edgeFlags, int32_t metaState, int32_t buttonState,
@@ -642,10 +654,9 @@ void MotionEvent::copyFrom(const MotionEvent* other, bool keepHistory) {
         mSamplePointerCoords.clear();
         size_t pointerCount = other->getPointerCount();
         size_t historySize = other->getHistorySize();
-        mSamplePointerCoords
-                .insert(mSamplePointerCoords.end(),
-                        &other->mSamplePointerCoords[historySize * pointerCount],
-                        &other->mSamplePointerCoords[historySize * pointerCount + pointerCount]);
+        const PointerCoords* insertBegin = &other->mSamplePointerCoords[historySize * pointerCount];
+        mSamplePointerCoords.insert(mSamplePointerCoords.end(), insertBegin,
+                                    insertBegin + pointerCount);
     }
 }
 
@@ -655,9 +666,30 @@ void MotionEvent::splitFrom(const android::MotionEvent& other,
     //   the caller can know when the first event went down on the target.
     const nsecs_t splitDownTime = other.mDownTime;
 
-    auto [action, pointerProperties, pointerCoords] =
-            split(other.getAction(), other.getFlags(), other.getHistorySize(),
-                  other.mPointerProperties, other.mSamplePointerCoords, splitPointerIds);
+    auto result = split(other.getAction(), other.getFlags(), other.getHistorySize(),
+                        other.mPointerProperties, other.mSamplePointerCoords, splitPointerIds,
+                        [&]() { return safeDump() + ", other=" + other.safeDump(); });
+    if (!result) {
+        LOG(ERROR) << "Could not split " << other << " into " << splitPointerIds
+                   << " with new id=" << newEventId << ": " << result.error();
+        // To maintain the previous behaviour of initializing the MotionEvent with *some* data, even
+        // when failure occurs, we proceed to initialize the MotionEvent with the other event's info
+        // as if splitting never occurred. The proper behaviour would be to convert this to an
+        // error and further propagate the failure up the stack, and not to initialize.
+        initialize(newEventId, other.mDeviceId, other.mSource, other.mDisplayId, /*hmac=*/{},
+                   other.getAction(), other.mActionButton, other.mFlags, other.mEdgeFlags,
+                   other.mMetaState, other.mButtonState, other.mClassification, other.mTransform,
+                   other.mXPrecision, other.mYPrecision, other.mRawXCursorPosition,
+                   other.mRawYCursorPosition, other.mRawTransform, splitDownTime,
+                   other.getEventTime(), /*pointerCount=*/0,
+                   /*pointerProperties=*/{}, /*pointerCoords=*/{});
+        mPointerProperties = other.mPointerProperties;
+        mSamplePointerCoords = other.mSamplePointerCoords;
+        mSampleEventTimes = other.mSampleEventTimes;
+        return;
+    }
+
+    auto [action, pointerProperties, pointerCoords] = *result;
 
     // Initialize the event with zero pointers, and manually set the split pointers.
     initialize(newEventId, other.mDeviceId, other.mSource, other.mDisplayId, /*hmac=*/{}, action,
@@ -665,7 +697,7 @@ void MotionEvent::splitFrom(const android::MotionEvent& other,
                other.mButtonState, other.mClassification, other.mTransform, other.mXPrecision,
                other.mYPrecision, other.mRawXCursorPosition, other.mRawYCursorPosition,
                other.mRawTransform, splitDownTime, other.getEventTime(), /*pointerCount=*/0,
-               pointerProperties.data(), pointerCoords.data());
+               /*pointerProperties=*/{}, /*pointerCoords=*/{});
     mPointerProperties = std::move(pointerProperties);
     mSamplePointerCoords = std::move(pointerCoords);
     mSampleEventTimes = other.mSampleEventTimes;
@@ -993,8 +1025,13 @@ bool MotionEvent::isTouchEvent(uint32_t source, int32_t action) {
     return false;
 }
 
-const char* MotionEvent::getLabel(int32_t axis) {
+std::optional<std::string_view> MotionEvent::getLabel(int32_t axis) {
     return InputEventLookup::getAxisLabel(axis);
+}
+
+std::string MotionEvent::getLabelOrCode(int32_t axis) {
+    std::optional<std::string_view> label = getLabel(axis);
+    return label.has_value() ? std::string(label.value()) : std::to_string(axis);
 }
 
 std::optional<int> MotionEvent::getAxisFromLabel(const char* label) {
@@ -1034,14 +1071,16 @@ std::string MotionEvent::actionToString(int32_t action) {
     return android::base::StringPrintf("%" PRId32, action);
 }
 
-std::tuple<int32_t, std::vector<PointerProperties>, std::vector<PointerCoords>> MotionEvent::split(
-        int32_t action, ftl::Flags<MotionFlag> flags, int32_t historySize,
-        const std::vector<PointerProperties>& pointerProperties,
-        const std::vector<PointerCoords>& pointerCoords,
-        std::bitset<MAX_POINTER_ID + 1> splitPointerIds) {
-    LOG_ALWAYS_FATAL_IF(!splitPointerIds.any());
+base::Result<std::tuple<int32_t, std::vector<PointerProperties>, std::vector<PointerCoords>>>
+MotionEvent::split(int32_t action, ftl::Flags<MotionFlag> flags, int32_t historySize,
+                   const std::vector<PointerProperties>& pointerProperties,
+                   const std::vector<PointerCoords>& pointerCoords,
+                   std::bitset<MAX_POINTER_ID + 1> splitPointerIds,
+                   std::function<std::string(void)> debugInfo) {
+    LOG_IF(FATAL, !splitPointerIds.any()) << "!splitPointerIds.any() : " << debugInfo();
     const auto pointerCount = pointerProperties.size();
-    LOG_ALWAYS_FATAL_IF(pointerCoords.size() != (pointerCount * (historySize + 1)));
+    LOG_IF(FATAL, pointerCoords.size() != (pointerCount * (historySize + 1)))
+            << "pointerCoords.size() != (pointerCount * (historySize + 1)) : " << debugInfo();
     const auto splitCount = splitPointerIds.count();
 
     std::vector<PointerProperties> splitPointerProperties;
@@ -1057,21 +1096,23 @@ std::tuple<int32_t, std::vector<PointerProperties>, std::vector<PointerCoords>> 
             splitPointerCoords.emplace_back(pointerCoords[i]);
         }
     }
-    LOG_ALWAYS_FATAL_IF(splitPointerCoords.size() !=
-                        (splitPointerProperties.size() * (historySize + 1)));
+    LOG_IF(FATAL, splitPointerCoords.size() != (splitPointerProperties.size() * (historySize + 1)))
+            << "splitPointerCoords.size() != (splitPointerProperties.size() * (historySize + 1)) : "
+            << debugInfo();
 
     if (CC_UNLIKELY(splitPointerProperties.size() != splitCount)) {
         // TODO(b/329107108): Promote this to a fatal check once bugs in the caller are resolved.
-        LOG(ERROR) << "Cannot split MotionEvent: Requested splitting " << splitCount
-                   << " pointers from the original event, but the original event only contained "
-                   << splitPointerProperties.size() << " of those pointers.";
+        return base::Error()
+                << "Cannot split MotionEvent: Requested splitting " << splitCount
+                << " pointers from the original event, but the original event only contained "
+                << splitPointerProperties.size() << " of those pointers.";
     }
 
     // TODO(b/327503168): Verify the splitDownTime here once it is used correctly.
 
     const auto splitAction = resolveActionForSplitMotionEvent(action, flags, pointerProperties,
                                                               splitPointerProperties);
-    return {splitAction, splitPointerProperties, splitPointerCoords};
+    return std::make_tuple(splitAction, splitPointerProperties, splitPointerCoords);
 }
 
 // Apply the given transformation to the point without checking whether the entire transform
@@ -1306,12 +1347,14 @@ void CaptureEvent::initialize(const CaptureEvent& from) {
 
 // --- DragEvent ---
 
-void DragEvent::initialize(int32_t id, float x, float y, bool isExiting) {
-    InputEvent::initialize(id, ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID, AINPUT_SOURCE_UNKNOWN,
+void DragEvent::initialize(int32_t id, float x, float y, bool isExiting, uint32_t source,
+                           int32_t metaState) {
+    InputEvent::initialize(id, ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID, source,
                            ui::LogicalDisplayId::INVALID, INVALID_HMAC);
     mIsExiting = isExiting;
     mX = x;
     mY = y;
+    mMetaState = metaState;
 }
 
 void DragEvent::initialize(const DragEvent& from) {
@@ -1319,6 +1362,7 @@ void DragEvent::initialize(const DragEvent& from) {
     mIsExiting = from.mIsExiting;
     mX = from.mX;
     mY = from.mY;
+    mMetaState = from.mMetaState;
 }
 
 // --- TouchModeEvent ---
@@ -1446,6 +1490,14 @@ void PooledInputEventFactory::recycle(InputEvent* event) {
         }
     }
     delete event;
+}
+
+// --- PointerCaptureRequest ---
+
+std::ostream& operator<<(std::ostream& out, const PointerCaptureRequest& request) {
+    out << "PointerCaptureRequest { mode=" << ftl::enum_string(request.mode)
+        << ", seq=" << request.seq << " }";
+    return out;
 }
 
 } // namespace android

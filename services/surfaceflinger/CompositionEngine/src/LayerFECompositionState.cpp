@@ -30,6 +30,10 @@ void dumpVal(std::string& out, const char* name, half4 value) {
                   static_cast<float>(value.g), static_cast<float>(value.b));
 }
 
+void dumpVal(std::string& out, const char* name, const UnboundedSupportFloatRect& rect) {
+    android::base::StringAppendF(&out, "%s=%s ", name, rect.toString().c_str());
+}
+
 } // namespace
 
 std::string GenericLayerMetadataEntry::dumpAsString() const {
@@ -48,6 +52,10 @@ std::string GenericLayerMetadataEntry::dumpAsString() const {
 
 LayerFECompositionState::~LayerFECompositionState() = default;
 
+Region LayerFECompositionState::getOpaqueRegion() const {
+    return isOpaque ? Region(Rect(geomLayerBounds)) : Region();
+}
+
 void LayerFECompositionState::dump(std::string& out) const {
     out.append("      ");
     dumpVal(out, "isSecure", isSecure);
@@ -63,9 +71,13 @@ void LayerFECompositionState::dump(std::string& out) const {
 
     out.append("\n      ");
     dumpVal(out, "transparentRegionHint", transparentRegionHint);
+    dumpVal(out, "opaqueRegion", getOpaqueRegion());
 
     out.append("      ");
     dumpVal(out, "geomLayerBounds", geomLayerBounds);
+
+    out.append("      ");
+    dumpVal(out, "geomLayerCrop", geomLayerCrop);
 
     out.append("      ");
     dumpVal(out, "shadowLength", shadowSettings.length);
@@ -89,10 +101,13 @@ void LayerFECompositionState::dump(std::string& out) const {
         for (const auto& region : blurRegions) {
             out.append("\n           ");
             base::StringAppendF(&out,
-                                "{radius=%du, cornerRadii=[%f, %f, %f, %f], alpha=%f, rect=[%d, "
+                                "{radius=%du, cornerRadii=[%f, %f, %f, %f, %f, %f, %f, %f], "
+                                "alpha=%f, rect=[%d, "
                                 "%d, %d, %d]",
-                                region.blurRadius, region.cornerRadiusTL, region.cornerRadiusTR,
-                                region.cornerRadiusBL, region.cornerRadiusBR, region.alpha,
+                                region.blurRadius, region.cornerRadiusTLX, region.cornerRadiusTLY,
+                                region.cornerRadiusTRX, region.cornerRadiusTRY,
+                                region.cornerRadiusBLX, region.cornerRadiusBLY,
+                                region.cornerRadiusBRX, region.cornerRadiusBRY, region.alpha,
                                 region.left, region.top, region.right, region.bottom);
         }
         out.append("\n      }\n      ");
@@ -135,6 +150,10 @@ void LayerFECompositionState::dump(std::string& out) const {
     dumpVal(out, "caching hint", toString(cachingHint));
     if (pictureProfileHandle) {
         dumpVal(out, "pictureProfile", toString(pictureProfileHandle));
+    }
+    if (luts) {
+        out.append("\n      luts: ");
+        luts->dump(out);
     }
 
     out.append("\n");

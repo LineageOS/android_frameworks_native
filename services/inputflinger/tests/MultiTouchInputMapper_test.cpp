@@ -23,8 +23,8 @@
 
 #include "InputMapperTest.h"
 #include "InterfaceMocks.h"
-#include "ScopedFlagOverride.h"
 #include "TestEventMatchers.h"
+#include "input/ScopedFlagOverride.h"
 
 #define TAG "MultiTouchpadInputMapperUnit_test"
 
@@ -53,22 +53,16 @@ constexpr int32_t ACTION_POINTER_0_UP =
 constexpr int32_t ACTION_POINTER_1_DOWN =
         AMOTION_EVENT_ACTION_POINTER_DOWN | (1 << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
 
-template <typename... Args>
-void assertNotifyArgs(const std::list<NotifyArgs>& args, Args... matchers) {
-    ASSERT_THAT(args, ElementsAre(matchers...))
-            << "Got instead: " << dumpContainer(args, streamableToString);
-}
-
 } // namespace
 
 /**
  * Unit tests for MultiTouchInputMapper.
  */
-class MultiTouchInputMapperUnitTest : public InputMapperUnitTest {
+class MultiTouchInputMapperUnitTest : public VerifyingInputMapperUnitTest {
 protected:
     void SetUp() override { SetUp(/*bus=*/0, /*isExternal=*/false); }
     void SetUp(int bus, bool isExternal) override {
-        InputMapperUnitTest::SetUp(bus, isExternal);
+        VerifyingInputMapperUnitTest::SetUp(bus, isExternal);
 
         // Present scan codes
         expectScanCodes(/*present=*/true,
@@ -174,27 +168,6 @@ protected:
                     }
                 });
     }
-
-    [[nodiscard]] std::list<NotifyArgs> processPosition(int32_t x, int32_t y) {
-        std::list<NotifyArgs> args;
-        args += process(EV_ABS, ABS_MT_POSITION_X, x);
-        args += process(EV_ABS, ABS_MT_POSITION_Y, y);
-        return args;
-    }
-
-    [[nodiscard]] std::list<NotifyArgs> processId(int32_t id) {
-        return process(EV_ABS, ABS_MT_TRACKING_ID, id);
-    }
-
-    [[nodiscard]] std::list<NotifyArgs> processKey(int32_t code, int32_t value) {
-        return process(EV_KEY, code, value);
-    }
-
-    [[nodiscard]] std::list<NotifyArgs> processSlot(int32_t slot) {
-        return process(EV_ABS, ABS_MT_SLOT, slot);
-    }
-
-    [[nodiscard]] std::list<NotifyArgs> processSync() { return process(EV_SYN, SYN_REPORT, 0); }
 };
 
 /**
@@ -203,8 +176,6 @@ protected:
  * new display id.
  */
 TEST_F(MultiTouchInputMapperUnitTest, ChangeAssociatedDisplayIdWhenTouchIsActive) {
-    std::list<NotifyArgs> args;
-
     // Add a second viewport that later will be associated with our device.
     DisplayViewport secondViewport =
             createViewport(SECOND_DISPLAY_ID, DISPLAY_WIDTH, DISPLAY_HEIGHT, ui::ROTATION_0,
@@ -221,91 +192,82 @@ TEST_F(MultiTouchInputMapperUnitTest, ChangeAssociatedDisplayIdWhenTouchIsActive
 
     // Start with the first viewport
     ON_CALL((*mDevice), getAssociatedViewport).WillByDefault(Return(firstViewport));
-    args += mMapper->reconfigure(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
-                                 InputReaderConfiguration::Change::DISPLAY_INFO);
+    reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
+                      InputReaderConfiguration::Change::DISPLAY_INFO);
 
     int32_t x1 = 100, y1 = 125;
-    args += processKey(BTN_TOUCH, 1);
-    args += processPosition(x1, y1);
-    args += processId(1);
-    args += processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                        AllOf(WithMotionAction(ACTION_DOWN), WithDisplayId(DISPLAY_ID)))));
-    args.clear();
+    process(EV_KEY, BTN_TOUCH, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, x1);
+    process(EV_ABS, ABS_MT_POSITION_Y, y1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN), WithDisplayId(DISPLAY_ID)));
 
     // Now associate with the second viewport, and reconfigure.
     ON_CALL((*mDevice), getAssociatedViewport).WillByDefault(Return(secondViewport));
-    args += mMapper->reconfigure(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
-                                 InputReaderConfiguration::Change::DISPLAY_INFO);
-    assertNotifyArgs(args,
-                     VariantWith<NotifyMotionArgs>(
-                             AllOf(WithMotionAction(ACTION_CANCEL), WithDisplayId(DISPLAY_ID))),
-                     VariantWith<NotifyDeviceResetArgs>(WithDeviceId(DEVICE_ID)));
+    reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
+                      InputReaderConfiguration::Change::DISPLAY_INFO);
+    mFakeListener.expectMotion(AllOf(WithMotionAction(ACTION_CANCEL), WithDisplayId(DISPLAY_ID)));
+    mFakeListener.expectDeviceReset(WithDeviceId(DEVICE_ID));
 
     // The remainder of the gesture is ignored
     // Move.
     x1 += 10;
     y1 += 15;
-    args = processPosition(x1, y1);
-    args += processSync();
+    process(EV_ABS, ABS_MT_POSITION_X, x1);
+    process(EV_ABS, ABS_MT_POSITION_Y, y1);
+    process(EV_SYN, SYN_REPORT, 0);
     // Up
-    args += processKey(BTN_TOUCH, 0);
-    args += processId(-1);
-    args += processSync();
-
-    ASSERT_THAT(args, IsEmpty());
+    process(EV_KEY, BTN_TOUCH, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, -1);
+    process(EV_SYN, SYN_REPORT, 0);
 
     // New touch is delivered with the new display id.
-    args += processId(2);
-    args += processKey(BTN_TOUCH, 1);
-    args += processPosition(x1 + 20, y1 + 40);
-    args += processSync();
-    assertNotifyArgs(args,
-                     VariantWith<NotifyMotionArgs>(AllOf(WithMotionAction(ACTION_DOWN),
-                                                         WithDisplayId(SECOND_DISPLAY_ID))));
+    process(EV_ABS, ABS_MT_TRACKING_ID, 2);
+    process(EV_KEY, BTN_TOUCH, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, x1 + 20);
+    process(EV_ABS, ABS_MT_POSITION_Y, y1 + 40);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN), WithDisplayId(SECOND_DISPLAY_ID)));
 }
 
 // This test simulates a multi-finger gesture with unexpected reset in between. This might happen
 // due to buffer overflow and device with report a SYN_DROPPED. In this case we expect mapper to be
 // reset, MT slot state to be re-populated and the gesture should be cancelled and restarted.
 TEST_F(MultiTouchInputMapperUnitTest, MultiFingerGestureWithUnexpectedReset) {
-    std::list<NotifyArgs> args;
-
     // Two fingers down at once.
     constexpr int32_t FIRST_TRACKING_ID = 1, SECOND_TRACKING_ID = 2;
     int32_t x1 = 100, y1 = 125, x2 = 200, y2 = 225;
-    args += processKey(BTN_TOUCH, 1);
-    args += processPosition(x1, y1);
-    args += processId(FIRST_TRACKING_ID);
-    args += processSlot(1);
-    args += processPosition(x2, y2);
-    args += processId(SECOND_TRACKING_ID);
-    ASSERT_THAT(args, IsEmpty());
+    process(EV_KEY, BTN_TOUCH, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, x1);
+    process(EV_ABS, ABS_MT_POSITION_Y, y1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, FIRST_TRACKING_ID);
+    process(EV_ABS, ABS_MT_SLOT, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, x2);
+    process(EV_ABS, ABS_MT_POSITION_Y, y2);
+    process(EV_ABS, ABS_MT_TRACKING_ID, SECOND_TRACKING_ID);
 
-    args += processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                                    WithMotionAction(AMOTION_EVENT_ACTION_DOWN)),
-                            VariantWith<NotifyMotionArgs>(
-                                    WithMotionAction(ACTION_POINTER_1_DOWN))));
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion((WithMotionAction(AMOTION_EVENT_ACTION_DOWN)));
+    mFakeListener.expectMotion((WithMotionAction(ACTION_POINTER_1_DOWN)));
 
     // Move.
     x1 += 10;
     y1 += 15;
     x2 += 5;
     y2 -= 10;
-    args = processSlot(0);
-    args += processPosition(x1, y1);
-    args += processSlot(1);
-    args += processPosition(x2, y2);
-    ASSERT_THAT(args, IsEmpty());
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_POSITION_X, x1);
+    process(EV_ABS, ABS_MT_POSITION_Y, y1);
+    process(EV_ABS, ABS_MT_SLOT, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, x2);
+    process(EV_ABS, ABS_MT_POSITION_Y, y2);
 
-    args = processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                        WithMotionAction(AMOTION_EVENT_ACTION_MOVE))));
-    const auto pointerCoordsBeforeReset = std::get<NotifyMotionArgs>(args.back()).pointerCoords;
+    process(EV_SYN, SYN_REPORT, 0);
+    NotifyMotionArgs args = mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_MOVE));
+    const auto pointerCoordsBeforeReset = args.pointerCoords;
 
     // On buffer overflow mapper will be reset and MT slots data will be repopulated
     EXPECT_CALL(mMockEventHub, getAbsoluteAxisValue(EVENTHUB_ID, ABS_MT_SLOT))
@@ -316,55 +278,237 @@ TEST_F(MultiTouchInputMapperUnitTest, MultiFingerGestureWithUnexpectedReset) {
 
     setScanCodeState(KeyState::DOWN, {BTN_TOUCH});
 
-    args = mMapper->reset(systemTime(SYSTEM_TIME_MONOTONIC));
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                        WithMotionAction(AMOTION_EVENT_ACTION_CANCEL))));
+    resetMapper(systemTime(SYSTEM_TIME_MONOTONIC));
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_CANCEL));
 
     // SYN_REPORT should restart the gesture again
-    args = processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                                    WithMotionAction(AMOTION_EVENT_ACTION_DOWN)),
-                            VariantWith<NotifyMotionArgs>(
-                                    WithMotionAction(ACTION_POINTER_1_DOWN))));
-    ASSERT_EQ(std::get<NotifyMotionArgs>(args.back()).pointerCoords, pointerCoordsBeforeReset);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_DOWN));
+    NotifyMotionArgs motion = mFakeListener.expectMotion(WithMotionAction(ACTION_POINTER_1_DOWN));
+    ASSERT_EQ(motion.pointerCoords, pointerCoordsBeforeReset);
 
     // Move.
     x1 += 10;
     y1 += 15;
     x2 += 5;
     y2 -= 10;
-    args = processSlot(0);
-    args += processPosition(x1, y1);
-    args += processSlot(1);
-    args += processPosition(x2, y2);
-    ASSERT_THAT(args, IsEmpty());
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_POSITION_X, x1);
+    process(EV_ABS, ABS_MT_POSITION_Y, y1);
+    process(EV_ABS, ABS_MT_SLOT, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, x2);
+    process(EV_ABS, ABS_MT_POSITION_Y, y2);
 
-    args = processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                        WithMotionAction(AMOTION_EVENT_ACTION_MOVE))));
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_MOVE));
 
     // First finger up.
-    args = processSlot(0);
-    args += processId(-1);
-    ASSERT_THAT(args, IsEmpty());
-
-    args = processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(WithMotionAction(ACTION_POINTER_0_UP))));
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, -1);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(WithMotionAction(ACTION_POINTER_0_UP));
 
     // Second finger up.
-    args = processKey(BTN_TOUCH, 0);
-    args += processSlot(1);
-    args += processId(-1);
-    ASSERT_THAT(args, IsEmpty());
+    process(EV_KEY, BTN_TOUCH, 0);
+    process(EV_ABS, ABS_MT_SLOT, 1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, -1);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_UP));
+}
 
-    args = processSync();
-    ASSERT_THAT(args,
-                ElementsAre(
-                        VariantWith<NotifyMotionArgs>(WithMotionAction(AMOTION_EVENT_ACTION_UP))));
+/**
+ * Check what happens when two pointers are hovering (BTN_TOUCH is not pressed).
+ */
+TEST_F(MultiTouchInputMapperUnitTest, TwoPointersHoveringWithoutBtnTouch) {
+    // Set up two pointers hovering (BTN_TOUCH is not pressed)
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 0);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 100);
+
+    process(EV_ABS, ABS_MT_SLOT, 1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 200);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // In general, Android does not support two pointers hovering. No events should be produced,
+    // since both pointers are being added in the same frame here.
+    mFakeListener.assertNoEvents();
+
+    // Now lift pointer 0. Pointer 1 remains.
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, -1);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // We expect HOVER_MOVE with 1 pointer (pointer 1)
+    // Since we previously dropped 2 pointers, this looks like we are transitioning from 0 to 1
+    // hovering pointer.
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER),
+                                     WithPointerCount(1), WithPointerId(0, 1)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
+                                     WithPointerCount(1), WithPointerId(0, 1)));
+}
+
+/**
+ * Check what happens when two pointers are hovering (pressure is 0).
+ */
+TEST_F(MultiTouchInputMapperUnitTest, TwoPointersHoveringWithPressure) {
+    // Reconfigure the device to support pressure
+    setupAxis(ABS_MT_PRESSURE, /*valid=*/true, /*min=*/0, /*max=*/255, /*resolution=*/0);
+    mMapper = createInputMapper<MultiTouchInputMapper>(*mDeviceContext,
+                                                       mFakePolicy->getReaderConfiguration());
+
+    // Press BTN_TOUCH, but pressure is 0. This should cause the pointers to hover.
+    process(EV_KEY, BTN_TOUCH, 1);
+
+    // Pointer 0: Hovering (pressure 0)
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 0);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 100);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+
+    // Pointer 1: Hovering (pressure 0)
+    process(EV_ABS, ABS_MT_SLOT, 1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 200);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // In general, Android does not support two pointers hovering. No events should be produced,
+    // since both pointers are being added in the same frame here.
+    mFakeListener.assertNoEvents();
+}
+
+/**
+ * Start with one hovering pointer, and then add a second one. Ensure that the second hovering
+ * pointer is not reported, because Android does not support multiple hovering pointers.
+ */
+TEST_F(MultiTouchInputMapperUnitTest, OneToTwoPointersHovering) {
+    // Start with 1 pointer hovering (P0)
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 0);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 100);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // Expect HOVER_ENTER {0}
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER),
+                                     WithPointerCount(1), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
+                                     WithPointerCount(1), WithPointerId(0, 0)));
+
+    // Add second pointer hovering (P1). Now have P0, P1.
+    process(EV_ABS, ABS_MT_SLOT, 1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 200);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // Expect HOVER_EXIT {0} because multi-pointer hover is suppressed.
+    // The mapper detects >1 pointers, clears them, so cooked state becomes empty.
+    // Transition from {0} to {} triggers HOVER_EXIT {0}.
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT),
+                                     WithPointerCount(1), WithPointerId(0, 0)));
+
+    // Move pointers (P0, P1).
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_POSITION_X, 110);
+    process(EV_ABS, ABS_MT_POSITION_Y, 110);
+    process(EV_SYN, SYN_REPORT, 0);
+    // Still suppressed.
+    mFakeListener.assertNoEvents();
+
+    // Lift P0. P1 remains.
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, -1);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // Transition from {} to {1}. Expect HOVER_ENTER {1}.
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER),
+                                     WithPointerCount(1), WithPointerId(0, 1)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
+                                     WithPointerCount(1), WithPointerId(0, 1)));
+}
+
+/**
+ * Start hovering with a tracking ID, and then change the tracking ID for the same slot.
+ * We should get a HOVER_EXIT for the old tracking ID and a HOVER_ENTER for the new one.
+ */
+TEST_F(MultiTouchInputMapperUnitTest, HoverPointerChangesTrackingIdInTheSameSlot) {
+    // Reconfigure the device to support pressure
+    setupAxis(ABS_MT_PRESSURE, /*valid=*/true, /*min=*/0, /*max=*/255, /*resolution=*/0);
+    mMapper = createInputMapper<MultiTouchInputMapper>(*mDeviceContext,
+                                                       mFakePolicy->getReaderConfiguration());
+
+    // Start hovering with tracking ID 1.
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE));
+
+    // Change the tracking ID to 2 for the same slot.
+    process(EV_ABS, ABS_MT_TRACKING_ID, 2);
+    process(EV_ABS, ABS_MT_POSITION_X, 101);
+    process(EV_ABS, ABS_MT_POSITION_Y, 201);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // We should get HOVER_EXIT for pointer id 0 and HOVER_ENTER for pointer id 1.
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 1)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithPointerId(0, 1)));
+}
+
+/**
+ * Start hovering with a tracking ID in slot 0. In a single frame, clear slot 0 and start hovering
+ * with a new tracking ID in slot 1. We should get a HOVER_EXIT for the old tracking ID and a
+ * HOVER_ENTER for the new one.
+ */
+TEST_F(MultiTouchInputMapperUnitTest, TwoHoveringPointersInTheSameFrameButDifferentSlots) {
+    // Reconfigure the device to support pressure
+    setupAxis(ABS_MT_PRESSURE, /*valid=*/true, /*min=*/0, /*max=*/255, /*resolution=*/0);
+    mMapper = createInputMapper<MultiTouchInputMapper>(*mDeviceContext,
+                                                       mFakePolicy->getReaderConfiguration());
+
+    // Start hovering with tracking ID 1 in slot 0.
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE));
+
+    // End tracking ID 1 in slot 0, start tracking ID 2 in slot 1 in the SAME frame.
+    process(EV_ABS, ABS_MT_SLOT, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, -1);
+    process(EV_ABS, ABS_MT_SLOT, 1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 2);
+    process(EV_ABS, ABS_MT_POSITION_X, 101);
+    process(EV_ABS, ABS_MT_POSITION_Y, 201);
+    process(EV_ABS, ABS_MT_PRESSURE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+
+    // We should get HOVER_EXIT for pointer id 0 and HOVER_ENTER for pointer id 1.
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT), WithPointerId(0, 0)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER), WithPointerId(0, 1)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE), WithPointerId(0, 1)));
 }
 
 class ExternalMultiTouchInputMapperTest : public MultiTouchInputMapperUnitTest {
@@ -376,18 +520,15 @@ protected:
  * Expect fallback to internal viewport if device is external and external viewport is not present.
  */
 TEST_F(ExternalMultiTouchInputMapperTest, Viewports_Fallback) {
-    std::list<NotifyArgs> args;
-
     // Expect the event to be sent to the internal viewport,
     // because an external viewport is not present.
-    args += processKey(BTN_TOUCH, 1);
-    args += processId(1);
-    args += processPosition(100, 200);
-    args += processSync();
+    process(EV_KEY, BTN_TOUCH, 1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 200);
+    process(EV_SYN, SYN_REPORT, 0);
 
-    assertNotifyArgs(args,
-                     VariantWith<NotifyMotionArgs>(
-                             AllOf(WithMotionAction(ACTION_DOWN), WithDisplayId(DISPLAY_ID))));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(ACTION_DOWN), WithDisplayId(DISPLAY_ID)));
 
     // Expect the event to be sent to the external viewport if it is present.
     DisplayViewport externalViewport =
@@ -397,26 +538,24 @@ TEST_F(ExternalMultiTouchInputMapperTest, Viewports_Fallback) {
     std::optional<DisplayViewport> internalViewport =
             mFakePolicy->getDisplayViewportByUniqueId("local:0");
     mReaderConfiguration.setDisplayViewports({*internalViewport, externalViewport});
-    args = mMapper->reconfigure(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
-                                InputReaderConfiguration::Change::DISPLAY_INFO);
+    reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
+                      InputReaderConfiguration::Change::DISPLAY_INFO);
 
-    assertNotifyArgs(args,
-                     VariantWith<NotifyMotionArgs>(
-                             AllOf(WithMotionAction(ACTION_CANCEL), WithDisplayId(DISPLAY_ID))),
-                     VariantWith<NotifyDeviceResetArgs>(WithDeviceId(DEVICE_ID)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(ACTION_CANCEL), WithDisplayId(DISPLAY_ID)));
+    mFakeListener.expectDeviceReset(WithDeviceId(DEVICE_ID));
     // Lift up the old pointer.
-    args = processKey(BTN_TOUCH, 0);
-    args += processId(-1);
-    args += processSync();
+    process(EV_KEY, BTN_TOUCH, 0);
+    process(EV_ABS, ABS_MT_TRACKING_ID, -1);
+    process(EV_SYN, SYN_REPORT, 0);
 
     // Send new pointer
-    args += processKey(BTN_TOUCH, 1);
-    args += processId(2);
-    args += processPosition(111, 211);
-    args += processSync();
-    assertNotifyArgs(args,
-                     VariantWith<NotifyMotionArgs>(AllOf(WithMotionAction(ACTION_DOWN),
-                                                         WithDisplayId(SECOND_DISPLAY_ID))));
+    process(EV_KEY, BTN_TOUCH, 1);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 2);
+    process(EV_ABS, ABS_MT_POSITION_X, 111);
+    process(EV_ABS, ABS_MT_POSITION_Y, 211);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(ACTION_DOWN), WithDisplayId(SECOND_DISPLAY_ID)));
 }
 
 class MultiTouchInputMapperPointerModeUnitTest : public MultiTouchInputMapperUnitTest {
@@ -434,77 +573,56 @@ protected:
 };
 
 TEST_F(MultiTouchInputMapperPointerModeUnitTest, MouseToolOnlyDownWhenMouseButtonsAreDown) {
-    std::list<NotifyArgs> args;
-
     // Set the tool type to mouse.
-    args += processKey(BTN_TOOL_MOUSE, 1);
-
-    args += processPosition(100, 100);
-    args += processId(1);
-    ASSERT_THAT(args, IsEmpty());
-
-    args = processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER),
-                                          WithToolType(ToolType::MOUSE))),
-                            VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
-                                          WithToolType(ToolType::MOUSE)))));
+    process(EV_KEY, BTN_TOOL_MOUSE, 1);
+    process(EV_ABS, ABS_MT_POSITION_X, 100);
+    process(EV_ABS, ABS_MT_POSITION_Y, 100);
+    process(EV_ABS, ABS_MT_TRACKING_ID, 1);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER),
+                                     WithToolType(ToolType::MOUSE)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
+                                     WithToolType(ToolType::MOUSE)));
 
     // Setting BTN_TOUCH does not make a mouse pointer go down.
-    args = processKey(BTN_TOUCH, 1);
-    args += processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                        WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE))));
+    process(EV_KEY, BTN_TOUCH, 1);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE));
 
     // The mouse button is pressed, so the mouse goes down.
-    args = processKey(BTN_MOUSE, 1);
-    args += processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT),
-                                          WithToolType(ToolType::MOUSE))),
-                            VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
-                                          WithToolType(ToolType::MOUSE),
-                                          WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY))),
-                            VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
-                                          WithToolType(ToolType::MOUSE),
-                                          WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY),
-                                          WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY)))));
+    process(EV_KEY, BTN_MOUSE, 1);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT),
+                                     WithToolType(ToolType::MOUSE)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
+                                     WithToolType(ToolType::MOUSE),
+                                     WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_PRESS),
+                                     WithToolType(ToolType::MOUSE),
+                                     WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY)));
 
     // The mouse button is released, so the mouse starts hovering.
-    args = processKey(BTN_MOUSE, 0);
-    args += processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_RELEASE),
-                                          WithButtonState(0), WithToolType(ToolType::MOUSE),
-                                          WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY))),
-                            VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_UP),
-                                          WithToolType(ToolType::MOUSE), WithButtonState(0))),
-                            VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER),
-                                          WithToolType(ToolType::MOUSE))),
-                            VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
-                                          WithToolType(ToolType::MOUSE)))));
+    process(EV_KEY, BTN_MOUSE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_RELEASE),
+                                     WithButtonState(0), WithToolType(ToolType::MOUSE),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_UP),
+                                     WithToolType(ToolType::MOUSE), WithButtonState(0)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER),
+                                     WithToolType(ToolType::MOUSE)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_MOVE),
+                                     WithToolType(ToolType::MOUSE)));
 
     // Change the tool type so that it is no longer a mouse.
     // The default tool type is finger, and the finger is already down.
-    args = processKey(BTN_TOOL_MOUSE, 0);
-    args += processSync();
-    ASSERT_THAT(args,
-                ElementsAre(VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT),
-                                          WithToolType(ToolType::MOUSE))),
-                            VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
-                                          WithToolType(ToolType::FINGER)))));
+    process(EV_KEY, BTN_TOOL_MOUSE, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT),
+                                     WithToolType(ToolType::MOUSE)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN), WithToolType(ToolType::FINGER)));
 }
 
 } // namespace android

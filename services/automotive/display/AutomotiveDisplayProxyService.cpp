@@ -14,11 +14,16 @@
 // limitations under the License.
 //
 
+#include <mutex>
 #include <utility>
 
-#include <gui/bufferqueue/2.0/B2HGraphicBufferProducer.h>
-
 #include "AutomotiveDisplayProxyService.h"
+
+#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_AAOS)
+#include <gui/bufferqueue/2.0/Surface2HGraphicBufferProducer.h>
+#else
+#include <gui/bufferqueue/2.0/B2HGraphicBufferProducer.h>
+#endif
 
 namespace android {
 namespace frameworks {
@@ -30,6 +35,7 @@ namespace implementation {
 
 Return<sp<IGraphicBufferProducer>>
 AutomotiveDisplayProxyService::getIGraphicBufferProducer(uint64_t id) {
+    std::lock_guard<std::recursive_mutex> lock(mLock);
     auto it = mDisplays.find(id);
     sp<IBinder> displayToken = nullptr;
     sp<SurfaceControl> surfaceControl = nullptr;
@@ -93,11 +99,36 @@ AutomotiveDisplayProxyService::getIGraphicBufferProducer(uint64_t id) {
     // SurfaceControl::getSurface is guaranteed to be not null.
     auto targetSurface = surfaceControl->getSurface();
     return new ::android::hardware::graphics::bufferqueue::V2_0::utils::
+#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_AAOS)
+               Surface2HGraphicBufferProducer(targetSurface);
+#else
                B2HGraphicBufferProducer(targetSurface->getIGraphicBufferProducer());
+#endif
 }
 
+#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_AAOS)
+sp<Surface> AutomotiveDisplayProxyService::getSurface(uint64_t id) {
+    std::lock_guard<std::recursive_mutex> lock(mLock);
+    auto it = mDisplays.find(id);
+    if (it == mDisplays.end()) {
+        auto result = getIGraphicBufferProducer(id);
+        if (!result.isOk() || static_cast<sp<IGraphicBufferProducer>>(result) == nullptr) {
+            return nullptr;
+        }
+        // getIGraphicBufferProducer(id) will populate mDisplays if id is not found.
+        it = mDisplays.find(id);
+    }
+
+    if (it != mDisplays.end() && it->second.surfaceControl != nullptr) {
+        return it->second.surfaceControl->getSurface();
+    }
+
+    return nullptr;
+}
+#endif
 
 Return<bool> AutomotiveDisplayProxyService::showWindow(uint64_t id) {
+    std::lock_guard<std::recursive_mutex> lock(mLock);
     auto it = mDisplays.find(id);
     if (it == mDisplays.end()) {
         ALOGE("Given display token is invalid or unknown.");
@@ -124,6 +155,7 @@ Return<bool> AutomotiveDisplayProxyService::showWindow(uint64_t id) {
 
 
 Return<bool> AutomotiveDisplayProxyService::hideWindow(uint64_t id) {
+    std::lock_guard<std::recursive_mutex> lock(mLock);
     auto it = mDisplays.find(id);
     if (it == mDisplays.end()) {
         ALOGE("Given display token is invalid or unknown.");

@@ -36,6 +36,7 @@
 #include <android-base/logging.h>
 #include <android-base/result.h>
 #include <gmock/gmock.h>
+#include <gui/DisplayInfo.h>
 #include <input/InputDevice.h>
 #include <input/KeyCharacterMap.h>
 #include <input/KeyLayoutMap.h>
@@ -47,6 +48,7 @@
 #include <utils/Timers.h>
 
 #include "InputReaderTracer.h"
+#include "PointerControllerInterface.h"
 
 namespace android {
 
@@ -103,10 +105,13 @@ public:
     MOCK_METHOD(bool, hasInputProperty, (int32_t deviceId, int property), (const));
     MOCK_METHOD(bool, hasMscEvent, (int32_t deviceId, int mscEvent), (const));
     MOCK_METHOD(void, setKeyRemapping,
-                (int32_t deviceId, (const std::map<int32_t, int32_t>& keyRemapping)), (const));
-    MOCK_METHOD(status_t, mapKey,
-                (int32_t deviceId, int scanCode, int usageCode, int32_t metaState,
-                 int32_t* outKeycode, int32_t* outMetaState, uint32_t* outFlags),
+                (int32_t deviceId, (const std::unordered_map<int32_t, int32_t>& keyRemapping)),
+                (override));
+    MOCK_METHOD(void, setAxisRemapping,
+                (int32_t deviceId, (const std::unordered_map<int32_t, int32_t>& axisRemapping)),
+                (override));
+    MOCK_METHOD(std::optional<MappedKey>, mapKey,
+                (int32_t deviceId, int32_t scanCode, int32_t usageCode, int32_t metaState),
                 (const));
     MOCK_METHOD(status_t, mapAxis, (int32_t deviceId, int scanCode, AxisInfo* outAxisInfo),
                 (const));
@@ -176,7 +181,6 @@ public:
 
     MOCK_METHOD(std::optional<int32_t>, getBatteryStatus, (int32_t deviceId, int32_t batteryId),
                 (const, override));
-    MOCK_METHOD(void, requestReopenDevices, (), (override));
     MOCK_METHOD(void, wake, (), (override));
 
     MOCK_METHOD(void, dump, (std::string& dump), (const, override));
@@ -187,12 +191,16 @@ public:
     MOCK_METHOD(std::filesystem::path, getSysfsRootPath, (int32_t deviceId), (const, override));
     MOCK_METHOD(void, sysfsNodeChanged, (const std::string& sysfsNodePath), (override));
     MOCK_METHOD(bool, setKernelWakeEnabled, (int32_t deviceId, bool enabled), (override));
+    MOCK_METHOD(std::optional<int64_t>, getKernelWakeupEventCount, (int32_t deviceId),
+                (const, override));
 };
 
 class MockPointerChoreographerPolicyInterface : public PointerChoreographerPolicyInterface {
 public:
     MOCK_METHOD(std::shared_ptr<PointerControllerInterface>, createPointerController,
-                (PointerControllerInterface::ControllerType), (override));
+                (PointerControllerInterface::ControllerType type,
+                 const std::vector<gui::DisplayInfo>& initialDisplayInfos),
+                (override));
     MOCK_METHOD(void, notifyPointerDisplayIdChanged,
                 (ui::LogicalDisplayId displayId, const vec2& position), (override));
     MOCK_METHOD(bool, isInputMethodConnectionActive, (), (override));

@@ -18,8 +18,7 @@
 #define ANDROID_BINDER_STATUS_H
 
 #include <cstdint>
-#include <sstream> // historical
-#include <ostream>
+#include <iosfwd>
 
 #include <binder/Common.h>
 #include <binder/Parcel.h>
@@ -167,8 +166,12 @@ private:
     String8 mMessage;
 };  // class Status
 
-static inline std::ostream& operator<< (std::ostream& o, const Status& s) {
-    return o << s.toString8();
+template <typename Stream,
+          typename = std::enable_if_t<std::is_same_v<Stream, ::std::stringstream> ||
+                                      std::is_same_v<Stream, ::std::ostream>>>
+Stream& operator<<(Stream& os, const Status& s) {
+    os << s.toString8().c_str();
+    return os;
 }
 
 }  // namespace binder

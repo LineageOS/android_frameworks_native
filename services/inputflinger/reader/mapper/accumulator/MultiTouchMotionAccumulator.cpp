@@ -19,6 +19,9 @@
 // clang-format on
 #include "MultiTouchMotionAccumulator.h"
 
+#include <input/InputEventLabels.h>
+#include <linux/input-event-codes.h>
+
 namespace android {
 
 // --- MultiTouchMotionAccumulator ---
@@ -99,15 +102,16 @@ void MultiTouchMotionAccumulator::syncSlots(const InputDeviceContext& deviceCont
             continue;
         }
         const auto result = deviceContext.getMtSlotValues(axisCode, numSlots);
-        if (result.ok()) {
+        if (result.has_value()) {
             const std::vector<int32_t>& mtSlotValues = result.value();
             for (size_t i = 1; i <= numSlots; ++i) {
                 // The returned slot values are in a 1-indexed vector of size numSlots + 1.
                 mSlots[i - 1].populateAxisValue(axisCode, mtSlotValues[i]);
             }
         } else {
-            ALOGE("Could not retrieve multi-touch slot value for axis=%d error=%s status=%d",
-                  axisCode, result.error().message().c_str(), result.error().code().value());
+            ALOGE("Could not retrieve multi-touch slot value for axis %s error=%s status=%d",
+                  InputEventLookup::getLinuxEvdevLabel(EV_ABS, axisCode, 0).code.c_str(),
+                  result.error().message().c_str(), result.error().code().value());
         }
     }
     populateCurrentSlot(deviceContext);
@@ -121,8 +125,10 @@ void MultiTouchMotionAccumulator::finishSync() {
 
 void MultiTouchMotionAccumulator::warnIfNotInUse(const RawEvent& event, const Slot& slot) {
     if (!slot.mInUse) {
-        ALOGW("Received unexpected event (0x%0x, 0x%0x) for slot %i with tracking id %i",
-              event.code, event.value, mCurrentSlot, slot.mAbsMtTrackingId);
+        ALOGW("Received unexpected event (%s (0x%0x), 0x%0x) for unused slot %i with tracking ID "
+              "%i",
+              InputEventLookup::getLinuxEvdevLabel(EV_ABS, event.code, 0).code.c_str(), event.code,
+              event.value, mCurrentSlot, slot.mAbsMtTrackingId);
     }
 }
 

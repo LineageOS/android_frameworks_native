@@ -18,7 +18,10 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wconversion"
 
+#include <gui/BufferItemConsumer.h>
+#include <gui/CpuConsumer.h>
 #include <gui/IConsumerListener.h>
+#include <gui/Surface.h>
 #include <ui/DisplayState.h>
 
 #include "LayerTransactionTest.h"
@@ -45,17 +48,16 @@ protected:
         SurfaceComposerClient::getDisplayState(mMainDisplay, &mMainDisplayState);
         SurfaceComposerClient::getActiveDisplayMode(mMainDisplay, &mMainDisplayMode);
 
-        BufferQueue::createBufferQueue(&mProducer, &mConsumer);
-        mConsumer->setConsumerName(String8("Virtual disp consumer (MultiDisplayLayerBounds)"));
+        std::tie(mConsumer, std::ignore) =
+                BufferItemConsumer::create(AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN);
+        mConsumer->setName(String8("Virtual disp consumer (MultiDisplayLayerBounds)"));
         mConsumer->setDefaultBufferSize(mMainDisplayMode.resolution.getWidth(),
                                         mMainDisplayMode.resolution.getHeight());
 
-        class StubConsumerListener : public IConsumerListener {
+        class StubConsumerListener : public ConsumerBase::FrameAvailableListener {
             virtual void onFrameAvailable(const BufferItem&) override {}
-            virtual void onBuffersReleased() override {}
-            virtual void onSidebandStreamChanged() override {}
         };
-        mConsumer->consumerConnect(sp<StubConsumerListener>::make(), true);
+        mConsumer->setFrameAvailableListener(sp<StubConsumerListener>::make());
     }
 
     virtual void TearDown() {
@@ -69,7 +71,7 @@ protected:
         mVirtualDisplay =
                 SurfaceComposerClient::createVirtualDisplay(kDisplayName, false /*isSecure*/);
         asTransaction([&](Transaction& t) {
-            t.setDisplaySurface(mVirtualDisplay, mProducer);
+            t.setDisplaySurface(mVirtualDisplay, mConsumer->getSurface());
             t.setDisplayLayerStack(mVirtualDisplay, layerStack);
             t.setDisplayProjection(mVirtualDisplay, mMainDisplayState.orientation,
                                    Rect(layerStackSize), Rect(mMainDisplayMode.resolution));
@@ -98,8 +100,7 @@ protected:
     sp<IBinder> mMainDisplay;
     PhysicalDisplayId mMainDisplayId;
     sp<IBinder> mVirtualDisplay;
-    sp<IGraphicBufferConsumer> mConsumer;
-    sp<IGraphicBufferProducer> mProducer;
+    sp<BufferItemConsumer> mConsumer;
     sp<SurfaceControl> mColorLayer;
     Color mExpectedColor = {63, 63, 195, 255};
 };
@@ -136,7 +137,7 @@ TEST_F(MultiDisplayTest, RenderLayerInMirroredVirtualDisplay) {
     createColorLayer(ui::DEFAULT_LAYER_STACK);
 
     sp<SurfaceControl> mirrorSc =
-            SurfaceComposerClient::getDefault()->mirrorDisplay(mMainDisplayId);
+            SurfaceComposerClient::getDefault()->mirrorLayerStack(mMainDisplayId);
 
     asTransaction([&](Transaction& t) {
         t.setPosition(mColorLayer, 10, 10);
@@ -179,7 +180,7 @@ TEST_F(MultiDisplayTest, rejectDuplicateLayerStacks) {
     sp<IBinder> virtualDisplay1 =
             SurfaceComposerClient::createVirtualDisplay(kDisplayName1, false /*isSecure*/);
 
-    t.setDisplaySurface(virtualDisplay1, cpuProducer1);
+    t.setDisplaySurface(virtualDisplay1, cpuConsumer1->getSurface());
     t.setDisplayLayerStack(virtualDisplay1, layerStack);
     t.apply(true);
 
@@ -187,7 +188,7 @@ TEST_F(MultiDisplayTest, rejectDuplicateLayerStacks) {
     sp<IBinder> virtualDisplay2 =
             SurfaceComposerClient::createVirtualDisplay(kDisplayName2, false /*isSecure*/);
 
-    t.setDisplaySurface(virtualDisplay2, cpuProducer2);
+    t.setDisplaySurface(virtualDisplay2, cpuConsumer2->getSurface());
     t.setDisplayLayerStack(virtualDisplay2, layerStack);
     t.apply(true);
 

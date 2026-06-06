@@ -33,6 +33,7 @@ namespace android {
 namespace renderengine {
 namespace skia {
 
+class SkiaGpuContext;
 using namespace std::chrono_literals;
 
 /**
@@ -48,7 +49,7 @@ public:
     virtual ~SkiaCapture();
     // Called every frame. Normally returns early with screen canvas.
     // But when capture is enabled, returns an nwaycanvas where commands are also recorded.
-    SkCanvas* tryCapture(SkSurface* surface);
+    SkCanvas* tryCapture(SkSurface* surface, SkiaGpuContext* context);
     // Called at the end of every frame.
     void endCapture();
     // Returns whether the capture is running.
@@ -66,7 +67,7 @@ public:
 
 private:
     // Performs the first-frame work of a multi frame SKP capture. Returns true if successful.
-    bool setupMultiFrameCapture();
+    bool setupMultiFrameCapture(SkiaGpuContext* context);
 
     // Closes the recording and serializes sequence to a file.
     void writeToFile();

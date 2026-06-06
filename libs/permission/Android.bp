@@ -19,6 +19,11 @@ aidl_interface {
         "aidl/com/android/internal/app/IAppOpsCallback.aidl",
         "aidl/android/permission/IPermissionChecker.aidl",
     ],
+    backend: {
+        rust: {
+            enabled: true,
+        },
+    },
 }
 
 cc_library {
@@ -51,6 +56,6 @@ cc_library {
         "framework-permission-aidl-cpp",
     ],
     export_static_lib_headers: [
-        "framework-permission-aidl-cpp"
+        "framework-permission-aidl-cpp",
     ],
 }

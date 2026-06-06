@@ -18,6 +18,8 @@
 
 #include <optional>
 
+#include <input/Input.h>
+
 #include "EventHub.h"
 #include "InputDevice.h"
 #include "InputListener.h"
@@ -66,10 +68,10 @@ public:
 
     virtual ~InputMapper();
 
-    inline int32_t getDeviceId() const { return mDeviceContext.getId(); }
+    inline DeviceId getDeviceId() const { return mDeviceContext.getId(); }
     inline InputDeviceContext& getDeviceContext() { return mDeviceContext; }
     inline InputDeviceContext& getDeviceContext() const { return mDeviceContext; };
-    inline const std::string getDeviceName() const { return mDeviceContext.getName(); }
+    inline const std::string& getDeviceName() const { return mDeviceContext.getName(); }
     inline InputReaderContext* getContext() { return mDeviceContext.getContext(); }
     inline const InputReaderContext* getContext() const { return mDeviceContext.getContext(); }
     inline InputReaderPolicyInterface* getPolicy() { return getContext()->getPolicy(); }

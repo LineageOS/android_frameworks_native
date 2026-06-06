@@ -37,9 +37,6 @@
 #include <sensor/Sensor.h>
 #include <sensor/SensorEventQueue.h>
 
-#include <com_android_hardware_libsensor_flags.h>
-namespace libsensor_flags = com::android::hardware::libsensor::flags;
-
 // ----------------------------------------------------------------------------
 namespace android {
 // ----------------------------------------------------------------------------
@@ -485,6 +482,15 @@ int SensorManager::setOperationParameter(
         return NO_INIT;
     }
     return mSensorServer->setOperationParameter(handle, type, floats, ints);
+}
+
+status_t SensorManager::registerClientListener(
+        const sp<android::hardware::sensor::ISensorClientListener>& listener) {
+    Mutex::Autolock _l(mLock);
+    if (assertStateLocked() != NO_ERROR) {
+        return NO_INIT;
+    }
+    return mSensorServer->registerClientListener(listener);
 }
 
 // ----------------------------------------------------------------------------

@@ -26,35 +26,41 @@
 #include <binder/Binder.h>
 #include <com_android_input_flags.h>
 #include <ftl/enum.h>
-#include <log/log_event_list.h>
-#if defined(__ANDROID__)
-#include <gui/SurfaceComposerClient.h>
-#endif
 #include <input/InputDevice.h>
-#include <input/InputFlags.h>
 #include <input/PrintTools.h>
 #include <input/TraceTools.h>
+#include <jni.h>
+#include <log/log_event_list.h>
 #include <openssl/mem.h>
 #include <private/android_filesystem_config.h>
 #include <unistd.h>
+#include <utils/StrongPointer.h>
 #include <utils/Trace.h>
 
 #include <cerrno>
+#include <chrono>
 #include <cinttypes>
 #include <climits>
 #include <cstddef>
 #include <ctime>
+#include <expected>
+#include <flat_map>
+#include <optional>
 #include <queue>
 #include <sstream>
+#include <unordered_set>
 #include <variant>
 
 #include "../InputDeviceMetricsSource.h"
 
+#include "CancellationOptions.h"
 #include "Connection.h"
 #include "DebugConfig.h"
 #include "InputDispatcher.h"
 #include "InputEventTimeline.h"
 #include "InputTracingThreadedBackend.h"
+#include "LatencyAggregatorWithHistograms.h"
+#include "ProtoLog.h"
 #include "trace/InputTracer.h"
 
 #define INDENT "  "
@@ -141,6 +147,29 @@ constexpr size_t RECENT_QUEUE_MAX_SIZE = 10;
 // Interval at which we should push the atom gathering input event latencies in
 // LatencyAggregatorWithHistograms
 constexpr nsecs_t LATENCY_STATISTICS_PUSH_INTERVAL = 6 * 3600 * 1000000000LL; // 6 hours
+
+int32_t foldButtonState(int32_t buttonState) {
+    int32_t resolvedButtonState = buttonState & ~AMOTION_EVENT_BUTTON_TASK;
+    if (resolvedButtonState & AMOTION_EVENT_BUTTON_SIDE) {
+        resolvedButtonState &= ~AMOTION_EVENT_BUTTON_SIDE;
+        resolvedButtonState |= AMOTION_EVENT_BUTTON_BACK;
+    }
+    if (resolvedButtonState & AMOTION_EVENT_BUTTON_EXTRA) {
+        resolvedButtonState &= ~AMOTION_EVENT_BUTTON_EXTRA;
+        resolvedButtonState |= AMOTION_EVENT_BUTTON_FORWARD;
+    }
+    return resolvedButtonState;
+}
+
+int32_t foldActionButton(int32_t actionButton) {
+    if (actionButton == AMOTION_EVENT_BUTTON_SIDE) {
+        return AMOTION_EVENT_BUTTON_BACK;
+    }
+    if (actionButton == AMOTION_EVENT_BUTTON_EXTRA) {
+        return AMOTION_EVENT_BUTTON_FORWARD;
+    }
+    return actionButton;
+}
 
 // Event log tags. See EventLogTags.logtags for reference.
 constexpr int LOGTAG_INPUT_INTERACTION = 62000;
@@ -236,7 +265,7 @@ int64_t millis(std::chrono::nanoseconds t) {
 Result<void> validateMotionEvent(int32_t action, int32_t actionButton, size_t pointerCount,
                                  const PointerProperties* pointerProperties) {
     Result<void> actionCheck = checkMotionAction(action, actionButton, pointerCount);
-    if (!actionCheck.ok()) {
+    if (!actionCheck.has_value()) {
         return actionCheck;
     }
     if (pointerCount < 1 || pointerCount > MAX_POINTERS) {
@@ -348,6 +377,12 @@ std::string dumpQueue(const std::deque<std::unique_ptr<DispatchEntry>>& queue,
  */
 template <typename K, typename V>
 V getValueByKey(const std::unordered_map<K, V>& map, K key) {
+    auto it = map.find(key);
+    return it != map.end() ? it->second : V{};
+}
+
+template <typename K, typename V>
+V getValueByKey(const std::flat_map<K, V>& map, K key) {
     auto it = map.find(key);
     return it != map.end() ? it->second : V{};
 }
@@ -486,7 +521,7 @@ KeyEvent createKeyEvent(const KeyEntry& entry) {
 bool shouldReportMetricsForConnection(const Connection& connection) {
     // Do not keep track of gesture monitors. They receive every event and would disproportionately
     // affect the statistics.
-    if (connection.monitor) {
+    if (connection.isFocusMonitor) {
         return false;
     }
     // If the connection is experiencing ANR, let's skip it. We have separate ANR metrics
@@ -782,17 +817,17 @@ int32_t getUserActivityEventType(const EventEntry& eventEntry) {
 }
 
 std::pair<bool /*cancelPointers*/, bool /*cancelNonPointers*/> expandCancellationMode(
-        CancelationOptions::Mode mode) {
+        CancellationOptions::Mode mode) {
     switch (mode) {
-        case CancelationOptions::Mode::CANCEL_ALL_EVENTS:
+        case CancellationOptions::Mode::CANCEL_ALL_EVENTS:
             return {true, true};
-        case CancelationOptions::Mode::CANCEL_POINTER_EVENTS:
+        case CancellationOptions::Mode::CANCEL_POINTER_EVENTS:
             return {true, false};
-        case CancelationOptions::Mode::CANCEL_NON_POINTER_EVENTS:
+        case CancellationOptions::Mode::CANCEL_NON_POINTER_EVENTS:
             return {false, true};
-        case CancelationOptions::Mode::CANCEL_FALLBACK_EVENTS:
+        case CancellationOptions::Mode::CANCEL_FALLBACK_EVENTS:
             return {false, true};
-        case CancelationOptions::Mode::CANCEL_HOVER_EVENTS:
+        case CancellationOptions::Mode::CANCEL_HOVER_EVENTS:
             return {true, false};
     }
 }
@@ -821,24 +856,6 @@ private:
     std::unique_ptr<trace::EventTrackerInterface> mEventTracker;
     const nsecs_t mProcessingTimestamp;
 };
-
-/**
- * This is needed to help use "InputEventInjectionResult" with base::Result.
- */
-template <typename T>
-struct EnumErrorWrapper {
-    T mVal;
-    EnumErrorWrapper(T&& e) : mVal(std::forward<T>(e)) {}
-    operator const T&() const { return mVal; }
-    T value() const { return mVal; }
-    std::string print() const { return ftl::enum_string(mVal); }
-};
-
-Error<EnumErrorWrapper<InputEventInjectionResult>> injectionError(InputEventInjectionResult&& e) {
-    LOG_ALWAYS_FATAL_IF(e == InputEventInjectionResult::SUCCEEDED);
-    return Error<EnumErrorWrapper<InputEventInjectionResult>>(
-            std::forward<InputEventInjectionResult>(e));
-}
 
 InputTarget createInputTarget(const std::shared_ptr<Connection>& connection,
                               const sp<android::gui::WindowInfoHandle>& windowHandle,
@@ -872,21 +889,60 @@ std::string dumpWindowForTouchOcclusion(const WindowInfo& info, bool isTouchedWi
                         binderToString(info.applicationInfo.token).c_str());
 }
 
+void checkInputWindowPreconditions(
+        const std::flat_map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>>&
+                handlesPerDisplay) {
+    for (const auto& [_, windowInfoHandles] : handlesPerDisplay) {
+        for (const sp<WindowInfoHandle>& window : windowInfoHandles) {
+            const WindowInfo& info = *window->getInfo();
+
+            // Ensure all tokens are null if the window has feature NO_INPUT_CHANNEL
+            const bool noInputChannel =
+                info.inputConfig.test(WindowInfo::InputConfig::NO_INPUT_CHANNEL);
+            if (noInputChannel && window->getToken() != nullptr) {
+                ALOGE("%s has feature NO_INPUT_CHANNEL, but a non-null token. Clearing",
+                    window->getName().c_str());
+                window->releaseChannel();
+            }
+
+            // Ensure all spy windows are trusted overlays
+            LOG_ALWAYS_FATAL_IF(info.isSpy() &&
+                                        !info.inputConfig.test(
+                                                WindowInfo::InputConfig::TRUSTED_OVERLAY),
+                                "%s has feature SPY, but is not a trusted overlay.",
+                                window->getName().c_str());
+
+            // Ensure all stylus interceptors are trusted overlays
+            LOG_ALWAYS_FATAL_IF(info.interceptsStylus() &&
+                                        !info.inputConfig.test(
+                                                WindowInfo::InputConfig::TRUSTED_OVERLAY),
+                                "%s has feature INTERCEPTS_STYLUS, but is not a trusted overlay.",
+                                window->getName().c_str());
+
+            // Ensure all do-not-pilfer requests come from trusted overlays
+            LOG_ALWAYS_FATAL_IF(info.inputConfig.test(WindowInfo::InputConfig::DO_NOT_PILFER) &&
+                                        !info.inputConfig.test(
+                                                WindowInfo::InputConfig::TRUSTED_OVERLAY),
+                                "%s has feature DO_NOT_PILFER, but is not a trusted overlay.",
+                                window->getName().c_str());
+        }
+    }
+}
+
 } // namespace
 
 // --- InputDispatcher ---
 
-InputDispatcher::InputDispatcher(InputDispatcherPolicyInterface& policy, JNIEnv* env)
-      : InputDispatcher(policy, input_trace::impl::createInputTracingBackendIfEnabled(env), env) {}
+InputDispatcher::InputDispatcher(InputDispatcherPolicyInterface& policy, JavaVM* vm)
+      : InputDispatcher(policy, input_trace::impl::createInputTracingBackendIfEnabled(vm), vm) {}
 
 InputDispatcher::InputDispatcher(
         InputDispatcherPolicyInterface& policy,
-        std::shared_ptr<input_trace::InputTracingBackendInterface> traceBackend, JNIEnv* env)
-      : mJniEnv(env),
+        std::shared_ptr<input_trace::InputTracingBackendInterface> traceBackend, JavaVM* vm)
+      : mVm(vm),
         mPolicy(policy),
 
         mLooper(sp<Looper>::make(false)),
-        mPendingEvent(nullptr),
         mLastDropReason(DropReason::NOT_DROPPED),
         mIdGenerator(IdGenerator::Source::INPUT_DISPATCHER),
         mWindowInfosVsyncId(-1),
@@ -894,29 +950,17 @@ InputDispatcher::InputDispatcher(
         mConnectionManager(mLooper),
         mTouchStates(mWindowInfos, mConnectionManager),
         mNextUnblockedEvent(nullptr),
-        mMonitorDispatchingTimeout(DEFAULT_INPUT_DISPATCHING_TIMEOUT),
         mDispatchEnabled(false),
         mDispatchFrozen(false),
         mInputFilterEnabled(false),
         mFocusedDisplayId(ui::LogicalDisplayId::DEFAULT),
         mWindowTokenWithPointerCapture(nullptr),
         mAwaitedApplicationDisplayId(ui::LogicalDisplayId::INVALID),
-        mInputEventTimelineProcessor(
-                input_flags::enable_per_device_input_latency_metrics()
-                        ? std::move(std::unique_ptr<InputEventTimelineProcessor>(
-                                  new LatencyAggregatorWithHistograms()))
-                        : std::move(std::unique_ptr<InputEventTimelineProcessor>(
-                                  new LatencyAggregator()))),
+        mInputEventTimelineProcessor(std::unique_ptr<InputEventTimelineProcessor>(
+                new LatencyAggregatorWithHistograms())),
         mLatencyTracker(*mInputEventTimelineProcessor, mInputDevices) {
     mReporter = createInputReporter();
 
-    mWindowInfoListener = sp<DispatcherWindowListener>::make(*this);
-#if defined(__ANDROID__)
-    android::base::Result<gui::WindowInfosUpdate> result =
-            SurfaceComposerClient::getDefault()->addWindowInfosListener(mWindowInfoListener);
-    LOG_IF(FATAL, !result.ok()) << "Can't listen for window info. Input will not work";
-    onWindowInfosChanged(*result);
-#endif
     mKeyRepeatState.lastKeyEntry = nullptr;
 
     if (traceBackend) {
@@ -930,11 +974,7 @@ InputDispatcher::~InputDispatcher() {
     std::scoped_lock _l(mLock);
 
     resetKeyRepeatLocked();
-    releasePendingEventLocked();
     drainInboundQueueLocked();
-#if defined(__ANDROID__)
-    SurfaceComposerClient::getDefault()->removeWindowInfosListener(mWindowInfoListener);
-#endif
     mCommandQueue.clear();
 }
 
@@ -942,9 +982,10 @@ status_t InputDispatcher::start() {
     if (mThread) {
         return ALREADY_EXISTS;
     }
+    protolog::Initialize();
     mThread = std::make_unique<InputThread>(
             "InputDispatcher", [this]() { dispatchOnce(); }, [this]() { mLooper->wake(); },
-            /*isInCriticalPath=*/true, mJniEnv);
+            /*isInCriticalPath=*/true, mVm);
     return OK;
 }
 
@@ -976,13 +1017,16 @@ void InputDispatcher::dispatchOnce() {
         }
 
         // If we are still waiting for ack on some events,
-        // we might have to wake up earlier to check if an app is anr'ing.
-        const nsecs_t nextAnrCheck = processAnrsLocked();
-        nextWakeupTime = std::min(nextWakeupTime, nextAnrCheck);
+        // we might have to wake up earlier to check if an app is ANRing.
+        // This call is guarded by the enable_anr_warning_callback_input_dispatcher flag
+        nextWakeupTime = std::min({nextWakeupTime,
+                                   // Notify the process that an ANR is imminent (pre-ANR), a few
+                                   // seconds before the actual ANR handling runs.
+                                   processPreAnrsLocked(),
+                                   // The ANRs are then processed.
+                                   processAnrsLocked()});
 
-        if (mPerDeviceInputLatencyMetricsFlag) {
-            processLatencyStatisticsLocked();
-        }
+        processLatencyStatisticsLocked();
 
         // We are about to enter an infinitely long sleep, because we have no commands or
         // pending or queued events
@@ -1004,12 +1048,14 @@ void InputDispatcher::dispatchOnce() {
  * 2. Ensure we still don't have a focused window.
  */
 void InputDispatcher::processNoFocusedWindowAnrLocked() {
+    LOG_IF(FATAL, !mNoFocusedWindowAnrState.has_value()) << "Must have a valid ANR state";
+
     // Check if the application that we are waiting for is still focused.
     std::shared_ptr<InputApplicationHandle> focusedApplication =
             getValueByKey(mFocusedApplicationHandlesByDisplay, mAwaitedApplicationDisplayId);
     if (focusedApplication == nullptr ||
         focusedApplication->getApplicationToken() !=
-                mAwaitedFocusedApplication->getApplicationToken()) {
+                mNoFocusedWindowAnrState->applicationHandle->getApplicationToken()) {
         // Unexpected because we should have reset the ANR timer when focused application changed
         ALOGE("Waited for a focused window, but focused application has already changed to %s",
               focusedApplication->getName().c_str());
@@ -1021,7 +1067,144 @@ void InputDispatcher::processNoFocusedWindowAnrLocked() {
     if (focusedWindowHandle != nullptr) {
         return; // We now have a focused window. No need for ANR.
     }
-    onAnrLocked(mAwaitedFocusedApplication);
+    onAnrLocked(mNoFocusedWindowAnrState->applicationHandle);
+}
+
+nsecs_t InputDispatcher::processConnectionPreAnrsLocked() {
+    const nsecs_t preAnrTime = mAnrTracker.firstPreAnrTimeout();
+    if (preAnrTime == LLONG_MAX) {
+        return LLONG_MAX;
+    }
+
+    const nsecs_t currentTime = now();
+    if (currentTime < preAnrTime) {
+        return preAnrTime;
+    }
+
+    const sp<IBinder> connectionToken = mAnrTracker.popNextPreAnr();
+    if (connectionToken == nullptr) {
+        return LLONG_MAX;
+    }
+    std::shared_ptr<Connection> connection = mConnectionManager.getConnection(connectionToken);
+    if (connection == nullptr) {
+        return LLONG_MAX;
+    }
+    LOG_IF(INFO, DEBUG_FOCUS) << "Potential ANR on connection "
+                              << connection->getInputChannelName().c_str()
+                              << " soon. Triggering pre-ANR tracing.";
+    onPreAnrLocked(connection);
+    // We have enqueued a pre-ANR command, so we need to wake up immediately for the next poll.
+    return LLONG_MIN;
+}
+
+/**
+ * Processes a potential "No Focused Window" pre-ANR and sends a notification if the timeout
+ * is approaching.
+ *
+ * This function checks if we are waiting for a focused window and if the ANR timeout
+ * is close. If the remaining time is within half of the total timeout duration (or the
+ * default pre-ANR timeout window, whichever is longer), it triggers a pre-ANR notification
+ * by calling onPreAnrLocked.
+ *
+ * Returns the time at which the next check for a "No Focused Window" pre-ANR notification
+ *         should occur. Returns LLONG_MAX if there's no pending ANR state or if the
+ *         notification has already been triggered. Returns LLONG_MIN if a notification
+ *         was just enqueued, to ensure an immediate wakeup.
+ */
+nsecs_t InputDispatcher::processNoFocusedWindowPreAnrLocked() {
+    // We don't have a no focused window target, or we have already notified the policy, nothing
+    // further to do.
+    if (!mNoFocusedWindowAnrState || mNoFocusedWindowAnrState->notifiedPreAnr) {
+        return LLONG_MAX;
+    }
+
+    const nsecs_t currentTime = now();
+
+    // We notify the policy for pre-ANR at half of the timeout duration.
+    const std::chrono::nanoseconds preAnrTimeout = mNoFocusedWindowAnrState->timeoutDuration / 2;
+    const nsecs_t preAnrTime = mNoFocusedWindowAnrState->timeoutEndTime - preAnrTimeout.count();
+
+    // In the common case, we are not yet in the pre-ANR window.
+    if (currentTime < preAnrTime) {
+        return preAnrTime;
+    }
+
+    const std::chrono::nanoseconds elapsed = mNoFocusedWindowAnrState->timeoutDuration -
+            std::chrono::nanoseconds(mNoFocusedWindowAnrState->timeoutEndTime - currentTime);
+
+    LOG_IF(INFO, DEBUG_FOCUS) << "Potential 'No Focused Window' ANR in "
+                              << ns2ms(mNoFocusedWindowAnrState->timeoutEndTime - currentTime)
+                              << "ms. app="
+                              << mNoFocusedWindowAnrState->applicationHandle->getName()
+                              << " elapsedTime=" << elapsed.count() << "ns";
+
+    onPreAnrLocked(mNoFocusedWindowAnrState->applicationHandle, mNoFocusedWindowAnrState->eventId,
+                   std::chrono::duration_cast<std::chrono::milliseconds>(elapsed),
+                   mNoFocusedWindowAnrState->timeoutDuration);
+    mNoFocusedWindowAnrState->notifiedPreAnr = true;
+
+    // We have enqueued a pre-ANR command, so we need to wake up immediately.
+    return LLONG_MIN;
+}
+
+/**
+ * Processes all pending pre-ANRs and returns the earliest next wakeup time.
+ *
+ * This function serves as the top-level entry point for pre-ANR processing. It delegates
+ * to type-specific helpers for each ANR category (like No Focused Window) and
+ * aggregates their results to determine the earliest time at which the next pre-ANR
+ * check should occur.
+ *
+ * Returns the earliest next wakeup time across all pre-ANR types. Returns LLONG_MAX
+ *         if the feature is disabled or no pre-ANRs require attention.
+ */
+nsecs_t InputDispatcher::processPreAnrsLocked() {
+    if (!mAnrWarningCallbackInputDispatcherEnabled) {
+        return LLONG_MAX;
+    }
+    return std::min(processConnectionPreAnrsLocked(), processNoFocusedWindowPreAnrLocked());
+}
+
+void InputDispatcher::onPreAnrLocked(
+        const std::shared_ptr<InputApplicationHandle>& inputApplicationHandle, int32_t eventId,
+        std::chrono::milliseconds elapsedDuration, std::chrono::milliseconds timeoutDuration) {
+    auto command = [this, app = inputApplicationHandle, eventId, elapsedDuration,
+                    timeoutDuration]() REQUIRES(mLock) {
+        scoped_unlock unlock(mLock);
+        mPolicy.notifyPreNoFocusedWindowAnr(app, eventId, elapsedDuration, timeoutDuration);
+    };
+    postCommandLocked(std::move(command));
+}
+
+void InputDispatcher::onPreAnrLocked(const std::shared_ptr<Connection>& connection) {
+    if (connection == nullptr) {
+        ALOGI("Pre ANR notification was requested with a null connection, skipping");
+        return;
+    }
+
+    if (connection->waitQueue.empty()) {
+        ALOGI("Connection %s has recovered, skipping pre-ANR notification",
+              connection->getInputChannelName().c_str());
+        return;
+    }
+
+    const sp<IBinder>& connectionToken = connection->getToken();
+    DispatchEntry& oldestEntry = *connection->waitQueue.front();
+
+    const int32_t eventId = oldestEntry.eventEntry->id;
+    const std::chrono::milliseconds elapsedMs =
+            std::chrono::milliseconds(ns2ms(now() - oldestEntry.deliveryTime));
+    const std::chrono::milliseconds timeoutDuration =
+            duration_cast<std::chrono::milliseconds>(getDispatchingTimeoutLocked(connection));
+    const std::optional<gui::Pid> pid = getReportedPidLocked(*connection);
+
+    auto command = [this, connectionToken, pid, eventId, elapsedMs, timeoutDuration]()
+                           REQUIRES(mLock) {
+                               scoped_unlock unlock(mLock);
+                               mPolicy.notifyPreWindowUnresponsive(connectionToken, pid, eventId,
+                                                                   elapsedMs, timeoutDuration);
+                           };
+    postCommandLocked(std::move(command));
 }
 
 /**
@@ -1033,15 +1216,15 @@ nsecs_t InputDispatcher::processAnrsLocked() {
     const nsecs_t currentTime = now();
     nsecs_t nextAnrCheck = LLONG_MAX;
     // Check if we are waiting for a focused window to appear. Raise ANR if waited too long
-    if (mNoFocusedWindowTimeoutTime.has_value() && mAwaitedFocusedApplication != nullptr) {
-        if (currentTime >= *mNoFocusedWindowTimeoutTime) {
+    if (mNoFocusedWindowAnrState.has_value()) {
+        if (currentTime >= mNoFocusedWindowAnrState->timeoutEndTime) {
             processNoFocusedWindowAnrLocked();
-            mAwaitedFocusedApplication.reset();
-            mNoFocusedWindowTimeoutTime = std::nullopt;
+            resetNoFocusedWindowTimeoutLocked();
             return LLONG_MIN;
         } else {
-            // Keep waiting. We will drop the event when mNoFocusedWindowTimeoutTime comes.
-            nextAnrCheck = *mNoFocusedWindowTimeoutTime;
+            // Keep waiting. We will drop the event when mNoFocusedWindowAnrState->timeoutEndTime
+            // comes.
+            nextAnrCheck = mNoFocusedWindowAnrState->timeoutEndTime;
         }
     }
 
@@ -1083,14 +1266,28 @@ void InputDispatcher::processLatencyStatisticsLocked() {
 
 std::chrono::nanoseconds InputDispatcher::getDispatchingTimeoutLocked(
         const std::shared_ptr<Connection>& connection) {
-    if (connection->monitor) {
-        return mMonitorDispatchingTimeout;
+    if (connection->isFocusMonitor) {
+        return mConnectionManager.findMonitorTimeoutByToken(connection->getToken())
+                .value_or(DEFAULT_INPUT_DISPATCHING_TIMEOUT);
     }
     const sp<WindowInfoHandle> window = mWindowInfos.findWindowHandle(connection->getToken());
     if (window != nullptr) {
         return window->getDispatchingTimeout(DEFAULT_INPUT_DISPATCHING_TIMEOUT);
     }
     return DEFAULT_INPUT_DISPATCHING_TIMEOUT;
+}
+
+std::optional<gui::Pid> InputDispatcher::getReportedPidLocked(const Connection& connection) const {
+    const sp<IBinder>& connectionToken = connection.getToken();
+    if (connection.isFocusMonitor) {
+        return mConnectionManager.findMonitorPidByToken(connectionToken);
+    }
+
+    const sp<WindowInfoHandle> handle = mWindowInfos.findWindowHandle(connectionToken);
+    if (handle == nullptr) {
+        return std::nullopt;
+    }
+    return handle->getInfo()->ownerPid;
 }
 
 void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
@@ -1110,54 +1307,45 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
     }
 
     // Ready to start a new event.
-    // If we don't already have a pending event, go grab one.
-    if (!mPendingEvent) {
-        if (mInboundQueue.empty()) {
-            // Synthesize a key repeat if appropriate.
-            if (mKeyRepeatState.lastKeyEntry) {
-                if (currentTime >= mKeyRepeatState.nextRepeatTime) {
-                    mPendingEvent = synthesizeKeyRepeatLocked(currentTime);
-                } else {
-                    nextWakeupTime = std::min(nextWakeupTime, mKeyRepeatState.nextRepeatTime);
-                }
-            }
-
-            // Nothing to do if there is no pending event.
-            if (!mPendingEvent) {
-                return;
-            }
-        } else {
-            // Inbound queue has at least one entry.
-            mPendingEvent = mInboundQueue.front();
-            mInboundQueue.pop_front();
-            traceInboundQueueLengthLocked();
-        }
-
-        // Poke user activity for this event.
-        if (mPendingEvent->policyFlags & POLICY_FLAG_PASS_TO_USER) {
-            pokeUserActivityLocked(*mPendingEvent);
-        }
+    if (mInboundQueue.empty()) {
+        // Legacy behaviour: only synthesize repeats if the queue is completely empty.
+        // It's not clear whether that's intentional.
+        // TODO(b/493759313): add a unit test for this and figure out why it is so.
+        nextWakeupTime = std::min(nextWakeupTime, processKeyRepeatLocked(currentTime));
+    }
+    if (mInboundQueue.empty()) {
+        // No pending event, and nothing in the inbound queue. Therefore, nothing to do here.
+        return;
     }
 
+    // Inbound queue has at least one entry.
+    std::shared_ptr<const EventEntry> pendingEvent = mInboundQueue.front();
     // Now we have an event to dispatch.
     // All events are eventually dequeued and processed this way, even if we intend to drop them.
-    ALOG_ASSERT(mPendingEvent != nullptr);
+    LOG_ALWAYS_FATAL_IF(pendingEvent == nullptr);
+
+    // Poke user activity for this event, but only once.
+    if (!pendingEvent->dispatchInProgress &&
+        (pendingEvent->policyFlags.test(PolicyFlag::PASS_TO_USER))) {
+        pokeUserActivityLocked(*pendingEvent);
+    }
+
     bool done = false;
     DropReason dropReason = DropReason::NOT_DROPPED;
-    if (!(mPendingEvent->policyFlags & POLICY_FLAG_PASS_TO_USER)) {
+    if (!(pendingEvent->policyFlags.test(PolicyFlag::PASS_TO_USER))) {
         dropReason = DropReason::POLICY;
     } else if (!mDispatchEnabled) {
         dropReason = DropReason::DISABLED;
     }
 
-    if (mNextUnblockedEvent == mPendingEvent) {
+    if (mNextUnblockedEvent == pendingEvent) {
         mNextUnblockedEvent = nullptr;
     }
 
-    switch (mPendingEvent->type) {
+    switch (pendingEvent->type) {
         case EventEntry::Type::DEVICE_RESET: {
             const DeviceResetEntry& typedEntry =
-                    static_cast<const DeviceResetEntry&>(*mPendingEvent);
+                    static_cast<const DeviceResetEntry&>(*pendingEvent);
             done = dispatchDeviceResetLocked(currentTime, typedEntry);
             dropReason = DropReason::NOT_DROPPED; // device resets are never dropped
             break;
@@ -1165,7 +1353,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::FOCUS: {
             std::shared_ptr<const FocusEntry> typedEntry =
-                    std::static_pointer_cast<const FocusEntry>(mPendingEvent);
+                    std::static_pointer_cast<const FocusEntry>(pendingEvent);
             dispatchFocusLocked(currentTime, typedEntry);
             done = true;
             dropReason = DropReason::NOT_DROPPED; // focus events are never dropped
@@ -1173,7 +1361,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
         }
 
         case EventEntry::Type::TOUCH_MODE_CHANGED: {
-            const auto typedEntry = std::static_pointer_cast<const TouchModeEntry>(mPendingEvent);
+            const auto typedEntry = std::static_pointer_cast<const TouchModeEntry>(pendingEvent);
             dispatchTouchModeChangeLocked(currentTime, typedEntry);
             done = true;
             dropReason = DropReason::NOT_DROPPED; // touch mode events are never dropped
@@ -1182,7 +1370,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::POINTER_CAPTURE_CHANGED: {
             const auto typedEntry =
-                    std::static_pointer_cast<const PointerCaptureChangedEntry>(mPendingEvent);
+                    std::static_pointer_cast<const PointerCaptureChangedEntry>(pendingEvent);
             dispatchPointerCaptureChangedLocked(currentTime, typedEntry, dropReason);
             done = true;
             break;
@@ -1190,7 +1378,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::DRAG: {
             std::shared_ptr<const DragEntry> typedEntry =
-                    std::static_pointer_cast<const DragEntry>(mPendingEvent);
+                    std::static_pointer_cast<const DragEntry>(pendingEvent);
             dispatchDragLocked(currentTime, typedEntry);
             done = true;
             break;
@@ -1198,7 +1386,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::KEY: {
             std::shared_ptr<const KeyEntry> keyEntry =
-                    std::static_pointer_cast<const KeyEntry>(mPendingEvent);
+                    std::static_pointer_cast<const KeyEntry>(pendingEvent);
             if (dropReason == DropReason::NOT_DROPPED && isStaleEvent(currentTime, *keyEntry)) {
                 dropReason = DropReason::STALE;
             }
@@ -1211,7 +1399,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::MOTION: {
             std::shared_ptr<const MotionEntry> motionEntry =
-                    std::static_pointer_cast<const MotionEntry>(mPendingEvent);
+                    std::static_pointer_cast<const MotionEntry>(pendingEvent);
             if (dropReason == DropReason::NOT_DROPPED && isStaleEvent(currentTime, *motionEntry)) {
                 // The event is stale. However, only drop stale events if there isn't an ongoing
                 // gesture. That would allow us to complete the processing of the current stroke.
@@ -1232,7 +1420,7 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
 
         case EventEntry::Type::SENSOR: {
             std::shared_ptr<const SensorEntry> sensorEntry =
-                    std::static_pointer_cast<const SensorEntry>(mPendingEvent);
+                    std::static_pointer_cast<const SensorEntry>(pendingEvent);
 
             //  Sensor timestamps use SYSTEM_TIME_BOOTTIME time base, so we can't use
             // 'currentTime' here, get SYSTEM_TIME_BOOTTIME instead.
@@ -1247,18 +1435,20 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
     }
 
     if (done) {
+        mInboundQueue.pop_front();
+        traceInboundQueueLengthLocked();
         if (dropReason != DropReason::NOT_DROPPED) {
-            dropInboundEventLocked(*mPendingEvent, dropReason);
+            dropInboundEventLocked(*pendingEvent, dropReason);
         }
         mLastDropReason = dropReason;
 
         if (mTracer) {
-            if (auto& traceTracker = getTraceTracker(*mPendingEvent); traceTracker != nullptr) {
+            if (auto& traceTracker = getTraceTracker(*pendingEvent); traceTracker != nullptr) {
                 mTracer->eventProcessingComplete(*traceTracker, currentTime);
             }
         }
 
-        releasePendingEventLocked();
+        releaseInboundEventLocked(pendingEvent);
         nextWakeupTime = LLONG_MIN; // force next poll to wake up immediately
     }
 }
@@ -1279,7 +1469,7 @@ bool InputDispatcher::shouldPruneInboundQueueLocked(const MotionEntry& motionEnt
     // decides to touch a window in a different application.
     // If the application takes too long to catch up then we drop all events preceding
     // the touch into the other window.
-    if (isPointerDownEvent && mAwaitedFocusedApplication != nullptr) {
+    if (isPointerDownEvent && mNoFocusedWindowAnrState.has_value()) {
         const ui::LogicalDisplayId displayId = motionEntry.displayId;
         const auto [x, y] = resolveTouchedPosition(motionEntry);
         const bool isStylus = isPointerFromStylus(motionEntry, /*pointerIndex=*/0);
@@ -1288,11 +1478,11 @@ bool InputDispatcher::shouldPruneInboundQueueLocked(const MotionEntry& motionEnt
                 mWindowInfos.findTouchedWindowAt(displayId, x, y, isStylus);
         if (touchedWindowHandle != nullptr &&
             touchedWindowHandle->getApplicationToken() !=
-                    mAwaitedFocusedApplication->getApplicationToken()) {
+                    mNoFocusedWindowAnrState->applicationHandle->getApplicationToken()) {
             // User touched a different application than the one we are waiting on.
             ALOGI("Pruning input queue because user touched a different application while waiting "
                   "for %s",
-                  mAwaitedFocusedApplication->getName().c_str());
+                  mNoFocusedWindowAnrState->applicationHandle->getName().c_str());
             return true;
         }
 
@@ -1308,7 +1498,7 @@ bool InputDispatcher::shouldPruneInboundQueueLocked(const MotionEntry& motionEnt
                 // event, so that the spy window can get a chance to receive the stream.
                 ALOGW("Pruning the input queue because %s is unresponsive, but we have a "
                       "responsive spy window that may handle the event.",
-                      mAwaitedFocusedApplication->getName().c_str());
+                      mNoFocusedWindowAnrState->applicationHandle->getName().c_str());
                 return true;
             }
         }
@@ -1325,7 +1515,7 @@ bool InputDispatcher::enqueueInboundEventLocked(std::unique_ptr<EventEntry> newE
 
     switch (entry.type) {
         case EventEntry::Type::KEY: {
-            LOG_ALWAYS_FATAL_IF((entry.policyFlags & POLICY_FLAG_TRUSTED) == 0,
+            LOG_ALWAYS_FATAL_IF(!entry.policyFlags.test(PolicyFlag::TRUSTED),
                                 "Unexpected untrusted event.");
 
             const KeyEntry& keyEntry = static_cast<const KeyEntry&>(entry);
@@ -1333,12 +1523,12 @@ bool InputDispatcher::enqueueInboundEventLocked(std::unique_ptr<EventEntry> newE
                 ensureEventTraced(keyEntry);
             }
 
-            // If a new up event comes in, and the pending event with same key code has been asked
+            // If a new up event comes in, and an event with same key code has been asked
             // to try again later because of the policy. We have to reset the intercept key wake up
             // time for it may have been handled in the policy and could be dropped.
-            if (keyEntry.action == AKEY_EVENT_ACTION_UP && mPendingEvent &&
-                mPendingEvent->type == EventEntry::Type::KEY) {
-                const KeyEntry& pendingKey = static_cast<const KeyEntry&>(*mPendingEvent);
+            if (keyEntry.action == AKEY_EVENT_ACTION_UP && mInboundQueue.size() > 1 &&
+                mInboundQueue.front()->type == EventEntry::Type::KEY) {
+                const KeyEntry& pendingKey = static_cast<const KeyEntry&>(*mInboundQueue.front());
                 if (pendingKey.keyCode == keyEntry.keyCode &&
                     pendingKey.interceptKeyResult ==
                             KeyEntry::InterceptKeyResult::TRY_AGAIN_LATER) {
@@ -1351,7 +1541,7 @@ bool InputDispatcher::enqueueInboundEventLocked(std::unique_ptr<EventEntry> newE
         }
 
         case EventEntry::Type::MOTION: {
-            LOG_ALWAYS_FATAL_IF((entry.policyFlags & POLICY_FLAG_TRUSTED) == 0,
+            LOG_ALWAYS_FATAL_IF(!entry.policyFlags.test(PolicyFlag::TRUSTED),
                                 "Unexpected untrusted event.");
             const auto& motionEntry = static_cast<const MotionEntry&>(entry);
             if (mTracer) {
@@ -1468,6 +1658,15 @@ std::vector<sp<WindowInfoHandle>> InputDispatcher::findTouchedSpyWindowsAt(
             // The first touched non-spy window was found, so return the spy windows touched so far.
             return spyWindows;
         }
+
+        const bool spyWithSameTokenAlreadyAdded =
+                std::ranges::any_of(spyWindows, [&windowHandle](const sp<WindowInfoHandle>& spy) {
+                    return spy->getToken() == windowHandle->getToken();
+                });
+        if (spyWithSameTokenAlreadyAdded) {
+            // A clone of this window is already receiving the event
+            continue;
+        }
         spyWindows.push_back(windowHandle);
     }
     return spyWindows;
@@ -1510,27 +1709,27 @@ void InputDispatcher::dropInboundEventLocked(const EventEntry& entry, DropReason
     switch (entry.type) {
         case EventEntry::Type::KEY: {
             const KeyEntry& keyEntry = static_cast<const KeyEntry&>(entry);
-            CancelationOptions options(CancelationOptions::Mode::CANCEL_NON_POINTER_EVENTS, reason,
-                                       keyEntry.traceTracker);
+            CancellationOptions options(CancellationOptions::Mode::CANCEL_NON_POINTER_EVENTS,
+                                        reason, keyEntry.traceTracker);
             options.displayId = keyEntry.displayId;
             options.deviceId = keyEntry.deviceId;
-            synthesizeCancelationEventsForAllConnectionsLocked(std::move(options));
+            synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
             break;
         }
         case EventEntry::Type::MOTION: {
             const MotionEntry& motionEntry = static_cast<const MotionEntry&>(entry);
             if (motionEntry.source & AINPUT_SOURCE_CLASS_POINTER) {
-                CancelationOptions options(CancelationOptions::Mode::CANCEL_POINTER_EVENTS, reason,
-                                           motionEntry.traceTracker);
+                CancellationOptions options(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
+                                            reason, motionEntry.traceTracker);
                 options.displayId = motionEntry.displayId;
                 options.deviceId = motionEntry.deviceId;
-                synthesizeCancelationEventsForAllConnectionsLocked(std::move(options));
+                synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
             } else {
-                CancelationOptions options(CancelationOptions::Mode::CANCEL_NON_POINTER_EVENTS,
+                CancellationOptions options(CancellationOptions::Mode::CANCEL_NON_POINTER_EVENTS,
                                            reason, motionEntry.traceTracker);
                 options.displayId = motionEntry.displayId;
                 options.deviceId = motionEntry.deviceId;
-                synthesizeCancelationEventsForAllConnectionsLocked(std::move(options));
+                synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
             }
             break;
         }
@@ -1581,13 +1780,6 @@ void InputDispatcher::drainInboundQueueLocked() {
     traceInboundQueueLengthLocked();
 }
 
-void InputDispatcher::releasePendingEventLocked() {
-    if (mPendingEvent) {
-        releaseInboundEventLocked(mPendingEvent);
-        mPendingEvent = nullptr;
-    }
-}
-
 void InputDispatcher::releaseInboundEventLocked(std::shared_ptr<const EventEntry> entry) {
     const std::shared_ptr<InjectionState>& injectionState = entry->injectionState;
     if (injectionState && injectionState->injectionResult == InputEventInjectionResult::PENDING) {
@@ -1606,11 +1798,31 @@ void InputDispatcher::resetKeyRepeatLocked() {
     }
 }
 
+nsecs_t InputDispatcher::processKeyRepeatLocked(nsecs_t currentTime) {
+    if (!mKeyRepeatState.lastKeyEntry) {
+        // There is no key currently being repeated.
+        return LLONG_MAX;
+    }
+
+    if (currentTime >= mKeyRepeatState.nextRepeatTime) {
+        // The repeat timeout has expired. Synthesize a new key repeat event and push it to the
+        // inbound queue. Request an immediate wake up to process the newly queued event.
+        mInboundQueue.push_back(synthesizeKeyRepeatLocked(currentTime));
+        traceInboundQueueLengthLocked();
+        return LLONG_MIN;
+    }
+
+    // The key is being repeated, but the timeout has not yet expired.
+    // Return the time at which the next repeat should occur.
+    return mKeyRepeatState.nextRepeatTime;
+}
+
 std::shared_ptr<KeyEntry> InputDispatcher::synthesizeKeyRepeatLocked(nsecs_t currentTime) {
     std::shared_ptr<const KeyEntry> entry = mKeyRepeatState.lastKeyEntry;
 
-    uint32_t policyFlags = entry->policyFlags &
-            (POLICY_FLAG_RAW_MASK | POLICY_FLAG_PASS_TO_USER | POLICY_FLAG_TRUSTED);
+    ftl::Flags<PolicyFlag> policyFlags = entry->policyFlags &
+            (ftl::Flags<PolicyFlag>(POLICY_FLAG_RAW_MASK) | PolicyFlag::PASS_TO_USER |
+             PolicyFlag::TRUSTED);
 
     int32_t resolvedFlags = entry->flags & ~AKEY_EVENT_FLAG_LONG_PRESS;
     const int32_t newRepeatCount = entry->repeatCount + 1;
@@ -1648,10 +1860,10 @@ bool InputDispatcher::dispatchDeviceResetLocked(nsecs_t currentTime,
     }
 
     ScopedSyntheticEventTracer traceContext(mTracer);
-    CancelationOptions options(CancelationOptions::Mode::CANCEL_ALL_EVENTS, "device was reset",
+    CancellationOptions options(CancellationOptions::Mode::CANCEL_ALL_EVENTS, "device was reset",
                                traceContext.getTracker());
     options.deviceId = entry.deviceId;
-    synthesizeCancelationEventsForAllConnectionsLocked(std::move(options));
+    synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
 
     // Remove all active pointers from this device
     mTouchStates.removeAllPointersForDevice(entry.deviceId);
@@ -1660,13 +1872,6 @@ bool InputDispatcher::dispatchDeviceResetLocked(nsecs_t currentTime,
 
 void InputDispatcher::enqueueFocusEventLocked(const sp<IBinder>& windowToken, bool hasFocus,
                                               const std::string& reason) {
-    if (mPendingEvent != nullptr) {
-        // Move the pending event to the front of the queue. This will give the chance
-        // for the pending event to get dispatched to the newly focused window
-        mInboundQueue.push_front(mPendingEvent);
-        mPendingEvent = nullptr;
-    }
-
     std::unique_ptr<FocusEntry> focusEntry =
             std::make_unique<FocusEntry>(mIdGenerator.nextId(), now(), windowToken, hasFocus,
                                          reason);
@@ -1694,6 +1899,9 @@ void InputDispatcher::dispatchFocusLocked(nsecs_t currentTime,
             connection->getInputChannelName();
     std::string reason = std::string("reason=").append(entry->reason);
     android_log_event_list(LOGTAG_INPUT_FOCUS) << message << reason << LOG_ID_EVENTS;
+    PROTOLOG_I("INPUT_FOCUS", "Focus %s '%s', reason=%s",
+               (entry->hasFocus ? "entering" : "leaving"),
+               connection->getInputChannelName().c_str(), entry->reason.c_str());
     dispatchEventLocked(currentTime, entry, {{connection}});
 }
 
@@ -1772,7 +1980,8 @@ void InputDispatcher::dispatchTouchModeChangeLocked(
         return;
     }
     const std::vector<InputTarget> inputTargets =
-            getInputTargetsFromWindowHandlesLocked(windowHandles);
+            getInputTargetsFromWindowHandlesLocked(windowHandles, entry->inTouchMode);
+
     if (inputTargets.empty()) {
         return;
     }
@@ -1780,10 +1989,15 @@ void InputDispatcher::dispatchTouchModeChangeLocked(
     dispatchEventLocked(currentTime, entry, inputTargets);
 }
 
+// TODO: Rename this function to "getVisibleInputTargetsFromWindowHandlesLocked"
 std::vector<InputTarget> InputDispatcher::getInputTargetsFromWindowHandlesLocked(
-        const std::vector<sp<WindowInfoHandle>>& windowHandles) const {
+        const std::vector<sp<WindowInfoHandle>>& windowHandles, bool inTouchMode) const {
     std::vector<InputTarget> inputTargets;
     for (const sp<WindowInfoHandle>& handle : windowHandles) {
+        if (mDispatchTouchModeToVisibleWindowsOnly &&
+            handle->getInfo()->inputConfig.test(WindowInfo::InputConfig::NOT_VISIBLE)) {
+            continue;
+        }
         const sp<IBinder>& token = handle->getToken();
         if (token == nullptr) {
             continue;
@@ -1792,9 +2006,82 @@ std::vector<InputTarget> InputDispatcher::getInputTargetsFromWindowHandlesLocked
         if (connection == nullptr) {
             continue; // Connection has gone away
         }
+
+        if (mDispatchTouchModeToVisibleWindowsOnly) {
+            connection->mLastDispatchedInTouchMode = inTouchMode;
+        }
+
         inputTargets.emplace_back(connection);
     }
     return inputTargets;
+}
+
+void InputDispatcher::dispatchTouchModeToNewlyVisibleWindowsLocked(
+        ui::LogicalDisplayId displayId, const std::vector<sp<WindowInfoHandle>>& oldWindowHandles,
+        const std::vector<sp<WindowInfoHandle>>& newWindowHandles) {
+    if (!mDispatchTouchModeToVisibleWindowsOnly) {
+        return;
+    }
+
+    const std::vector<sp<IBinder>> newlyVisibleWindows =
+            computeNewlyVisibleWindowsLocked(oldWindowHandles, newWindowHandles);
+
+    if (newlyVisibleWindows.empty()) {
+        return;
+    }
+
+    bool inTouchMode = kDefaultInTouchMode;
+    auto touchModeIt = mTouchModePerDisplay.find(displayId);
+    if (touchModeIt != mTouchModePerDisplay.end()) {
+        inTouchMode = touchModeIt->second;
+    }
+
+    std::vector<InputTarget> inputTargets;
+    for (const auto& token : newlyVisibleWindows) {
+        std::shared_ptr<Connection> connection = mConnectionManager.getConnection(token);
+        if (connection != nullptr) {
+            if (connection->mLastDispatchedInTouchMode == inTouchMode) {
+                continue; // Skip redundant touch mode event
+            }
+            connection->mLastDispatchedInTouchMode = inTouchMode;
+            inputTargets.emplace_back(connection);
+        }
+    }
+
+    if (inputTargets.empty()) {
+        return;
+    }
+
+    nsecs_t currentTime = now();
+    auto touchModeEntry = std::make_shared<TouchModeEntry>(mIdGenerator.nextId(), currentTime,
+                                                           inTouchMode, displayId);
+    touchModeEntry->dispatchInProgress = true;
+    dispatchEventLocked(currentTime, touchModeEntry, inputTargets);
+}
+
+std::vector<sp<IBinder>> InputDispatcher::computeNewlyVisibleWindowsLocked(
+        const std::vector<sp<WindowInfoHandle>>& oldWindowHandles,
+        const std::vector<sp<WindowInfoHandle>>& newWindowHandles) const {
+    std::unordered_set<sp<IBinder>, StrongPointerHash<IBinder>> newlyVisibleWindows;
+    for (const auto& handle : newWindowHandles) {
+        if (!handle->getInfo()->inputConfig.test(WindowInfo::InputConfig::NOT_VISIBLE)) {
+            const sp<IBinder>& token = handle->getToken();
+            if (token != nullptr) {
+                newlyVisibleWindows.insert(token);
+            }
+        }
+    }
+
+    for (const auto& handle : oldWindowHandles) {
+        if (!handle->getInfo()->inputConfig.test(WindowInfo::InputConfig::NOT_VISIBLE)) {
+            const sp<IBinder>& token = handle->getToken();
+            if (token != nullptr) {
+                newlyVisibleWindows.erase(token);
+            }
+        }
+    }
+
+    return std::vector<sp<IBinder>>(newlyVisibleWindows.begin(), newlyVisibleWindows.end());
 }
 
 bool InputDispatcher::dispatchKeyLocked(nsecs_t currentTime, std::shared_ptr<const KeyEntry> entry,
@@ -1802,8 +2089,8 @@ bool InputDispatcher::dispatchKeyLocked(nsecs_t currentTime, std::shared_ptr<con
     // Preprocessing.
     if (!entry->dispatchInProgress) {
         if (!entry->syntheticRepeat && entry->action == AKEY_EVENT_ACTION_DOWN &&
-            (entry->policyFlags & POLICY_FLAG_TRUSTED) &&
-            (!(entry->policyFlags & POLICY_FLAG_DISABLE_KEY_REPEAT))) {
+            entry->policyFlags.test(PolicyFlag::TRUSTED) &&
+            !entry->policyFlags.test(PolicyFlag::DISABLE_KEY_REPEAT)) {
             if (mKeyRepeatState.lastKeyEntry &&
                 mKeyRepeatState.lastKeyEntry->keyCode == entry->keyCode &&
                 // We have seen two identical key downs in a row which indicates that the device
@@ -1858,7 +2145,7 @@ bool InputDispatcher::dispatchKeyLocked(nsecs_t currentTime, std::shared_ptr<con
     const ui::LogicalDisplayId displayId = getTargetDisplayId(*entry);
     // Give the policy a chance to intercept the key.
     if (entry->interceptKeyResult == KeyEntry::InterceptKeyResult::UNKNOWN) {
-        if (entry->policyFlags & POLICY_FLAG_PASS_TO_USER) {
+        if (entry->policyFlags.test(PolicyFlag::PASS_TO_USER)) {
             sp<IBinder> focusedWindowToken = mFocusResolver.getFocusedWindowToken(displayId);
 
             auto command = [this, focusedWindowToken, displayId, entry]() REQUIRES(mLock) {
@@ -1884,21 +2171,21 @@ bool InputDispatcher::dispatchKeyLocked(nsecs_t currentTime, std::shared_ptr<con
         // Poke user activity for consumed keys, as it may have not been reported due to
         // the focused window requesting user activity to be disabled
         if (*dropReason == DropReason::POLICY &&
-            mPendingEvent->policyFlags & POLICY_FLAG_PASS_TO_USER) {
+            (entry->policyFlags.test(PolicyFlag::PASS_TO_USER))) {
             pokeUserActivityLocked(*entry);
         }
         return true;
     }
 
     // Identify targets.
-    Result<sp<WindowInfoHandle>, InputEventInjectionResult> result =
+    std::expected<sp<WindowInfoHandle>, InputEventInjectionResult> result =
             findFocusedWindowTargetLocked(currentTime, *entry, nextWakeupTime);
 
-    if (!result.ok()) {
-        if (result.error().code() == InputEventInjectionResult::PENDING) {
+    if (!result.has_value()) {
+        if (result.error() == InputEventInjectionResult::PENDING) {
             return false;
         }
-        setInjectionResult(*entry, result.error().code());
+        setInjectionResult(*entry, result.error());
         return true;
     }
     sp<WindowInfoHandle>& focusedWindow = *result;
@@ -1992,10 +2279,10 @@ void InputDispatcher::logOutboundKeyDetails(const char* prefix, const KeyEntry& 
     LOG_IF(INFO, DEBUG_OUTBOUND_EVENT_DETAILS)
             << prefix << "eventTime=" << entry.eventTime << "ns, deviceId=" << entry.deviceId
             << ", source=0x" << std::hex << entry.source
-            << ", displayId=" << entry.displayId.toString() << ", policyFlags=0x"
-            << entry.policyFlags << ", action=0x" << entry.action << ", flags=0x" << entry.flags
-            << ", keyCode=0x" << entry.keyCode << ", scanCode=0x" << entry.scanCode
-            << ", metaState=0x" << entry.metaState << ", repeatCount=" << std::dec
+            << ", displayId=" << entry.displayId.toString()
+            << ", policyFlags=" << entry.policyFlags.string() << ", action=0x" << entry.action
+            << ", flags=0x" << entry.flags << ", keyCode=0x" << entry.keyCode << ", scanCode=0x"
+            << entry.scanCode << ", metaState=0x" << entry.metaState << ", repeatCount=" << std::dec
             << entry.repeatCount << ", downTime=" << entry.downTime << "ns";
 }
 
@@ -2071,7 +2358,7 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
             pilferPointersLocked(mDragState->dragWindow->getToken());
         }
 
-        Result<std::vector<InputTarget>, InputEventInjectionResult> result =
+        std::expected<std::vector<InputTarget>, InputEventInjectionResult> result =
                 mTouchStates
                         .findTouchedWindowTargets(currentTime, *entry,
                                                   mDragState ? mDragState->dragWindow : nullptr,
@@ -2080,19 +2367,19 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
                                                                   this),
                                                   std::bind_front(&InputDispatcher::
                                                                           logDispatchStateLocked,
-                                                                  this));
+                                                                  this, /*delay=*/0ms));
 
-        if (result.ok()) {
+        if (result.has_value()) {
             inputTargets = std::move(*result);
             injectionResult = InputEventInjectionResult::SUCCEEDED;
         } else {
-            injectionResult = result.error().code();
+            injectionResult = result.error();
         }
     } else {
         // Non touch event.  (eg. trackball)
-        Result<sp<WindowInfoHandle>, InputEventInjectionResult> result =
+        std::expected<sp<WindowInfoHandle>, InputEventInjectionResult> result =
                 findFocusedWindowTargetLocked(currentTime, *entry, nextWakeupTime);
-        if (result.ok()) {
+        if (result.has_value()) {
             sp<WindowInfoHandle>& focusedWindow = *result;
             LOG_ALWAYS_FATAL_IF(focusedWindow == nullptr);
             addWindowTargetLocked(focusedWindow, InputTarget::DispatchMode::AS_IS,
@@ -2100,7 +2387,7 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
                                   inputTargets);
             injectionResult = InputEventInjectionResult::SUCCEEDED;
         } else {
-            injectionResult = result.error().code();
+            injectionResult = result.error();
         }
     }
     if (injectionResult == InputEventInjectionResult::PENDING) {
@@ -2112,12 +2399,12 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
         return true;
     }
     if (injectionResult != InputEventInjectionResult::SUCCEEDED) {
-        CancelationOptions::Mode mode(
-                isPointerEvent ? CancelationOptions::Mode::CANCEL_POINTER_EVENTS
-                               : CancelationOptions::Mode::CANCEL_NON_POINTER_EVENTS);
-        CancelationOptions options(mode, "input event injection failed", entry->traceTracker);
+        CancellationOptions::Mode mode(
+                isPointerEvent ? CancellationOptions::Mode::CANCEL_POINTER_EVENTS
+                               : CancellationOptions::Mode::CANCEL_NON_POINTER_EVENTS);
+        CancellationOptions options(mode, "input event injection failed", entry->traceTracker);
         options.displayId = entry->displayId;
-        synthesizeCancelationEventsForMonitorsLocked(options);
+        synthesizeCancellationEventsForMonitorsLocked(options);
         return true;
     }
 
@@ -2139,12 +2426,12 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
 }
 
 void InputDispatcher::enqueueDragEventLocked(const sp<WindowInfoHandle>& windowHandle,
-                                             bool isExiting, const int32_t rawX,
-                                             const int32_t rawY) {
+                                             bool isExiting, const int32_t rawX, const int32_t rawY,
+                                             const uint32_t inputSource, const int32_t metaState) {
     const vec2 xy = windowHandle->getInfo()->transform.transform(vec2(rawX, rawY));
     std::unique_ptr<DragEntry> dragEntry =
             std::make_unique<DragEntry>(mIdGenerator.nextId(), now(), windowHandle->getToken(),
-                                        isExiting, xy.x, xy.y);
+                                        isExiting, xy.x, xy.y, inputSource, metaState);
 
     enqueueInboundEventLocked(std::move(dragEntry));
 }
@@ -2162,12 +2449,12 @@ void InputDispatcher::dispatchDragLocked(nsecs_t currentTime,
 
 void InputDispatcher::logOutboundMotionDetails(const char* prefix, const MotionEntry& entry) {
     if (DEBUG_OUTBOUND_EVENT_DETAILS) {
-        ALOGD("%seventTime=%" PRId64 "ns, deviceId=%d, source=%s, displayId=%s, policyFlags=0x%x, "
+        ALOGD("%seventTime=%" PRId64 "ns, deviceId=%d, source=%s, displayId=%s, policyFlags=%s, "
               "action=%s, actionButton=0x%x, flags=%s, "
               "metaState=0x%x, buttonState=0x%x, downTime=%" PRId64 "ns",
               prefix, entry.eventTime, entry.deviceId,
               inputEventSourceToString(entry.source).c_str(), entry.displayId.toString().c_str(),
-              entry.policyFlags, MotionEvent::actionToString(entry.action).c_str(),
+              entry.policyFlags.string().c_str(), MotionEvent::actionToString(entry.action).c_str(),
               entry.actionButton, entry.flags.string().c_str(), entry.metaState, entry.buttonState,
               entry.downTime);
 
@@ -2220,11 +2507,11 @@ void InputDispatcher::cancelEventsForAnrLocked(const std::shared_ptr<Connection>
         return;
     }
     ScopedSyntheticEventTracer traceContext(mTracer);
-    CancelationOptions options(CancelationOptions::Mode::CANCEL_ALL_EVENTS,
+    CancellationOptions options(CancellationOptions::Mode::CANCEL_ALL_EVENTS,
                                "application not responding", traceContext.getTracker());
 
     sp<WindowInfoHandle> windowHandle;
-    if (!connection->monitor) {
+    if (!connection->isFocusMonitor) {
         windowHandle = mWindowInfos.findWindowHandle(connection->getToken());
         if (windowHandle == nullptr) {
             // The window that is receiving this ANR was removed, so there is no need to generate
@@ -2233,15 +2520,12 @@ void InputDispatcher::cancelEventsForAnrLocked(const std::shared_ptr<Connection>
             return;
         }
     }
-    synthesizeCancelationEventsForConnectionLocked(connection, options, windowHandle);
+    synthesizeCancellationEventsForConnectionLocked(connection, options, windowHandle);
 }
 
 void InputDispatcher::resetNoFocusedWindowTimeoutLocked() {
     LOG_IF(INFO, DEBUG_FOCUS) << "Resetting ANR timeouts.";
-
-    // Reset input target wait timeout.
-    mNoFocusedWindowTimeoutTime = std::nullopt;
-    mAwaitedFocusedApplication.reset();
+    mNoFocusedWindowAnrState.reset();
 }
 
 /**
@@ -2306,7 +2590,7 @@ bool InputDispatcher::shouldWaitToSendKeyLocked(nsecs_t currentTime,
     return false;
 }
 
-Result<sp<WindowInfoHandle>, InputEventInjectionResult>
+std::expected<sp<WindowInfoHandle>, InputEventInjectionResult>
 InputDispatcher::findFocusedWindowTargetLocked(nsecs_t currentTime, const EventEntry& entry,
                                                nsecs_t& nextWakeupTime) {
     ui::LogicalDisplayId displayId = getTargetDisplayId(entry);
@@ -2320,13 +2604,13 @@ InputDispatcher::findFocusedWindowTargetLocked(nsecs_t currentTime, const EventE
         ALOGI("Dropping %s event because there is no focused window or focused application in "
               "display %s.",
               ftl::enum_string(entry.type).c_str(), displayId.toString().c_str());
-        return injectionError(InputEventInjectionResult::FAILED);
+        return std::unexpected(InputEventInjectionResult::FAILED);
     }
 
     // Drop key events if requested by input feature
     if (focusedWindowHandle != nullptr &&
         shouldDropInput(entry, focusedWindowHandle, mWindowInfos)) {
-        return injectionError(InputEventInjectionResult::FAILED);
+        return std::unexpected(InputEventInjectionResult::FAILED);
     }
 
     // Compatibility behavior: raise ANR if there is a focused application, but no focused window.
@@ -2335,26 +2619,30 @@ InputDispatcher::findFocusedWindowTargetLocked(nsecs_t currentTime, const EventE
     // if the "no focused window ANR" is moved to the policy. Input doesn't know whether
     // an app is expected to have a focused window.
     if (focusedWindowHandle == nullptr && focusedApplicationHandle != nullptr) {
-        if (!mNoFocusedWindowTimeoutTime.has_value()) {
+        if (!mNoFocusedWindowAnrState.has_value()) {
             // We just discovered that there's no focused window. Start the ANR timer
             std::chrono::nanoseconds timeout = focusedApplicationHandle->getDispatchingTimeout(
                     DEFAULT_INPUT_DISPATCHING_TIMEOUT);
-            mNoFocusedWindowTimeoutTime = currentTime + timeout.count();
-            mAwaitedFocusedApplication = focusedApplicationHandle;
+            const nsecs_t noFocusedWindowEndTime = currentTime + timeout.count();
+            mNoFocusedWindowAnrState =
+                    NoFocusedWindowAnrState(entry.eventTime, noFocusedWindowEndTime,
+                                            focusedApplicationHandle, entry.id,
+                                            std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                    timeout));
             mAwaitedApplicationDisplayId = displayId;
             ALOGW("Waiting because no window has focus but %s may eventually add a "
                   "window when it finishes starting up. Will wait for %" PRId64 "ms",
-                  mAwaitedFocusedApplication->getName().c_str(), millis(timeout));
-            nextWakeupTime = std::min(nextWakeupTime, *mNoFocusedWindowTimeoutTime);
-            return injectionError(InputEventInjectionResult::PENDING);
-        } else if (currentTime > *mNoFocusedWindowTimeoutTime) {
+                  focusedApplicationHandle->getName().c_str(), millis(timeout));
+            nextWakeupTime = std::min(nextWakeupTime, mNoFocusedWindowAnrState->timeoutEndTime);
+            return std::unexpected(InputEventInjectionResult::PENDING);
+        } else if (currentTime > mNoFocusedWindowAnrState->timeoutEndTime) {
             // Already raised ANR. Drop the event
             ALOGE("Dropping %s event because there is no focused window",
                   ftl::enum_string(entry.type).c_str());
-            return injectionError(InputEventInjectionResult::FAILED);
+            return std::unexpected(InputEventInjectionResult::FAILED);
         } else {
             // Still waiting for the focused window
-            return injectionError(InputEventInjectionResult::PENDING);
+            return std::unexpected(InputEventInjectionResult::PENDING);
         }
     }
 
@@ -2364,13 +2652,13 @@ InputDispatcher::findFocusedWindowTargetLocked(nsecs_t currentTime, const EventE
     // Verify targeted injection.
     if (const auto err = verifyTargetedInjection(focusedWindowHandle, entry); err) {
         ALOGW("Dropping injected event: %s", (*err).c_str());
-        return injectionError(InputEventInjectionResult::TARGET_MISMATCH);
+        return std::unexpected(InputEventInjectionResult::TARGET_MISMATCH);
     }
 
     if (focusedWindowHandle->getInfo()->inputConfig.test(
                 WindowInfo::InputConfig::PAUSE_DISPATCHING)) {
         ALOGI("Waiting because %s is paused", focusedWindowHandle->getName().c_str());
-        return injectionError(InputEventInjectionResult::PENDING);
+        return std::unexpected(InputEventInjectionResult::PENDING);
     }
 
     // If the event is a key event, then we must wait for all previous events to
@@ -2387,14 +2675,14 @@ InputDispatcher::findFocusedWindowTargetLocked(nsecs_t currentTime, const EventE
     if (entry.type == EventEntry::Type::KEY) {
         if (shouldWaitToSendKeyLocked(currentTime, focusedWindowHandle->getName().c_str())) {
             nextWakeupTime = std::min(nextWakeupTime, *mKeyIsWaitingForEventsTimeout);
-            return injectionError(InputEventInjectionResult::PENDING);
+            return std::unexpected(InputEventInjectionResult::PENDING);
         }
     }
     // Success!
     return focusedWindowHandle;
 }
 
-base::Result<std::vector<InputTarget>, os::InputEventInjectionResult>
+std::expected<std::vector<InputTarget>, InputEventInjectionResult>
 InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
         nsecs_t currentTime, const MotionEntry& entry,
         const sp<android::gui::WindowInfoHandle> dragWindow,
@@ -2441,7 +2729,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
             // Started hovering, but the device is already down: reject the hover event
             LOG(ERROR) << "Got hover event " << entry.getDescription()
                        << " but the device is already down " << oldState->dump();
-            return injectionError(InputEventInjectionResult::FAILED);
+            return std::unexpected(InputEventInjectionResult::FAILED);
         }
         // For hover actions, we will treat 'tempTouchState' as a new state, so let's erase
         // all of the existing hovering pointers and recompute.
@@ -2469,7 +2757,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
         // Verify targeted injection.
         if (const auto err = verifyTargetedInjection(newTouchedWindowHandle, entry); err) {
             ALOGW("Dropping injected touch event: %s", (*err).c_str());
-            return injectionError(InputEventInjectionResult::TARGET_MISMATCH);
+            return std::unexpected(InputEventInjectionResult::TARGET_MISMATCH);
         }
 
         if (newTouchedWindowHandle != nullptr &&
@@ -2500,7 +2788,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
         if (newTouchedWindows.empty()) {
             LOG(INFO) << "Dropping event because there is no touchable window at (" << x << ", "
                       << y << ") on display " << displayId << ": " << entry;
-            return injectionError(InputEventInjectionResult::FAILED);
+            return std::unexpected(InputEventInjectionResult::FAILED);
         }
 
         for (const sp<WindowInfoHandle>& windowHandle : newTouchedWindows) {
@@ -2532,7 +2820,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
                                                                            entry.eventTime)
                                                                  : std::nullopt,
                                                          /*forwardingWindowToken=*/nullptr);
-                if (!addResult.ok()) {
+                if (!addResult.has_value()) {
                     LOG(ERROR) << "Error while processing " << entry << " for "
                                << windowHandle->getName();
                     dump();
@@ -2590,7 +2878,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
                     << "Dropping event because the pointer for device " << entry.deviceId
                     << " is not down or we previously dropped the pointer down event in display "
                     << displayId << ": " << entry.getDescription();
-            return injectionError(InputEventInjectionResult::FAILED);
+            return std::unexpected(InputEventInjectionResult::FAILED);
         }
 
         // If the pointer is not currently hovering, then ignore the event.
@@ -2601,7 +2889,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
                 LOG(INFO) << "Dropping event because the hovering pointer is not in any windows in "
                              "display "
                           << displayId << ": " << entry.getDescription();
-                return injectionError(InputEventInjectionResult::FAILED);
+                return std::unexpected(InputEventInjectionResult::FAILED);
             }
             tempTouchState.removeHoveringPointer(entry.deviceId, pointerId);
         }
@@ -2622,7 +2910,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
             // Verify targeted injection.
             if (const auto err = verifyTargetedInjection(newTouchedWindowHandle, entry); err) {
                 ALOGW("Dropping injected event: %s", (*err).c_str());
-                return injectionError(InputEventInjectionResult::TARGET_MISMATCH);
+                return std::unexpected(InputEventInjectionResult::TARGET_MISMATCH);
             }
 
             // Do not slide events to the window which can not receive motion event
@@ -2713,7 +3001,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
             ALOGW("Dropping targeted injection: At least one touched window is not owned by uid "
                   "%s:%s",
                   entry.injectionState->targetUid->toString().c_str(), errs.c_str());
-            return injectionError(InputEventInjectionResult::TARGET_MISMATCH);
+            return std::unexpected(InputEventInjectionResult::TARGET_MISMATCH);
         }
     }
 
@@ -2771,7 +3059,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
 
     if (targets.empty()) {
         LOG(INFO) << "Dropping event because no targets were found: " << entry.getDescription();
-        return injectionError(InputEventInjectionResult::FAILED);
+        return std::unexpected(InputEventInjectionResult::FAILED);
     }
 
     // If we only have windows getting ACTION_OUTSIDE, then drop the event, because there is no
@@ -2781,7 +3069,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
         })) {
         LOG(INFO) << "Dropping event because all windows would just receive ACTION_OUTSIDE: "
                   << entry.getDescription();
-        return injectionError(InputEventInjectionResult::FAILED);
+        return std::unexpected(InputEventInjectionResult::FAILED);
     }
 
     // Now that we have generated all of the input targets for this event, reset the dispatch
@@ -2818,7 +3106,8 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
     return targets;
 }
 
-void InputDispatcher::finishDragAndDrop(ui::LogicalDisplayId displayId, float x, float y) {
+void InputDispatcher::finishDragAndDrop(ui::LogicalDisplayId displayId, float x, float y,
+                                        int32_t metaState) {
     // Prevent stylus interceptor windows from affecting drag and drop behavior for now, until we
     // have an explicit reason to support it.
     constexpr bool isStylus = false;
@@ -2826,12 +3115,14 @@ void InputDispatcher::finishDragAndDrop(ui::LogicalDisplayId displayId, float x,
     sp<WindowInfoHandle> dropWindow =
             mWindowInfos.findTouchedWindowAt(displayId, x, y, isStylus, /*ignoreWindow=*/
                                              mDragState->dragWindow);
+    vec2 raw = mWindowInfos.getDisplayTransform(displayId).transform(x, y);
+
     if (dropWindow) {
         vec2 local = dropWindow->getInfo()->transform.transform(x, y);
-        sendDropWindowCommandLocked(dropWindow->getToken(), local.x, local.y);
+        sendDropWindowCommandLocked(dropWindow->getToken(), local, raw, metaState);
     } else {
         ALOGW("No window found when drop.");
-        sendDropWindowCommandLocked(nullptr, 0, 0);
+        sendDropWindowCommandLocked(nullptr, {0, 0}, raw, metaState);
     }
     mDragState.reset();
 }
@@ -2848,6 +3139,14 @@ void InputDispatcher::addDragEventLocked(const MotionEntry& entry) {
         mDragState->isStylusButtonDownAtStart =
                 (entry.buttonState & AMOTION_EVENT_BUTTON_STYLUS_PRIMARY) != 0;
     }
+
+    // Update DragState with input source and meta state from the current MotionEntry.
+    // This ensures that the DragEvents sent to the application reflect the most
+    // recent modifier key state and input source associated with the drag pointer's
+    // movement. While the input source is unlikely to change mid-drag, updating it
+    // consistently with the meta state provides a current snapshot.
+    mDragState->inputSource = entry.source;
+    mDragState->metaState = entry.metaState;
 
     // Find the pointer index by id.
     int32_t pointerIndex = 0;
@@ -2872,7 +3171,7 @@ void InputDispatcher::addDragEventLocked(const MotionEntry& entry) {
             bool isStylusButtonDown =
                     (entry.buttonState & AMOTION_EVENT_BUTTON_STYLUS_PRIMARY) != 0;
             if (mDragState->isStylusButtonDownAtStart && !isStylusButtonDown) {
-                finishDragAndDrop(entry.displayId, x, y);
+                finishDragAndDrop(entry.displayId, x, y, mDragState->metaState);
                 return;
             }
 
@@ -2888,13 +3187,14 @@ void InputDispatcher::addDragEventLocked(const MotionEntry& entry) {
                 !haveSameToken(hoverWindowHandle, mDragState->dragHoverWindowHandle)) {
                 if (mDragState->dragHoverWindowHandle != nullptr) {
                     enqueueDragEventLocked(mDragState->dragHoverWindowHandle, /*isExiting=*/true, x,
-                                           y);
+                                           y, mDragState->inputSource, mDragState->metaState);
                 }
                 mDragState->dragHoverWindowHandle = hoverWindowHandle;
             }
             // enqueue drag location if needed.
             if (hoverWindowHandle != nullptr) {
-                enqueueDragEventLocked(hoverWindowHandle, /*isExiting=*/false, x, y);
+                enqueueDragEventLocked(hoverWindowHandle, /*isExiting=*/false, x, y,
+                                       mDragState->inputSource, mDragState->metaState);
             }
             break;
         }
@@ -2906,11 +3206,12 @@ void InputDispatcher::addDragEventLocked(const MotionEntry& entry) {
             // The drag pointer is up.
             [[fallthrough]];
         case AMOTION_EVENT_ACTION_UP:
-            finishDragAndDrop(entry.displayId, x, y);
+            finishDragAndDrop(entry.displayId, x, y, mDragState->metaState);
             break;
         case AMOTION_EVENT_ACTION_CANCEL: {
             ALOGD("Receiving cancel when drag and drop.");
-            sendDropWindowCommandLocked(nullptr, 0, 0);
+            sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0}, /*rawLocation=*/{0, 0},
+                                        mDragState->metaState);
             mDragState.reset();
             break;
         }
@@ -2980,11 +3281,9 @@ void InputDispatcher::DispatcherTouchState::addPointerWindowTarget(
     // This also occurs if a window is expected to receive both action_outside and HOVER_EXIT.
     // If we picked an existing input target above, but it's for HOVER_EXIT - let's use a new
     // target instead.
-    bool enable_action_outside_bug_fix = input_flags::simultaneous_outside_and_hover_fix();
     if (it != inputTargets.end() &&
         (it->dispatchMode == InputTarget::DispatchMode::HOVER_EXIT ||
-         (enable_action_outside_bug_fix &&
-          it->dispatchMode == InputTarget::DispatchMode::OUTSIDE))) {
+         it->dispatchMode == InputTarget::DispatchMode::OUTSIDE)) {
         // Force the code below to create a new input target
         it = inputTargets.end();
     }
@@ -3018,8 +3317,7 @@ void InputDispatcher::DispatcherTouchState::addPointerWindowTarget(
                    << ", windowInfo->globalScaleFactor=" << windowInfo.globalScaleFactor;
     }
     ui::Transform transform = windowInfo.transform;
-    if (input_flags::use_topology_aware_flag() &&
-        !windowInfo.inputConfig.test(WindowInfo::InputConfig::DISPLAY_TOPOLOGY_AWARE) &&
+    if (!windowInfo.inputConfig.test(WindowInfo::InputConfig::DISPLAY_TOPOLOGY_AWARE) &&
         pointerDisplayId.has_value() && windowInfo.displayId != pointerDisplayId.value()) {
         transform = transform *
                 (mWindowInfos.getDisplayTransform(windowInfo.displayId).inverse() *
@@ -3027,7 +3325,7 @@ void InputDispatcher::DispatcherTouchState::addPointerWindowTarget(
                                                        /*destinationDisplay=*/windowInfo.displayId));
     }
     Result<void> result = it->addPointers(pointerIds, transform);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         dump();
         LOG(FATAL) << result.error().message();
     }
@@ -3397,7 +3695,7 @@ void InputDispatcher::enqueueDispatchEntryLocked(const std::shared_ptr<Connectio
                                                  const InputTarget& inputTarget) {
     const bool isKeyOrMotion = eventEntry->type == EventEntry::Type::KEY ||
             eventEntry->type == EventEntry::Type::MOTION;
-    if (isKeyOrMotion && !inputTarget.windowHandle && !connection->monitor) {
+    if (isKeyOrMotion && !inputTarget.windowHandle && !connection->isFocusMonitor) {
         LOG(FATAL) << "All InputTargets for non-monitors must be associated with a window; target: "
                    << inputTarget << " connection: " << connection->getInputChannelName()
                    << " entry: " << eventEntry->getDescription();
@@ -3431,6 +3729,23 @@ void InputDispatcher::enqueueDispatchEntryLocked(const std::shared_ptr<Connectio
                 const MotionEntry& motionEntry = static_cast<const MotionEntry&>(*eventEntry);
                 int32_t resolvedAction = motionEntry.action;
                 ftl::Flags<MotionFlag> resolvedFlags = motionEntry.flags;
+
+                const int32_t resolvedButtonState = foldButtonState(motionEntry.buttonState);
+                const int32_t resolvedActionButton = foldActionButton(motionEntry.actionButton);
+
+                if (resolvedAction == AMOTION_EVENT_ACTION_BUTTON_PRESS ||
+                    resolvedAction == AMOTION_EVENT_ACTION_BUTTON_RELEASE) {
+                    const int32_t oldButtonState =
+                            (resolvedAction == AMOTION_EVENT_ACTION_BUTTON_PRESS)
+                            ? (motionEntry.buttonState & ~motionEntry.actionButton)
+                            : (motionEntry.buttonState | motionEntry.actionButton);
+
+                    if (foldButtonState(oldButtonState) == resolvedButtonState) {
+                        LOG(INFO) << "Dropping " << motionEntry.getDescription()
+                                  << " because the button folding resulted in no state change";
+                        return; // Drop the event
+                    }
+                }
 
                 if (inputTarget.dispatchMode == InputTarget::DispatchMode::OUTSIDE) {
                     resolvedAction = AMOTION_EVENT_ACTION_OUTSIDE;
@@ -3468,10 +3783,12 @@ void InputDispatcher::enqueueDispatchEntryLocked(const std::shared_ptr<Connectio
                 }
 
                 dispatchEntry->resolvedMotionFlags = resolvedFlags;
-                bool shouldCreateNewMotionEntry = resolvedAction != motionEntry.action;
+                bool shouldCreateNewMotionEntry = resolvedAction != motionEntry.action ||
+                        resolvedButtonState != motionEntry.buttonState ||
+                        resolvedActionButton != motionEntry.actionButton;
 
                 ui::LogicalDisplayId resolvedDisplayId = motionEntry.displayId;
-                if (input_flags::use_topology_aware_flag() && !connection->monitor) {
+                if (!connection->isFocusMonitor) {
                     const WindowInfo& windowInfo = *inputTarget.windowHandle->getInfo();
                     if (motionEntry.displayId.isValid() &&
                         motionEntry.displayId != windowInfo.displayId &&
@@ -3510,8 +3827,8 @@ void InputDispatcher::enqueueDispatchEntryLocked(const std::shared_ptr<Connectio
                                              motionEntry.eventTime, motionEntry.deviceId,
                                              motionEntry.source, resolvedDisplayId,
                                              motionEntry.policyFlags, resolvedAction,
-                                             motionEntry.actionButton, resolvedFlags,
-                                             motionEntry.metaState, motionEntry.buttonState,
+                                             resolvedActionButton, resolvedFlags,
+                                             motionEntry.metaState, resolvedButtonState,
                                              motionEntry.classification, motionEntry.xPrecision,
                                              motionEntry.yPrecision, motionEntry.xCursorPosition,
                                              motionEntry.yCursorPosition, motionEntry.downTime,
@@ -3569,7 +3886,7 @@ void InputDispatcher::enqueueDispatchEntryLocked(const std::shared_ptr<Connectio
                 return; // skip the inconsistent event
             }
             if (dispatchEntry->resolvedMotionFlags.test(MotionFlag::NO_FOCUS_CHANGE) &&
-                (resolvedMotion->policyFlags & POLICY_FLAG_TRUSTED)) {
+                (resolvedMotion->policyFlags.test(PolicyFlag::TRUSTED))) {
                 // Skip reporting pointer down outside focus to the policy.
                 break;
             }
@@ -3626,7 +3943,7 @@ void InputDispatcher::enqueueDispatchEntryLocked(const std::shared_ptr<Connectio
  */
 void InputDispatcher::processInteractionsLocked(const EventEntry& entry,
                                                 const std::vector<InputTarget>& targets) {
-    int32_t deviceId;
+    DeviceId deviceId;
     nsecs_t eventTime;
     // Skip ACTION_UP events, and all events other than keys and motions
     if (entry.type == EventEntry::Type::KEY) {
@@ -3745,7 +4062,7 @@ status_t InputDispatcher::publishMotionEvent(Connection& connection,
             .publishMotionEvent(dispatchEntry.seq, motionEntry.id, motionEntry.deviceId,
                                 motionEntry.source, motionEntry.displayId, std::move(hmac),
                                 motionEntry.action, motionEntry.actionButton,
-                                dispatchEntry.resolvedMotionFlags.get(), motionEntry.metaState,
+                                dispatchEntry.resolvedMotionFlags, motionEntry.metaState,
                                 motionEntry.buttonState, motionEntry.classification,
                                 dispatchEntry.transform, motionEntry.xPrecision,
                                 motionEntry.yPrecision, motionEntry.xCursorPosition,
@@ -3846,7 +4163,9 @@ void InputDispatcher::startDispatchCycleLocked(nsecs_t currentTime,
                 status = connection->inputPublisher.publishDragEvent(dispatchEntry->seq,
                                                                      dragEntry.id, dragEntry.x,
                                                                      dragEntry.y,
-                                                                     dragEntry.isExiting);
+                                                                     dragEntry.isExiting,
+                                                                     dragEntry.source,
+                                                                     dragEntry.metaState);
                 break;
             }
 
@@ -3893,7 +4212,8 @@ void InputDispatcher::startDispatchCycleLocked(nsecs_t currentTime,
         connection->outboundQueue.erase(connection->outboundQueue.begin());
         traceOutboundQueueLength(*connection);
         if (connection->responsive) {
-            mAnrTracker.insert(timeoutTime, connection->getToken());
+            const nsecs_t preAnrTime = timeoutTime - timeout.count() / 2;
+            mAnrTracker.insert(timeoutTime, preAnrTime, connection->getToken());
         }
         traceWaitQueueLength(*connection);
     }
@@ -4021,10 +4341,10 @@ int InputDispatcher::handleReceiveCallback(int events, sp<IBinder> connectionTok
         bool gotOne = false;
         status_t status = OK;
         for (;;) {
-            Result<InputPublisher::ConsumerResponse> result =
+            std::expected<InputPublisher::ConsumerResponse, status_t> result =
                     connection->inputPublisher.receiveConsumerResponse();
-            if (!result.ok()) {
-                status = result.error().code();
+            if (!result.has_value()) {
+                status = result.error();
                 break;
             }
 
@@ -4051,7 +4371,7 @@ int InputDispatcher::handleReceiveCallback(int events, sp<IBinder> connectionTok
             }
         }
 
-        notify = status != DEAD_OBJECT || !connection->monitor;
+        notify = status != DEAD_OBJECT || !connection->isFocusMonitor;
         if (notify) {
             ALOGE("channel '%s' ~ Failed to receive finished signal.  status=%s(%d)",
                   connection->getInputChannelName().c_str(), statusToString(status).c_str(),
@@ -4062,7 +4382,7 @@ int InputDispatcher::handleReceiveCallback(int events, sp<IBinder> connectionTok
         // We do it automatically when the remote endpoint is closed so don't warn about them.
         const bool stillHaveWindowHandle =
                 mWindowInfos.findWindowHandle(connection->getToken()) != nullptr;
-        notify = !connection->monitor && stillHaveWindowHandle;
+        notify = !connection->isFocusMonitor && stillHaveWindowHandle;
         if (notify) {
             ALOGW("channel '%s' ~ Consumer closed input channel or an error occurred.  events=0x%x",
                   connection->getInputChannelName().c_str(), events);
@@ -4074,8 +4394,8 @@ int InputDispatcher::handleReceiveCallback(int events, sp<IBinder> connectionTok
     return 0; // remove the callback
 }
 
-void InputDispatcher::synthesizeCancelationEventsForAllConnectionsLocked(
-        CancelationOptions&& options) {
+void InputDispatcher::synthesizeCancellationEventsForAllConnectionsLocked(
+        CancellationOptions&& options) {
     // Cancel windows (i.e. non-monitors).
     // A channel must have at least one window to receive any input. If a window was removed, the
     // event streams directed to the window will already have been canceled during window removal.
@@ -4092,14 +4412,14 @@ void InputDispatcher::synthesizeCancelationEventsForAllConnectionsLocked(
                                                        options.windowHandle = windowHandle;
                                                        base::ScopedLockAssertion assumeLocked(
                                                                mLock);
-                                                       synthesizeCancelationEventsForWindowLocked(
+                                                       synthesizeCancellationEventsForWindowLocked(
                                                                options);
                                                    });
         } else {
             mTouchStates.forAllTouchedWindows([&](const sp<gui::WindowInfoHandle>& windowHandle) {
                 options.windowHandle = windowHandle;
                 base::ScopedLockAssertion assumeLocked(mLock);
-                synthesizeCancelationEventsForWindowLocked(options);
+                synthesizeCancellationEventsForWindowLocked(options);
             });
         }
     }
@@ -4110,24 +4430,24 @@ void InputDispatcher::synthesizeCancelationEventsForAllConnectionsLocked(
                 [&](const sp<android::gui::WindowInfoHandle>& windowHandle) {
                     options.windowHandle = windowHandle;
                     base::ScopedLockAssertion assumeLocked(mLock);
-                    synthesizeCancelationEventsForWindowLocked(options);
+                    synthesizeCancellationEventsForWindowLocked(options);
                 });
     }
 
     // Cancel monitors.
-    synthesizeCancelationEventsForMonitorsLocked(options);
+    synthesizeCancellationEventsForMonitorsLocked(options);
 }
 
-void InputDispatcher::synthesizeCancelationEventsForMonitorsLocked(
-        const CancelationOptions& options) {
+void InputDispatcher::synthesizeCancellationEventsForMonitorsLocked(
+        const CancellationOptions& options) {
     mConnectionManager.forEachMonitorConnection([&](const std::shared_ptr<Connection>& connection) {
         base::ScopedLockAssertion assumeLocked(mLock);
-        synthesizeCancelationEventsForConnectionLocked(connection, options, /*window=*/nullptr);
+        synthesizeCancellationEventsForConnectionLocked(connection, options, /*window=*/nullptr);
     });
 }
 
-void InputDispatcher::synthesizeCancelationEventsForWindowLocked(
-        const CancelationOptions& options, const std::shared_ptr<Connection>& connection) {
+void InputDispatcher::synthesizeCancellationEventsForWindowLocked(
+        const CancellationOptions& options, const std::shared_ptr<Connection>& connection) {
     if (options.windowHandle == nullptr) {
         LOG(FATAL) << __func__ << ": Window handle must not be null";
     }
@@ -4147,14 +4467,14 @@ void InputDispatcher::synthesizeCancelationEventsForWindowLocked(
                    << "No connection found for window: " << options.windowHandle->getName();
         return;
     }
-    synthesizeCancelationEventsForConnectionLocked(resolvedConnection, options,
+    synthesizeCancellationEventsForConnectionLocked(resolvedConnection, options,
                                                    options.windowHandle);
 }
 
-void InputDispatcher::synthesizeCancelationEventsForConnectionLocked(
-        const std::shared_ptr<Connection>& connection, const CancelationOptions& options,
+void InputDispatcher::synthesizeCancellationEventsForConnectionLocked(
+        const std::shared_ptr<Connection>& connection, const CancellationOptions& options,
         const sp<WindowInfoHandle>& window) {
-    if (!connection->monitor && window == nullptr) {
+    if (!connection->isFocusMonitor && window == nullptr) {
         LOG(FATAL) << __func__
                    << ": Cannot send event to non-monitor channel without a window - channel: "
                    << connection->getInputChannelName();
@@ -4165,17 +4485,17 @@ void InputDispatcher::synthesizeCancelationEventsForConnectionLocked(
 
     nsecs_t currentTime = now();
 
-    std::vector<std::unique_ptr<EventEntry>> cancelationEvents =
-            connection->inputState.synthesizeCancelationEvents(currentTime, options);
+    std::vector<std::unique_ptr<EventEntry>> cancellationEvents =
+            connection->inputState.synthesizeCancellationEvents(currentTime, options);
 
-    if (cancelationEvents.empty()) {
+    if (cancellationEvents.empty()) {
         return;
     }
 
     LOG_IF(INFO, DEBUG_OUTBOUND_EVENT_DETAILS)
             << "channel '" << connection->getInputChannelName() << "' ~ Synthesized "
-            << cancelationEvents.size()
-            << " cancelation events to bring channel back in sync with reality: " << options.reason
+            << cancellationEvents.size()
+            << " cancellation events to bring channel back in sync with reality: " << options.reason
             << ", mode=" << ftl::enum_string(options.mode) << ".";
 
     std::string reason = std::string("reason=").append(options.reason);
@@ -4187,18 +4507,18 @@ void InputDispatcher::synthesizeCancelationEventsForConnectionLocked(
     const InputTarget fallbackTarget{connection};
     const auto& token = connection->getToken();
 
-    for (size_t i = 0; i < cancelationEvents.size(); i++) {
-        std::unique_ptr<EventEntry> cancelationEventEntry = std::move(cancelationEvents[i]);
+    for (size_t i = 0; i < cancellationEvents.size(); i++) {
+        std::unique_ptr<EventEntry> cancellationEventEntry = std::move(cancellationEvents[i]);
         std::vector<InputTarget> targets{};
 
-        switch (cancelationEventEntry->type) {
+        switch (cancellationEventEntry->type) {
             case EventEntry::Type::KEY: {
                 if (mTracer) {
-                    static_cast<KeyEntry&>(*cancelationEventEntry).traceTracker =
-                            mTracer->traceDerivedEvent(*cancelationEventEntry,
+                    static_cast<KeyEntry&>(*cancellationEventEntry).traceTracker =
+                            mTracer->traceDerivedEvent(*cancellationEventEntry,
                                                        *options.traceTracker);
                 }
-                const auto& keyEntry = static_cast<const KeyEntry&>(*cancelationEventEntry);
+                const auto& keyEntry = static_cast<const KeyEntry&>(*cancellationEventEntry);
                 if (window) {
                     addWindowTargetLocked(window, InputTarget::DispatchMode::AS_IS,
                                           /*targetFlags=*/{}, keyEntry.downTime, targets);
@@ -4210,11 +4530,11 @@ void InputDispatcher::synthesizeCancelationEventsForConnectionLocked(
             }
             case EventEntry::Type::MOTION: {
                 if (mTracer) {
-                    static_cast<MotionEntry&>(*cancelationEventEntry).traceTracker =
-                            mTracer->traceDerivedEvent(*cancelationEventEntry,
+                    static_cast<MotionEntry&>(*cancellationEventEntry).traceTracker =
+                            mTracer->traceDerivedEvent(*cancellationEventEntry,
                                                        *options.traceTracker);
                 }
-                const auto& motionEntry = static_cast<const MotionEntry&>(*cancelationEventEntry);
+                const auto& motionEntry = static_cast<const MotionEntry&>(*cancellationEventEntry);
                 if (window) {
                     std::bitset<MAX_POINTER_ID + 1> pointerIds;
                     for (uint32_t pointerIndex = 0; pointerIndex < motionEntry.getPointerCount();
@@ -4226,7 +4546,8 @@ void InputDispatcher::synthesizeCancelationEventsForConnectionLocked(
                         LOG(INFO) << __func__
                                   << ": Canceling drag and drop because the pointers for the drag "
                                      "window are being canceled.";
-                        sendDropWindowCommandLocked(nullptr, /*x=*/0, /*y=*/0);
+                        sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0},
+                                                    /*rawLocation=*/{0, 0}, mDragState->metaState);
                         mDragState.reset();
                     }
                     mTouchStates
@@ -4236,7 +4557,7 @@ void InputDispatcher::synthesizeCancelationEventsForConnectionLocked(
                                                     /*pointerDisplayId=*/std::nullopt,
                                                     std::bind_front(&InputDispatcher::
                                                                             logDispatchStateLocked,
-                                                                    this),
+                                                                    this, /*delay=*/1ms),
                                                     targets);
                 } else {
                     targets.emplace_back(fallbackTarget);
@@ -4254,13 +4575,13 @@ void InputDispatcher::synthesizeCancelationEventsForConnectionLocked(
             case EventEntry::Type::POINTER_CAPTURE_CHANGED:
             case EventEntry::Type::DRAG: {
                 LOG_ALWAYS_FATAL("Canceling %s events is not supported",
-                                 ftl::enum_string(cancelationEventEntry->type).c_str());
+                                 ftl::enum_string(cancellationEventEntry->type).c_str());
                 break;
             }
             case EventEntry::Type::DEVICE_RESET:
             case EventEntry::Type::SENSOR: {
                 LOG_ALWAYS_FATAL("%s event should not be found inside Connections's queue",
-                                 ftl::enum_string(cancelationEventEntry->type).c_str());
+                                 ftl::enum_string(cancellationEventEntry->type).c_str());
                 break;
             }
         }
@@ -4269,7 +4590,7 @@ void InputDispatcher::synthesizeCancelationEventsForConnectionLocked(
         if (mTracer) {
             mTracer->dispatchToTargetHint(*options.traceTracker, targets[0]);
         }
-        enqueueDispatchEntryLocked(connection, std::move(cancelationEventEntry), targets[0]);
+        enqueueDispatchEntryLocked(connection, std::move(cancellationEventEntry), targets[0]);
     }
 
     // If the outbound queue was previously empty, start the dispatch cycle going.
@@ -4322,7 +4643,7 @@ void InputDispatcher::synthesizePointerDownEventsForConnectionLocked(
                                                     /*pointerDisplayId=*/std::nullopt,
                                                     std::bind_front(&InputDispatcher::
                                                                             logDispatchStateLocked,
-                                                                    this),
+                                                                    this, /*delay=*/1ms),
                                                     targets);
                 } else {
                     targets.emplace_back(connection, targetFlags);
@@ -4365,10 +4686,19 @@ void InputDispatcher::synthesizePointerDownEventsForConnectionLocked(
 std::unique_ptr<MotionEntry> InputDispatcher::splitMotionEvent(
         const MotionEntry& originalMotionEntry, std::bitset<MAX_POINTER_ID + 1> pointerIds,
         nsecs_t splitDownTime) {
-    const auto& [action, pointerProperties, pointerCoords] =
+    const auto& result =
             MotionEvent::split(originalMotionEntry.action, originalMotionEntry.flags,
                                /*historySize=*/0, originalMotionEntry.pointerProperties,
-                               originalMotionEntry.pointerCoords, pointerIds);
+                               originalMotionEntry.pointerCoords, pointerIds,
+                               [&]() { return originalMotionEntry.getDescription(); });
+    if (!result.has_value()) {
+        logDispatchStateLocked();
+        LOG(FATAL) << "Could not split motion: " << originalMotionEntry
+                   << ", pointers: " << pointerIds << " : " << result.error();
+        return nullptr;
+    }
+    const auto& [action, pointerProperties, pointerCoords] = *result;
+
     if (pointerIds.count() != pointerCoords.size()) {
         // TODO(b/329107108): Determine why some IDs in pointerIds were not in originalMotionEntry.
         // This is bad.  We are missing some of the pointers that we expected to deliver.
@@ -4428,37 +4758,46 @@ void InputDispatcher::notifyInputDevicesChanged(const NotifyInputDevicesChangedA
     mInputDevices = args.inputDeviceInfos;
 }
 
+void InputDispatcher::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
+    onWindowInfosChanged(args.update);
+}
+
+void InputDispatcher::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    // TODO(b/512872501): Replace setDisplayTopology with this.
+}
+
 void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
     LOG_IF(INFO, debugInboundEventDetails())
             << "notifyKey - id=" << args.id << ", eventTime=" << args.eventTime
             << "ns, deviceId=" << args.deviceId
             << ", source=" << inputEventSourceToString(args.source)
-            << ", displayId=" << args.displayId.toString() << ", policyFlags=0x" << std::hex
-            << args.policyFlags << ", action=" << KeyEvent::actionToString(args.action)
-            << ", flags=0x" << args.flags << ", keyCode=" << KeyEvent::getLabel(args.keyCode)
+            << ", displayId=" << args.displayId.toString()
+            << ", policyFlags=" << args.policyFlags.string()
+            << ", action=" << KeyEvent::actionToString(args.action) << ", flags=0x" << std::hex
+            << args.flags << ", keyCode=" << KeyEvent::getLabelOrCode(args.keyCode)
             << ", scanCode=0x" << args.scanCode << ", metaState=0x" << args.metaState
             << ", downTime=" << std::dec << args.downTime << "ns";
     Result<void> keyCheck = validateKeyEvent(args.action);
-    if (!keyCheck.ok()) {
+    if (!keyCheck.has_value()) {
         LOG(ERROR) << "invalid key event: " << keyCheck.error();
         return;
     }
 
-    uint32_t policyFlags = args.policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags = args.policyFlags;
     int32_t flags = args.flags;
     int32_t metaState = args.metaState;
     // InputDispatcher tracks and generates key repeats on behalf of
     // whatever notifies it, so repeatCount should always be set to 0
     constexpr int32_t repeatCount = 0;
-    if ((policyFlags & POLICY_FLAG_VIRTUAL) || (flags & AKEY_EVENT_FLAG_VIRTUAL_HARD_KEY)) {
-        policyFlags |= POLICY_FLAG_VIRTUAL;
+    if (policyFlags.test(PolicyFlag::VIRTUAL) || (flags & AKEY_EVENT_FLAG_VIRTUAL_HARD_KEY)) {
+        policyFlags |= PolicyFlag::VIRTUAL;
         flags |= AKEY_EVENT_FLAG_VIRTUAL_HARD_KEY;
     }
-    if (policyFlags & POLICY_FLAG_FUNCTION) {
+    if (policyFlags.test(PolicyFlag::FUNCTION)) {
         metaState |= AMETA_FUNCTION_ON;
     }
 
-    policyFlags |= POLICY_FLAG_TRUSTED;
+    policyFlags |= PolicyFlag::TRUSTED;
 
     int32_t keyCode = args.keyCode;
     KeyEvent event;
@@ -4466,26 +4805,32 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
                      flags, keyCode, args.scanCode, metaState, repeatCount, args.downTime,
                      args.eventTime);
 
-    android::base::Timer t;
-    mPolicy.interceptKeyBeforeQueueing(event, /*byref*/ policyFlags);
-    if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
-        ALOGW("Excessive delay in interceptKeyBeforeQueueing; took %s ms",
-              std::to_string(t.duration().count()).c_str());
+    uint32_t rawPolicyFlags = policyFlags.get();
+    bool shouldIntercept =
+            shouldAllowPolicyToInterceptKey(args.displayId, /*byref*/ rawPolicyFlags);
+    if (shouldIntercept) {
+        android::base::Timer t;
+        mPolicy.interceptKeyBeforeQueueing(event, /*byref*/ rawPolicyFlags);
+        if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
+            ALOGW("Excessive delay in interceptKeyBeforeQueueing; took %s ms",
+                  std::to_string(t.duration().count()).c_str());
+        }
     }
+    policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlags);
 
     bool needWake = false;
     { // acquire lock
         mLock.lock();
 
-        if (input_flags::keyboard_repeat_keys() && !mConfig.keyRepeatEnabled) {
-            policyFlags |= POLICY_FLAG_DISABLE_KEY_REPEAT;
+        if (!mConfig.keyRepeatEnabled) {
+            policyFlags |= PolicyFlag::DISABLE_KEY_REPEAT;
         }
 
         if (shouldSendKeyToInputFilterLocked(args)) {
             mLock.unlock();
 
-            policyFlags |= POLICY_FLAG_FILTERED;
-            if (!mPolicy.filterInputEvent(event, policyFlags)) {
+            policyFlags |= PolicyFlag::FILTERED;
+            if (!mPolicy.filterInputEvent(event, policyFlags.get())) {
                 return; // event was consumed by the filter
             }
 
@@ -4501,12 +4846,10 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
             newEntry->traceTracker = mTracer->traceInboundEvent(*newEntry);
         }
 
-        if (mPerDeviceInputLatencyMetricsFlag) {
-            if (args.id != android::os::IInputConstants::INVALID_INPUT_EVENT_ID &&
-                IdGenerator::getSource(args.id) == IdGenerator::Source::INPUT_READER &&
-                !mInputFilterEnabled) {
-                mLatencyTracker.trackListener(args);
-            }
+        if (args.id != android::os::IInputConstants::INVALID_INPUT_EVENT_ID &&
+            IdGenerator::getSource(args.id) == IdGenerator::Source::INPUT_READER &&
+            !mInputFilterEnabled) {
+            mLatencyTracker.trackListener(args);
         }
 
         needWake = enqueueInboundEventLocked(std::move(newEntry));
@@ -4525,14 +4868,14 @@ bool InputDispatcher::shouldSendKeyToInputFilterLocked(const NotifyKeyArgs& args
 void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
     if (debugInboundEventDetails()) {
         ALOGD("notifyMotion - id=%" PRIx32 " eventTime=%" PRId64 "ns, deviceId=%d, source=%s, "
-              "displayId=%s, policyFlags=0x%x, "
-              "action=%s, actionButton=0x%x, flags=0x%x, metaState=0x%x, buttonState=0x%x, "
+              "displayId=%s, policyFlags=%s, "
+              "action=%s, actionButton=0x%x, flags=%s, metaState=0x%x, buttonState=0x%x, "
               "xCursorPosition=%f, yCursorPosition=%f, downTime=%" PRId64 "ns",
               args.id, args.eventTime, args.deviceId, inputEventSourceToString(args.source).c_str(),
-              args.displayId.toString().c_str(), args.policyFlags,
-              MotionEvent::actionToString(args.action).c_str(), args.actionButton, args.flags,
-              args.metaState, args.buttonState, args.xCursorPosition, args.yCursorPosition,
-              args.downTime);
+              args.displayId.toString().c_str(), args.policyFlags.string().c_str(),
+              MotionEvent::actionToString(args.action).c_str(), args.actionButton,
+              args.flags.string().c_str(), args.metaState, args.buttonState, args.xCursorPosition,
+              args.yCursorPosition, args.downTime);
         for (uint32_t i = 0; i < args.getPointerCount(); i++) {
             ALOGD("  Pointer %d: id=%d, toolType=%s, x=%f, y=%f, pressure=%f, size=%f, "
                   "touchMajor=%f, touchMinor=%f, toolMajor=%f, toolMinor=%f, orientation=%f",
@@ -4553,45 +4896,68 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
     Result<void> motionCheck =
             validateMotionEvent(args.action, args.actionButton, args.getPointerCount(),
                                 args.pointerProperties.data());
-    if (!motionCheck.ok()) {
+    if (!motionCheck.has_value()) {
+        std::scoped_lock _l(mLock);
+        logDispatchStateLocked();
         LOG(FATAL) << "Invalid event: " << args.dump() << "; reason: " << motionCheck.error();
         return;
     }
 
     if (DEBUG_VERIFY_EVENTS) {
+        std::scoped_lock _l(mLock);
+        ui::LogicalDisplayId resolvedDisplayId = args.displayId;
+        if (isMouseOrTouchpad(args.source)) {
+            resolvedDisplayId = mWindowInfos.getPrimaryDisplayId(args.displayId);
+        }
+
         auto [it, _] =
-                mVerifiersByDisplay.try_emplace(args.displayId,
+                mVerifiersByDisplay.try_emplace(resolvedDisplayId,
                                                 StringPrintf("display %s",
-                                                             args.displayId.toString().c_str()));
-        Result<void> result =
-                it->second.processMovement(args.deviceId, args.source, args.action,
+                                                             resolvedDisplayId.toString().c_str()));
+        Result<bool> result =
+                it->second.processMovement(args.deviceId, args.eventTime, args.source, args.action,
                                            args.actionButton, args.getPointerCount(),
                                            args.pointerProperties.data(), args.pointerCoords.data(),
-                                           args.flags, args.buttonState);
-        if (!result.ok()) {
+                                           args.flags, args.buttonState, args.downTime);
+        if (!result.has_value()) {
+            logDispatchStateLocked();
             LOG(FATAL) << "Bad stream: " << result.error() << " caused by " << args.dump();
+        } else if (*result) {
+            // The verifier is empty. Remove it if the display is gone.
+            // Unfortunately, we can't erase this unconditionally, because InputReader may still
+            // generate an ACTION_CANCEL in response to a disconnected display. This ACTION_CANCEL
+            // would need to be verified against the previous events from this display.
+            if (!mWindowInfos.hasDisplay(resolvedDisplayId)) {
+                mVerifiersByDisplay.erase(it);
+            }
         }
     }
 
-    uint32_t policyFlags = args.policyFlags;
-    policyFlags |= POLICY_FLAG_TRUSTED;
+    ftl::Flags<PolicyFlag> policyFlags = args.policyFlags;
+    policyFlags |= PolicyFlag::TRUSTED;
 
-    android::base::Timer t;
-    mPolicy.interceptMotionBeforeQueueing(args.displayId, args.source, args.action, args.eventTime,
-                                          policyFlags);
-    if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
-        ALOGW("Excessive delay in interceptMotionBeforeQueueing; took %s ms",
-              std::to_string(t.duration().count()).c_str());
+    uint32_t rawPolicyFlags = policyFlags.get();
+    bool shouldIntercept =
+            shouldAllowPolicyToInterceptMotion(args.displayId, /*byref*/ rawPolicyFlags);
+    if (shouldIntercept) {
+        android::base::Timer t;
+        mPolicy.interceptMotionBeforeQueueing(args.displayId, args.source, args.action,
+                                              args.eventTime, /*byref*/ rawPolicyFlags);
+        if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
+            ALOGW("Excessive delay in interceptMotionBeforeQueueing; took %s ms",
+                  std::to_string(t.duration().count()).c_str());
+        }
     }
+    policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlags);
 
     bool needWake = false;
     { // acquire lock
         mLock.lock();
-        if (!(policyFlags & POLICY_FLAG_PASS_TO_USER)) {
+        if (!policyFlags.test(PolicyFlag::PASS_TO_USER)) {
             // Set the flag anyway if we already have an ongoing gesture. That would allow us to
             // complete the processing of the current stroke.
             if (mTouchStates.hasTouchingOrHoveringPointers(args.displayId, args.deviceId)) {
-                policyFlags |= POLICY_FLAG_PASS_TO_USER;
+                policyFlags |= PolicyFlag::PASS_TO_USER;
             }
         }
 
@@ -4602,7 +4968,7 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
 
             MotionEvent event;
             event.initialize(args.id, args.deviceId, args.source, args.displayId, INVALID_HMAC,
-                             args.action, args.actionButton, ftl::Flags<MotionFlag>(args.flags),
+                             args.action, args.actionButton, args.flags,
                              AMOTION_EVENT_EDGE_FLAG_NONE, args.metaState, args.buttonState,
                              args.classification, displayTransform, args.xPrecision,
                              args.yPrecision, args.xCursorPosition, args.yCursorPosition,
@@ -4610,8 +4976,8 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
                              args.getPointerCount(), args.pointerProperties.data(),
                              args.pointerCoords.data());
 
-            policyFlags |= POLICY_FLAG_FILTERED;
-            if (!mPolicy.filterInputEvent(event, policyFlags)) {
+            policyFlags |= PolicyFlag::FILTERED;
+            if (!mPolicy.filterInputEvent(event, policyFlags.get())) {
                 return; // event was consumed by the filter
             }
 
@@ -4661,8 +5027,9 @@ void InputDispatcher::notifySensor(const NotifySensorArgs& args) {
         // Just enqueue a new sensor event.
         std::unique_ptr<SensorEntry> newEntry =
                 std::make_unique<SensorEntry>(args.id, args.eventTime, args.deviceId, args.source,
-                                              /* policyFlags=*/0, args.hwTimestamp, args.sensorType,
-                                              args.accuracy, args.accuracyChanged, args.values);
+                                              ftl::Flags<PolicyFlag>{}, args.hwTimestamp,
+                                              args.sensorType, args.accuracy, args.accuracyChanged,
+                                              args.values);
 
         needWake = enqueueInboundEventLocked(std::move(newEntry));
         mLock.unlock();
@@ -4686,13 +5053,14 @@ bool InputDispatcher::shouldSendMotionToInputFilterLocked(const NotifyMotionArgs
 
 void InputDispatcher::notifySwitch(const NotifySwitchArgs& args) {
     LOG_IF(INFO, debugInboundEventDetails())
-            << "notifySwitch - eventTime=" << args.eventTime << "ns, policyFlags=0x" << std::hex
-            << args.policyFlags << ", switchValues=0x" << std::setfill('0') << std::setw(8)
-            << args.switchValues << ", switchMask=0x" << std::setw(8) << args.switchMask;
+            << "notifySwitch - eventTime=" << args.eventTime
+            << "ns, policyFlags=" << args.policyFlags.string() << ", switchValues=0x" << std::hex
+            << std::setfill('0') << std::setw(8) << args.switchValues << ", switchMask=0x"
+            << std::setw(8) << args.switchMask;
 
-    uint32_t policyFlags = args.policyFlags;
-    policyFlags |= POLICY_FLAG_TRUSTED;
-    mPolicy.notifySwitch(args.eventTime, args.switchValues, args.switchMask, policyFlags);
+    ftl::Flags<PolicyFlag> policyFlags = args.policyFlags;
+    policyFlags |= PolicyFlag::TRUSTED;
+    mPolicy.notifySwitch(args.eventTime, args.switchValues, args.switchMask, policyFlags.get());
 }
 
 void InputDispatcher::notifyDeviceReset(const NotifyDeviceResetArgs& args) {
@@ -4709,8 +5077,8 @@ void InputDispatcher::notifyDeviceReset(const NotifyDeviceResetArgs& args) {
                 std::make_unique<DeviceResetEntry>(args.id, args.eventTime, args.deviceId);
         needWake = enqueueInboundEventLocked(std::move(newEntry));
 
-        for (auto& [_, verifier] : mVerifiersByDisplay) {
-            verifier.resetDevice(args.deviceId);
+        for (auto it = mVerifiersByDisplay.begin(); it != mVerifiersByDisplay.end(); ++it) {
+            it->second.resetDevice(args.deviceId);
         }
     } // release lock
 
@@ -4757,14 +5125,15 @@ bool InputDispatcher::shouldRejectInjectedMotionLocked(const MotionEvent& motion
                                                                       displayId.toString());
     InputVerifier& verifier = it->second;
 
-    Result<void> result =
-            verifier.processMovement(deviceId, motionEvent.getSource(), motionEvent.getAction(),
-                                     motionEvent.getActionButton(), motionEvent.getPointerCount(),
+    Result<bool> result =
+            verifier.processMovement(deviceId, motionEvent.getEventTime(), motionEvent.getSource(),
+                                     motionEvent.getAction(), motionEvent.getActionButton(),
+                                     motionEvent.getPointerCount(),
                                      motionEvent.getPointerProperties(),
-                                     motionEvent.getSamplePointerCoords(), flags.get(),
-                                     motionEvent.getButtonState());
-    if (!result.ok()) {
-        logDispatchStateLocked();
+                                     motionEvent.getSamplePointerCoords(), flags,
+                                     motionEvent.getButtonState(), motionEvent.getDownTime());
+    if (!result.has_value()) {
+        logDispatchStateLocked(/*delay=*/0ms);
         LOG(ERROR) << "Inconsistent event: " << motionEvent << ", reason: " << result.error();
         return true;
     }
@@ -4775,20 +5144,22 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
                                                             std::optional<gui::Uid> targetUid,
                                                             InputEventInjectionSync syncMode,
                                                             std::chrono::milliseconds timeout,
-                                                            uint32_t policyFlags) {
+                                                            uint32_t rawPolicyFlags) {
     Result<void> eventValidation = validateInputEvent(*event);
-    if (!eventValidation.ok()) {
+    if (!eventValidation.has_value()) {
         LOG(INFO) << "Injection failed: invalid event: " << eventValidation.error();
         return InputEventInjectionResult::FAILED;
     }
 
+    ftl::Flags<PolicyFlag> policyFlags{rawPolicyFlags};
+
     LOG_IF(INFO, debugInboundEventDetails())
             << __func__ << ": targetUid=" << toString(targetUid, &uidString)
             << ", syncMode=" << ftl::enum_string(syncMode) << ", timeout=" << timeout.count()
-            << "ms, policyFlags=0x" << std::hex << policyFlags << std::dec << ", event=" << *event;
+            << "ms, policyFlags=" << policyFlags.string() << ", event=" << *event;
     nsecs_t endTime = now() + std::chrono::duration_cast<std::chrono::nanoseconds>(timeout).count();
 
-    policyFlags |= POLICY_FLAG_INJECTED | POLICY_FLAG_TRUSTED;
+    policyFlags |= PolicyFlag::INJECTED | PolicyFlag::TRUSTED;
 
     // For all injected events, set device id = VIRTUAL_KEYBOARD_ID. The only exception is events
     // that have gone through the InputFilter. If the event passed through the InputFilter, assign
@@ -4797,7 +5168,7 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
     // For those events, we will set FLAG_IS_ACCESSIBILITY_EVENT to allow apps to distinguish them
     // from events that originate from actual hardware.
     DeviceId resolvedDeviceId = VIRTUAL_KEYBOARD_ID;
-    if (policyFlags & POLICY_FLAG_FILTERED) {
+    if (policyFlags.test(PolicyFlag::FILTERED)) {
         resolvedDeviceId = event->getDeviceId();
     }
 
@@ -4810,7 +5181,7 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
             const KeyEvent& incomingKey = static_cast<const KeyEvent&>(*event);
             const int32_t action = incomingKey.getAction();
             int32_t flags = incomingKey.getFlags();
-            if (policyFlags & POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY) {
+            if (policyFlags.test(PolicyFlag::INJECTED_FROM_ACCESSIBILITY)) {
                 flags |= AKEY_EVENT_FLAG_IS_ACCESSIBILITY_EVENT;
             }
             int32_t keyCode = incomingKey.getKeyCode();
@@ -4822,16 +5193,24 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
                                 incomingKey.getDownTime(), incomingKey.getEventTime());
 
             if (flags & AKEY_EVENT_FLAG_VIRTUAL_HARD_KEY) {
-                policyFlags |= POLICY_FLAG_VIRTUAL;
+                policyFlags |= PolicyFlag::VIRTUAL;
             }
 
-            if (!(policyFlags & POLICY_FLAG_FILTERED)) {
-                android::base::Timer t;
-                mPolicy.interceptKeyBeforeQueueing(keyEvent, /*byref*/ policyFlags);
-                if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
-                    ALOGW("Excessive delay in interceptKeyBeforeQueueing; took %s ms",
-                          std::to_string(t.duration().count()).c_str());
+            if (!policyFlags.test(PolicyFlag::FILTERED)) {
+                uint32_t rawPolicyFlagsToIntercept = policyFlags.get();
+                bool shouldIntercept = shouldAllowPolicyToInterceptKey(incomingKey.getDisplayId(),
+                                                                       rawPolicyFlagsToIntercept);
+
+                if (shouldIntercept) {
+                    android::base::Timer t;
+                    mPolicy.interceptKeyBeforeQueueing(keyEvent,
+                                                       /*byref*/ rawPolicyFlagsToIntercept);
+                    if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
+                        ALOGW("Excessive delay in interceptKeyBeforeQueueing; took %s ms",
+                              std::to_string(t.duration().count()).c_str());
+                    }
                 }
+                policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlagsToIntercept);
             }
 
             mLock.lock();
@@ -4861,23 +5240,30 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
                     : event->getDisplayId();
             ftl::Flags<MotionFlag> flags = motionEvent.getFlags();
 
-            if (!(policyFlags & POLICY_FLAG_FILTERED)) {
-                nsecs_t eventTime = motionEvent.getEventTime();
-                android::base::Timer t;
-                mPolicy.interceptMotionBeforeQueueing(displayId, motionEvent.getSource(),
-                                                      motionEvent.getAction(), eventTime,
-                                                      /*byref*/ policyFlags);
-                if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
-                    ALOGW("Excessive delay in interceptMotionBeforeQueueing; took %s ms",
-                          std::to_string(t.duration().count()).c_str());
+            if (!policyFlags.test(PolicyFlag::FILTERED)) {
+                uint32_t rawPolicyFlagsToIntercept = policyFlags.get();
+                bool shouldIntercept =
+                        shouldAllowPolicyToInterceptMotion(displayId, rawPolicyFlagsToIntercept);
+
+                if (shouldIntercept) {
+                    nsecs_t eventTime = motionEvent.getEventTime();
+                    android::base::Timer t;
+                    mPolicy.interceptMotionBeforeQueueing(displayId, motionEvent.getSource(),
+                                                          motionEvent.getAction(), eventTime,
+                                                          /*byref*/ rawPolicyFlagsToIntercept);
+                    if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
+                        ALOGW("Excessive delay in interceptMotionBeforeQueueing; took %s ms",
+                              std::to_string(t.duration().count()).c_str());
+                    }
                 }
+                policyFlags = ftl::Flags<PolicyFlag>(rawPolicyFlagsToIntercept);
             }
 
-            if (policyFlags & POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY) {
+            if (policyFlags.test(PolicyFlag::INJECTED_FROM_ACCESSIBILITY)) {
                 flags |= MotionFlag::IS_ACCESSIBILITY_EVENT;
             }
 
-            if (policyFlags & POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL) {
+            if (policyFlags.test(PolicyFlag::INJECTED_FROM_ACCESSIBILITY_TOOL)) {
                 flags |= MotionFlag::INJECTED_FROM_ACCESSIBILITY_TOOL;
             }
 
@@ -4889,11 +5275,11 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
                 return InputEventInjectionResult::FAILED;
             }
 
-            if (!(policyFlags & POLICY_FLAG_PASS_TO_USER)) {
+            if (!policyFlags.test(PolicyFlag::PASS_TO_USER)) {
                 // Set the flag anyway if we already have an ongoing motion gesture. That
                 // would allow us to complete the processing of the current stroke.
                 if (mTouchStates.hasTouchingOrHoveringPointers(displayId, resolvedDeviceId)) {
-                    policyFlags |= POLICY_FLAG_PASS_TO_USER;
+                    policyFlags |= PolicyFlag::PASS_TO_USER;
                 }
             }
 
@@ -5067,7 +5453,7 @@ void InputDispatcher::setInjectionResult(const EventEntry& entry,
     LOG_IF(INFO, DEBUG_INJECTION) << "Setting input event injection result to "
                                   << ftl::enum_string(injectionResult);
 
-    if (injectionState.injectionIsAsync && !(entry.policyFlags & POLICY_FLAG_FILTERED)) {
+    if (injectionState.injectionIsAsync && !(entry.policyFlags.test(PolicyFlag::FILTERED))) {
         // Log the outcome since the injector did not wait for the injection result.
         switch (injectionResult) {
             case InputEventInjectionResult::SUCCEEDED:
@@ -5199,6 +5585,10 @@ void InputDispatcher::DispatcherWindowInfo::setWindowHandlesForDisplay(
     mWindowHandlesByDisplay[displayId] = std::move(windowHandles);
 }
 
+bool InputDispatcher::DispatcherWindowInfo::hasDisplay(ui::LogicalDisplayId displayId) const {
+    return mDisplayInfos.find(displayId) != mDisplayInfos.end();
+}
+
 void InputDispatcher::DispatcherWindowInfo::setDisplayInfos(
         const std::vector<android::gui::DisplayInfo>& displayInfos) {
     mDisplayInfos.clear();
@@ -5209,6 +5599,7 @@ void InputDispatcher::DispatcherWindowInfo::setDisplayInfos(
 
 void InputDispatcher::DispatcherWindowInfo::removeDisplay(ui::LogicalDisplayId displayId) {
     mWindowHandlesByDisplay.erase(displayId);
+    mDisplayInfos.erase(displayId);
 }
 
 const std::vector<sp<android::gui::WindowInfoHandle>>&
@@ -5247,13 +5638,11 @@ ui::Transform InputDispatcher::DispatcherWindowInfo::getRawTransform(
         std::optional<ui::LogicalDisplayId> pointerDisplayId) const {
     // TODO(b/383092013): Handle TOPOLOGY_AWARE window flag.
     // For now, we assume all windows are topology-aware and can handle cross-display streams.
-    if (InputFlags::connectedDisplaysCursorEnabled() && pointerDisplayId.has_value() &&
-        *pointerDisplayId != windowInfo.displayId) {
+    if (pointerDisplayId.has_value() && *pointerDisplayId != windowInfo.displayId) {
         // Sending pointer to a different display than the window. This is a
         // cross-display drag gesture, use the new display's transform if window is topology aware.
         // Otherwise use the window's display coordinate space.
-        if (!input_flags::use_topology_aware_flag() ||
-            windowInfo.inputConfig.test(WindowInfo::InputConfig::DISPLAY_TOPOLOGY_AWARE)) {
+        if (windowInfo.inputConfig.test(WindowInfo::InputConfig::DISPLAY_TOPOLOGY_AWARE)) {
             return getDisplayTransform(*pointerDisplayId);
         } else {
             // If the window is not topology aware it will receive event in its own display's
@@ -5264,9 +5653,7 @@ ui::Transform InputDispatcher::DispatcherWindowInfo::getRawTransform(
     }
     // If the window has a cloneLayerStackTransform, always use it as the transform for the "getRaw"
     // APIs. If not, fall back to using the DisplayInfo transform of the window's display
-    bool useClonedScreenCoordinates = (input_flags::use_cloned_screen_coordinates_as_raw() &&
-                                       windowInfo.cloneLayerStackTransform);
-    if (useClonedScreenCoordinates) {
+    if (windowInfo.cloneLayerStackTransform) {
         return *windowInfo.cloneLayerStackTransform;
     }
     return getDisplayTransform(windowInfo.displayId);
@@ -5386,6 +5773,12 @@ bool InputDispatcher::DispatcherTouchState::canWindowReceiveMotion(
         const android::inputdispatcher::MotionEntry& motionEntry) const {
     const WindowInfo& info = *window->getInfo();
 
+    if (info.touchOcclusionMode == TouchOcclusionMode::USE_OPACITY && info.alpha < 0.5f) {
+        LOG(INFO) << "Not sending motion to " << window->getName() << ", window opacity="
+            << info.alpha << " is below the threshold";
+        return false;
+    }
+
     // Skip spy window targets that are not valid for targeted injection.
     if (const auto err = verifyTargetedInjection(window, motionEntry); err) {
         return false;
@@ -5486,9 +5879,9 @@ void InputDispatcher::updateWindowHandlesForDisplayLocked(
             continue;
         }
 
-        if ((oldHandlesById.find(handle->getId()) != oldHandlesById.end()) &&
-            (oldHandlesById.at(handle->getId())->getToken() == handle->getToken())) {
-            const sp<WindowInfoHandle>& oldHandle = oldHandlesById.at(handle->getId());
+        if (auto it = oldHandlesById.find(handle->getId());
+            it != oldHandlesById.end() && it->second->getToken() == handle->getToken()) {
+            const sp<WindowInfoHandle>& oldHandle = it->second;
             oldHandle->updateFrom(handle);
             newHandles.push_back(oldHandle);
         } else {
@@ -5500,91 +5893,82 @@ void InputDispatcher::updateWindowHandlesForDisplayLocked(
 }
 
 /**
- * Called from InputManagerService, update window handle list by displayId that can receive input.
- * A window handle contains information about InputChannel, Touch Region, Types, Focused,...
- * If set an empty list, remove all handles from the specific display.
+ * Called from InputManagerService, with map consisting of window handle list by displayId that can
+ * receive input. A window handle contains information about InputChannel, Touch Region, Types,
+ * Focused, ...
+ *
+ * If sent an empty list for a display, removes all handles from the specific display.
  * For focused handle, check if need to change and send a cancel event to previous one.
  * For removed handle, check if need to send a cancel event if already in touch.
+ *
+ * Any existing displays missing from the map are excluded from the operation remain unchanged.
  */
 void InputDispatcher::setInputWindowsLocked(
-        const std::vector<sp<WindowInfoHandle>>& windowInfoHandles,
-        ui::LogicalDisplayId displayId) {
+        const std::flat_map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>>&
+                handlesPerDisplay) {
     if (DEBUG_FOCUS) {
-        std::string windowList;
-        for (const sp<WindowInfoHandle>& iwh : windowInfoHandles) {
-            windowList += iwh->getName() + " ";
+        for (const auto& [displayId, windowInfoHandles] : handlesPerDisplay) {
+            std::string windowList;
+            for (const sp<WindowInfoHandle>& iwh : windowInfoHandles) {
+                windowList += iwh->getName() + " ";
+            }
+            LOG(INFO) << "setInputWindows displayId=" << displayId << " " << windowList;
         }
-        LOG(INFO) << "setInputWindows displayId=" << displayId << " " << windowList;
     }
     ScopedSyntheticEventTracer traceContext(mTracer);
 
-    // Check preconditions for new input windows
-    for (const sp<WindowInfoHandle>& window : windowInfoHandles) {
-        const WindowInfo& info = *window->getInfo();
+    std::flat_map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>> updatedWindowsByDisplay;
+    std::vector<sp<WindowInfoHandle>> oldWindowHandles;
+    std::flat_map<ui::LogicalDisplayId, sp<WindowInfoHandle>> oldFocusedWindows;
 
-        // Ensure all tokens are null if the window has feature NO_INPUT_CHANNEL
-        const bool noInputWindow = info.inputConfig.test(WindowInfo::InputConfig::NO_INPUT_CHANNEL);
-        if (noInputWindow && window->getToken() != nullptr) {
-            ALOGE("%s has feature NO_INPUT_WINDOW, but a non-null token. Clearing",
-                  window->getName().c_str());
-            window->releaseChannel();
+    // Phase 1: Update window handles and capture old focus states.
+    for (const auto& [displayId, windowInfoHandles] : handlesPerDisplay) {
+        oldFocusedWindows[displayId] = getFocusedWindowHandleLocked(displayId);
+
+        // Copy old handles for release if they are no longer present.
+        const std::vector<sp<WindowInfoHandle>> oldHandles =
+                mWindowInfos.getWindowHandlesForDisplay(displayId);
+        oldWindowHandles.insert(oldWindowHandles.end(), oldHandles.begin(), oldHandles.end());
+
+        dispatchTouchModeToNewlyVisibleWindowsLocked(displayId, oldHandles, windowInfoHandles);
+        updateWindowHandlesForDisplayLocked(windowInfoHandles, displayId);
+        updatedWindowsByDisplay[displayId] = mWindowInfos.getWindowHandlesForDisplay(displayId);
+    }
+
+    // Phase 2: Update focus based on the new window configuration.
+    std::vector<FocusResolver::FocusChanges> allChanges =
+            mFocusResolver.setInputWindows(updatedWindowsByDisplay);
+    for (const auto& change : allChanges) {
+        sp<WindowInfoHandle> oldFocusedWindow = nullptr;
+        if (auto it = oldFocusedWindows.find(change.displayId); it != oldFocusedWindows.end()) {
+            oldFocusedWindow = it->second;
+        }
+        onFocusChangedLocked(change, traceContext.getTracker(), oldFocusedWindow);
+    }
+
+    // Phase 3: Update touch and drag states based on the window changes.
+    for (const auto& [displayId, _] : handlesPerDisplay) {
+        const std::vector<sp<WindowInfoHandle>>& windowHandles =
+                mWindowInfos.getWindowHandlesForDisplay(displayId);
+        const std::list<CancellationOptions> cancellations =
+                mTouchStates.updateFromWindowInfo(displayId, traceContext.getTracker());
+        for (const auto& cancellationOption : cancellations) {
+            synthesizeCancellationEventsForWindowLocked(cancellationOption);
         }
 
-        // Ensure all spy windows are trusted overlays
-        LOG_ALWAYS_FATAL_IF(info.isSpy() &&
-                                    !info.inputConfig.test(
-                                            WindowInfo::InputConfig::TRUSTED_OVERLAY),
-                            "%s has feature SPY, but is not a trusted overlay.",
-                            window->getName().c_str());
-
-        // Ensure all stylus interceptors are trusted overlays
-        LOG_ALWAYS_FATAL_IF(info.interceptsStylus() &&
-                                    !info.inputConfig.test(
-                                            WindowInfo::InputConfig::TRUSTED_OVERLAY),
-                            "%s has feature INTERCEPTS_STYLUS, but is not a trusted overlay.",
-                            window->getName().c_str());
-
-        // Ensure all do-not-pilfer requests come from trusted overlays
-        LOG_ALWAYS_FATAL_IF(info.inputConfig.test(WindowInfo::InputConfig::DO_NOT_PILFER) &&
-                                    !info.inputConfig.test(
-                                            WindowInfo::InputConfig::TRUSTED_OVERLAY),
-                            "%s has feature DO_NOT_PILFER, but is not a trusted overlay.",
-                            window->getName().c_str());
+        // If drag window is gone, it would receive a cancel event and broadcast the DRAG_END. We
+        // could just clear the state here.
+        if (mDragState && mDragState->dragWindow->getInfo()->displayId == displayId &&
+            std::find(windowHandles.begin(), windowHandles.end(), mDragState->dragWindow) ==
+                    windowHandles.end()) {
+            ALOGI("Drag window went away: %s", mDragState->dragWindow->getName().c_str());
+            sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0}, /*rawLocation=*/{0, 0},
+                                        mDragState->metaState);
+            mDragState.reset();
+        }
     }
 
-    // Copy old handles for release if they are no longer present.
-    const std::vector<sp<WindowInfoHandle>> oldWindowHandles =
-            mWindowInfos.getWindowHandlesForDisplay(displayId);
-    const sp<WindowInfoHandle> removedFocusedWindowHandle = getFocusedWindowHandleLocked(displayId);
-
-    updateWindowHandlesForDisplayLocked(windowInfoHandles, displayId);
-
-    const std::vector<sp<WindowInfoHandle>>& windowHandles =
-            mWindowInfos.getWindowHandlesForDisplay(displayId);
-
-    std::optional<FocusResolver::FocusChanges> changes =
-            mFocusResolver.setInputWindows(displayId, windowHandles);
-    if (changes) {
-        onFocusChangedLocked(*changes, traceContext.getTracker(), removedFocusedWindowHandle);
-    }
-
-    const std::list<CancelationOptions> cancellations =
-            mTouchStates.updateFromWindowInfo(displayId, traceContext.getTracker());
-    for (const auto& cancelationOption : cancellations) {
-        synthesizeCancelationEventsForWindowLocked(cancelationOption);
-    }
-
-    // If drag window is gone, it would receive a cancel event and broadcast the DRAG_END. We
-    // could just clear the state here.
-    if (mDragState && mDragState->dragWindow->getInfo()->displayId == displayId &&
-        std::find(windowHandles.begin(), windowHandles.end(), mDragState->dragWindow) ==
-                windowHandles.end()) {
-        ALOGI("Drag window went away: %s", mDragState->dragWindow->getName().c_str());
-        sendDropWindowCommandLocked(nullptr, 0, 0);
-        mDragState.reset();
-    }
-
-    // Release information for windows that are no longer present.
+    // Phase 4: Release channels for windows that are no longer present.
     // This ensures that unused input channels are released promptly.
     // Otherwise, they might stick around until the window handle is destroyed
     // which might not happen until the next GC.
@@ -5594,12 +5978,14 @@ void InputDispatcher::setInputWindowsLocked(
             oldWindowHandle->releaseChannel();
         }
     }
+
+    mWindowInfosCondition.notify_all();
 }
 
-std::list<CancelationOptions> InputDispatcher::DispatcherTouchState::updateFromWindowInfo(
+std::list<CancellationOptions> InputDispatcher::DispatcherTouchState::updateFromWindowInfo(
         ui::LogicalDisplayId displayId,
         const std::unique_ptr<trace::EventTrackerInterface>& traceTracker) {
-    std::list<CancelationOptions> cancellations;
+    std::list<CancellationOptions> cancellations;
     forTouchAndCursorStatesOnDisplay(displayId, [&](TouchState& state) {
         cancellations.splice(cancellations.end(),
                              eraseRemovedWindowsFromWindowInfo(state, displayId, traceTracker));
@@ -5610,11 +5996,11 @@ std::list<CancelationOptions> InputDispatcher::DispatcherTouchState::updateFromW
     return cancellations;
 }
 
-std::list<CancelationOptions>
+std::list<CancellationOptions>
 InputDispatcher::DispatcherTouchState::eraseRemovedWindowsFromWindowInfo(
         TouchState& state, ui::LogicalDisplayId displayId,
         const std::unique_ptr<trace::EventTrackerInterface>& traceTracker) {
-    std::list<CancelationOptions> cancellations;
+    std::list<CancellationOptions> cancellations;
     for (auto it = state.windows.begin(); it != state.windows.end();) {
         TouchedWindow& touchedWindow = *it;
         if (mWindowInfos.isWindowPresent(touchedWindow.windowHandle)) {
@@ -5622,8 +6008,8 @@ InputDispatcher::DispatcherTouchState::eraseRemovedWindowsFromWindowInfo(
             continue;
         }
         LOG(INFO) << "Touched window was removed: " << touchedWindow.windowHandle->getName()
-                  << " in display %" << displayId;
-        cancellations.emplace_back(CancelationOptions::Mode::CANCEL_POINTER_EVENTS,
+                  << " in display #" << displayId;
+        cancellations.emplace_back(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
                                    "touched window was removed", touchedWindow.windowHandle,
                                    traceTracker);
         // Since we are about to drop the touch, cancel the events for the wallpaper as well.
@@ -5632,7 +6018,7 @@ InputDispatcher::DispatcherTouchState::eraseRemovedWindowsFromWindowInfo(
                     gui::WindowInfo::InputConfig::DUPLICATE_TOUCH_TO_WALLPAPER)) {
             for (const DeviceId deviceId : touchedWindow.getTouchingDeviceIds()) {
                 if (const auto& ww = state.getWallpaperWindow(deviceId); ww != nullptr) {
-                    cancellations.emplace_back(CancelationOptions::Mode::CANCEL_POINTER_EVENTS,
+                    cancellations.emplace_back(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
                                                "touched window was removed", ww, deviceId,
                                                traceTracker);
                 }
@@ -5643,11 +6029,11 @@ InputDispatcher::DispatcherTouchState::eraseRemovedWindowsFromWindowInfo(
     return cancellations;
 }
 
-std::list<CancelationOptions>
+std::list<CancellationOptions>
 InputDispatcher::DispatcherTouchState::updateHoveringStateFromWindowInfo(
         TouchState& state, ui::LogicalDisplayId displayId,
         const std::unique_ptr<trace::EventTrackerInterface>& traceTracker) {
-    std::list<CancelationOptions> cancellations;
+    std::list<CancellationOptions> cancellations;
     // Check if the hovering should stop because the window is no longer eligible to receive it
     // (for example, if the touchable region changed)
     for (TouchedWindow& touchedWindow : state.windows) {
@@ -5664,7 +6050,7 @@ InputDispatcher::DispatcherTouchState::updateHoveringStateFromWindowInfo(
                 });
 
         for (DeviceId deviceId : erasedDevices) {
-            cancellations.emplace_back(CancelationOptions::Mode::CANCEL_HOVER_EVENTS,
+            cancellations.emplace_back(CancellationOptions::Mode::CANCEL_HOVER_EVENTS,
                                        "WindowInfo changed", touchedWindow.windowHandle, deviceId,
                                        traceTracker);
         }
@@ -5727,12 +6113,15 @@ void InputDispatcher::setMinTimeBetweenUserActivityPokes(std::chrono::millisecon
  * display. The display-specified events won't be affected.
  */
 void InputDispatcher::setFocusedDisplay(ui::LogicalDisplayId displayId) {
-    LOG_IF(INFO, DEBUG_FOCUS) << "setFocusedDisplay displayId=" << displayId.toString();
     { // acquire lock
         std::scoped_lock _l(mLock);
         ScopedSyntheticEventTracer traceContext(mTracer);
 
         if (mFocusedDisplayId != displayId) {
+            std::string message = std::string("Focusing display ") + displayId.toString();
+            android_log_event_list(LOGTAG_INPUT_FOCUS) << message << LOG_ID_EVENTS;
+            PROTOLOG_I("INPUT_FOCUS", "%s", message.c_str());
+
             sp<IBinder> oldFocusedWindowToken =
                     mFocusResolver.getFocusedWindowToken(mFocusedDisplayId);
             if (oldFocusedWindowToken != nullptr) {
@@ -5741,12 +6130,12 @@ void InputDispatcher::setFocusedDisplay(ui::LogicalDisplayId displayId) {
                 if (windowHandle == nullptr) {
                     LOG(FATAL) << __func__ << ": Previously focused token did not have a window";
                 }
-                CancelationOptions
-                        options(CancelationOptions::Mode::CANCEL_NON_POINTER_EVENTS,
+                CancellationOptions
+                        options(CancellationOptions::Mode::CANCEL_NON_POINTER_EVENTS,
                                 "The display which contains this window no longer has focus.",
                                 windowHandle, traceContext.getTracker());
                 options.displayId = ui::LogicalDisplayId::INVALID;
-                synthesizeCancelationEventsForWindowLocked(options);
+                synthesizeCancellationEventsForWindowLocked(options);
             }
             mFocusedDisplayId = displayId;
             // Enqueue a command to run outside the lock to tell the policy that the focused display
@@ -5910,8 +6299,8 @@ bool InputDispatcher::transferTouchGesture(const sp<IBinder>& fromToken, const s
         const auto& [toWindowHandle, deviceId, pointers, cancellations, pointerDowns] =
                 result.value();
 
-        for (const auto& cancelationOption : cancellations) {
-            synthesizeCancelationEventsForWindowLocked(cancelationOption);
+        for (const auto& cancellationOption : cancellations) {
+            synthesizeCancellationEventsForWindowLocked(cancellationOption);
         }
 
         for (const auto& pointerDownArgs : pointerDowns) {
@@ -5940,7 +6329,7 @@ bool InputDispatcher::transferTouchGesture(const sp<IBinder>& fromToken, const s
 }
 
 std::optional<std::tuple<sp<gui::WindowInfoHandle>, DeviceId, std::vector<PointerProperties>,
-                         std::list<CancelationOptions>,
+                         std::list<CancellationOptions>,
                          std::list<InputDispatcher::DispatcherTouchState::PointerDownArgs>>>
 InputDispatcher::DispatcherTouchState::transferTouchGesture(
         const sp<android::IBinder>& fromToken, const sp<android::IBinder>& toToken,
@@ -5949,7 +6338,8 @@ InputDispatcher::DispatcherTouchState::transferTouchGesture(
     // Find the target touch state and touched window by fromToken.
     auto touchStateWindowAndDisplay = findTouchStateWindowAndDisplay(fromToken);
     if (!touchStateWindowAndDisplay.has_value()) {
-        ALOGD("Touch transfer failed because from window is not being touched.");
+        LOG(INFO) << "Touch transfer failed because fromToken " << fromToken.get()
+                  << " is not being touched. dump: " << dump();
         return std::nullopt;
     }
 
@@ -5968,7 +6358,8 @@ InputDispatcher::DispatcherTouchState::transferTouchGesture(
     const sp<WindowInfoHandle> toWindowHandle =
             mWindowInfos.findWindowHandleOnConnectedDisplays(toToken, displayId);
     if (!toWindowHandle) {
-        ALOGW("Cannot transfer touch because the transfer target window was not found.");
+        LOG(WARNING) << "Cannot transfer touch because the transfer target window " << toToken.get()
+                     << " was not found. dump: " << dump();
         return std::nullopt;
     }
 
@@ -5989,7 +6380,7 @@ InputDispatcher::DispatcherTouchState::transferTouchGesture(
     // Transferring touch focus using this API should not effect the focused window.
     newTargetFlags |= InputTarget::Flags::NO_FOCUS_CHANGE;
     sp<IBinder> forwardingWindowToken;
-    if (transferEntireGesture && com::android::input::flags::allow_transfer_of_entire_gesture()) {
+    if (transferEntireGesture) {
         forwardingWindowToken = fromToken;
     }
     state.addOrUpdateWindow(toWindowHandle, InputTarget::DispatchMode::AS_IS, newTargetFlags,
@@ -5998,11 +6389,11 @@ InputDispatcher::DispatcherTouchState::transferTouchGesture(
     // Synthesize cancel for old window and down for new window.
     std::shared_ptr<Connection> fromConnection = mConnectionManager.getConnection(fromToken);
     std::shared_ptr<Connection> toConnection = mConnectionManager.getConnection(toToken);
-    std::list<CancelationOptions> cancellations;
+    std::list<CancellationOptions> cancellations;
     std::list<PointerDownArgs> pointerDowns;
     if (fromConnection != nullptr && toConnection != nullptr) {
         fromConnection->inputState.mergePointerStateTo(toConnection->inputState);
-        cancellations.emplace_back(CancelationOptions::Mode::CANCEL_POINTER_EVENTS,
+        cancellations.emplace_back(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
                                    "transferring touch from this window to another window",
                                    fromWindowHandle, traceTracker);
 
@@ -6063,8 +6454,8 @@ bool InputDispatcher::transferTouchOnDisplay(const sp<IBinder>& destChannelToken
         sp<WindowInfoHandle> toWindowHandle =
                 mWindowInfos.findWindowHandle(destChannelToken, displayId);
         if (toWindowHandle == nullptr) {
-            ALOGW("Could not find window associated with token=%p on display %s",
-                  destChannelToken.get(), displayId.toString().c_str());
+            LOG(WARNING) << "Could not find window associated with token=" << destChannelToken.get()
+                         << " on display " << displayId.toString();
             return false;
         }
 
@@ -6081,16 +6472,23 @@ bool InputDispatcher::transferTouchOnDisplay(const sp<IBinder>& destChannelToken
                                 /*transferEntireGesture=*/false);
 }
 
+bool InputDispatcher::waitForWindow(const sp<IBinder>& windowToken,
+                                    std::chrono::nanoseconds timeout) const {
+    std::unique_lock _l(mLock);
+    return mWindowInfosCondition.wait_for(_l, timeout, [&]() REQUIRES(mLock) {
+        return mWindowInfos.findWindowHandle(windowToken) != nullptr;
+    });
+}
+
 void InputDispatcher::resetAndDropEverythingLocked(const char* reason) {
     LOG_IF(INFO, DEBUG_FOCUS) << "Resetting and dropping all events (" << reason << ").";
 
     ScopedSyntheticEventTracer traceContext(mTracer);
-    CancelationOptions options(CancelationOptions::Mode::CANCEL_ALL_EVENTS, reason,
+    CancellationOptions options(CancellationOptions::Mode::CANCEL_ALL_EVENTS, reason,
                                traceContext.getTracker());
-    synthesizeCancelationEventsForAllConnectionsLocked(std::move(options));
+    synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
 
     resetKeyRepeatLocked();
-    releasePendingEventLocked();
     drainInboundQueueLocked();
     resetNoFocusedWindowTimeoutLocked();
 
@@ -6098,7 +6496,7 @@ void InputDispatcher::resetAndDropEverythingLocked(const char* reason) {
     mTouchStates.clear();
 }
 
-void InputDispatcher::logDispatchStateLocked() const {
+void InputDispatcher::logDispatchStateLocked(std::chrono::milliseconds delay) const {
     std::string dump;
     dumpDispatchStateLocked(dump);
 
@@ -6106,6 +6504,8 @@ void InputDispatcher::logDispatchStateLocked() const {
     std::string line;
 
     while (std::getline(stream, line, '\n')) {
+        // Add a small delay to avoid overwhelming the logcat fd buffer
+        std::this_thread::sleep_for(delay);
         ALOGI("%s", line.c_str());
     }
 }
@@ -6136,7 +6536,7 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
 
     if (!mFocusedApplicationHandlesByDisplay.empty()) {
         dump += StringPrintf(INDENT "FocusedApplications:\n");
-        for (auto& it : mFocusedApplicationHandlesByDisplay) {
+        for (const auto& it : mFocusedApplicationHandlesByDisplay) {
             const ui::LogicalDisplayId displayId = it.first;
             const std::shared_ptr<InputApplicationHandle>& applicationHandle = it.second;
             const std::chrono::duration timeout =
@@ -6165,12 +6565,13 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
     const nsecs_t currentTime = now();
 
     dump += addLinePrefix(mConnectionManager.dump(currentTime), INDENT);
-    if (!mInputFilterVerifiersByDisplay.empty()) {
-        for (const auto& [displayId, verifier] : mInputFilterVerifiersByDisplay) {
-            dump += addLinePrefix(std::string("Verifier on ") + displayId.toString() + " : " +
-                                          verifier.dump(),
-                                  INDENT);
-        }
+    for (const auto& [displayId, verifier] : mInputFilterVerifiersByDisplay) {
+        dump += INDENT "Filter verifier on display " + displayId.toString() + ":\n";
+        dump += addLinePrefix(verifier.dump(), INDENT2);
+    }
+    for (const auto& [displayId, verifier] : mVerifiersByDisplay) {
+        dump += INDENT "Verifier on display " + displayId.toString() + ":\n";
+        dump += addLinePrefix(verifier.dump(), INDENT2);
     }
 
     // Dump recently dispatched or dropped events from oldest to newest.
@@ -6183,17 +6584,6 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
         }
     } else {
         dump += INDENT "RecentQueue: <empty>\n";
-    }
-
-    // Dump event currently being dispatched.
-    if (mPendingEvent) {
-        dump += INDENT "PendingEvent:\n";
-        dump += INDENT2;
-        dump += mPendingEvent->getDescription();
-        dump += StringPrintf(", age=%" PRId64 "ms\n",
-                             ns2ms(currentTime - mPendingEvent->eventTime));
-    } else {
-        dump += INDENT "PendingEvent: <none>\n";
     }
 
     // Dump inbound events from oldest to newest.
@@ -6222,6 +6612,15 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
         }
     } else {
         dump += INDENT "TouchModePerDisplay: <none>\n";
+    }
+
+    if (!mNonInteractiveDisplays.empty()) {
+        dump += INDENT "NonInteractiveDisplays:\n";
+        for (const auto& displayId : mNonInteractiveDisplays) {
+            dump += StringPrintf(INDENT2 "%s\n", displayId.toString().c_str());
+        }
+    } else {
+        dump += INDENT "NonInteractiveDisplays: <none>\n";
     }
 
     dump += INDENT "Configuration:\n";
@@ -6269,7 +6668,8 @@ Result<std::unique_ptr<InputChannel>> InputDispatcher::createInputChannel(const 
 }
 
 Result<std::unique_ptr<InputChannel>> InputDispatcher::createFocusInputMonitor(
-        ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid) {
+        ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid,
+        std::chrono::nanoseconds timeout) {
     std::unique_ptr<InputChannel> serverChannel;
     std::unique_ptr<InputChannel> clientChannel;
     status_t result = InputChannel::openInputChannelPair(name, serverChannel, clientChannel);
@@ -6290,7 +6690,7 @@ Result<std::unique_ptr<InputChannel>> InputDispatcher::createFocusInputMonitor(
                                                             this, std::placeholders::_1, token);
 
         mConnectionManager.createFocusInputMonitor(displayId, std::move(serverChannel),
-                                                   mIdGenerator, pid, callback);
+                                                   mIdGenerator, pid, timeout, callback);
     }
 
     // Wake the looper because some connections have changed.
@@ -6334,7 +6734,7 @@ status_t InputDispatcher::removeInputChannelLocked(const std::shared_ptr<Connect
 void InputDispatcher::ConnectionManager::removeMonitorChannel(const sp<IBinder>& connectionToken) {
     for (auto it = mFocusInputMonitorsByDisplay.begin();
          it != mFocusInputMonitorsByDisplay.end();) {
-        auto& [displayId, monitors] = *it;
+        std::vector<Monitor>& monitors = it->second;
         std::erase_if(monitors, [connectionToken](const Monitor& monitor) {
             return monitor.connection->getToken() == connectionToken;
         });
@@ -6356,34 +6756,34 @@ status_t InputDispatcher::pilferPointersLocked(const sp<IBinder>& token) {
     const std::shared_ptr<Connection> requestingConnection =
             mConnectionManager.getConnection(token);
     if (!requestingConnection) {
-        LOG(WARNING)
-                << "Attempted to pilfer pointers from an un-registered channel or invalid token";
+        LOG(WARNING) << "Cannot pilfer pointers: could not find connection for token "
+                     << token.get();
         return BAD_VALUE;
     }
 
     ScopedSyntheticEventTracer traceContext(mTracer);
     const auto result =
             mTouchStates.pilferPointers(token, *requestingConnection, traceContext.getTracker());
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error().code();
     }
 
     const auto& cancellations = *result;
-    for (const auto& cancelationOptions : cancellations) {
-        synthesizeCancelationEventsForWindowLocked(cancelationOptions);
+    for (const auto& cancellationOptions : cancellations) {
+        synthesizeCancellationEventsForWindowLocked(cancellationOptions);
     }
     return OK;
 }
 
-base::Result<std::list<CancelationOptions>, status_t>
+base::Result<std::list<CancellationOptions>, status_t>
 InputDispatcher::DispatcherTouchState::pilferPointers(
         const sp<IBinder>& token, const Connection& requestingConnection,
         const std::unique_ptr<trace::EventTrackerInterface>& traceTracker) {
     auto touchStateWindowAndDisplay = findTouchStateWindowAndDisplay(token);
     if (!touchStateWindowAndDisplay.has_value()) {
-        LOG(WARNING)
-                << "Attempted to pilfer points from a channel without any on-going pointer streams."
-                   " Ignoring.";
+        LOG(WARNING) << "Attempted to pilfer pointers from a channel without any on-going pointer "
+                        "streams. Ignoring request from "
+                     << requestingConnection.getInputChannelName() << ", token = " << token.get();
         return Error(BAD_VALUE);
     }
 
@@ -6395,7 +6795,7 @@ InputDispatcher::DispatcherTouchState::pilferPointers(
         return Error(BAD_VALUE);
     }
 
-    std::list<CancelationOptions> cancellations;
+    std::list<CancellationOptions> cancellations;
     for (const DeviceId deviceId : deviceIds) {
         // Send cancel events to all the input channels we're stealing from.
         std::vector<PointerProperties> pointers = window.getTouchingPointers(deviceId);
@@ -6411,7 +6811,7 @@ InputDispatcher::DispatcherTouchState::pilferPointers(
                 // Skip cancelling from window with DO_NOT_PILFER flag.
                 continue;
             }
-            cancellations.emplace_back(CancelationOptions::Mode::CANCEL_POINTER_EVENTS,
+            cancellations.emplace_back(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
                                        "input channel stole pointer stream", w.windowHandle,
                                        deviceId, displayId, pointerIds, traceTracker);
             canceledWindows += canceledWindows.empty() ? "[" : ", ";
@@ -6456,14 +6856,11 @@ void InputDispatcher::requestPointerCapture(const sp<IBinder>& windowToken,
             return;
         }
 
-        if (mode != PointerCaptureMode::UNCAPTURED) {
-            if (std::find(mIneligibleDisplaysForPointerCapture.begin(),
-                          mIneligibleDisplaysForPointerCapture.end(),
-                          mFocusedDisplayId) != mIneligibleDisplaysForPointerCapture.end()) {
-                LOG(WARNING) << "Ignoring request to enable Pointer Capture: display is not "
-                                "eligible";
-                return;
-            }
+        if (mode != PointerCaptureMode::UNCAPTURED &&
+            std::ranges::contains(mIneligibleDisplaysForPointerCapture, mFocusedDisplayId)) {
+            LOG(WARNING) << "Ignoring request to enable Pointer Capture: display is not "
+                            "eligible";
+            return;
         }
 
         setPointerCaptureLocked(mode,
@@ -6491,6 +6888,18 @@ std::optional<gui::Pid> InputDispatcher::ConnectionManager::findMonitorPidByToke
         for (const Monitor& monitor : monitors) {
             if (monitor.connection->getToken() == token) {
                 return monitor.pid;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::chrono::nanoseconds>
+InputDispatcher::ConnectionManager::findMonitorTimeoutByToken(const sp<IBinder>& token) const {
+    for (const auto& [_, monitors] : mFocusInputMonitorsByDisplay) {
+        for (const Monitor& monitor : monitors) {
+            if (monitor.connection->getToken() == token) {
+                return monitor.timeout;
             }
         }
     }
@@ -6595,10 +7004,11 @@ void InputDispatcher::sendFocusChangedCommandLocked(const sp<IBinder>& oldToken,
     postCommandLocked(std::move(command));
 }
 
-void InputDispatcher::sendDropWindowCommandLocked(const sp<IBinder>& token, float x, float y) {
-    auto command = [this, token, x, y]() REQUIRES(mLock) {
+void InputDispatcher::sendDropWindowCommandLocked(const sp<IBinder>& token, vec2 location,
+                                                  vec2 rawLocation, int32_t metaState) {
+    auto command = [this, token, location, rawLocation, metaState]() REQUIRES(mLock) {
         scoped_unlock unlock(mLock);
-        mPolicy.notifyDropWindow(token, x, y);
+        mPolicy.notifyDropWindow(token, location, rawLocation, metaState);
     };
     postCommandLocked(std::move(command));
 }
@@ -6623,6 +7033,10 @@ void InputDispatcher::onAnrLocked(const std::shared_ptr<Connection>& connection)
      * most useful.
      */
     DispatchEntry& oldestEntry = *connection->waitQueue.front();
+    ATRACE_NAME_IF(ATRACE_ENABLED(),
+                   StringPrintf("onAnrLocked(inputChannel=%s, id=0x%" PRIx32 ")",
+                                connection->getInputChannelName().c_str(),
+                                oldestEntry.eventEntry->id));
     const nsecs_t currentWait = now() - oldestEntry.deliveryTime;
     std::string reason =
             android::base::StringPrintf("%s is not responding. Waited %" PRId64 "ms for %s",
@@ -6632,7 +7046,11 @@ void InputDispatcher::onAnrLocked(const std::shared_ptr<Connection>& connection)
     sp<IBinder> connectionToken = connection->getToken();
     updateLastAnrStateLocked(mWindowInfos.findWindowHandle(connectionToken), reason);
 
-    processConnectionUnresponsiveLocked(*connection, std::move(reason));
+    const int32_t eventId = oldestEntry.eventEntry->id;
+    const nsecs_t eventTime = oldestEntry.eventEntry->eventTime;
+    const std::chrono::milliseconds timeoutDuration = std::chrono::milliseconds(ns2ms(currentWait));
+    processConnectionUnresponsiveLocked(*connection, std::move(reason), eventId, eventTime,
+                                        timeoutDuration);
 
     // Stop waking up for events on this connection, it is already unresponsive
     cancelEventsForAnrLocked(connection);
@@ -6643,9 +7061,11 @@ void InputDispatcher::onAnrLocked(std::shared_ptr<InputApplicationHandle> applic
             StringPrintf("%s does not have a focused window", application->getName().c_str());
     updateLastAnrStateLocked(*application, reason);
 
-    auto command = [this, app = std::move(application)]() REQUIRES(mLock) {
+    auto command = [this, app = std::move(application), eventId = mNoFocusedWindowAnrState->eventId,
+                    eventTime = mNoFocusedWindowAnrState->eventTime,
+                    duration = mNoFocusedWindowAnrState->timeoutDuration]() REQUIRES(mLock) {
         scoped_unlock unlock(mLock);
-        mPolicy.notifyNoFocusedWindowAnr(app);
+        mPolicy.notifyNoFocusedWindowAnr(app, eventId, eventTime, duration);
     };
     postCommandLocked(std::move(command));
 }
@@ -6687,8 +7107,8 @@ void InputDispatcher::doInterceptKeyBeforeDispatchingCommand(const sp<IBinder>& 
     { // release lock
         scoped_unlock unlock(mLock);
         android::base::Timer t;
-        interceptResult =
-                mPolicy.interceptKeyBeforeDispatching(focusedWindowToken, event, entry.policyFlags);
+        interceptResult = mPolicy.interceptKeyBeforeDispatching(focusedWindowToken, event,
+                                                                entry.policyFlags.get());
         if (t.duration() > SLOW_INTERCEPTION_THRESHOLD) {
             ALOGW("Excessive delay in interceptKeyBeforeDispatching; took %s ms",
                   std::to_string(t.duration().count()).c_str());
@@ -6706,12 +7126,13 @@ void InputDispatcher::doInterceptKeyBeforeDispatchingCommand(const sp<IBinder>& 
     }
 }
 
-void InputDispatcher::sendWindowUnresponsiveCommandLocked(const sp<IBinder>& token,
-                                                          std::optional<gui::Pid> pid,
-                                                          std::string reason) {
-    auto command = [this, token, pid, r = std::move(reason)]() REQUIRES(mLock) {
+void InputDispatcher::sendWindowUnresponsiveCommandLocked(
+        const sp<IBinder>& token, std::optional<gui::Pid> pid, std::string reason, int32_t eventId,
+        nsecs_t eventTime, std::chrono::milliseconds timeoutDuration) {
+    auto command = [this, token, pid, r = std::move(reason), eventId, eventTime,
+                    timeoutDuration]() REQUIRES(mLock) {
         scoped_unlock unlock(mLock);
-        mPolicy.notifyWindowUnresponsive(token, pid, r);
+        mPolicy.notifyWindowUnresponsive(token, pid, r, eventId, eventTime, timeoutDuration);
     };
     postCommandLocked(std::move(command));
 }
@@ -6730,24 +7151,16 @@ void InputDispatcher::sendWindowResponsiveCommandLocked(const sp<IBinder>& token
  * Check whether the connection of interest is a monitor or a window, and add the corresponding
  * command entry to the command queue.
  */
-void InputDispatcher::processConnectionUnresponsiveLocked(const Connection& connection,
-                                                          std::string reason) {
+void InputDispatcher::processConnectionUnresponsiveLocked(
+        const Connection& connection, std::string reason, int32_t eventId, nsecs_t eventTime,
+        std::chrono::milliseconds timeoutDuration) {
     const sp<IBinder>& connectionToken = connection.getToken();
-    std::optional<gui::Pid> pid;
-    if (connection.monitor) {
-        ALOGW("Monitor %s is unresponsive: %s", connection.getInputChannelName().c_str(),
-              reason.c_str());
-        pid = mConnectionManager.findMonitorPidByToken(connectionToken);
-    } else {
-        // The connection is a window
-        ALOGW("Window %s is unresponsive: %s", connection.getInputChannelName().c_str(),
-              reason.c_str());
-        const sp<WindowInfoHandle> handle = mWindowInfos.findWindowHandle(connectionToken);
-        if (handle != nullptr) {
-            pid = handle->getInfo()->ownerPid;
-        }
-    }
-    sendWindowUnresponsiveCommandLocked(connectionToken, pid, std::move(reason));
+    LOG(WARNING) << (connection.isFocusMonitor ? "Monitor " : "Window ")
+                 << connection.getInputChannelName() << " is unresponsive: " << reason;
+
+    const std::optional<gui::Pid> pid = getReportedPidLocked(connection);
+    sendWindowUnresponsiveCommandLocked(connectionToken, pid, std::move(reason), eventId, eventTime,
+                                        timeoutDuration);
 }
 
 /**
@@ -6755,16 +7168,7 @@ void InputDispatcher::processConnectionUnresponsiveLocked(const Connection& conn
  */
 void InputDispatcher::processConnectionResponsiveLocked(const Connection& connection) {
     const sp<IBinder>& connectionToken = connection.getToken();
-    std::optional<gui::Pid> pid;
-    if (connection.monitor) {
-        pid = mConnectionManager.findMonitorPidByToken(connectionToken);
-    } else {
-        // The connection is a window
-        const sp<WindowInfoHandle> handle = mWindowInfos.findWindowHandle(connectionToken);
-        if (handle != nullptr) {
-            pid = handle->getInfo()->ownerPid;
-        }
-    }
+    const std::optional<gui::Pid> pid = getReportedPidLocked(connection);
     sendWindowResponsiveCommandLocked(connectionToken, pid);
 }
 
@@ -6805,8 +7209,8 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
             LOG_IF(INFO, DEBUG_OUTBOUND_EVENT_DETAILS)
                     << "Unhandled key event: Asking policy to cancel fallback action.  keyCode="
                     << keyEntry.keyCode << ", action=" << keyEntry.action
-                    << ", repeatCount=" << keyEntry.repeatCount << ", policyFlags=0x" << std::hex
-                    << keyEntry.policyFlags;
+                    << ", repeatCount=" << keyEntry.repeatCount
+                    << ", policyFlags=" << keyEntry.policyFlags.string();
             KeyEvent event = createKeyEvent(keyEntry);
             event.setFlags(event.getFlags() | AKEY_EVENT_FLAG_CANCELED);
 
@@ -6814,7 +7218,7 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
 
             if (const auto unhandledKeyFallback =
                         mPolicy.dispatchUnhandledKey(connection->getToken(), event,
-                                                     keyEntry.policyFlags);
+                                                     keyEntry.policyFlags.get());
                 unhandledKeyFallback) {
                 event = *unhandledKeyFallback;
             }
@@ -6826,13 +7230,13 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
             if (*fallbackKeyCode != AKEYCODE_UNKNOWN) {
                 const auto windowHandle = mWindowInfos.findWindowHandle(connection->getToken());
                 if (windowHandle != nullptr) {
-                    CancelationOptions options(CancelationOptions::Mode::CANCEL_FALLBACK_EVENTS,
+                    CancellationOptions options(CancellationOptions::Mode::CANCEL_FALLBACK_EVENTS,
                                                "application handled the original non-fallback key "
                                                "or is no longer a foreground target, "
                                                "canceling previously dispatched fallback key",
                                                windowHandle, keyEntry.traceTracker);
                     options.keyCode = *fallbackKeyCode;
-                    synthesizeCancelationEventsForWindowLocked(options, connection);
+                    synthesizeCancellationEventsForWindowLocked(options, connection);
                 }
             }
             connection->inputState.removeFallbackKey(originalKeyCode);
@@ -6847,8 +7251,8 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
                     << "Unhandled key event: Skipping unhandled key event processing since this is "
                        "not an initial down.  keyCode="
                     << originalKeyCode << ", action=" << keyEntry.action
-                    << ", repeatCount=" << keyEntry.repeatCount << ", policyFlags=0x" << std::hex
-                    << keyEntry.policyFlags;
+                    << ", repeatCount=" << keyEntry.repeatCount
+                    << ", policyFlags=" << keyEntry.policyFlags.string();
             return {};
         }
 
@@ -6856,8 +7260,8 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
         LOG_IF(INFO, DEBUG_OUTBOUND_EVENT_DETAILS)
                 << "Unhandled key event: Asking policy to perform fallback action.  keyCode="
                 << keyEntry.keyCode << ", action=" << keyEntry.action
-                << ", repeatCount=" << keyEntry.repeatCount << ", policyFlags=0x" << std::hex
-                << keyEntry.policyFlags;
+                << ", repeatCount=" << keyEntry.repeatCount
+                << ", policyFlags=" << keyEntry.policyFlags.string();
         ;
         KeyEvent event = createKeyEvent(keyEntry);
 
@@ -6865,7 +7269,7 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
 
         bool fallback = false;
         if (auto fb = mPolicy.dispatchUnhandledKey(connection->getToken(), event,
-                                                   keyEntry.policyFlags);
+                                                   keyEntry.policyFlags.get());
             fb) {
             fallback = true;
             event = *fb;
@@ -6913,11 +7317,11 @@ std::unique_ptr<const KeyEntry> InputDispatcher::afterKeyEventLockedInterruptabl
 
             const auto windowHandle = mWindowInfos.findWindowHandle(connection->getToken());
             if (windowHandle != nullptr) {
-                CancelationOptions options(CancelationOptions::Mode::CANCEL_FALLBACK_EVENTS,
+                CancellationOptions options(CancellationOptions::Mode::CANCEL_FALLBACK_EVENTS,
                                            "canceling fallback, policy no longer desires it",
                                            windowHandle, keyEntry.traceTracker);
                 options.keyCode = *fallbackKeyCode;
-                synthesizeCancelationEventsForWindowLocked(options, connection);
+                synthesizeCancellationEventsForWindowLocked(options, connection);
             }
 
             fallback = false;
@@ -7048,13 +7452,13 @@ bool InputDispatcher::waitForIdle() const {
 void InputDispatcher::setFocusedWindow(const FocusRequest& request) {
     { // acquire lock
         std::scoped_lock _l(mLock);
-        std::optional<FocusResolver::FocusChanges> changes =
+        std::vector<FocusResolver::FocusChanges> allChanges =
                 mFocusResolver.setFocusedWindow(request,
                                                 mWindowInfos.getWindowHandlesForDisplay(
                                                         ui::LogicalDisplayId{request.displayId}));
         ScopedSyntheticEventTracer traceContext(mTracer);
-        if (changes) {
-            onFocusChangedLocked(*changes, traceContext.getTracker());
+        for (const auto& changes : allChanges) {
+            onFocusChangedLocked(changes, traceContext.getTracker());
         }
     } // release lock
     // Wake up poll loop since it may need to make new input dispatching choices.
@@ -7072,9 +7476,9 @@ void InputDispatcher::onFocusChangedLocked(
         if (resolvedWindow == nullptr) {
             LOG(FATAL) << __func__ << ": Previously focused token did not have a window";
         }
-        CancelationOptions options(CancelationOptions::Mode::CANCEL_NON_POINTER_EVENTS,
+        CancellationOptions options(CancellationOptions::Mode::CANCEL_NON_POINTER_EVENTS,
                                    "focus left window", resolvedWindow, traceTracker);
-        synthesizeCancelationEventsForWindowLocked(options);
+        synthesizeCancellationEventsForWindowLocked(options);
         enqueueFocusEventLocked(changes.oldFocus, /*hasFocus=*/false, changes.reason);
     }
     if (changes.newFocus) {
@@ -7111,13 +7515,6 @@ void InputDispatcher::disablePointerCaptureForcedLocked() {
         return;
     }
 
-    if (mPendingEvent != nullptr) {
-        // Move the pending event to the front of the queue. This will give the chance
-        // for the pending event to be dropped if it is a captured event.
-        mInboundQueue.push_front(mPendingEvent);
-        mPendingEvent = nullptr;
-    }
-
     auto entry = std::make_unique<PointerCaptureChangedEntry>(mIdGenerator.nextId(), now(),
                                                               mCurrentPointerCaptureRequest);
     mInboundQueue.push_front(std::move(entry));
@@ -7146,7 +7543,7 @@ void InputDispatcher::displayRemoved(ui::LogicalDisplayId displayId) {
     { // acquire lock
         std::scoped_lock _l(mLock);
         // Set an empty list to remove all handles from the specific display.
-        setInputWindowsLocked(/*windowInfoHandles=*/{}, displayId);
+        setInputWindowsLocked({{displayId, {}}});
         setFocusedApplicationLocked(displayId, nullptr);
         // Call focus resolver to clean up stale requests. This must be called after input windows
         // have been removed for the removed display.
@@ -7155,7 +7552,14 @@ void InputDispatcher::displayRemoved(ui::LogicalDisplayId displayId) {
         std::erase(mIneligibleDisplaysForPointerCapture, displayId);
         // Remove the associated touch mode state.
         mTouchModePerDisplay.erase(displayId);
-        mVerifiersByDisplay.erase(displayId);
+        if (auto it = mVerifiersByDisplay.find(displayId); it != mVerifiersByDisplay.end()) {
+            if (it->second.isEmpty()) {
+                mVerifiersByDisplay.erase(it);
+            } else {
+                LOG(INFO) << "Not erasing InputVerifier on display " << displayId
+                          << ", it still has active input";
+            }
+        }
         mInputFilterVerifiersByDisplay.erase(displayId);
         mInteractionConnectionTokensByDisplay.erase(displayId);
     } // release lock
@@ -7165,7 +7569,7 @@ void InputDispatcher::displayRemoved(ui::LogicalDisplayId displayId) {
 }
 
 void InputDispatcher::onWindowInfosChanged(const gui::WindowInfosUpdate& update) {
-    if (auto result = validateWindowInfosUpdate(update); !result.ok()) {
+    if (auto result = validateWindowInfosUpdate(update); !result.has_value()) {
         {
             // acquire lock
             std::scoped_lock _l(mLock);
@@ -7176,11 +7580,13 @@ void InputDispatcher::onWindowInfosChanged(const gui::WindowInfosUpdate& update)
     };
     // The listener sends the windows as a flattened array. Separate the windows by display for
     // more convenient parsing.
-    std::unordered_map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>> handlesPerDisplay;
+    std::flat_map<ui::LogicalDisplayId, std::vector<sp<WindowInfoHandle>>> handlesPerDisplay;
     for (const auto& info : update.windowInfos) {
-        handlesPerDisplay.emplace(info.displayId, std::vector<sp<WindowInfoHandle>>());
         handlesPerDisplay[info.displayId].push_back(sp<WindowInfoHandle>::make(info));
     }
+
+    // Check preconditions for new input windows
+    checkInputWindowPreconditions(handlesPerDisplay);
 
     { // acquire lock
         std::scoped_lock _l(mLock);
@@ -7192,9 +7598,7 @@ void InputDispatcher::onWindowInfosChanged(const gui::WindowInfosUpdate& update)
 
         mWindowInfos.setDisplayInfos(update.displayInfos);
 
-        for (const auto& [displayId, handles] : handlesPerDisplay) {
-            setInputWindowsLocked(handles, displayId);
-        }
+        setInputWindowsLocked(handlesPerDisplay);
 
         mWindowInfosVsyncId = update.vsyncId;
     }
@@ -7219,19 +7623,14 @@ bool InputDispatcher::shouldDropInput(const EventEntry& entry,
     return false;
 }
 
-void InputDispatcher::DispatcherWindowListener::onWindowInfosChanged(
-        const gui::WindowInfosUpdate& update) {
-    mDispatcher.onWindowInfosChanged(update);
-}
-
 void InputDispatcher::cancelCurrentTouch() {
     {
         std::scoped_lock _l(mLock);
         ScopedSyntheticEventTracer traceContext(mTracer);
         ALOGD("Canceling all ongoing pointer gestures on all displays.");
-        CancelationOptions options(CancelationOptions::Mode::CANCEL_POINTER_EVENTS,
+        CancellationOptions options(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
                                    "cancel current touch", traceContext.getTracker());
-        synthesizeCancelationEventsForAllConnectionsLocked(std::move(options));
+        synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
 
         mTouchStates.clear();
     }
@@ -7239,9 +7638,19 @@ void InputDispatcher::cancelCurrentTouch() {
     mLooper->wake();
 }
 
-void InputDispatcher::setMonitorDispatchingTimeoutForTest(std::chrono::nanoseconds timeout) {
-    std::scoped_lock _l(mLock);
-    mMonitorDispatchingTimeout = timeout;
+void InputDispatcher::cancelDragOnDisplaysLocked(
+        const std::vector<ui::LogicalDisplayId>& displays) {
+    if (!mDragState || !mDragState->dragWindow) {
+        return;
+    }
+    ui::LogicalDisplayId dragDisplayId = mDragState->dragWindow->getInfo()->displayId;
+    if (std::ranges::contains(displays, dragDisplayId)) {
+        LOG(INFO) << "Canceling drag gesture on display " << dragDisplayId.toString()
+                  << " due to topology change";
+        sendDropWindowCommandLocked(nullptr, /*location=*/{0, 0}, /*rawLocation=*/{0, 0},
+                                    mDragState->metaState);
+        mDragState.reset();
+    }
 }
 
 void InputDispatcher::DispatcherTouchState::slipWallpaperTouch(
@@ -7283,7 +7692,7 @@ void InputDispatcher::DispatcherTouchState::slipWallpaperTouch(
     }
 }
 
-std::pair<std::list<CancelationOptions>,
+std::pair<std::list<CancellationOptions>,
           std::list<InputDispatcher::DispatcherTouchState::PointerDownArgs>>
 InputDispatcher::DispatcherTouchState::transferWallpaperTouch(
         const sp<gui::WindowInfoHandle> fromWindowHandle,
@@ -7307,11 +7716,11 @@ InputDispatcher::DispatcherTouchState::transferWallpaperTouch(
         return {};
     }
 
-    std::list<CancelationOptions> cancellations;
+    std::list<CancellationOptions> cancellations;
     std::list<PointerDownArgs> pointerDowns;
     if (oldWallpaper != nullptr) {
         state.removeWindowByToken(oldWallpaper->getToken());
-        cancellations.emplace_back(CancelationOptions::Mode::CANCEL_POINTER_EVENTS,
+        cancellations.emplace_back(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
                                    "transferring touch from this window to another window",
                                    oldWallpaper, traceTracker);
     }
@@ -7386,6 +7795,19 @@ void InputDispatcher::setInputMethodConnectionIsActive(bool isActive) {
 void InputDispatcher::setDisplayTopology(
         const android::DisplayTopologyGraph& displayTopologyGraph) {
     std::scoped_lock _l(mLock);
+
+    if (input_flags::cancel_touches_on_topology_change()) {
+        std::vector<ui::LogicalDisplayId> displaysToCancel = mWindowInfos.getDisplaysInTopology();
+        ScopedSyntheticEventTracer traceContext(mTracer);
+        for (ui::LogicalDisplayId displayId : displaysToCancel) {
+            CancellationOptions options(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
+                                        "display topology changed", traceContext.getTracker());
+            options.displayId = displayId;
+            synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
+        }
+        cancelDragOnDisplaysLocked(displaysToCancel);
+    }
+
     mWindowInfos.setDisplayTopology(displayTopologyGraph);
 }
 
@@ -7423,16 +7845,18 @@ void InputDispatcher::ConnectionManager::forEachMonitorConnection(
 
 void InputDispatcher::ConnectionManager::createFocusInputMonitor(
         ui::LogicalDisplayId displayId, std::unique_ptr<InputChannel>&& inputChannel,
-        const android::IdGenerator& idGenerator, gui::Pid pid, std::function<int(int)> callback) {
+        const android::IdGenerator& idGenerator, gui::Pid pid, std::chrono::nanoseconds timeout,
+        std::function<int(int)> callback) {
     const int fd = inputChannel->getFd();
     std::shared_ptr<Connection> connection =
-            std::make_shared<Connection>(std::move(inputChannel), /*monitor=*/true, idGenerator);
+            std::make_shared<Connection>(std::move(inputChannel), /*isFocusMonitor=*/true,
+                                         idGenerator);
     sp<IBinder> token = connection->getToken();
-    auto [_, inserted] = mConnectionsByToken.emplace(token, connection);
+    auto [_, inserted] = mConnectionsByToken.try_emplace(token, connection);
     if (!inserted) {
         ALOGE("Created a new connection, but the token %p is already known", token.get());
     }
-    mFocusInputMonitorsByDisplay[displayId].emplace_back(connection, pid);
+    mFocusInputMonitorsByDisplay[displayId].emplace_back(connection, pid, timeout);
 
     mLooper->addFd(fd, 0, ALOOPER_EVENT_INPUT, sp<LooperEventCallback>::make(callback), nullptr);
 }
@@ -7442,7 +7866,8 @@ void InputDispatcher::ConnectionManager::createConnection(
         std::function<int(int)> callback) {
     const int fd = inputChannel->getFd();
     std::shared_ptr<Connection> connection =
-            std::make_shared<Connection>(std::move(inputChannel), /*monitor=*/false, idGenerator);
+            std::make_shared<Connection>(std::move(inputChannel), /*isFocusMonitor=*/false,
+                                         idGenerator);
     sp<IBinder> token = connection->getToken();
     auto [_, inserted] = mConnectionsByToken.try_emplace(token, connection);
     if (!inserted) {
@@ -7456,7 +7881,7 @@ status_t InputDispatcher::ConnectionManager::removeConnection(
         const std::shared_ptr<Connection>& connection) {
     mConnectionsByToken.erase(connection->getToken());
 
-    if (connection->monitor) {
+    if (connection->isFocusMonitor) {
         removeMonitorChannel(connection->getToken());
     }
 
@@ -7488,11 +7913,12 @@ std::string InputDispatcher::ConnectionManager::dump(nsecs_t currentTime) const 
         dump += "Connections:\n";
         for (const auto& [token, connection] : mConnectionsByToken) {
             dump += StringPrintf(INDENT "%i: channelName='%s', "
-                                        "status=%s, monitor=%s, responsive=%s\n",
+                                        "status=%s, isFocusMonitor=%s, responsive=%s\n",
                                  connection->inputPublisher.getChannel().getFd(),
                                  connection->getInputChannelName().c_str(),
                                  ftl::enum_string(connection->status).c_str(),
-                                 toString(connection->monitor), toString(connection->responsive));
+                                 toString(connection->isFocusMonitor),
+                                 toString(connection->responsive));
 
             if (!connection->outboundQueue.empty()) {
                 dump += StringPrintf(INDENT2 "OutboundQueue: length=%zu\n",
@@ -7529,6 +7955,15 @@ void InputDispatcher::DispatcherWindowInfo::setDisplayTopology(
     mTopology = displayTopologyGraph;
 }
 
+std::vector<ui::LogicalDisplayId> InputDispatcher::DispatcherWindowInfo::getDisplaysInTopology()
+        const {
+    std::vector<ui::LogicalDisplayId> displays;
+    for (const auto& [displayId, _] : mTopology.graph) {
+        displays.push_back(displayId);
+    }
+    return displays;
+}
+
 InputDispatcher::DispatcherTouchState::DispatcherTouchState(const DispatcherWindowInfo& windowInfos,
                                                             const ConnectionManager& connections)
       : mWindowInfos(windowInfos), mConnectionManager(connections) {}
@@ -7552,7 +7987,7 @@ ftl::Flags<InputTarget::Flags> InputDispatcher::DispatcherTouchState::getTargetF
 }
 
 bool InputDispatcher::DispatcherTouchState::hasTouchingOrHoveringPointers(
-        ui::LogicalDisplayId displayId, int32_t deviceId) const {
+        ui::LogicalDisplayId displayId, DeviceId deviceId) const {
     bool hasTouchingOrHoveringPointers = false;
     forTouchAndCursorStatesOnDisplay(displayId, [&](const TouchState& state) {
         hasTouchingOrHoveringPointers =
@@ -7664,7 +8099,7 @@ void InputDispatcher::DispatcherTouchState::saveTouchStateForMotionEntry(
         return;
     }
 
-    if (InputFlags::connectedDisplaysCursorEnabled() && isMouseOrTouchpad(entry.source)) {
+    if (isMouseOrTouchpad(entry.source)) {
         mCursorStateByDisplay[mWindowInfos.getPrimaryDisplayId(entry.displayId)] =
                 std::move(touchState);
     } else {
@@ -7674,7 +8109,7 @@ void InputDispatcher::DispatcherTouchState::saveTouchStateForMotionEntry(
 
 void InputDispatcher::DispatcherTouchState::eraseTouchStateForMotionEntry(
         const android::inputdispatcher::MotionEntry& entry) {
-    if (InputFlags::connectedDisplaysCursorEnabled() && isMouseOrTouchpad(entry.source)) {
+    if (isMouseOrTouchpad(entry.source)) {
         mCursorStateByDisplay.erase(mWindowInfos.getPrimaryDisplayId(entry.displayId));
     } else {
         mTouchStatesByDisplay.erase(entry.displayId);
@@ -7683,7 +8118,7 @@ void InputDispatcher::DispatcherTouchState::eraseTouchStateForMotionEntry(
 
 const TouchState* InputDispatcher::DispatcherTouchState::getTouchStateForMotionEntry(
         const android::inputdispatcher::MotionEntry& entry) const {
-    if (InputFlags::connectedDisplaysCursorEnabled() && isMouseOrTouchpad(entry.source)) {
+    if (isMouseOrTouchpad(entry.source)) {
         auto touchStateIt =
                 mCursorStateByDisplay.find(mWindowInfos.getPrimaryDisplayId(entry.displayId));
         if (touchStateIt != mCursorStateByDisplay.end()) {
@@ -7724,12 +8159,12 @@ void InputDispatcher::DispatcherTouchState::forTouchAndCursorStatesOnDisplay(
 
 void InputDispatcher::DispatcherTouchState::forAllTouchAndCursorStates(
         std::function<bool(ui::LogicalDisplayId, const TouchState&)> f) const {
-    for (auto& [displayId, state] : mTouchStatesByDisplay) {
+    for (const auto& [displayId, state] : mTouchStatesByDisplay) {
         if (f(displayId, state)) {
             return;
         }
     }
-    for (auto& [displayId, state] : mCursorStateByDisplay) {
+    for (const auto& [displayId, state] : mCursorStateByDisplay) {
         if (f(displayId, state)) {
             return;
         }
@@ -7769,6 +8204,73 @@ bool InputDispatcher::DispatcherTouchState::isStylusActiveInDisplay(
     }
     const TouchState& state = it->second;
     return state.hasActiveStylus();
+}
+
+void InputDispatcher::setNonInteractiveDisplays(
+        const std::flat_set<ui::LogicalDisplayId>& displayIds) {
+    std::scoped_lock _l(mLock);
+    mNonInteractiveDisplays = displayIds;
+}
+
+bool InputDispatcher::isDisplayInteractiveLocked(ui::LogicalDisplayId displayId) const {
+    if (displayId == ui::LogicalDisplayId::INVALID) {
+        displayId = ui::LogicalDisplayId::DEFAULT;
+    }
+
+    auto it = mNonInteractiveDisplays.find(displayId);
+    if (it != mNonInteractiveDisplays.end()) {
+        return false;
+    }
+
+    return true;
+}
+
+bool InputDispatcher::shouldAllowPolicyToInterceptKey(ui::LogicalDisplayId displayId,
+                                                      uint32_t& policyFlags) const {
+    std::scoped_lock _l(mLock);
+    const bool interactive = isDisplayInteractiveLocked(displayId);
+    // Policy:
+    // - Ignore untrusted events and pass them along.
+    // - Ask the window manager what to do with normal events and trusted injected events.
+    // - Set flag for policy to deal with normal events wake and brighten the screen if currently
+    // off or dim, which happens higher in the stack.
+    if (interactive) {
+        policyFlags |= POLICY_FLAG_INTERACTIVE;
+    }
+
+    if ((policyFlags & POLICY_FLAG_TRUSTED) == 0) {
+        if (interactive) {
+            policyFlags |= POLICY_FLAG_PASS_TO_USER;
+        }
+        return false;
+    }
+    return true;
+}
+
+bool InputDispatcher::shouldAllowPolicyToInterceptMotion(ui::LogicalDisplayId displayId,
+                                                         uint32_t& policyFlags) const {
+    std::scoped_lock _l(mLock);
+    const bool interactive = isDisplayInteractiveLocked(displayId);
+    // Policy:
+    // - Ignore untrusted events and pass them along.
+    // - No special filtering for injected events required at this time.
+    // - Filter normal events based on screen state.
+    // - Set flag for policy to deal with normal events wake and brighten the screen if currently
+    // off or dim, which happens higher in the stack.
+    if (interactive) {
+        policyFlags |= POLICY_FLAG_INTERACTIVE;
+    }
+
+    if ((policyFlags & POLICY_FLAG_TRUSTED) == 0 || (policyFlags & POLICY_FLAG_INJECTED)) {
+        if (interactive) {
+            policyFlags |= POLICY_FLAG_PASS_TO_USER;
+        }
+        return false;
+    } else if (policyFlags & POLICY_FLAG_INTERACTIVE) {
+        policyFlags |= POLICY_FLAG_PASS_TO_USER;
+        return false;
+    }
+    return true;
 }
 
 } // namespace android::inputdispatcher

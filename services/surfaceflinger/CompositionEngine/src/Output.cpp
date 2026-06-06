@@ -41,6 +41,7 @@
 #include <optional>
 #include <thread>
 
+#include "common/Panopticon.h"
 #include "renderengine/ExternalTexture.h"
 
 // TODO(b/129481165): remove the #pragma below and fix conversion issues
@@ -54,6 +55,7 @@
 #pragma clang diagnostic pop // ignored "-Wconversion"
 
 #include <android-base/properties.h>
+#include <gui/LayerState.h>
 #include <ui/DebugUtils.h>
 #include <ui/HdrCapabilities.h>
 
@@ -447,30 +449,36 @@ void Output::prepare(const compositionengine::CompositionRefreshArgs& refreshArg
 
 ftl::Future<std::monostate> Output::present(
         const compositionengine::CompositionRefreshArgs& refreshArgs) {
-    const auto stringifyExpectedPresentTime = [this, &refreshArgs]() -> std::string {
-        return getDisplayIdVariant()
-                .and_then(asPhysicalDisplayId)
-                .and_then([&refreshArgs](PhysicalDisplayId id) {
-                    return refreshArgs.frameTargets.get(id);
-                })
-                .transform([](const auto& frameTargetPtr) {
-                    return frameTargetPtr.get()->expectedPresentTime();
-                })
-                .transform([](TimePoint expectedPresentTime) {
-                    return base::StringPrintf(" vsyncIn %.2fms",
-                                              ticks<std::milli, float>(expectedPresentTime -
-                                                                       TimePoint::now()));
-                })
-                .or_else([] {
-                    // There is no vsync for this output.
-                    return std::make_optional(std::string());
-                })
-                .value();
-    };
-    SFTRACE_FORMAT("%s for %s%s", __func__, mNamePlusId.c_str(),
-                   stringifyExpectedPresentTime().c_str());
-    ALOGV(__FUNCTION__);
+    std::optional<panopticon::ExclusiveToken> exclusive;
+    if (auto displayId = getDisplayId(); displayId) {
+        exclusive.emplace(panopticon::exclusive(std::to_string(displayId->value)));
+    }
 
+    if (CC_UNLIKELY(SFTRACE_ENABLED())) {
+        const auto stringifyExpectedPresentTime = [this, &refreshArgs]() -> std::string {
+            return getDisplayIdVariant()
+                    .and_then(asPhysicalDisplayId)
+                    .and_then([&refreshArgs](PhysicalDisplayId id) {
+                        return refreshArgs.frameTargets.get(id);
+                    })
+                    .transform([](const auto& frameTargetPtr) {
+                        return frameTargetPtr.get()->expectedPresentTime();
+                    })
+                    .transform([](TimePoint expectedPresentTime) {
+                        return base::StringPrintf(" vsyncIn %.2fms",
+                                                  ticks<std::milli, float>(expectedPresentTime -
+                                                                           TimePoint::now()));
+                    })
+                    .or_else([] {
+                        // There is no vsync for this output.
+                        return std::make_optional(std::string());
+                    })
+                    .value();
+        };
+        SFTRACE_FORMAT("%s for %s%s", __func__, mNamePlusId.c_str(),
+                       stringifyExpectedPresentTime().c_str());
+    }
+    ALOGV(__FUNCTION__);
     updateColorProfile(refreshArgs);
     updateCompositionState(refreshArgs);
     planComposition();
@@ -585,15 +593,8 @@ void Output::ensureOutputLayerIfVisible(sp<compositionengine::LayerFE>& layerFE,
         return;
     }
 
-    bool computeAboveCoveredExcludingOverlays = [&]() {
-        if (FlagManager::getInstance().connected_displays_cursor()) {
-            return coverage.aboveCoveredLayersExcludingOverlays &&
-                    !layerFEState->outputFilter.skipScreenshot;
-        } else {
-            return coverage.aboveCoveredLayersExcludingOverlays &&
-                    !layerFEState->outputFilter.toInternalDisplay;
-        }
-    }();
+    const bool computeAboveCoveredExcludingOverlays =
+        coverage.aboveCoveredLayersExcludingOverlays && !layerFEState->outputFilter.skipScreenshot;
 
     /*
      * opaqueRegion: area of a surface that is fully opaque.
@@ -782,8 +783,20 @@ void Output::ensureOutputLayerIfVisible(sp<compositionengine::LayerFE>& layerFE,
     // one, or create a new one if we do not.
     auto outputLayer = ensureOutputLayer(prevOutputLayerIndex, layerFE);
 
-    coverage.aboveBlurRequests += static_cast<int32_t>(layerFEState->backgroundBlurRadius > 0 ||
-                                                       !layerFEState->blurRegions.empty());
+    auto ownerIsPrivileged = ((layerFEState->permissions &
+                               layer_state_t::Permission::ACCESS_SURFACE_FLINGER) != 0) ||
+            ((layerFEState->permissions & layer_state_t::Permission::ROTATE_SURFACE_FLINGER) !=
+             0) ||
+            ((layerFEState->permissions & layer_state_t::Permission::INTERNAL_SYSTEM_WINDOW) !=
+             0) ||
+            ((layerFEState->permissions & layer_state_t::Permission::READ_FRAME_BUFFER) != 0);
+
+    if (!ownerIsPrivileged) {
+        coverage.aboveBlurRequests += static_cast<int32_t>(layerFEState->backgroundBlurRadius > 0);
+        // Each blur region can contain a separate blur radius so we need to count each region
+        // as a separate request.
+        coverage.aboveBlurRequests += static_cast<int32_t>(layerFEState->blurRegions.size());
+    }
 
     // Store the layer coverage information into the layer state as some of it
     // is useful later.
@@ -803,7 +816,8 @@ void Output::ensureOutputLayerIfVisible(sp<compositionengine::LayerFE>& layerFE,
     // See b/399120953: blurs are so expensive that they may be susceptible to compression side
     // channel attacks
     static constexpr auto kMaxBlurRequests = 10;
-    outputLayerState.ignoreBlur = coverage.aboveBlurRequests > kMaxBlurRequests;
+    outputLayerState.ignoreBlur =
+            coverage.aboveBlurRequests > kMaxBlurRequests && !ownerIsPrivileged;
     if (CC_UNLIKELY(computeAboveCoveredExcludingOverlays)) {
         outputLayerState.coveredRegionExcludingDisplayOverlays =
                 std::move(coveredRegionExcludingDisplayOverlays);
@@ -876,9 +890,13 @@ void Output::updateCompositionState(const compositionengine::CompositionRefreshA
     auto* properties = getOverlaySupport();
 
     for (auto* layer : getOutputLayersOrderedByZ()) {
+        const ui::LayerStack outputLayerStack =
+                layer->getOutput().getState().layerFilter.layerStack;
+        const bool layerForceClientComposition =
+                refreshArgs.forcedClientCompositionLayerStacks.contains(outputLayerStack);
+
         layer->updateCompositionState(refreshArgs.updatingGeometryThisFrame,
-                                      refreshArgs.devOptForceClientComposition ||
-                                              forceClientComposition,
+                                      layerForceClientComposition || forceClientComposition,
                                       refreshArgs.internalDisplayRotationFlags,
                                       properties ? properties->lutProperties : std::nullopt);
 
@@ -1004,7 +1022,8 @@ compositionengine::OutputLayer* Output::findLayerRequestingBackgroundComposition
         if (compState->isOpaque) {
             continue;
         }
-        if (compState->backgroundBlurRadius > 0 || compState->blurRegions.size() > 0) {
+        if (compState->backgroundBlurRadius > 0 || compState->blurRegions.size() > 0 ||
+            compState->isTextureSamplingBehind) {
             layerRequestingBgComposition = layer;
         }
     }
@@ -1186,7 +1205,9 @@ void Output::prepareFrame() {
 }
 
 ftl::Future<std::monostate> Output::presentFrameAndReleaseLayersAsync(bool flushEvenWhenDisabled) {
-    return ftl::Future<bool>(mHwComposerAsyncWorker->send([this, flushEvenWhenDisabled]() {
+    return ftl::Future<bool>(mHwComposerAsyncWorker->send([this, flushEvenWhenDisabled,
+                                                           registration = panopticon::share()]() {
+               registration->start();
                presentFrameAndReleaseLayers(flushEvenWhenDisabled);
                return true;
            }))
@@ -1195,8 +1216,10 @@ ftl::Future<std::monostate> Output::presentFrameAndReleaseLayersAsync(bool flush
 
 std::future<bool> Output::chooseCompositionStrategyAsync(
         std::optional<android::HWComposer::DeviceRequestedChanges>* changes) {
-    return mHwComposerAsyncWorker->send(
-            [&, changes]() { return chooseCompositionStrategy(changes); });
+    return mHwComposerAsyncWorker->send([&, changes, registration = panopticon::share()]() {
+        registration->start();
+        return chooseCompositionStrategy(changes);
+    });
 }
 
 GpuCompositionResult Output::prepareFrameAsync() {
@@ -1223,13 +1246,27 @@ GpuCompositionResult Output::prepareFrameAsync() {
     base::unique_fd bufferFence;
     std::shared_ptr<renderengine::ExternalTexture> buffer;
     updateProtectedContentState();
-    const bool dequeueSucceeded = dequeueRenderBuffer(&bufferFence, &buffer);
+    bool dequeueSucceeded = dequeueRenderBuffer(&bufferFence, &buffer);
     GpuCompositionResult compositionResult;
     if (dequeueSucceeded) {
-        std::optional<base::unique_fd> optFd =
+        base::expected<base::unique_fd, status_t> readyFence =
                 composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
-        if (optFd) {
-            compositionResult.fence = std::move(*optFd);
+        // If the protected context was lost, recompose on an unprotected surface
+        if (!readyFence.has_value() &&
+            (readyFence.error() == NO_INIT) &&
+            getCompositionEngine().getRenderEngine().supportsProtectedContextRecovery()) {
+            updateProtectedContentState();
+            if (mRecomposeUnprotected) {
+                mRenderSurface->cancelBuffer(base::unique_fd(-1));
+                dequeueSucceeded = dequeueRenderBuffer(&bufferFence, &buffer);
+                if (dequeueSucceeded) {
+                    readyFence = composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
+                    mRecomposeUnprotected = false;
+                }
+            }
+        }
+        if (readyFence.has_value()) {
+            compositionResult.fence = std::move(readyFence.value());
         }
     }
 
@@ -1294,11 +1331,11 @@ void Output::finishFrame(GpuCompositionResult&& result) {
         return;
     }
 
-    std::optional<base::unique_fd> optReadyFence;
+    base::expected<base::unique_fd, status_t> readyFence;
     std::shared_ptr<renderengine::ExternalTexture> buffer;
     base::unique_fd bufferFence;
     if (outputState.strategyPrediction == CompositionStrategyPredictionState::SUCCESS) {
-        optReadyFence = std::move(result.fence);
+        readyFence = std::move(result.fence);
     } else {
         if (result.bufferAvailable()) {
             buffer = std::move(result.buffer);
@@ -1311,24 +1348,44 @@ void Output::finishFrame(GpuCompositionResult&& result) {
         }
         // Repaint the framebuffer (if needed), getting the optional fence for when
         // the composition completes.
-        optReadyFence = composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
+        readyFence = composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
+        // If the protected context was lost, recompose on an unprotected surface
+        if (!readyFence.has_value() &&
+            (readyFence.error() == NO_INIT) &&
+            getCompositionEngine().getRenderEngine().supportsProtectedContextRecovery()) {
+            updateProtectedContentState();
+            if (mRecomposeUnprotected) {
+                mRenderSurface->cancelBuffer(base::unique_fd(-1));
+                if (!dequeueRenderBuffer(&bufferFence, &buffer)) {
+                    return;
+                }
+                readyFence = composeSurfaces(Region::INVALID_REGION, buffer, bufferFence);
+                mRecomposeUnprotected = false;
+            }
+        }
     }
-    if (!optReadyFence) {
+    if (!readyFence.has_value()) {
         return;
     }
-    if (isPowerHintSessionEnabled() && !isPowerHintSessionGpuReportingEnabled()) {
-        // get fence end time to know when gpu is complete in display
-        setHintSessionGpuFence(
-                std::make_unique<FenceTime>(sp<Fence>::make(dup(optReadyFence->get()))));
-    }
     // swap buffers (presentation)
-    mRenderSurface->queueBuffer(std::move(*optReadyFence), getHdrSdrRatio(buffer));
+    mRenderSurface->queueBuffer(std::move(readyFence.value()), getHdrSdrRatio(buffer));
 }
 
 void Output::updateProtectedContentState() {
     const auto& outputState = getState();
     auto& renderEngine = getCompositionEngine().getRenderEngine();
     const bool supportsProtectedContent = renderEngine.supportsProtectedContent();
+
+    if (renderEngine.supportsProtectedContextRecovery() &&
+        renderEngine.isProtectedContextInTeardown()) {
+        // The protected context was torn down and pending recovery by renderengine.
+        // In the meantime, force the render surface as not protected which will replace protected
+        // layers draws as black and recompose the failed drawLayers.
+        if (mRenderSurface->isProtected()) {
+            mRenderSurface->setProtected(false);
+            mRecomposeUnprotected = true;
+        }
+    }
 
     // We need to set the render surface as protected (DRM) if all the following conditions are met:
     // 1. The display is protected (in legacy, check if the display is secure)
@@ -1337,9 +1394,7 @@ void Output::updateProtectedContentState() {
     if (outputState.isProtected && supportsProtectedContent) {
         auto layers = getOutputLayersOrderedByZ();
         bool needsProtected = std::any_of(layers.begin(), layers.end(), [](auto* layer) {
-            return layer->getLayerFE().getCompositionState()->hasProtectedContent &&
-                    (!FlagManager::getInstance().protected_if_client() ||
-                     layer->requiresClientComposition());
+            return layer->getLayerFE().getCompositionState()->hasProtectedContent;
         });
         if (needsProtected != mRenderSurface->isProtected()) {
             mRenderSurface->setProtected(needsProtected);
@@ -1366,16 +1421,18 @@ bool Output::dequeueRenderBuffer(base::unique_fd* bufferFence,
     return true;
 }
 
-std::optional<base::unique_fd> Output::composeSurfaces(
+base::expected<base::unique_fd, status_t> Output::composeSurfaces(
         const Region& debugRegion, std::shared_ptr<renderengine::ExternalTexture> tex,
         base::unique_fd& fd) {
     SFTRACE_CALL();
     ALOGV(__FUNCTION__);
 
     const auto& outputState = getState();
-    const TracedOrdinal<bool> hasClientComposition = {
-        base::StringPrintf("hasClientComposition %s", mNamePlusId.c_str()),
-        outputState.usesClientComposition};
+    const TracedOrdinal<bool> hasClientComposition =
+            {CC_UNLIKELY(SFTRACE_ENABLED())
+                     ? base::StringPrintf("hasClientComposition %s", mNamePlusId.c_str())
+                     : "",
+             outputState.usesClientComposition};
     if (!hasClientComposition) {
         setExpensiveRenderingExpected(false);
         return base::unique_fd();
@@ -1385,7 +1442,7 @@ std::optional<base::unique_fd> Output::composeSurfaces(
         ALOGW("Buffer not valid for display [%s], bailing out of "
               "client composition for this frame",
               mName.c_str());
-        return {};
+        return base::unexpected(BAD_VALUE);
     }
 
     ALOGV("hasClientComposition");
@@ -1449,6 +1506,9 @@ std::optional<base::unique_fd> Output::composeSurfaces(
                                .drawLayers(clientCompositionDisplay, clientRenderEngineLayers, tex,
                                            std::move(fd))
                                .get();
+    if (!fenceResult.has_value()) {
+        return base::unexpected(fenceResult.error());
+    }
 
     if (mClientCompositionRequestCache && fenceStatus(fenceResult) != NO_ERROR) {
         // If rendering was not successful, remove the request from the cache.
@@ -1459,13 +1519,11 @@ std::optional<base::unique_fd> Output::composeSurfaces(
         if (fence != Fence::NO_FENCE && fence->isValid() &&
             !outputCompositionState.reusedClientComposition) {
             setHintSessionRequiresRenderEngine(true);
-            if (isPowerHintSessionGpuReportingEnabled()) {
-                // the order of the two calls here matters as we should check if the previously
-                // tracked fence has signaled first and archive the previous start time
-                setHintSessionGpuStart(TimePoint::now());
-                setHintSessionGpuFence(
-                        std::make_unique<FenceTime>(sp<Fence>::make(dup(fence->get()))));
-            }
+
+            // the order of the two calls here matters as we should check if the previously
+            // tracked fence has signaled first and archive the previous start time
+            setHintSessionGpuStart(TimePoint::now());
+            setHintSessionGpuFence(std::make_unique<FenceTime>(sp<Fence>::make(dup(fence->get()))));
         }
     }
 
@@ -1519,6 +1577,11 @@ renderengine::DisplaySettings Output::generateClientCompositionDisplaySettings(
     clientCompositionDisplay.colorTransform = outputState.colorTransformMatrix;
     clientCompositionDisplay.deviceHandlesColorTransform =
             outputState.usesDeviceComposition || getSkipColorTransform();
+
+    if (getState().displayBrightnessNits > 0.0f && getState().sdrWhitePointNits > 0.0f) {
+        clientCompositionDisplay.targetHdrSdrRatio =
+                getState().displayBrightnessNits / getState().sdrWhitePointNits;
+    }
     return clientCompositionDisplay;
 }
 
@@ -1568,17 +1631,28 @@ std::vector<LayerFE::LayerSettings> Output::generateClientCompositionRequests(
         const bool realContentIsVisible = clientComposition &&
                 !layerState.visibleRegion.subtract(layerState.shadowRegion).isEmpty();
 
-        if (clientComposition || clearClientComposition) {
-            if (auto overrideSettings = layer->getOverrideCompositionSettings()) {
+        auto overrideSettings = layer->getOverrideCompositionSettings();
+        // Only check non-client layers when the bugfix flag is enabled.
+        if (FlagManager::getInstance().hwc_buffer_override_skip() ||
+            (clientComposition || clearClientComposition)) {
+            // Track and skip consecutive layers with the same override buffer.
+            if (overrideSettings) {
                 if (overrideSettings->bufferId != previousOverrideBufferId) {
                     previousOverrideBufferId = overrideSettings->bufferId;
-                    clientCompositionLayers.push_back(std::move(*overrideSettings));
-                    ALOGV("Replacing [%s] with override in RE", layer->getLayerFE().getDebugName());
+                    if (clientComposition || clearClientComposition) {
+                        // For client composition, set the override settings for RE.
+                        clientCompositionLayers.push_back(std::move(*overrideSettings));
+                    }
+                    ALOGV("Replacing [%s] with override", layer->getLayerFE().getDebugName());
                 } else {
-                    ALOGV("Skipping redundant override buffer for [%s] in RE",
-                          layer->getLayerFE().getDebugName());
+                    ALOGV("Skipping redundant override buffer for [%s]",
+                           layer->getLayerFE().getDebugName());
                 }
-            } else {
+            }
+        }
+
+        if (clientComposition || clearClientComposition) {
+            if (!overrideSettings) {
                 LayerFE::ClientCompositionTargetSettings::BlurSetting blurSetting =
                         disableBlurForLayer
                         ? LayerFE::ClientCompositionTargetSettings::BlurSetting::Disabled
@@ -1587,13 +1661,25 @@ std::vector<LayerFE::LayerSettings> Output::generateClientCompositionRequests(
                                              BlurRegionsOnly
                                    : LayerFE::ClientCompositionTargetSettings::BlurSetting::
                                              Enabled);
+
+                std::shared_ptr<gui::DisplayLuts> luts;
+
+                if (layerFEState->luts) {
+                    luts = layerFEState->luts;
+                } else if (layerState.generatedLuts) {
+                    luts = layerState.generatedLuts;
+                } else {
+                    if (!layerFEState->agtm.has_value() && layer->getState().hwc) {
+                        luts = layer->getState().hwc->luts;
+                    }
+                }
                 compositionengine::LayerFE::ClientCompositionTargetSettings
                         targetSettings{.clip = clip,
                                        .needsFiltering = layer->needsFiltering() ||
                                                outputState.needsFiltering,
                                        .isSecure = outputState.isSecure,
-                                       .isProtected = outputState.isProtected &&
-                                               supportsProtectedContent,
+                                       .isProtected =
+                                               outputState.isProtected && supportsProtectedContent,
                                        .viewport = outputState.layerStackSpace.getContent(),
                                        .dataspace = outputDataspace,
                                        .realContentIsVisible = realContentIsVisible,
@@ -1601,8 +1687,7 @@ std::vector<LayerFE::LayerSettings> Output::generateClientCompositionRequests(
                                        .blurSetting = blurSetting,
                                        .whitePointNits = layerState.whitePointNits,
                                        .treat170mAsSrgb = outputState.treat170mAsSrgb,
-                                       .luts = layer->getState().hwc ? layer->getState().hwc->luts
-                                                                     : nullptr};
+                                       .luts = luts};
                 if (auto clientCompositionSettings =
                             layerFE.prepareClientComposition(targetSettings)) {
                     clientCompositionLayers.push_back(std::move(*clientCompositionSettings));
@@ -1660,16 +1745,12 @@ bool Output::isPowerHintSessionEnabled() {
     return false;
 }
 
-bool Output::isPowerHintSessionGpuReportingEnabled() {
-    return false;
-}
-
 void Output::presentFrameAndReleaseLayers(bool flushEvenWhenDisabled) {
     SFTRACE_FORMAT("%s for %s", __func__, mNamePlusId.c_str());
     ALOGV(__FUNCTION__);
 
     if (!getState().isEnabled) {
-        if (flushEvenWhenDisabled && FlagManager::getInstance().flush_buffer_slots_to_uncache()) {
+        if (flushEvenWhenDisabled) {
             // Some commands, like clearing buffer slots, should still be executed
             // even if the display is not enabled.
             executeCommands();
@@ -1684,6 +1765,8 @@ void Output::presentFrameAndReleaseLayers(bool flushEvenWhenDisabled) {
 
     mRenderSurface->onPresentDisplayCompleted();
 
+    const bool force_slower_follower_gpu_composition =
+            FlagManager::getInstance().force_slower_follower_gpu_composition_combined();
     for (auto* layer : getOutputLayersOrderedByZ()) {
         // The layer buffer from the previous frame (if any) is released
         // by HWC only when the release fence from this frame (if any) is
@@ -1698,13 +1781,26 @@ void Output::presentFrameAndReleaseLayers(bool flushEvenWhenDisabled) {
 
         // If the layer was client composited in the previous frame, we
         // need to merge with the previous client target acquire fence.
-        // Since we do not track that, always merge with the current
-        // client target acquire fence when it is available, even though
-        // this is suboptimal.
-        // TODO(b/121291683): Track previous frame client target acquire fence.
-        if (outputState.usesClientComposition) {
+        if (force_slower_follower_gpu_composition) {
             releaseFence =
-                    Fence::merge("LayerRelease", releaseFence, frame.clientTargetAcquireFence);
+                    Fence::merge("LayerRelease", releaseFence,
+                                 layer->getLayerFE().getAndClearLastClientTargetAcquireFence());
+
+            // If there's no present fence nor last composition acquire fence, then return the
+            // current acquire fence rather than a NO_FENCE which would release immediately.
+            if (releaseFence == Fence::NO_FENCE) {
+                releaseFence = frame.clientTargetAcquireFence;
+            }
+
+            layer->getLayerFE().setLastClientTargetAcquireFence(frame.clientTargetAcquireFence);
+        } else {
+            // Since we do not track that, always merge with the current
+            // client target acquire fence when it is available, even though
+            // this is suboptimal.
+            if (outputState.usesClientComposition) {
+                releaseFence =
+                        Fence::merge("LayerRelease", releaseFence, frame.clientTargetAcquireFence);
+            }
         }
         layer->getLayerFE().setReleaseFence(releaseFence);
         layer->getLayerFE().setReleasedBuffer(layer->getLayerFE().getCompositionState()->buffer);
@@ -1823,9 +1919,14 @@ bool Output::canPredictCompositionStrategy(const CompositionRefreshArgs& refresh
 }
 
 bool Output::anyLayersRequireClientComposition() const {
+    return numLayersRequiringClientComposition() > 0;
+}
+
+size_t Output::numLayersRequiringClientComposition() const {
     const auto layers = getOutputLayersOrderedByZ();
-    return std::any_of(layers.begin(), layers.end(),
-                       [](const auto& layer) { return layer->requiresClientComposition(); });
+    return static_cast<size_t>(std::count_if(layers.begin(), layers.end(), [](const auto& layer) {
+        return layer->requiresClientComposition();
+    }));
 }
 
 void Output::finishPrepareFrame() {
@@ -1833,6 +1934,11 @@ void Output::finishPrepareFrame() {
     if (mPlanner) {
         mPlanner->reportFinalPlan(getOutputLayersOrderedByZ());
     }
+
+    const auto numGpuLayers = numLayersRequiringClientComposition();
+
+    panopticon::reportGpuRenderedLayers(static_cast<int32_t>(numGpuLayers));
+    panopticon::reportDpuRenderedLayers(static_cast<int32_t>(getOutputLayerCount() - numGpuLayers));
     mRenderSurface->prepareFrame(state.usesClientComposition, state.usesDeviceComposition);
 }
 
@@ -1842,10 +1948,6 @@ bool Output::mustRecompose() const {
 
 float Output::getHdrSdrRatio(const std::shared_ptr<renderengine::ExternalTexture>& buffer) const {
     if (buffer == nullptr) {
-        return 1.0f;
-    }
-
-    if (!FlagManager::getInstance().fp16_client_target()) {
         return 1.0f;
     }
 

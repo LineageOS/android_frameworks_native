@@ -21,18 +21,6 @@ package {
     default_applicable_licenses: ["frameworks_native_license"],
 }
 
-aconfig_declarations {
-    name: "graphicsenv_flags",
-    package: "com.android.graphics.graphicsenv.flags",
-    container: "system",
-    srcs: ["graphicsenv_flags.aconfig"],
-}
-
-cc_aconfig_library {
-    name: "graphicsenv_flags_c_lib",
-    aconfig_declarations: "graphicsenv_flags",
-}
-
 cc_library_shared {
     name: "libgraphicsenv",
 
@@ -53,7 +41,7 @@ cc_library_shared {
     ],
 
     static_libs: [
-        "graphicsenv_flags_c_lib",
+        "libegl_flags",
     ],
 
     shared_libs: [
@@ -63,7 +51,6 @@ cc_library_shared {
         "libdl_android",
         "liblog",
         "libutils",
-        "server_configurable_flags",
     ],
 
     export_include_dirs: ["include"],

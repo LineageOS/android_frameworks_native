@@ -32,6 +32,10 @@ cc_defaults {
         "libperfetto_c",
     ],
 
+    header_libs: [
+        "frameworks-native-tracing-protos-pzc-headers",
+    ],
+
     target: {
         android: {
             shared_libs: [
@@ -125,8 +129,7 @@ cc_fuzz {
             "max_len=50000",
         ],
         cc: [
-            "smoreland@google.com",
-            "waghpawan@google.com",
+            "devinmoore@google.com",
         ],
     },
 }

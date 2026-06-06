@@ -16,9 +16,12 @@
 
 #pragma once
 
+#include <gui/DisplayInfo.h>
 #include <input/DisplayViewport.h>
 #include <input/Input.h>
 #include <utils/BitSet.h>
+
+#include <vector>
 
 namespace android {
 
@@ -43,8 +46,6 @@ public:
     /**
      * Enum used to differentiate various types of PointerControllers for the transition to
      * using PointerChoreographer.
-     *
-     * TODO(b/293587049): Refactor the PointerController class into different controller types.
      */
     enum class ControllerType {
         // Represents a single mouse pointer.
@@ -140,7 +141,19 @@ public:
     /* Resets the flag to skip screenshot of the pointer indicators for all displays. */
     virtual void clearSkipScreenshotFlags() = 0;
 
+    /* Sets the flag to hide the pointer indicators on the unsecure mirrored display for the
+     * specified displayId. This flag can only be reset with
+     * clearSkipOnUnsecureMirroredDisplayFlags()
+     */
+    virtual void setSkipOnUnsecureMirroredDisplayFlagForDisplay(ui::LogicalDisplayId displayId) = 0;
+
+    /* Resets the flag to hide the pointer indicators on unsecure mirrored displays for all
+     * displays. */
+    virtual void clearSkipOnUnsecureMirroredDisplayFlags() = 0;
+
     virtual ui::Transform getDisplayTransform() const = 0;
+
+    virtual void onDisplayInfosChanged(const std::vector<gui::DisplayInfo>& displayInfos) = 0;
 };
 
 } // namespace android

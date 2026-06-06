@@ -23,6 +23,10 @@
 
 #include <vulkan/vulkan.h>
 
+#include "VulkanMemoryTracker.h"
+
+#include <ftl/flags.h>
+
 using namespace skgpu;
 
 namespace android {
@@ -38,25 +42,38 @@ public:
     VulkanInterface& operator=(const VulkanInterface&) = delete;
     VulkanInterface& operator=(VulkanInterface&&) = delete;
 
-    void init(bool protectedContent = false);
+    enum class VulkanInterfaceOptions : uint32_t {
+        None = 0,
+        ProtectedContentEnabled = 1 << 1,
+        ProtectedInterfaceRecoverable = 1 << 2,
+
+        ftl_last = ProtectedInterfaceRecoverable
+    };
+
+    void init(ftl::Flags<VulkanInterfaceOptions> options = VulkanInterfaceOptions::None);
     // Returns true and marks this VulkanInterface as "owned" if it is initialized but unused by any
     // RenderEngine instances. Returns false if already owned, indicating that it must not be used
     // by a new RE instance.
     bool takeOwnership();
     void teardown();
+    void setProtectedInTeardown();
 
-    VulkanBackendContext createSkiaVulkanBackendContext();
+    VulkanBackendContext createSkiaVulkanBackendContext(bool threadSafeVMA);
     VkSemaphore createExportableSemaphore();
     VkSemaphore importSemaphoreFromSyncFd(int syncFd);
     int exportSemaphoreSyncFd(VkSemaphore semaphore);
     void destroySemaphore(VkSemaphore semaphore);
 
     bool isInitialized() const { return mInitialized; }
+    bool isProtected() const { return mIsProtected; }
+    bool isProtectedInTeardown() const { return mIsProtectedInTeardown; }
+    bool isProtectedInterfaceRecoverable() const { return mIsProtectedInterfaceRecoverable; }
     bool isRealtimePriority() const { return mIsRealtimePriority; }
 
     uint32_t driverVersion() const { return mPhysicalDeviceProperties.driverVersion; }
 
     void appendVulkanInfoToDump(std::string& result) const;
+    void appendMemoryReportToDump(std::string& result) const;
 
 private:
     struct VulkanFuncs {
@@ -88,16 +105,24 @@ private:
     skgpu::VulkanPreferredFeatures mVulkanFeatures;
     VkPhysicalDeviceFeatures2 mPhysicalDeviceFeatures2 = {};
     VkPhysicalDeviceProperties mPhysicalDeviceProperties = {};
+    VkPhysicalDeviceMemoryProperties mPhysicalDeviceMemoryProperties = {};
     VkPhysicalDeviceProtectedMemoryFeatures mProtectedMemoryFeatures = {};
     VkPhysicalDeviceFaultFeaturesEXT mDeviceFaultFeatures = {};
+    VkPhysicalDeviceDeviceMemoryReportFeaturesEXT mMemoryReportFeatures = {};
+    VkDeviceDeviceMemoryReportCreateInfoEXT mMemoryCallbackInfo = {};
     skgpu::VulkanGetProc mGrGetProc = nullptr;
     bool mIsProtected = false;
+    bool mIsProtectedInterfaceRecoverable = false;
+    bool mIsProtectedInTeardown = false;
     bool mIsRealtimePriority = false;
 
     VulkanFuncs mFuncs;
 
-    std::vector<std::string> mInstanceExtensionNames;
-    std::vector<std::string> mDeviceExtensionNames;
+    std::vector<std::string> mEnabledInstanceExtNames;
+    std::vector<std::string> mEnabledDeviceExtNames;
+
+    sk_sp<skgpu::VulkanMemoryAllocator> mSkiaVma;
+    std::unique_ptr<VulkanMemoryTracker> mMemoryTracker;
 };
 
 } // namespace skia

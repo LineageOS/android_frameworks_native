@@ -16,6 +16,9 @@
 
 #include "AnrTracker.h"
 
+#include <algorithm>
+#include <limits>
+
 namespace android::inputdispatcher {
 
 template <typename T>
@@ -23,8 +26,10 @@ static T max(const T& a, const T& b) {
     return a < b ? b : a;
 }
 
-void AnrTracker::insert(nsecs_t timeoutTime, sp<IBinder> token) {
-    mAnrTimeouts.insert(std::make_pair(timeoutTime, std::move(token)));
+void AnrTracker::insert(nsecs_t timeoutTime, nsecs_t preAnrTime, sp<IBinder> token) {
+    mAnrTimeouts.insert(
+            Entry{.timeoutTime = timeoutTime, .token = token, .preAnrTime = preAnrTime});
+    mPreAnrTimeouts.insert(std::make_pair(preAnrTime, std::move(token)));
 }
 
 /**
@@ -32,16 +37,29 @@ void AnrTracker::insert(nsecs_t timeoutTime, sp<IBinder> token) {
  * (same time, same connection), then only remove one of them.
  */
 void AnrTracker::erase(nsecs_t timeoutTime, const sp<IBinder>& token) {
-    auto pair = std::make_pair(timeoutTime, token);
-    auto it = mAnrTimeouts.find(pair);
-    if (it != mAnrTimeouts.end()) {
-        mAnrTimeouts.erase(it);
+    auto it = mAnrTimeouts.find(Entry{.timeoutTime = timeoutTime,
+                                      .token = token,
+                                      // PreAnrTime is not used for lookup, so we can use 0 as a
+                                      // placeholder.
+                                      .preAnrTime = 0});
+    if (it == mAnrTimeouts.end()) {
+        return;
     }
+    // Cross-erase from the pre-ANR set using the stored preAnrTime.
+    auto preIt = mPreAnrTimeouts.find({it->preAnrTime, token});
+    if (preIt != mPreAnrTimeouts.end()) {
+        mPreAnrTimeouts.erase(preIt);
+    }
+    mAnrTimeouts.erase(it);
 }
 
 void AnrTracker::eraseToken(const sp<IBinder>& token) {
     for (auto it = mAnrTimeouts.begin(); it != mAnrTimeouts.end();) {
-        if (it->second == token) {
+        if (it->token == token) {
+            auto preIt = mPreAnrTimeouts.find({it->preAnrTime, token});
+            if (preIt != mPreAnrTimeouts.end()) {
+                mPreAnrTimeouts.erase(preIt);
+            }
             it = mAnrTimeouts.erase(it);
         } else {
             ++it;
@@ -59,15 +77,32 @@ nsecs_t AnrTracker::firstTimeout() const {
     if (mAnrTimeouts.empty()) {
         return std::numeric_limits<nsecs_t>::max();
     }
-    return mAnrTimeouts.begin()->first;
+    return mAnrTimeouts.begin()->timeoutTime;
 }
 
 const sp<IBinder>& AnrTracker::firstToken() const {
-    return mAnrTimeouts.begin()->second;
+    return mAnrTimeouts.begin()->token;
 }
 
 void AnrTracker::clear() {
     mAnrTimeouts.clear();
+    mPreAnrTimeouts.clear();
+}
+
+nsecs_t AnrTracker::firstPreAnrTimeout() const {
+    if (mPreAnrTimeouts.empty()) {
+        return std::numeric_limits<nsecs_t>::max();
+    }
+    return mPreAnrTimeouts.begin()->first;
+}
+
+sp<IBinder> AnrTracker::popNextPreAnr() {
+    if (mPreAnrTimeouts.empty()) {
+        return nullptr;
+    }
+    sp<IBinder> token = mPreAnrTimeouts.begin()->second;
+    mPreAnrTimeouts.erase(mPreAnrTimeouts.begin());
+    return token;
 }
 
 } // namespace android::inputdispatcher

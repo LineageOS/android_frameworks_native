@@ -19,6 +19,7 @@
 #include <gui/BLASTBufferQueue.h>
 
 #include <android-base/thread_annotations.h>
+#include <android/gui/BnTransactionReadyCallback.h>
 #include <android/hardware/graphics/common/1.2/types.h>
 #include <gui/AidlUtil.h>
 #include <gui/BufferQueueCore.h>
@@ -29,6 +30,7 @@
 #include <gui/Surface.h>
 #include <gui/SurfaceComposerClient.h>
 #include <gui/SyncScreenCaptureListener.h>
+#include <gui/mock/IBLASTBufferQueue.h>
 #include <gui/test/CallbackUtils.h>
 #include <private/gui/ComposerService.h>
 #include <private/gui/ComposerServiceAIDL.h>
@@ -41,6 +43,7 @@
 #include <ui/Size.h>
 #include <ui/Transform.h>
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <com_android_graphics_libgui_flags.h>
@@ -115,6 +118,24 @@ private:
     int64_t mLastTransactionFrameNumber = -1;
 };
 
+class TransactionReadyCallbackWrapper : public gui::BnTransactionReadyCallback {
+public:
+    TransactionReadyCallbackWrapper()
+          : mCallback([](const Transaction&) {}) {}
+
+    TransactionReadyCallbackWrapper(
+            std::function<void(const Transaction&)> callback)
+          : mCallback(callback) {}
+
+    binder::Status onTransactionReady(const Transaction& transaction) override {
+        mCallback(transaction);
+        return binder::Status::ok();
+    }
+
+private:
+    std::function<void(const Transaction&)> mCallback;
+};
+
 class BLASTBufferQueueHelper {
 public:
     BLASTBufferQueueHelper(const sp<SurfaceControl>& sc, int width, int height) {
@@ -126,11 +147,12 @@ public:
     }
 
     void setSyncTransaction(Transaction& next, bool acquireSingleBuffer = true) {
-        auto callback = [&next](Transaction* t) { next.merge(std::move(*t)); };
+        auto callback = sp<TransactionReadyCallbackWrapper>::make(
+                [&next](const Transaction& transaction) { next.merge(Transaction(transaction)); });
         mBlastBufferQueueAdapter->syncNextTransaction(callback, acquireSingleBuffer);
     }
 
-    bool syncNextTransaction(std::function<void(Transaction*)> callback,
+    bool syncNextTransaction(sp<gui::ITransactionReadyCallback> callback,
                              bool acquireSingleBuffer = true) {
         return mBlastBufferQueueAdapter->syncNextTransaction(callback, acquireSingleBuffer);
     }
@@ -143,17 +165,17 @@ public:
 
     int getWidth() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mSize.width;
+        return mBlastBufferQueueAdapter->mState.size.width;
     }
 
     int getHeight() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mSize.height;
+        return mBlastBufferQueueAdapter->mState.size.height;
     }
 
-    std::function<void(Transaction*)> getTransactionReadyCallback() {
+    sp<gui::ITransactionReadyCallback> getTransactionReadyCallback() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mTransactionReadyCallback;
+        return mBlastBufferQueueAdapter->mState.transactionReadyCallback;
     }
 
     sp<IGraphicBufferProducer> getIGraphicBufferProducer() {
@@ -162,7 +184,7 @@ public:
 
     const sp<SurfaceControl> getSurfaceControl() {
         std::scoped_lock lock(mBlastBufferQueueAdapter->mMutex);
-        return mBlastBufferQueueAdapter->mSurfaceControl;
+        return mBlastBufferQueueAdapter->mState.surfaceControl;
     }
 
     sp<Surface> getSurface() {
@@ -199,6 +221,16 @@ public:
 
     void setCornerRadiiCallback(std::function<void(const gui::CornerRadii)> callback) {
         mBlastBufferQueueAdapter->setCornerRadiiCallback(callback);
+    }
+
+    size_t getNumSubmitted() {
+        std::scoped_lock lock{mBlastBufferQueueAdapter->mMutex};
+        return mBlastBufferQueueAdapter->mSubmitted.size();
+    }
+
+    int32_t getNumAcquired() {
+        std::scoped_lock lock{mBlastBufferQueueAdapter->mMutex};
+        return mBlastBufferQueueAdapter->mNumAcquired;
     }
 
 private:
@@ -375,41 +407,18 @@ protected:
     sp<CountProducerListener> mProducerListener;
 };
 
-TEST_F(BLASTBufferQueueTest, CreateBLASTBufferQueue) {
-    // create BLASTBufferQueue adapter associated with this surface
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(mSurfaceControl, adapter.getSurfaceControl());
-    ASSERT_EQ(static_cast<int32_t>(mDisplayWidth), adapter.getWidth());
-    ASSERT_EQ(static_cast<int32_t>(mDisplayHeight), adapter.getHeight());
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-}
 
-TEST_F(BLASTBufferQueueTest, Update) {
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    sp<SurfaceControl> updateSurface =
-            mClient->createSurface(String8("UpdateTest"), mDisplayWidth / 2, mDisplayHeight / 2,
-                                   PIXEL_FORMAT_RGBA_8888,
-                                   ISurfaceComposerClient::eFXSurfaceBufferState,
-                                   /*parent*/ mRootSurfaceControl->getHandle());
-    adapter.update(updateSurface, mDisplayWidth / 2, mDisplayHeight / 2);
-    ASSERT_EQ(updateSurface, adapter.getSurfaceControl());
-    sp<IGraphicBufferProducer> igbProducer;
-    setUpProducer(adapter, igbProducer);
+TEST_F(BLASTBufferQueueTest, SyncNextTransaction_InvokedOnDtor) {
+    bool callbackInvoked = false;
 
-    int32_t width;
-    igbProducer->query(NATIVE_WINDOW_WIDTH, &width);
-    ASSERT_EQ(static_cast<int32_t>(mDisplayWidth) / 2, width);
-    int32_t height;
-    igbProducer->query(NATIVE_WINDOW_HEIGHT, &height);
-    ASSERT_EQ(static_cast<int32_t>(mDisplayHeight) / 2, height);
-}
+    auto callback = sp<TransactionReadyCallbackWrapper>::make(
+            [&callbackInvoked](const Transaction&) { callbackInvoked = true; });
 
-TEST_F(BLASTBufferQueueTest, SyncNextTransaction) {
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-    auto callback = [](Transaction*) {};
-    adapter.syncNextTransaction(callback);
-    ASSERT_NE(nullptr, adapter.getTransactionReadyCallback());
+    {
+        BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
+        adapter.syncNextTransaction(callback);
+    }
+    ASSERT_TRUE(callbackInvoked);
 }
 
 TEST_F(BLASTBufferQueueTest, DISABLED_onFrameAvailable_ApplyDesiredPresentTime) {
@@ -438,6 +447,112 @@ TEST_F(BLASTBufferQueueTest, DISABLED_onFrameAvailable_ApplyDesiredPresentTime) 
 
     adapter.waitForCallbacks();
     ASSERT_GE(systemTime(), desiredPresentTime);
+}
+
+TEST_F(BLASTBufferQueueTest, ProducerDisconnect_ClearsStateAndCanReconnect) {
+    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
+    sp<IGraphicBufferProducer> igbProducer;
+    setUpProducer(adapter, igbProducer);
+
+    // Prevent immediate acquisition so the buffers stay in mQueue
+    adapter.syncNextTransaction(
+            sp<TransactionReadyCallbackWrapper>::make([&](const Transaction&) {}));
+
+    // Queue MULTIPLE buffers before disconnecting.
+    // This leaves multiple stale buffers in mQueue.
+    queueBuffer(igbProducer, 255, 0, 0, 0);
+    queueBuffer(igbProducer, 0, 255, 0, 0);
+    queueBuffer(igbProducer, 0, 0, 255, 0);
+
+    // Disconnect producer. This clears mNumFrameAvailable in BBQ but leaves 3 stale buffers in
+    // mQueue.
+    ASSERT_EQ(OK, igbProducer->disconnect(NATIVE_WINDOW_API_CPU));
+
+    // Reconnect producer
+    setUpProducer(adapter, igbProducer);
+
+    // Set a strict buffer limit to force starvation if buffers are orphaned in the queue.
+    igbProducer->setMaxDequeuedBufferCount(2);
+
+    // Call syncNextTransaction to trigger the wait condition in onFrameAvailable
+    adapter.syncNextTransaction(
+            sp<TransactionReadyCallbackWrapper>::make([&](const Transaction&) {}));
+
+    // Set a short dequeue timeout to detect deadlock
+    igbProducer->setDequeueTimeout(1000000); // 1ms
+
+    // Repeatedly queue buffers. Because mNumFrameAvailable gets out of sync,
+    // BBQ will always be 1 frame behind, eventually starving the BufferQueue.
+    status_t err = OK;
+    for (int i = 0; i < 100; i++) {
+        int slot;
+        sp<Fence> fence;
+        err = igbProducer->dequeueBuffer(&slot, &fence, mDisplayWidth, mDisplayHeight,
+                                         PIXEL_FORMAT_RGBA_8888, GRALLOC_USAGE_SW_WRITE_OFTEN,
+                                         nullptr, nullptr);
+        if (err != OK && err != IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION) {
+            ALOGE("Test hit error at loop index %d: %d", i, err);
+            break;
+        }
+
+        sp<GraphicBuffer> buf;
+        igbProducer->requestBuffer(slot, &buf);
+
+        IGraphicBufferProducer::QueueBufferOutput qbOutput;
+        IGraphicBufferProducer::QueueBufferInput input(systemTime(), true /* isAutoTimestamp */,
+                                                       HAL_DATASPACE_UNKNOWN,
+                                                       Rect(mDisplayWidth, mDisplayHeight),
+                                                       NATIVE_WINDOW_SCALING_MODE_FREEZE, 0,
+                                                       Fence::NO_FENCE);
+        igbProducer->queueBuffer(slot, input, &qbOutput);
+    }
+
+    // We expect both dequeues to succeed.
+    ASSERT_EQ(OK, err) << "err was " << err;
+}
+
+TEST_F(BLASTBufferQueueTest, ProducerDisconnect_DoesNotLeakAcquiredBuffers) {
+    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
+    sp<IGraphicBufferProducer> igbProducer;
+    setUpProducer(adapter, igbProducer);
+    igbProducer->setMaxDequeuedBufferCount(2);
+
+    Transaction syncTransaction;
+    adapter.setSyncTransaction(syncTransaction);
+
+    // Queue Buffer A. It will be acquired by BBQ and put into syncTransaction.
+    queueBuffer(igbProducer, 255, 0, 0, 0);
+
+    // Assert BBQ successfully acquired and submitted the buffer.
+    ASSERT_EQ(1u, adapter.getNumSubmitted());
+    ASSERT_EQ(1, adapter.getNumAcquired());
+
+    // Disconnect producer. This should NOT clear mSubmitted or mNumAcquired,
+    // because SurfaceFlinger (the syncTransaction) still holds Buffer A.
+    ASSERT_EQ(OK, igbProducer->disconnect(NATIVE_WINDOW_API_CPU));
+
+    // Assert state is preserved across disconnect.
+    ASSERT_EQ(1u, adapter.getNumSubmitted());
+    ASSERT_EQ(1, adapter.getNumAcquired());
+
+    // Reconnect producer
+    setUpProducer(adapter, igbProducer);
+    igbProducer->setMaxDequeuedBufferCount(2);
+
+    // Apply the transaction to send Buffer A to SurfaceFlinger
+    syncTransaction.apply();
+
+    // Now queue Buffer B to replace Buffer A, triggering the release callback for Buffer A
+    adapter.clearSyncTransaction();
+    queueBuffer(igbProducer, 0, 255, 0, 0);
+
+    // Wait for the release callback to arrive from SurfaceFlinger
+    adapter.waitForCallbacks();
+
+    // Assert that Buffer A was successfully released and removed from mSubmitted.
+    // Buffer B is now the only one acquired.
+    ASSERT_EQ(1u, adapter.getNumSubmitted());
+    ASSERT_EQ(1, adapter.getNumAcquired());
 }
 
 TEST_F(BLASTBufferQueueTest, onFrameAvailable_Apply) {
@@ -1152,68 +1267,6 @@ TEST_F(BLASTBufferQueueTest, SyncNextTransactionAcquireMultipleBuffers) {
             checkScreenCapture(255, 0, 0, {0, 0, (int32_t)mDisplayWidth, (int32_t)mDisplayHeight}));
 }
 
-TEST_F(BLASTBufferQueueTest, SyncNextTransactionOverwrite) {
-    std::mutex mutex;
-    std::condition_variable callbackReceivedCv;
-    bool receivedCallback = false;
-
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-    auto callback = [&](Transaction*) {
-        std::unique_lock<std::mutex> lock(mutex);
-        receivedCallback = true;
-        callbackReceivedCv.notify_one();
-    };
-    adapter.syncNextTransaction(callback);
-    ASSERT_NE(nullptr, adapter.getTransactionReadyCallback());
-
-    auto callback2 = [](Transaction*) {};
-    ASSERT_FALSE(adapter.syncNextTransaction(callback2));
-
-    sp<IGraphicBufferProducer> igbProducer;
-    setUpProducer(adapter, igbProducer);
-    queueBuffer(igbProducer, 0, 255, 0, 0);
-
-    std::unique_lock<std::mutex> lock(mutex);
-    if (!receivedCallback) {
-        ASSERT_NE(callbackReceivedCv.wait_for(lock, std::chrono::seconds(3)),
-                  std::cv_status::timeout)
-                << "did not receive callback";
-    }
-
-    ASSERT_TRUE(receivedCallback);
-}
-
-TEST_F(BLASTBufferQueueTest, ClearSyncTransaction) {
-    std::mutex mutex;
-    std::condition_variable callbackReceivedCv;
-    bool receivedCallback = false;
-
-    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
-    ASSERT_EQ(nullptr, adapter.getTransactionReadyCallback());
-    auto callback = [&](Transaction*) {
-        std::unique_lock<std::mutex> lock(mutex);
-        receivedCallback = true;
-        callbackReceivedCv.notify_one();
-    };
-    adapter.syncNextTransaction(callback);
-    ASSERT_NE(nullptr, adapter.getTransactionReadyCallback());
-
-    adapter.clearSyncTransaction();
-
-    sp<IGraphicBufferProducer> igbProducer;
-    setUpProducer(adapter, igbProducer);
-    queueBuffer(igbProducer, 0, 255, 0, 0);
-
-    std::unique_lock<std::mutex> lock(mutex);
-    if (!receivedCallback) {
-        ASSERT_EQ(callbackReceivedCv.wait_for(lock, std::chrono::seconds(3)),
-                  std::cv_status::timeout)
-                << "did not receive callback";
-    }
-
-    ASSERT_FALSE(receivedCallback);
-}
 
 TEST_F(BLASTBufferQueueTest, SyncNextTransactionDropBuffer) {
     uint8_t r = 255;
@@ -1359,7 +1412,7 @@ public:
     }
     bool needsReleaseNotify() override { return true; }
     void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& /*buffers*/) override {}
-    void onBufferDetached(int /*slot*/) {}
+    void onBufferDetached(uint64_t /*bufferId*/) {}
 };
 
 TEST_F(BLASTBufferQueueTest, CustomProducerListener) {
@@ -1986,6 +2039,113 @@ TEST_F(BLASTFrameEventHistoryTest, FrameEventHistory_CompositorTimings) {
 
     // wait for any callbacks that have not been received
     adapter.waitForCallbacks();
+}
+
+TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_Success) {
+    auto bbq = sp<BLASTBufferQueue>::make("TestBBQ", true);
+    sp<gui::MockIBLASTBufferQueue> mockHost = sp<gui::MockIBLASTBufferQueue>::make();
+
+    EXPECT_CALL(*mockHost, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+
+    ASSERT_EQ(OK, bbq->setAsRemoteFor(mockHost));
+}
+
+TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_AlreadySet) {
+    auto bbq = sp<BLASTBufferQueue>::make("TestBBQ", true);
+    sp<gui::MockIBLASTBufferQueue> mockHost1 = sp<gui::MockIBLASTBufferQueue>::make();
+    sp<gui::MockIBLASTBufferQueue> mockHost2 = sp<gui::MockIBLASTBufferQueue>::make();
+
+    EXPECT_CALL(*mockHost1, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+    EXPECT_CALL(*mockHost2, setRemote(testing::_, testing::_)).Times(0);
+
+    ASSERT_EQ(OK, bbq->setAsRemoteFor(mockHost1));
+    ASSERT_EQ(ALREADY_EXISTS, bbq->setAsRemoteFor(mockHost2));
+}
+
+TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_NullHost) {
+    auto bbq = sp<BLASTBufferQueue>::make("TestBBQ", true);
+    sp<gui::MockIBLASTBufferQueue> mockHost = sp<gui::MockIBLASTBufferQueue>::make();
+
+    EXPECT_CALL(*mockHost, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+
+    ASSERT_EQ(OK, bbq->setAsRemoteFor(mockHost));
+    // Unset the host
+    ASSERT_EQ(OK, bbq->setAsRemoteFor(nullptr));
+
+    // If we set a new host, it should succeed now because mHostBBQ was cleared
+    sp<gui::MockIBLASTBufferQueue> mockHost2 = sp<gui::MockIBLASTBufferQueue>::make();
+    EXPECT_CALL(*mockHost2, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::ok()));
+    ASSERT_EQ(OK, bbq->setAsRemoteFor(mockHost2));
+}
+
+TEST_F(BLASTBufferQueueTest, SetAsRemoteFor_HostError) {
+    auto bbq = sp<BLASTBufferQueue>::make("TestBBQ", true);
+    sp<gui::MockIBLASTBufferQueue> mockHost = sp<gui::MockIBLASTBufferQueue>::make();
+
+    EXPECT_CALL(*mockHost, setRemote(testing::_, testing::_))
+            .WillOnce(testing::Return(binder::Status::fromStatusT(UNKNOWN_ERROR)));
+
+    ASSERT_EQ(NO_INIT, bbq->setAsRemoteFor(mockHost));
+}
+TEST_F(BLASTBufferQueueTest, FifoLatestReadySyncDeadlock) {
+    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
+    sp<IGraphicBufferProducer> igbProducer;
+    setUpProducer(adapter, igbProducer, 10);
+
+    igbProducer->setPresentMode(ANATIVEWINDOW_PRESENT_FIFO_LATEST_READY);
+
+    ALOGD("Setting blocker sync transaction");
+    Transaction sync1;
+    adapter.setSyncTransaction(sync1);
+
+    ALOGD("Queuing Buffer 1 (The Blocker)");
+    // BBQ acquires this into sync1. Since sync1 is never applied, BBQ remains
+    // in a state where waitForTransactionCallback == true.
+    queueBuffer(igbProducer, 255, 0, 0, 0);
+
+    ALOGD("Queuing Buffer 2 (The Dropped Frame)");
+    // Because waitForTransactionCallback == true, BBQ does not acquire this immediately.
+    // It sits in the physical BufferQueue.
+    queueBuffer(igbProducer, 0, 255, 0, 0);
+
+    ALOGD("Queuing Buffer 3 (The Drop Trigger)");
+    // BBQ sees multiple frames waiting and calls acquireAndReleaseBuffer().
+    // BufferQueue silently drops Buffer 2 due to FIFO_LATEST_READY.
+    queueBuffer(igbProducer, 0, 0, 255, 0);
+
+    ALOGD("Waiting 500ms for internal drops to settle");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+    ALOGD("Setting final sync transaction");
+    Transaction sync2;
+    adapter.setSyncTransaction(sync2);
+
+    ALOGD("Spawning async thread to queue the final buffer");
+    std::atomic<bool> thread_finished = false;
+    std::thread trap_thread([&]() {
+        ALOGD("Async thread calling queueBuffer");
+        // BBQ tries to flush the shadow queue. It should acquire Buffer 4 and return normally
+        // without getting stuck in a wait loop.
+        queueBuffer(igbProducer, 255, 255, 255, 0);
+        ALOGD("Async thread queueBuffer returned");
+        thread_finished = true;
+    });
+
+    ALOGD("Main thread waiting for up to 500ms");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+    if (!thread_finished) {
+        ALOGE("FAILURE: The queueBuffer call hung! Deadlock detected.");
+        trap_thread.detach();
+        FAIL() << "Test failed: queueBuffer hung due to sync transaction deadlock.";
+    } else {
+        ALOGD("SUCCESS: The queueBuffer call returned normally.");
+        trap_thread.join();
+    }
 }
 
 } // namespace android

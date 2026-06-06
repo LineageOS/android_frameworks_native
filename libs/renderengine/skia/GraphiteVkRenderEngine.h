@@ -19,6 +19,9 @@
 #include "SkiaVkRenderEngine.h"
 
 #include <include/gpu/graphite/BackendSemaphore.h>
+#include <optional>
+
+#include "compat/PipelineCallbackHandler.h"
 
 namespace android::renderengine::skia {
 
@@ -31,15 +34,53 @@ public:
 
 protected:
     std::unique_ptr<SkiaGpuContext> createContext(VulkanInterface& vulkanInterface) override;
-    void waitFence(SkiaGpuContext* context, base::borrowed_fd fenceFd) override;
-    base::unique_fd flushAndSubmit(SkiaGpuContext* context, sk_sp<SkSurface> dstSurface) override;
-    void appendBackendSpecificInfoToDump(std::string& result) override;
+    // The value of DrawingOptions::canDropGpuWork MUST match the value of canDropGpuWork given to
+    // the next flushAndSubmit(...) call, otherwise access violations or an intentional crash may
+    // occur.
+    void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                       const ftl::Flags<DrawingOptions> options) override;
+    // If DrawingOptions::canDropGpuWork is set, this will only snap a recording. This executes most
+    // of the CPU work required for a draw (including preparing resources like pipelines), without
+    // actually submitting the GPU work. This optimization should be used during prewarming.
+    base::expected<base::unique_fd, status_t> flushAndSubmit(
+            SkiaGpuContext* context, const std::string& outputName,
+            const ftl::Flags<DrawingOptions> options) override;
+    void appendBackendSpecificInfoToDump(std::string& result,
+                                         ftl::Flags<DumpOptions> options) override;
 
 private:
-    GraphiteVkRenderEngine(const RenderEngineCreationArgs& args) : SkiaVkRenderEngine(args) {}
+    friend class GraphiteVkRenderEngineTestUtils;
+
+    GraphiteVkRenderEngine(const RenderEngineCreationArgs& args);
+
+    SkiaBackend backend() const override { return SkiaBackend::Graphite; }
+
+    skgpu::graphite::PersistentPipelineStorage* graphitePersistentPipelineStorage(
+            const void* identity, ssize_t size, bool isProtected);
+    PipelineCallbackHandler* graphiteSerializedPipelineKeyCache(uint32_t driverVersion,
+                                                                bool isProtected);
 
     std::thread mPrecompilePipelinesTask;
     std::vector<graphite::BackendSemaphore> mStagedWaitSemaphores;
+    std::optional<bool> mWaitFenceCanDropGpuWork;
+
+    std::unique_ptr<PipelineCallbackHandler> mUnprotectedPipelineCallbackHandler;
+    std::unique_ptr<PipelineCallbackHandler> mProtectedPipelineCallbackHandler;
+
+    std::unique_ptr<skgpu::graphite::PersistentPipelineStorage>
+            mUnprotectedPersistentPipelineStorage;
+    std::unique_ptr<skgpu::graphite::PersistentPipelineStorage> mProtectedPersistentPipelineStorage;
+
+    bool mInitializedGraphiteDiskCache = false;
+    bool mInitializedGraphiteSerializedPipelineKeyCache = false;
+
+    bool mEnableGpuStats = false;
+
+    // This static member can be used to override when the serialized pipeline
+    // key cache is enabled - particularly for testing. If changed dynamically
+    // it should be altered before RenderEngine is created otherwise it will have
+    // no effect.
+    static bool mForceOnStoreSerializedKeys;
 };
 
 } // namespace android::renderengine::skia

@@ -88,6 +88,7 @@ status_t TransactionState::writeToParcel(Parcel* parcel) const {
     }
 
     SAFE_PARCEL(parcel->writeParcelableVector, mBarriers);
+    SAFE_PARCEL(parcel->writeInt32, mOriginPidForFrameTimeline.val());
 
     return NO_ERROR;
 }
@@ -147,6 +148,9 @@ status_t TransactionState::readFromParcel(const Parcel* parcel) {
 
     mBarriers.clear();
     SAFE_PARCEL(parcel->readParcelableVector, &mBarriers);
+    int32_t originPid;
+    SAFE_PARCEL(parcel->readInt32, &originPid);
+    mOriginPidForFrameTimeline = gui::Pid(originPid);
     return NO_ERROR;
 }
 

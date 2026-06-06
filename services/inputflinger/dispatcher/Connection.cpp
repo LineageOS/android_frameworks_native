@@ -16,16 +16,22 @@
 
 #include "Connection.h"
 
-#include "Entry.h"
+#include <binder/IBinder.h>
+#include <input/Input.h>
+#include <input/InputTransport.h>
+#include <utils/StrongPointer.h>
+
+#include "InputDispatcher.h"
 
 namespace android::inputdispatcher {
 
-Connection::Connection(std::unique_ptr<InputChannel> inputChannel, bool monitor,
+Connection::Connection(std::unique_ptr<InputChannel> inputChannel, bool isFocusMonitor,
                        const IdGenerator& idGenerator)
       : status(Status::NORMAL),
-        monitor(monitor),
+        isFocusMonitor(isFocusMonitor),
         inputPublisher(std::move(inputChannel)),
-        inputState(idGenerator) {}
+        inputState(idGenerator),
+        mLastDispatchedInTouchMode(InputDispatcher::kDefaultInTouchMode) {}
 
 sp<IBinder> Connection::getToken() const {
     return inputPublisher.getChannel().getConnectionToken();

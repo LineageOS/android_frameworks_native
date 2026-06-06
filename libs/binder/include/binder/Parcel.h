@@ -17,10 +17,12 @@
 #pragma once
 
 #include <array>
+#include <iosfwd>
 #include <limits>
 #include <map> // for legacy reasons
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -128,7 +130,7 @@ public:
 
     // Whenever possible, markForBinder should be preferred. This method is
     // called automatically on reply Parcels for RPC transactions.
-    LIBBINDER_EXPORTED void markForRpc(const sp<RpcSession>& session);
+    LIBBINDER_EXPORTED void markForRpc(sp<RpcSession> session);
 
     // Whether this Parcel is written for RPC transactions (after calls to
     // markForBinder or markForRpc).
@@ -195,6 +197,7 @@ public:
     LIBBINDER_EXPORTED status_t writeByte(int8_t val);
 
     // Take a UTF8 encoded string, convert to UTF16, write it to the parcel.
+    LIBBINDER_EXPORTED status_t writeUtf8AsUtf16(std::string_view sv);
     LIBBINDER_EXPORTED status_t writeUtf8AsUtf16(const std::string& str);
     LIBBINDER_EXPORTED status_t writeUtf8AsUtf16(const std::optional<std::string>& str);
     LIBBINDER_EXPORTED status_t writeUtf8AsUtf16(const std::unique_ptr<std::string>& str)
@@ -649,7 +652,7 @@ public:
     // uid.
     LIBBINDER_EXPORTED uid_t readCallingWorkSourceUid() const;
 
-    LIBBINDER_EXPORTED void print(std::ostream& to, uint32_t flags = 0) const;
+    LIBBINDER_EXPORTED std::string toString() const;
 
     // This API is to quickly become a view of another Parcel, so that we can also
     // test 'owner' paths quickly. It's extremely dangerous to use this API in
@@ -672,8 +675,8 @@ private:
                              size_t objectsCount, release_func relFunc);
     // Takes ownership even when an error is returned.
     [[nodiscard]] status_t rpcSetDataReference(
-            const sp<RpcSession>& session, const uint8_t* data, size_t dataSize,
-            const uint32_t* objectTable, size_t objectTableSize,
+            RpcSession& session, const uint8_t* data, size_t dataSize, const uint32_t* objectTable,
+            size_t objectTableSize,
             std::vector<std::variant<binder::unique_fd, binder::borrowed_fd>>&& ancillaryFds,
             release_func relFunc);
 
@@ -1018,9 +1021,7 @@ private:
         return writeString16(t);
     }
 
-    status_t writeData(const std::string& t) {
-        return writeUtf8AsUtf16(t);
-    }
+    status_t writeData(const std::string& t) { return writeUtf8AsUtf16(std::string_view(t)); }
 
     status_t writeData(const binder::unique_fd& t) { return writeUniqueFileDescriptor(t); }
 
@@ -1100,11 +1101,11 @@ private:
                 // + 2 for null char
                 // The string + null is padded for 4 byte alignment
                 // + 4 byte int32 for len
-                totalSize += ((t.size() * 2 + 2 + 3) & ~3) + 4;
+                totalSize += ((t.size() * 2u + 2u + 3u) & ~3u) + 4u;
             }
             totalSize += mDataPos;
             if (dataCapacity() < totalSize) {
-                setDataCapacity(totalSize / 2 * 3);
+                setDataCapacity(totalSize / 2u * 3u);
             }
             writeData(size);
             for (const auto& t : c) {
@@ -1390,7 +1391,7 @@ private:
     };
     // Fields only needed when parcelling for RPC Binder.
     struct RpcFields {
-        RpcFields(const sp<RpcSession>& session);
+        RpcFields(sp<RpcSession>&& session);
 
         // Should always be non-null.
         sp<RpcSession> mSession;
@@ -1748,9 +1749,12 @@ status_t Parcel::readNullableStrongBinder(sp<T>* val) const {
 
 // ---------------------------------------------------------------------------
 
-inline std::ostream& operator<<(std::ostream& to, const Parcel& parcel) {
-    parcel.print(to);
-    return to;
+template <typename Stream,
+          typename = std::enable_if_t<std::is_same_v<Stream, ::std::stringstream> ||
+                                      std::is_same_v<Stream, ::std::ostream>>>
+Stream& operator<<(Stream& os, const Parcel& parcel) {
+    os << parcel.toString();
+    return os;
 }
 
 } // namespace android

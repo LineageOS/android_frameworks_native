@@ -15,6 +15,8 @@
  */
 
 #include <cstdint>
+#include <expected>
+
 #define LOG_TAG "InputTransport"
 #define ATRACE_TAG ATRACE_TAG_INPUT
 
@@ -29,14 +31,16 @@
 
 #include <android-base/logging.h>
 #include <android-base/properties.h>
+#include <android-base/result.h>
 #include <android-base/stringprintf.h>
 #include <binder/Parcel.h>
+#include <com_android_input_flags.h>
 #include <cutils/properties.h>
 #include <ftl/enum.h>
 #include <log/log.h>
+#include <statslog_input.h>
 #include <utils/Trace.h>
 
-#include <com_android_input_flags.h>
 #include <input/InputConsumer.h>
 #include <input/PrintTools.h>
 #include <input/TraceTools.h>
@@ -55,12 +59,7 @@ namespace {
 const bool DEBUG_TRANSPORT_CONSUMER =
         __android_log_is_loggable(ANDROID_LOG_DEBUG, LOG_TAG "Consumer", ANDROID_LOG_INFO);
 
-const bool IS_DEBUGGABLE_BUILD =
-#if defined(__ANDROID__)
-        android::base::GetBoolProperty("ro.debuggable", false);
-#else
-        true;
-#endif
+const bool IS_DEBUGGABLE_BUILD = android::base::GetBoolProperty("ro.debuggable", false);
 
 /**
  * Log debug messages about touch event resampling.
@@ -97,7 +96,7 @@ void initializeCaptureEvent(CaptureEvent& event, const InputMessage& msg) {
 
 void initializeDragEvent(DragEvent& event, const InputMessage& msg) {
     event.initialize(msg.body.drag.eventId, msg.body.drag.x, msg.body.drag.y,
-                     msg.body.drag.isExiting);
+                     msg.body.drag.isExiting, msg.body.drag.source, msg.body.drag.metaState);
 }
 
 void initializeMotionEvent(MotionEvent& event, const InputMessage& msg) {
@@ -186,17 +185,19 @@ bool shouldResampleTool(ToolType toolType) {
 }
 
 // These axis values are relative to the previous event. When synthesizing a resampled event,
-// they are set to zero, so that consumers of these axis values can correctly accumulate the delta.
+// they are set to their default values, so that consumers of these axis values can correctly
+// accumulate the delta.
 // Note that they are not cleared in `InputConsumer::rewriteMessage` because the rewritten event
 // there is a real event containing delta from the last real event.
-constexpr std::array<int32_t, 7> relativeAxesToClearOnResample{
-        AMOTION_EVENT_AXIS_RELATIVE_X,
-        AMOTION_EVENT_AXIS_RELATIVE_Y,
-        AMOTION_EVENT_AXIS_GESTURE_X_OFFSET,
-        AMOTION_EVENT_AXIS_GESTURE_Y_OFFSET,
-        AMOTION_EVENT_AXIS_GESTURE_SCROLL_X_DISTANCE,
-        AMOTION_EVENT_AXIS_GESTURE_SCROLL_Y_DISTANCE,
-        AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR,
+const std::map<int32_t, float> kRelativeAxesResetValues = {
+        {AMOTION_EVENT_AXIS_RELATIVE_X, 0.0f},
+        {AMOTION_EVENT_AXIS_RELATIVE_Y, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_X_OFFSET, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_Y_OFFSET, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_SCROLL_X_DISTANCE, 0.0f},
+        {AMOTION_EVENT_AXIS_GESTURE_SCROLL_Y_DISTANCE, 0.0f},
+        // Scale factor is multiplicative
+        {AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.0f},
 };
 
 } // namespace
@@ -206,13 +207,9 @@ using android::base::StringPrintf;
 
 // --- InputConsumer ---
 
-InputConsumer::InputConsumer(const std::shared_ptr<InputChannel>& channel)
-      : InputConsumer(channel, isTouchResamplingEnabled()) {}
-
-InputConsumer::InputConsumer(const std::shared_ptr<InputChannel>& channel,
-                             bool enableTouchResampling)
+InputConsumer::InputConsumer(std::unique_ptr<InputChannel> channel, bool enableTouchResampling)
       : mResampleTouch(enableTouchResampling),
-        mChannel(channel),
+        mChannel(std::move(channel)),
         mProcessingTraceTag(StringPrintf("InputConsumer processing on %s (%p)",
                                          mChannel->getName().c_str(), this)),
         mLifetimeTraceTag(StringPrintf("InputConsumer lifetime on %s (%p)",
@@ -231,14 +228,17 @@ bool InputConsumer::isTouchResamplingEnabled() {
     return property_get_bool(PROPERTY_RESAMPLING_ENABLED, true);
 }
 
-status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consumeBatches,
-                                nsecs_t frameTime, uint32_t* outSeq, InputEvent** outEvent) {
+InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* factory,
+                                                    bool consumeBatches, nsecs_t frameTime,
+                                                    uint32_t* outSeq, InputEvent** outEvent) {
     ALOGD_IF(DEBUG_TRANSPORT_CONSUMER,
              "channel '%s' consumer ~ consume: consumeBatches=%s, frameTime=%" PRId64,
              mChannel->getName().c_str(), toString(consumeBatches), frameTime);
 
     *outSeq = 0;
     *outEvent = nullptr;
+
+    std::vector<InputMessage> unfinishedInputMessages;
 
     // Fetch the next input message.
     // Loop until an event can be returned or no additional events are received.
@@ -249,8 +249,8 @@ status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consum
             mMsgDeferred = false;
         } else {
             // Receive a fresh message.
-            android::base::Result<InputMessage> result = mChannel->receiveMessage();
-            if (result.ok()) {
+            std::expected<InputMessage, status_t> result = mChannel->receiveMessage();
+            if (result.has_value()) {
                 mMsg = std::move(result.value());
                 const auto [_, inserted] =
                         mConsumeTimes.emplace(mMsg.header.seq, systemTime(SYSTEM_TIME_MONOTONIC));
@@ -261,24 +261,27 @@ status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consum
                 ATRACE_ASYNC_BEGIN(mProcessingTraceTag.c_str(), /*cookie=*/mMsg.header.seq);
             } else {
                 // Consume the next batched event unless batches are being held for later.
-                if (consumeBatches || result.error().code() != WOULD_BLOCK) {
-                    result = android::base::Error(
-                            consumeBatch(factory, frameTime, outSeq, outEvent));
+                if (consumeBatches || result.error() != WOULD_BLOCK) {
+                    status_t batchResult = consumeBatch(factory, frameTime, outSeq, outEvent);
                     if (*outEvent) {
                         ALOGD_IF(DEBUG_TRANSPORT_CONSUMER,
                                  "channel '%s' consumer ~ consumed batch event, seq=%u",
                                  mChannel->getName().c_str(), *outSeq);
                         break;
                     }
+                    return ConsumeResult{std::unexpected(batchResult), unfinishedInputMessages};
                 }
-                return result.error().code();
+                return ConsumeResult{std::unexpected(result.error()), unfinishedInputMessages};
             }
         }
 
         switch (mMsg.header.type) {
             case InputMessage::Type::KEY: {
                 KeyEvent* keyEvent = factory->createKeyEvent();
-                if (!keyEvent) return NO_MEMORY;
+                if (!keyEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 initializeKeyEvent(*keyEvent, mMsg);
                 *outSeq = mMsg.header.seq;
@@ -305,7 +308,17 @@ status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consum
                         const size_t count = batch.samples.size();
                         for (size_t i = 0; i < count; i++) {
                             const InputMessage& msg = batch.samples[i];
-                            sendFinishedSignal(msg.header.seq, false);
+                            status_t status = sendFinishedSignal(msg.header.seq, false);
+                            if (status != OK) {
+                                // Failed to finish the input message, so adding to
+                                // unfinishedInputMessages vector to be retried by the caller.
+                                unfinishedInputMessages.push_back(msg);
+                                android::input::
+                                        stats_write(android::input::
+                                                            INPUT_UNFINISHED_MOTION_EVENT_REPORTED,
+                                                    mMsg.body.motion.source,
+                                                    mMsg.body.motion.action, status);
+                            }
                         }
                         batch.samples.erase(batch.samples.begin(), batch.samples.begin() + count);
                         mBatches.erase(mBatches.begin() + batchIndex);
@@ -317,7 +330,9 @@ status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consum
                                                          outSeq, outEvent);
                         mBatches.erase(mBatches.begin() + batchIndex);
                         if (result) {
-                            return result;
+                            ALOGE("Consume samples failed with status: %s (%d)", strerror(-result),
+                                  result);
+                            return ConsumeResult{std::unexpected(result), unfinishedInputMessages};
                         }
                         ALOGD_IF(DEBUG_TRANSPORT_CONSUMER,
                                  "channel '%s' consumer ~ consumed batch event and "
@@ -340,7 +355,10 @@ status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consum
                 }
 
                 MotionEvent* motionEvent = factory->createMotionEvent();
-                if (!motionEvent) return NO_MEMORY;
+                if (!motionEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 updateTouchState(mMsg);
                 initializeMotionEvent(*motionEvent, mMsg);
@@ -364,7 +382,10 @@ status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consum
 
             case InputMessage::Type::FOCUS: {
                 FocusEvent* focusEvent = factory->createFocusEvent();
-                if (!focusEvent) return NO_MEMORY;
+                if (!focusEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 initializeFocusEvent(*focusEvent, mMsg);
                 *outSeq = mMsg.header.seq;
@@ -374,7 +395,10 @@ status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consum
 
             case InputMessage::Type::CAPTURE: {
                 CaptureEvent* captureEvent = factory->createCaptureEvent();
-                if (!captureEvent) return NO_MEMORY;
+                if (!captureEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 initializeCaptureEvent(*captureEvent, mMsg);
                 *outSeq = mMsg.header.seq;
@@ -384,7 +408,10 @@ status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consum
 
             case InputMessage::Type::DRAG: {
                 DragEvent* dragEvent = factory->createDragEvent();
-                if (!dragEvent) return NO_MEMORY;
+                if (!dragEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 initializeDragEvent(*dragEvent, mMsg);
                 *outSeq = mMsg.header.seq;
@@ -394,7 +421,10 @@ status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consum
 
             case InputMessage::Type::TOUCH_MODE: {
                 TouchModeEvent* touchModeEvent = factory->createTouchModeEvent();
-                if (!touchModeEvent) return NO_MEMORY;
+                if (!touchModeEvent) {
+                    ALOGE("Failed to consume event: %s (%d)", strerror(-NO_MEMORY), NO_MEMORY);
+                    return ConsumeResult{std::unexpected(NO_MEMORY), unfinishedInputMessages};
+                }
 
                 initializeTouchModeEvent(*touchModeEvent, mMsg);
                 *outSeq = mMsg.header.seq;
@@ -403,7 +433,7 @@ status_t InputConsumer::consume(InputEventFactoryInterface* factory, bool consum
             }
         }
     }
-    return OK;
+    return ConsumeResult{{/* OK */}, unfinishedInputMessages};
 }
 
 status_t InputConsumer::consumeBatch(InputEventFactoryInterface* factory, nsecs_t frameTime,
@@ -563,8 +593,12 @@ void InputConsumer::rewriteMessage(TouchState& state, InputMessage& msg) {
     for (uint32_t i = 0; i < msg.body.motion.pointerCount; i++) {
         uint32_t id = msg.body.motion.pointers[i].properties.id;
         if (state.lastResample.idBits.hasBit(id)) {
+            const int32_t actionMasked = msg.body.motion.action & AMOTION_EVENT_ACTION_MASK;
+            const bool isUpEvent = (actionMasked == AMOTION_EVENT_ACTION_UP);
+            const bool isPointerUpEvent = (actionMasked == AMOTION_EVENT_ACTION_POINTER_UP);
             if (eventTime < state.lastResample.eventTime ||
-                state.recentCoordinatesAreIdentical(id)) {
+                state.recentCoordinatesAreIdentical(id) ||
+                (input_flags::fix_action_up_resampling() && (isUpEvent || isPointerUpEvent))) {
                 PointerCoords& msgCoords = msg.body.motion.pointers[i].coords;
                 const PointerCoords& resampleCoords = state.lastResample.getPointerById(id);
                 ALOGD_IF(debugResampling(), "[%d] - rewrite (%0.3f, %0.3f), old (%0.3f, %0.3f)", id,
@@ -709,10 +743,8 @@ void InputConsumer::resampleTouchState(nsecs_t sampleTime, MotionEvent* event,
                                      lerp(currentCoords.getX(), otherCoords.getX(), alpha));
         resampledCoords.setAxisValue(AMOTION_EVENT_AXIS_Y,
                                      lerp(currentCoords.getY(), otherCoords.getY(), alpha));
-        if (input_flags::clear_relative_axes_in_resampled_coords()) {
-            for (int32_t axis : relativeAxesToClearOnResample) {
-                resampledCoords.setAxisValue(axis, 0);
-            }
+        for (const auto& [axis, resetValue] : kRelativeAxesResetValues) {
+            resampledCoords.setAxisValue(axis, resetValue);
         }
         ALOGD_IF(debugResampling(),
                  "[%d] - out (%0.3f, %0.3f), cur (%0.3f, %0.3f), "

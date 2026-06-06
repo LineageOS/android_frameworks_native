@@ -21,9 +21,6 @@
       "name": "libpalmrejection_test"
     },
     {
-      "name": "InputTests"
-    },
-    {
       "name": "libinputservice_test"
     },
     {
@@ -36,9 +33,6 @@
     },
     {
       "name": "CtsHardwareTestCases_cts_tests"
-    },
-    {
-      "name": "CtsInputTestCases"
     },
     {
       "name": "CtsViewTestCases_cts_input"
@@ -76,7 +70,10 @@
       "name": "monkey_test"
     },
     {
-      "name": "CtsSurfaceControlTests"
+      "name": "CtsSurfaceControlTests_input_related"
+    },
+    {
+      "name": "WmTests_SurfaceControlViewHostTests"
     }
   ],
   "postsubmit": [
@@ -149,6 +146,14 @@
     },
     {
       "name": "CtsInputRootTestCases"
+    }
+  ],
+  "presubmit-large": [
+    {
+      "name": "CtsInputTestCases"
+    },
+    {
+      "name": "InputTests"
     }
   ],
   "platinum-postsubmit": [

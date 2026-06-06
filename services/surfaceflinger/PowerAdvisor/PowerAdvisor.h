@@ -18,9 +18,14 @@
 
 #include <atomic>
 #include <future>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 
+#include <common/trace.h>
+#include <ftl/flags.h>
+#include <ftl/small_vector.h>
+#include <scheduler/Time.h>
 #include <ui/DisplayId.h>
 #include <ui/FenceTime.h>
 #include <ui/RingBuffer.h>
@@ -33,13 +38,9 @@
 #include <fmq/AidlMessageQueue.h>
 #pragma clang diagnostic pop
 
-#include <common/trace.h>
-#include <ftl/flags.h>
-#include <scheduler/Time.h>
 #include "../Scheduler/OneShotTimer.h"
-#include "Workload.h"
-
 #include "SessionManager.h"
+#include "Workload.h"
 
 using namespace std::chrono_literals;
 
@@ -51,8 +52,6 @@ class PowerHintSessionWrapper;
 } // namespace power
 
 namespace adpf {
-
-namespace hal = aidl::android::hardware::power;
 
 class PowerAdvisor {
 public:
@@ -68,7 +67,7 @@ public:
     // set before onBootFinished, which gates all methods that run on threads other than SF main
     virtual bool usePowerHintSession() = 0;
     virtual bool supportsPowerHintSession() = 0;
-    virtual bool supportsGpuReporting() = 0;
+    virtual void setOptimizeForPerformance(bool enabled) = 0;
 
     // Sends a power hint that updates to the target work duration for the frame
     virtual void updateTargetWorkDuration(Duration targetDuration) = 0;
@@ -106,7 +105,7 @@ public:
     // Reports the SurfaceFlinger composite end time this frame
     virtual void setCompositeEnd(TimePoint compositeEndTime) = 0;
     // Reports the list of the currently active displays
-    virtual void setDisplays(std::vector<DisplayId>& displayIds) = 0;
+    virtual void setDisplays(std::span<const DisplayId> displayIds) = 0;
     // Sets the target duration for the entire pipeline including the gpu
     virtual void setTotalFrameTargetWorkDuration(Duration targetDuration) = 0;
     // Get the session manager, if it exists
@@ -158,7 +157,7 @@ public:
     bool isUsingExpensiveRendering() override { return mNotifiedExpensiveRendering; };
     bool usePowerHintSession() override;
     bool supportsPowerHintSession() override;
-    bool supportsGpuReporting() override;
+    void setOptimizeForPerformance(bool enabled) override;
     void updateTargetWorkDuration(Duration targetDuration) override;
     void reportActualWorkDuration() override;
     void enablePowerHintSession(bool enabled) override;
@@ -177,7 +176,7 @@ public:
     void setFrameDelay(Duration frameDelayDuration) override;
     void setCommitStart(TimePoint commitStartTime) override;
     void setCompositeEnd(TimePoint compositeEndTime) override;
-    void setDisplays(std::vector<DisplayId>& displayIds) override;
+    void setDisplays(std::span<const DisplayId> displayIds) override;
     void setTotalFrameTargetWorkDuration(Duration targetDuration) override;
     std::shared_ptr<SessionManager> getSessionManager() override;
 
@@ -198,6 +197,7 @@ private:
 
     std::unique_ptr<power::PowerHalController> mPowerHal;
     std::atomic_bool mBootFinished = false;
+    std::atomic_bool mOptimizeForPerformance = true;
 
     std::unordered_set<DisplayId> mExpensiveDisplays;
     bool mNotifiedExpensiveRendering = false;
@@ -248,8 +248,8 @@ private:
     };
 
     // Filter and sort the display ids by a given property
-    std::vector<DisplayId> getOrderedDisplayIds(
-            std::optional<TimePoint> DisplayTimingData::*sortBy);
+    ftl::SmallVector<DisplayId, 8> getOrderedDisplayIds(
+            std::optional<TimePoint> DisplayTimingData::* sortBy) REQUIRES(mDisplayTimingMutex);
     // Estimates a frame's total work duration including gpu and gpu time.
     std::optional<aidl::android::hardware::power::WorkDuration> estimateWorkDuration();
     // There are two different targets and actual work durations we care about,
@@ -260,7 +260,10 @@ private:
 
     bool ensurePowerHintSessionRunning() REQUIRES(mHintSessionMutex);
     void setUpFmq() REQUIRES(mHintSessionMutex);
-    std::unordered_map<DisplayId, DisplayTimingData> mDisplayTimingData;
+
+    std::mutex mDisplayTimingMutex;
+    std::unordered_map<DisplayId, DisplayTimingData> mDisplayTimingData
+            GUARDED_BY(mDisplayTimingMutex);
     // Current frame's delay
     Duration mFrameDelayDuration{0ns};
     // Last frame's post-composition duration
@@ -276,7 +279,7 @@ private:
     // Target duration for the entire pipeline including gpu
     std::optional<Duration> mTotalFrameTargetDuration;
     // Updated list of display IDs
-    std::vector<DisplayId> mDisplayIds;
+    ftl::SmallVector<DisplayId, 8> mDisplayIds;
 
     // Ensure powerhal connection is initialized
     power::PowerHalController& getPowerHal();

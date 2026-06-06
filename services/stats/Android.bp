@@ -5,6 +5,7 @@ package {
     // to get the below license kinds:
     //   SPDX-license-identifier-Apache-2.0
     default_applicable_licenses: ["frameworks_native_license"],
+    default_team: "trendy_team_android_telemetry_client_infra",
 }
 
 vintf_fragment {
@@ -12,68 +13,60 @@ vintf_fragment {
     src: "android.frameworks.stats-service.xml",
 }
 
-cc_library_shared {
-    name: "libstatshidl",
-    srcs: [
-        "StatsAidl.cpp",
-        "StatsHal.cpp",
-    ],
+cc_defaults {
+    name: "statsaidl_defaults",
     cflags: [
         "-Wall",
         "-Werror",
     ],
+    srcs: [
+        "PullCallbackRegistry.cpp",
+        "PullResultReceiver.cpp",
+        "StatsAidl.cpp",
+        "Utils.cpp",
+    ],
     shared_libs: [
-        "android.frameworks.stats@1.0",
-        "android.frameworks.stats-V2-ndk",
+        "android.frameworks.stats-V3-ndk",
+        "libaconfig_storage_read_api_cc",
+        "libandroid",
+        "libbase",
         "libbinder_ndk",
         "libexpresslog",
-        "libhidlbase",
         "liblog",
+        "libstatspull",
         "libstatssocket",
         "libutils",
     ],
-    generated_sources: [
-        "statslog_hidl.cpp",
+    static_libs: [
+        "stats_hal_flags_lib_cc",
     ],
-    generated_headers: [
-        "statslog_hidl.h",
+    local_include_dirs: [
+        "include/stats",
     ],
+}
+
+cc_library_shared {
+    name: "libstatshidl",
+    defaults: ["statsaidl_defaults"],
     export_include_dirs: [
         "include/",
     ],
     export_shared_lib_headers: [
-        "android.frameworks.stats@1.0",
-        "android.frameworks.stats-V2-ndk",
-    ],
-    local_include_dirs: [
-        "include/stats",
+        "android.frameworks.stats-V3-ndk",
     ],
     vintf_fragment_modules: [
         "android.frameworks.stats-service.xml",
     ],
 }
 
-genrule {
-    name: "statslog_hidl.h",
-    tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen)" +
-        " --header $(genDir)/statslog_hidl.h" +
-        " --module statshidl" +
-        " --namespace android,util,statshidl",
-    out: [
-        "statslog_hidl.h",
+cc_test {
+    name: "libstatshidl_test",
+    defaults: ["statsaidl_defaults"],
+    srcs: [
+        "StatsAidlTest.cpp",
     ],
-}
-
-genrule {
-    name: "statslog_hidl.cpp",
-    tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen)" +
-        " --cpp $(genDir)/statslog_hidl.cpp" +
-        " --module statshidl" +
-        " --namespace android,util,statshidl" +
-        " --importHeader statslog_hidl.h",
-    out: [
-        "statslog_hidl.cpp",
+    static_libs: [
+        "libgmock",
+        "libgtest",
     ],
 }

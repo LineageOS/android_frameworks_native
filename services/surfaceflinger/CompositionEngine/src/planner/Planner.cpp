@@ -19,16 +19,21 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include <android-base/properties.h>
+#include <common/FlagManager.h>
 #include <common/trace.h>
 #include <compositionengine/LayerFECompositionState.h>
 #include <compositionengine/impl/OutputLayerCompositionState.h>
 #include <compositionengine/impl/planner/Planner.h>
+#include <gui/LayerMetadata.h>
+#include <gui/WindowInfo.h>
 
 #include <chrono>
 
 namespace android::compositionengine::impl::planner {
 
 namespace {
+
+using ::aidl::android::hardware::graphics::composer3::Composition;
 
 std::optional<Flattener::Tunables::RenderScheduling> buildRenderSchedulingTunables() {
     if (!base::GetBoolProperty(std::string("debug.sf.enable_cached_set_render_scheduling"), true)) {
@@ -56,13 +61,46 @@ Flattener::Tunables buildFlattenerTuneables() {
             base::GetIntProperty<int32_t>(std::string(
                                                   "debug.sf.layer_caching_active_layer_timeout_ms"),
                                           Flattener::Tunables::kDefaultActiveLayerTimeout.count()));
+    const Fps activeFpsThreshold = Fps::fromValue(static_cast<float>(
+            base::GetIntProperty(std::string("debug.sf.layer_caching_active_fps_threshold"),
+                                 Flattener::Tunables::kDefaultActiveFpsThreshold.getIntValue())));
     const auto enableHolePunch =
             base::GetBoolProperty(std::string("debug.sf.enable_hole_punch_pip"),
                                   Flattener::Tunables::kDefaultEnableHolePunch);
+    const auto minPoolSize =
+            base::GetUintProperty<size_t>(std::string("debug.sf.layer_caching_min_pool_size"),
+                                          Flattener::Tunables::kDefaultMinPoolSize);
+    const auto maxPoolSize =
+            base::GetUintProperty<size_t>(std::string("debug.sf.layer_caching_max_pool_size"),
+                                          Flattener::Tunables::kDefaultMaxPoolSize);
+
+    const auto enableExcludedProtectedLayers =
+             base::GetBoolProperty(
+                    std::string("debug.sf.layer_caching_enable_excluded_protected_layers"),
+                    Flattener::Tunables::kDefaultEnableExcludedProtectedLayers);
     return Flattener::Tunables{
             .mActiveLayerTimeout = activeLayerTimeout,
+            .mActiveFpsThreshold = activeFpsThreshold,
             .mRenderScheduling = buildRenderSchedulingTunables(),
             .mEnableHolePunch = enableHolePunch,
+            .mMinPoolSize = minPoolSize,
+            .mMaxPoolSize = maxPoolSize,
+            .mEnableExcludedProtectedLayers = enableExcludedProtectedLayers,
+    };
+}
+
+Planner::Tunables buildPlannerTuneables() {
+    const auto newLayerExclusionDuration = std::chrono::milliseconds(
+            base::GetIntProperty<int32_t>(
+                    std::string("debug.sf.layer_caching_new_layer_exclusion_duration_ms"),
+                                Planner::Tunables::kDefaultNewLayerExclusionDuration.count()));
+    const auto newLayerExcludeSystemBars =
+            base::GetBoolProperty(
+                    std::string("debug.sf.layer_caching_new_layer_exclude_system_bars"),
+                                Planner::Tunables::kDefaultNewLayerExcludeSystemBars);
+    return Planner::Tunables{
+        .mNewLayerExclusionDuration = newLayerExclusionDuration,
+        .mNewLayerExcludeSystemBars = newLayerExcludeSystemBars,
     };
 }
 
@@ -70,9 +108,11 @@ Flattener::Tunables buildFlattenerTuneables() {
 
 Planner::Planner(renderengine::RenderEngine& renderEngine)
       : mFlattener(renderEngine,
-                   buildFlattenerTuneables()) {
+                   buildFlattenerTuneables()),
+        mTunables(buildPlannerTuneables()) {
     mPredictorEnabled =
             base::GetBoolProperty(std::string("debug.sf.enable_planner_prediction"), false);
+    mCursorExempt = FlagManager::getInstance().exempt_cursor_layer_caching();
 }
 
 void Planner::setDisplaySize(ui::Size size) {
@@ -90,11 +130,23 @@ void Planner::plan(
                    [](const auto& layer) { return layer.first; });
 
     std::vector<LayerId> currentLayerIds;
+    std::vector<LayerId> newTopLayerIds;
+
     for (auto layer : layers) {
+        // Clear overrideInfo for ALL layers. The Flattener will re-apply it only
+        // to layers that remain in the caching subset. This prevents ghosting/lag
+        // when a moving layer or overlapping layer is omitted from caching.
+        layer->editState().overrideInfo = {};
+
+        if (mCursorExempt &&
+            layer->getLayerFE().getCompositionState()->compositionType == Composition::CURSOR) {
+            continue;
+        }
+
         LayerId id = layer->getLayerFE().getSequence();
         if (const auto layerEntry = mPreviousLayers.find(id); layerEntry != mPreviousLayers.end()) {
-            // Track changes from previous info
             LayerState& state = layerEntry->second;
+
             ftl::Flags<LayerStateField> differences = state.update(layer);
             if (differences.get() == 0) {
                 state.incrementFramesSinceBufferUpdate();
@@ -108,12 +160,59 @@ void Planner::plan(
                     state.incrementFramesSinceBufferUpdate();
                 }
             }
+
+            bool isMoving = false;
+            if (FlagManager::getInstance().layer_caching_geometry_changes() &&
+                differences.test(LayerStateField::VisibleRegion)) {
+                isMoving = true;
+            }
+
+            state.setIsMoving(isMoving);
+            if (isMoving) {
+                // Force the layer to be ACTIVE. This prevents the Flattener from caching it,
+                // ensuring it renders natively at 60/120fps. Because it remains in mCurrentLayers,
+                // it acts as a Z-order barrier, keeping background and foreground separate!
+                state.resetFramesSinceBufferUpdate();
+            }
+
+            // New layers drawn on top are excluded from planning until they reach a tunable
+            // duration
+            if (state.isNewTopLayer()) {
+                const auto* metadata = layer->getLayerFE().getMetadata();
+                gui::WindowInfo::Type windowType = static_cast<gui::WindowInfo::Type>(
+                        metadata->getInt32(gui::METADATA_WINDOW_TYPE, 0));
+                // If enabled, always exclude Task/Nav/Status bar from planning
+                if (!mTunables.mNewLayerExcludeSystemBars ||
+                    (windowType != gui::WindowInfo::Type::STATUS_BAR &&
+                     windowType != gui::WindowInfo::Type::NAVIGATION_BAR &&
+                     windowType != gui::WindowInfo::Type::NAVIGATION_BAR_PANEL)) {
+
+                    state.resetFramesSinceBufferUpdate();
+
+                    const auto now = std::chrono::steady_clock::now();
+                    const auto layerAge = now - state.getNewLayerTime();
+                    if (layerAge > mTunables.mNewLayerExclusionDuration) {
+                        state.setIsNewTopLayer(false);
+                    }
+                }
+            } else {
+                // Since this is a previous layer that means any new layers in newTopLayerIds
+                // are not on top so clear it.
+                newTopLayerIds.clear();
+            }
         } else {
             LayerState state(layer);
             ALOGV("Added layer %s", state.getName().c_str());
             mPreviousLayers.emplace(std::make_pair(id, std::move(state)));
+
+            // Track new layers if mNewLayerExclusionDuration is set
+            if (FlagManager::getInstance().layer_caching_new_layer_exclusion() &&
+                mTunables.mNewLayerExclusionDuration > 0ms) {
+                newTopLayerIds.emplace_back(id);
+            }
         }
 
+        // ALWAYS include the layer in currentLayerIds to preserve Z-order!
         currentLayerIds.emplace_back(id);
 
         if (const auto found = removedLayers.find(id); found != removedLayers.end()) {
@@ -121,14 +220,25 @@ void Planner::plan(
         }
     }
 
+    // These are new layers that are z-ordered on top and will be excluded from planning
+    // for a tunable duration
+    if (FlagManager::getInstance().layer_caching_new_layer_exclusion()) {
+        for (auto layerId : newTopLayerIds) {
+            if (const auto layerEntry = mPreviousLayers.find(layerId);
+                    layerEntry != mPreviousLayers.end()) {
+                LayerState& state = layerEntry->second;
+
+                state.setIsNewTopLayer(true);
+                state.setNewLayerTime(std::chrono::steady_clock::now());
+            }
+        }
+    }
+
     mCurrentLayers.clear();
     mCurrentLayers.reserve(currentLayerIds.size());
     std::transform(currentLayerIds.cbegin(), currentLayerIds.cend(),
-                   std::back_inserter(mCurrentLayers), [this](LayerId id) {
-                       LayerState* state = &mPreviousLayers.at(id);
-                       state->getOutputLayer()->editState().overrideInfo = {};
-                       return state;
-                   });
+                   std::back_inserter(mCurrentLayers),
+                   [this](LayerId id) { return &mPreviousLayers.at(id); });
 
     const NonBufferHash hash = getNonBufferHash(mCurrentLayers);
     mFlattenedHash =

@@ -21,10 +21,13 @@
 #include "PointerChoreographerPolicyInterface.h"
 
 #include <android-base/thread_annotations.h>
-#include <gui/WindowInfosListener.h>
+#include <gui/DisplayInfo.h>
+#include <gui/WindowInfosUpdate.h>
 #include <input/DisplayTopologyGraph.h>
+
 #include <type_traits>
 #include <unordered_set>
+#include <vector>
 
 namespace android {
 
@@ -52,11 +55,6 @@ struct ConstructorDelegate {
  */
 class PointerChoreographerInterface : public InputListenerInterface {
 public:
-    /**
-     * Set the display that pointers, like the mouse cursor and drawing tablets,
-     * should be drawn on.
-     */
-    virtual void setDefaultMouseDisplayId(ui::LogicalDisplayId displayId) = 0;
     virtual void setDisplayViewports(const std::vector<DisplayViewport>& viewports) = 0;
     virtual std::optional<DisplayViewport> getViewportForPointerDevice(
             ui::LogicalDisplayId associatedDisplayId = ui::LogicalDisplayId::INVALID) = 0;
@@ -81,7 +79,17 @@ public:
      */
     virtual std::optional<vec2> getMouseCursorPositionInLogicalDisplay(
             ui::LogicalDisplayId displayId) = 0;
+    /**
+     * Sets whether to show the positions of the touches on all displays (false by default).
+     */
     virtual void setShowTouchesEnabled(bool enabled) = 0;
+    /**
+     * Sets whether to show the positions of the touches on the given display, even if we currently
+     * don't show touches on all displays (i.e., if setShowTouchesEnabled(true) was not called).
+     *
+     * No-op if no display with the given id exists.
+     */
+    virtual void setForceShowTouchesOnDisplay(ui::LogicalDisplayId displayId, bool enabled) = 0;
     virtual void setStylusPointerIconEnabled(bool enabled) = 0;
     /**
      * Set the icon that is shown for the given pointer. The request may fail in some cases, such
@@ -121,9 +129,7 @@ class PointerChoreographer : public PointerChoreographerInterface {
 public:
     explicit PointerChoreographer(InputListenerInterface& listener,
                                   PointerChoreographerPolicyInterface&);
-    ~PointerChoreographer() override;
 
-    void setDefaultMouseDisplayId(ui::LogicalDisplayId displayId) override;
     void setDisplayViewports(const std::vector<DisplayViewport>& viewports) override;
     std::optional<DisplayViewport> getViewportForPointerDevice(
             ui::LogicalDisplayId associatedDisplayId) override;
@@ -131,6 +137,7 @@ public:
     std::optional<vec2> getMouseCursorPositionInLogicalDisplay(
             ui::LogicalDisplayId displayId) override;
     void setShowTouchesEnabled(bool enabled) override;
+    void setForceShowTouchesOnDisplay(ui::LogicalDisplayId displayId, bool enabled) override;
     void setStylusPointerIconEnabled(bool enabled) override;
     bool setPointerIcon(std::variant<std::unique_ptr<SpriteIcon>, PointerIconStyle> icon,
                         ui::LogicalDisplayId displayId, DeviceId deviceId) override;
@@ -140,6 +147,8 @@ public:
     void setAccessibilityPointerMotionFilterEnabled(bool enabled) override;
 
     void notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) override;
+    void notifyWindowInfos(const NotifyWindowInfosArgs& args) override;
+    void notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) override;
     void notifyKey(const NotifyKeyArgs& args) override;
     void notifyMotion(const NotifyMotionArgs& args) override;
     void notifySwitch(const NotifySwitchArgs& args) override;
@@ -154,137 +163,92 @@ private:
     using PointerDisplayChange =
             std::optional<std::tuple<ui::LogicalDisplayId /*displayId*/, vec2 /*cursorPosition*/>>;
 
-    // PointerChoreographer's DisplayInfoListener can outlive the PointerChoreographer because when
-    // the listener is registered and called from display thread, a strong pointer to the listener
-    // (which can extend its lifecycle) is given away.
-    // If we use two locks it can also cause deadlocks due to race in acquiring them between the
-    // display and reader thread.
-    // To avoid these problems we use DisplayInfoListener's lock in PointerChoreographer.
-    std::mutex& getLock() const;
-
-    [[nodiscard]] PointerDisplayChange updatePointerControllersLocked() REQUIRES(getLock());
-    [[nodiscard]] PointerDisplayChange calculatePointerDisplayChangeToNotify() REQUIRES(getLock());
+    [[nodiscard]] PointerDisplayChange updatePointerControllersLocked() REQUIRES(mLock);
+    [[nodiscard]] PointerDisplayChange calculatePointerDisplayChangeToNotify() REQUIRES(mLock);
     const DisplayViewport* findViewportByIdLocked(ui::LogicalDisplayId displayId) const
-            REQUIRES(getLock());
+            REQUIRES(mLock);
     ui::LogicalDisplayId getTargetMouseDisplayLocked(ui::LogicalDisplayId associatedDisplayId) const
-            REQUIRES(getLock());
+            REQUIRES(mLock);
     std::pair<ui::LogicalDisplayId /*displayId*/, PointerControllerInterface&>
-    ensureMouseControllerLocked(ui::LogicalDisplayId associatedDisplayId) REQUIRES(getLock());
-    InputDeviceInfo* findInputDeviceLocked(DeviceId deviceId) REQUIRES(getLock());
-    bool canUnfadeOnDisplay(ui::LogicalDisplayId displayId) REQUIRES(getLock());
+    ensureMouseControllerLocked(ui::LogicalDisplayId associatedDisplayId) REQUIRES(mLock);
+    InputDeviceInfo* findInputDeviceLocked(DeviceId deviceId) REQUIRES(mLock);
+    bool canUnfadeOnDisplay(ui::LogicalDisplayId displayId) REQUIRES(mLock);
+    bool shouldShowTouchesOnDisplay(ui::LogicalDisplayId displayId) REQUIRES(mLock);
 
     void fadeMouseCursorOnKeyPress(const NotifyKeyArgs& args);
     NotifyMotionArgs processMotion(const NotifyMotionArgs& args);
-    NotifyMotionArgs processMouseEventLocked(const NotifyMotionArgs& args) REQUIRES(getLock());
-    NotifyMotionArgs processTouchpadEventLocked(const NotifyMotionArgs& args) REQUIRES(getLock());
-    void processDrawingTabletEventLocked(const NotifyMotionArgs& args) REQUIRES(getLock());
-    void processTouchscreenAndStylusEventLocked(const NotifyMotionArgs& args) REQUIRES(getLock());
-    void processStylusHoverEventLocked(const NotifyMotionArgs& args) REQUIRES(getLock());
+    NotifyMotionArgs processMouseEventLocked(const NotifyMotionArgs& args) REQUIRES(mLock);
+    NotifyMotionArgs processTouchpadEventLocked(const NotifyMotionArgs& args) REQUIRES(mLock);
+    void processDrawingTabletEventLocked(const NotifyMotionArgs& args) REQUIRES(mLock);
+    void processTouchscreenAndStylusEventLocked(const NotifyMotionArgs& args) REQUIRES(mLock);
+    void processStylusHoverEventLocked(const NotifyMotionArgs& args) REQUIRES(mLock);
     void processPointerDeviceMotionEventLocked(NotifyMotionArgs& newArgs,
-                                               PointerControllerInterface& pc) REQUIRES(getLock());
+                                               PointerControllerInterface& pc) REQUIRES(mLock);
     void processDeviceReset(const NotifyDeviceResetArgs& args);
-    void onControllerAddedOrRemovedLocked() REQUIRES(getLock());
+    void onControllerAddedOrRemovedLocked() REQUIRES(mLock);
+    void onWindowInfosChanged(const gui::WindowInfosUpdate& update);
     void onPrivacySensitiveDisplaysChangedLocked(
             const std::unordered_set<ui::LogicalDisplayId>& privacySensitiveDisplays)
-            REQUIRES(getLock());
+            REQUIRES(mLock);
 
     void handleUnconsumedDeltaLocked(PointerControllerInterface& pc, const vec2& unconsumedDelta)
-            REQUIRES(getLock());
+            REQUIRES(mLock);
 
     std::optional<std::pair<const DisplayViewport*, float /*offsetPx*/>>
     findDestinationDisplayLocked(const ui::LogicalDisplayId sourceDisplayId,
                                  const DisplayTopologyPosition sourceBoundary,
-                                 int32_t sourceCursorOffsetPx) const REQUIRES(getLock());
+                                 int32_t sourceCursorOffsetPx) const REQUIRES(mLock);
 
     vec2 filterPointerMotionForAccessibilityLocked(const PointerControllerInterface& pc,
-                                                   const vec2& delta) REQUIRES(getLock());
+                                                   const vec2& delta) REQUIRES(mLock);
 
     /* Topology is initialized with default-constructed value, which is an empty topology. Till we
      * receive setDisplayTopology call.
      * Meanwhile Choreographer will treat every display as independent disconnected display.
      */
-    DisplayTopologyGraph mTopology GUARDED_BY(getLock());
+    DisplayTopologyGraph mTopology GUARDED_BY(mLock);
 
-    /* This listener keeps tracks of visible privacy sensitive displays and updates the
-     * choreographer if there are any changes.
-     *
-     * Listener uses mListenerLock to guard all private data as choreographer and SurfaceComposer
-     * both can call into the listener. To prevent deadlocks Choreographer can call listener with
-     * its lock held, but listener must not call choreographer with its lock.
-     */
-    class PointerChoreographerDisplayInfoListener : public gui::WindowInfosListener {
-    public:
-        explicit PointerChoreographerDisplayInfoListener(PointerChoreographer* pc)
-              : mPointerChoreographer(pc){};
-        void onWindowInfosChanged(const gui::WindowInfosUpdate&) override;
-        void setInitialDisplayInfosLocked(const std::vector<gui::WindowInfo>& windowInfos)
-                REQUIRES(mLock);
-        std::unordered_set<ui::LogicalDisplayId> getPrivacySensitiveDisplaysLocked()
-                REQUIRES(mLock);
-        void onPointerChoreographerDestroyed();
-
-        // This lock is also used by PointerChoreographer. See PointerChoreographer::getLock().
-        std::mutex mLock;
-
-    private:
-        PointerChoreographer* mPointerChoreographer GUARDED_BY(mLock);
-        std::unordered_set<ui::LogicalDisplayId /*displayId*/> mPrivacySensitiveDisplays
-                GUARDED_BY(mLock);
-    };
+    mutable std::mutex mLock;
+    std::unordered_set<ui::LogicalDisplayId /*displayId*/> mPrivacySensitiveDisplays
+            GUARDED_BY(mLock);
+    std::vector<gui::DisplayInfo> mDisplayInfos GUARDED_BY(mLock);
 
     using ControllerConstructor =
             ConstructorDelegate<std::function<std::shared_ptr<PointerControllerInterface>()>>;
-    ControllerConstructor mTouchControllerConstructor GUARDED_BY(getLock());
+    ControllerConstructor mTouchControllerConstructor GUARDED_BY(mLock);
     ControllerConstructor getMouseControllerConstructor(ui::LogicalDisplayId displayId)
-            REQUIRES(getLock());
+            REQUIRES(mLock);
     ControllerConstructor getStylusControllerConstructor(ui::LogicalDisplayId displayId)
-            REQUIRES(getLock());
+            REQUIRES(mLock);
 
     InputListenerInterface& mNextListener;
     PointerChoreographerPolicyInterface& mPolicy;
 
     std::map<ui::LogicalDisplayId, std::shared_ptr<PointerControllerInterface>>
-            mMousePointersByDisplay GUARDED_BY(getLock());
+            mMousePointersByDisplay GUARDED_BY(mLock);
     std::map<DeviceId, std::shared_ptr<PointerControllerInterface>> mTouchPointersByDevice
-            GUARDED_BY(getLock());
+            GUARDED_BY(mLock);
     std::map<DeviceId, std::shared_ptr<PointerControllerInterface>> mStylusPointersByDevice
-            GUARDED_BY(getLock());
+            GUARDED_BY(mLock);
     std::map<DeviceId, std::shared_ptr<PointerControllerInterface>> mDrawingTabletPointersByDevice
-            GUARDED_BY(getLock());
+            GUARDED_BY(mLock);
 
     // In connected displays scenario, this tracks the latest display the cursor is at, within the
     // DisplayTopology. By default, this will be set to topology primary display, and updated when
     // mouse crossed to another display.
     // In non-connected displays scenario, this will be treated as the default display cursor
     // will be on, when mouse doesn't have associated display.
-    ui::LogicalDisplayId mCurrentMouseDisplayId GUARDED_BY(getLock());
-    ui::LogicalDisplayId mNotifiedPointerDisplayId GUARDED_BY(getLock());
-    std::vector<InputDeviceInfo> mInputDeviceInfos GUARDED_BY(getLock());
-    std::set<DeviceId> mMouseDevices GUARDED_BY(getLock());
-    std::vector<DisplayViewport> mViewports GUARDED_BY(getLock());
-    bool mShowTouchesEnabled GUARDED_BY(getLock());
-    bool mStylusPointerIconEnabled GUARDED_BY(getLock());
-    bool mPointerMotionFilterEnabled GUARDED_BY(getLock());
+    ui::LogicalDisplayId mCurrentMouseDisplayId GUARDED_BY(mLock);
+    ui::LogicalDisplayId mNotifiedPointerDisplayId GUARDED_BY(mLock);
+    std::vector<InputDeviceInfo> mInputDeviceInfos GUARDED_BY(mLock);
+    std::set<DeviceId> mMouseDevices GUARDED_BY(mLock);
+    std::vector<DisplayViewport> mViewports GUARDED_BY(mLock);
+    bool mShowTouchesEnabled GUARDED_BY(mLock);
+    std::set<ui::LogicalDisplayId> mDisplaysWithShowTouchesForceEnabled GUARDED_BY(mLock);
+    bool mStylusPointerIconEnabled GUARDED_BY(mLock);
+    bool mPointerMotionFilterEnabled GUARDED_BY(mLock);
     std::set<ui::LogicalDisplayId /*displayId*/> mDisplaysWithPointersHidden;
-    ui::LogicalDisplayId mCurrentFocusedDisplay GUARDED_BY(getLock());
-
-protected:
-    using WindowListenerRegisterConsumer = std::function<std::vector<gui::WindowInfo>(
-            const sp<android::gui::WindowInfosListener>&)>;
-    using WindowListenerUnregisterConsumer =
-            std::function<void(const sp<android::gui::WindowInfosListener>&)>;
-    explicit PointerChoreographer(InputListenerInterface& listener,
-                                  PointerChoreographerPolicyInterface&,
-                                  const WindowListenerRegisterConsumer& registerListener,
-                                  const WindowListenerUnregisterConsumer& unregisterListener);
-
-private:
-    // WindowInfoListener object should always exist while PointerChoreographer exists, because we
-    // need to use the lock from it. But we don't always need to register the listener.
-    bool mIsWindowInfoListenerRegistered GUARDED_BY(getLock());
-    const sp<PointerChoreographerDisplayInfoListener> mWindowInfoListener;
-    const WindowListenerRegisterConsumer mRegisterListener;
-    const WindowListenerUnregisterConsumer mUnregisterListener;
+    ui::LogicalDisplayId mCurrentFocusedDisplay GUARDED_BY(mLock);
 };
 
 } // namespace android

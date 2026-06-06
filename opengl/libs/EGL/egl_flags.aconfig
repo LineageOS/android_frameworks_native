@@ -1,13 +1,24 @@
 package: "com.android.graphics.egl.flags"
 container: "system"
+flag {
+    name: "egl_get_native_client_buffer"
+    namespace: "gpu"
+    description: "This flag enables the eglGetNativeClientBuffer Java wrapper."
+    bug: "124863878"
+    is_exported: true
+}
 
 flag {
-  name: "multifile_blobcache_advanced_usage"
+  name: "egl_clean_up_angle_name_space"
   namespace: "gpu"
-  description: "This flag controls new behaviors to address bugs found via advanced usage"
-  bug: "380483358"
+  description: "This flag controls if we are cleaning up angle namespace related code"
+  bug: "502329778"
   is_fixed_read_only: true
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
+}
+
+flag {
+  name: "egl_loader_cache_loaded_driver_suffix"
+  namespace: "gpu"
+  description: "This flag controls if we are caching the loaded driver suffix"
+  bug: "507917362"
 }

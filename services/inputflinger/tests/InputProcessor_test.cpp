@@ -15,6 +15,7 @@
  */
 
 #include "../InputProcessor.h"
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include "TestInputListener.h"
@@ -45,8 +46,9 @@ static NotifyMotionArgs generateBasicMotionArgs() {
     static constexpr nsecs_t downTime = 2;
     NotifyMotionArgs motionArgs(/*sequenceNum=*/1, /*eventTime=*/downTime, /*readTime=*/2,
                                 /*deviceId=*/3, AINPUT_SOURCE_ANY, ui::LogicalDisplayId::DEFAULT,
-                                /*policyFlags=*/4, AMOTION_EVENT_ACTION_DOWN, /*actionButton=*/0,
-                                /*flags=*/0, AMETA_NONE, /*buttonState=*/0,
+                                /*policyFlags=*/ftl::Flags<PolicyFlag>(4),
+                                AMOTION_EVENT_ACTION_DOWN, /*actionButton=*/0,
+                                /*flags=*/{}, AMETA_NONE, /*buttonState=*/0,
                                 MotionClassification::NONE, /*pointerCount=*/1, &properties,
                                 &coords, /*xPrecision=*/0, /*yPrecision=*/0,
                                 AMOTION_EVENT_INVALID_CURSOR_POSITION,
@@ -66,7 +68,7 @@ protected:
 TEST_F(InputProcessorTest, SendToNextStage_NotifyKeyArgs) {
     // Create a basic key event and send to processor
     NotifyKeyArgs args(/*sequenceNum=*/1, /*eventTime=*/2, /*readTime=*/21, /*deviceId=*/3,
-                       AINPUT_SOURCE_KEYBOARD, ui::LogicalDisplayId::DEFAULT, /*policyFlags=*/0,
+                       AINPUT_SOURCE_KEYBOARD, ui::LogicalDisplayId::DEFAULT, /*policyFlags=*/{},
                        AKEY_EVENT_ACTION_DOWN, /*flags=*/4, AKEYCODE_HOME, /*scanCode=*/5,
                        AMETA_NONE, /*downTime=*/6);
 
@@ -89,13 +91,12 @@ TEST_F(InputProcessorTest, SendToNextStage_NotifyMotionArgs) {
  * Expect that the event is received by the next input stage, unmodified.
  */
 TEST_F(InputProcessorTest, SendToNextStage_NotifySwitchArgs) {
-    NotifySwitchArgs args(/*sequenceNum=*/1, /*eventTime=*/2, /*policyFlags=*/3,
+    NotifySwitchArgs args(/*sequenceNum=*/1, /*eventTime=*/2,
+                          /*policyFlags=*/ftl::Flags<PolicyFlag>(3),
                           /*switchValues=*/4, /*switchMask=*/5);
 
     mProcessor->notifySwitch(args);
-    NotifySwitchArgs outArgs;
-    ASSERT_NO_FATAL_FAILURE(mTestListener.assertNotifySwitchWasCalled(&outArgs));
-    ASSERT_EQ(args, outArgs);
+    ASSERT_NO_FATAL_FAILURE(mTestListener.assertNotifySwitchWasCalled(testing::Eq(args)));
 }
 
 /**
@@ -106,9 +107,7 @@ TEST_F(InputProcessorTest, SendToNextStage_NotifyDeviceResetArgs) {
     NotifyDeviceResetArgs args(/*sequenceNum=*/1, /*eventTime=*/2, /*deviceId=*/3);
 
     mProcessor->notifyDeviceReset(args);
-    NotifyDeviceResetArgs outArgs;
-    ASSERT_NO_FATAL_FAILURE(mTestListener.assertNotifyDeviceResetWasCalled(&outArgs));
-    ASSERT_EQ(args, outArgs);
+    ASSERT_NO_FATAL_FAILURE(mTestListener.assertNotifyDeviceResetWasCalled(testing::Eq(args)));
 }
 
 TEST_F(InputProcessorTest, SetMotionClassifier_Enabled) {

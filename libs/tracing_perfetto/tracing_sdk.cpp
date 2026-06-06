@@ -180,10 +180,10 @@ void RegisteredTrack::register_track() {
 
   if (is_counter_) {
     PerfettoTeCounterTrackRegister(&registered_track_, name_.data(),
-                                   parent_uuid_);
+                                   parent_uuid_, /* is_name_static = */ false);
   } else {
     PerfettoTeNamedTrackRegister(&registered_track_, name_.data(), id_,
-                                 parent_uuid_);
+                                 parent_uuid_, /* is_name_static = */ false);
   }
 }
 

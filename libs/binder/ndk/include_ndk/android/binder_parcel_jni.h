@@ -21,7 +21,7 @@
 
 /**
  * @file binder_parcel_jni.h
- * @brief Conversions between AParcel and android.os.Parcel
+ * @brief Conversions between AParcel and `android.os.Parcel`
  */
 
 #pragma once
@@ -33,14 +33,14 @@
 __BEGIN_DECLS
 
 /**
- * Converts an android.os.Parcel object into an AParcel* object.
+ * Converts an `android.os.Parcel` object into an AParcel* object.
  *
  * If the parcel is null, null is returned.
  *
  * Available since API level 30.
  *
  * \param env Java environment. Must not be null.
- * \param parcel android.os.Parcel java object.
+ * \param parcel `android.os.Parcel` java object.
  *
  * \return an AParcel object representing the Java parcel object. If either parameter is null, this
  * will return null. This must be deleted with AParcel_delete. This does not take ownership of the

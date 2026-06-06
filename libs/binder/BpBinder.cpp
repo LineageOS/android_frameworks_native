@@ -45,13 +45,11 @@ namespace {
 #endif
     }
 
-    bool noFlushOnLastRef() {
-#if defined(LIBBINDER_NO_FLUSH_ON_LAST_REF)
-        return true;
+#if defined(LIBBINDER_BPBINDER_DECSTRONG_LAST)
+    constexpr bool kDecStrongLast = true;
 #else
-        return false;
+    constexpr bool kDecStrongLast = false;
 #endif
-    }
 }
 
 using android::binder::unique_fd;
@@ -67,7 +65,8 @@ std::atomic_bool BpBinder::sCountByUidEnabled(false);
 [[clang::no_destroy]] binder_proxy_warning_callback BpBinder::sWarningCallback;
 bool BpBinder::sBinderProxyThrottleCreate = false;
 
-[[clang::no_destroy]] static StaticString16 kDescriptorUninit(u"");
+[[clang::no_destroy]] static constexpr String16StaticStorage static_kDescriptorUninit(u"");
+[[clang::no_destroy]] static const String16 kDescriptorUninit(static_kDescriptorUninit);
 
 // Arbitrarily high value that probably distinguishes a bad behaving app
 uint32_t BpBinder::sBinderProxyCountHighWatermark = 2500;
@@ -247,7 +246,7 @@ sp<BpBinder> BpBinder::create(int32_t handle, std::function<void()>* postTask) {
     return sp<BpBinder>::make(BinderHandle{handle}, trackedUid);
 }
 
-sp<BpBinder> BpBinder::create(const sp<RpcSession>& session, uint64_t address) {
+sp<BpBinder> BpBinder::create(sp<RpcSession>&& session, uint64_t address) {
     LOG_ALWAYS_FATAL_IF(session == nullptr, "BpBinder::create null session");
 
     // These are not currently tracked, since there is no UID or other
@@ -255,7 +254,7 @@ sp<BpBinder> BpBinder::create(const sp<RpcSession>& session, uint64_t address) {
     // needed, session objects keep track of all BpBinder objects on a
     // per-session basis.
 
-    return sp<BpBinder>::make(RpcHandle{session, address});
+    return sp<BpBinder>::make(RpcHandle{std::move(session), address});
 }
 
 BpBinder::BpBinder(Handle&& handle)
@@ -616,13 +615,14 @@ status_t BpBinder::addFrozenStateChangeCallback(const wp<FrozenStateChangeCallba
     LOG_ALWAYS_FATAL_IF(isRpcBinder(),
                         "addFrozenStateChangeCallback() is not supported for RPC Binder.");
     LOG_ALWAYS_FATAL_IF(!kEnableKernelIpc, "Binder kernel driver disabled at build time");
-    LOG_ALWAYS_FATAL_IF(ProcessState::self()->getThreadPoolMaxTotalThreadCount() == 0,
-                        "addFrozenStateChangeCallback on %s but there are no threads "
-                        "(yet?) listening to incoming transactions. See "
-                        "ProcessState::startThreadPool "
-                        "and ProcessState::setThreadPoolMaxThreadCount. Generally you should "
-                        "setup the binder threadpool before other initialization steps.",
-                        String8(getInterfaceDescriptor()).c_str());
+    if (ProcessState::self()->getThreadPoolMaxTotalThreadCount() == 0) {
+        ALOGE("addFrozenStateChangeCallback on %s but there are no threads "
+              "(yet?) listening to incoming transactions. See "
+              "ProcessState::startThreadPool "
+              "and ProcessState::setThreadPoolMaxThreadCount. Generally you should "
+              "setup the binder threadpool before other initialization steps.",
+              String8(getInterfaceDescriptor()).c_str());
+    }
     LOG_ALWAYS_FATAL_IF(callback == nullptr,
                         "addFrozenStateChangeCallback(): callback must be non-NULL");
 
@@ -651,8 +651,7 @@ status_t BpBinder::addFrozenStateChangeCallback(const wp<FrozenStateChangeCallba
             if (!mFrozen) {
                 std::ignore =
                         IPCThreadState::self()->removeFrozenStateChangeCallback(binderHandle(),
-                                                                                this,
-                                                                                /*flush=*/true);
+                                                                                this);
                 return NO_MEMORY;
             }
         }
@@ -688,8 +687,7 @@ status_t BpBinder::removeFrozenStateChangeCallback(const wp<FrozenStateChangeCal
                 }
                 status_t status =
                         IPCThreadState::self()->removeFrozenStateChangeCallback(binderHandle(),
-                                                                                this,
-                                                                                /*flush=*/true);
+                                                                                this);
                 if (status != NO_ERROR) {
                     ALOGE("Unexpected error from "
                           "IPCThreadState.removeFrozenStateChangeCallback: %s. "
@@ -724,21 +722,32 @@ void BpBinder::onFrozenStateChanged(bool isFrozen) {
     if (mFrozen->isPendingClear) {
         return;
     }
+
     bool stateChanged = !mFrozen->initialStateReceived || mFrozen->isFrozen != isFrozen;
-    if (stateChanged) {
-        mFrozen->isFrozen = isFrozen;
-        mFrozen->initialStateReceived = true;
-        for (size_t i = 0; i < mFrozen->callbacks.size();) {
-            sp<FrozenStateChangeCallback> callback = mFrozen->callbacks.itemAt(i).promote();
-            if (callback != nullptr) {
-                callback->onStateChanged(wp<BpBinder>::fromExisting(this),
-                                         isFrozen ? FrozenStateChangeCallback::State::FROZEN
-                                                  : FrozenStateChangeCallback::State::UNFROZEN);
-                i++;
-            } else {
-                mFrozen->callbacks.removeItemsAt(i);
-            }
+    if (!stateChanged) {
+        return;
+    }
+
+    std::vector<sp<FrozenStateChangeCallback>> callbacksToCall;
+    mFrozen->isFrozen = isFrozen;
+    mFrozen->initialStateReceived = true;
+    for (size_t i = 0; i < mFrozen->callbacks.size();) {
+        sp<FrozenStateChangeCallback> callback = mFrozen->callbacks.itemAt(i).promote();
+        if (callback != nullptr) {
+            callbacksToCall.emplace_back(std::move(callback));
+            i++;
+        } else {
+            mFrozen->callbacks.removeItemsAt(i);
         }
+    }
+
+    const auto newState = isFrozen ? FrozenStateChangeCallback::State::FROZEN
+                                   : FrozenStateChangeCallback::State::UNFROZEN;
+    const auto wpThis = wp<BpBinder>::fromExisting(this);
+
+    _l.unlock(); // Issue the state change callback and call the sp<> dtor outside of mLock.
+    for (const auto& callback : callbacksToCall) {
+        callback->onStateChanged(wpThis, newState);
     }
 }
 
@@ -858,33 +867,32 @@ void BpBinder::onLastStrongRef(const void* /*id*/) {
         printRefs();
     }
     IPCThreadState* ipc = IPCThreadState::self();
-    if (ipc) ipc->decStrongHandle(binderHandle());
+    if (ipc && !kDecStrongLast) ipc->decStrongHandle(binderHandle());
 
     mLock.lock();
     Vector<Obituary>* obits = mObituaries;
     if(obits != nullptr) {
         if (!obits->isEmpty()) {
-            ALOGI("onLastStrongRef automatically unlinking death recipients for descriptor: '%s'",
-                  BPBINDER_BEST_DESCRIPTOR_LOCKED);
+            ALOGI("onLastStrongRef automatically unlinking death recipients for binder (%p) with "
+                  "descriptor: '%s'",
+                  this, BPBINDER_BEST_DESCRIPTOR_LOCKED);
         }
 
         if (ipc) ipc->clearDeathNotification(binderHandle(), this);
         mObituaries = nullptr;
     }
     if (mFrozen != nullptr) {
-        bool flush = !noFlushOnLastRef();
         if (waitForFrozenListenerRemovalCompletion()) {
             if (!mFrozen->isPendingClear) {
                 std::ignore =
                         IPCThreadState::self()->removeFrozenStateChangeCallback(binderHandle(),
-                                                                                this, flush);
-                mFrozen->isPendingClear = true;
+                                                                                this);
             }
-            mFrozen->callbacks.clear();
+            *mFrozen = {};
+            mFrozen->isPendingClear = true;
         } else {
             std::ignore =
-                    IPCThreadState::self()->removeFrozenStateChangeCallback(binderHandle(), this,
-                                                                            flush);
+                    IPCThreadState::self()->removeFrozenStateChangeCallback(binderHandle(), this);
             mFrozen.reset();
         }
     }
@@ -896,6 +904,8 @@ void BpBinder::onLastStrongRef(const void* /*id*/) {
         // are no longer linked?
         delete obits;
     }
+
+    if (ipc && kDecStrongLast) ipc->decStrongHandle(binderHandle());
 }
 
 bool BpBinder::onIncStrongAttempted(uint32_t /*flags*/, const void* /*id*/)

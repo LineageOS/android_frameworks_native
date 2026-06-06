@@ -1,0 +1,23 @@
+{
+  "imports": [
+    {
+      "path": "frameworks/native/services/surfaceflinger"
+    }
+  ],
+  "presubmit": [
+    {
+      "name": "SurfaceFlingerOOPR_test"
+    },
+    {
+      "name": "libipcrenderbuffer_test"
+    }
+  ],
+  "postsubmit": [
+    {
+      "name": "SurfaceFlingerOOPR_test"
+    },
+    {
+      "name": "libipcrenderbuffer_test"
+    }
+  ]
+}

@@ -21,25 +21,30 @@
 
 #include <InputDevice.h>
 #include <InputMapper.h>
-#include <NotifyArgs.h>
+#include <android-base/result.h>
 #include <ftl/flags.h>
 #include <gmock/gmock.h>
 #include <utils/StrongPointer.h>
 
 #include "FakeEventHub.h"
 #include "FakeInputReaderPolicy.h"
+#include "InputReaderBase.h"
 #include "InstrumentedInputReader.h"
 #include "InterfaceMocks.h"
+#include "NotifyArgs.h"
 #include "TestConstants.h"
 #include "TestInputListener.h"
+#include "TestInputQueue.h"
+#include "input/Input.h"
+#include "input/InputVerifier.h"
 #include "input/PropertyMap.h"
 
 namespace android {
 
 class InputMapperUnitTest : public testing::Test {
 protected:
-    static constexpr int32_t EVENTHUB_ID = 1;
-    static constexpr int32_t DEVICE_ID = END_RESERVED_ID + 1000;
+    static constexpr RawDeviceId EVENTHUB_ID = 1;
+    static constexpr DeviceId DEVICE_ID = END_RESERVED_ID + 1000;
     virtual void SetUp() override { SetUp(/*bus=*/0, /*isExternal=*/false); }
     virtual void SetUp(int bus, bool isExternal);
 
@@ -54,16 +59,18 @@ protected:
 
     void setSwitchState(int32_t state, std::set<int32_t> switchCodes);
 
-    std::list<NotifyArgs> process(int32_t type, int32_t code, int32_t value);
-    std::list<NotifyArgs> process(nsecs_t when, int32_t type, int32_t code, int32_t value);
-    std::list<NotifyArgs> process(nsecs_t when, nsecs_t readTime, int32_t type, int32_t code,
-                                  int32_t value);
+    void process(int32_t type, int32_t code, int32_t value);
+    void process(nsecs_t when, int32_t type, int32_t code, int32_t value);
+    virtual void process(nsecs_t when, nsecs_t readTime, int32_t type, int32_t code, int32_t value);
+
+    virtual void processArgs(const std::list<NotifyArgs>& args);
 
     InputDeviceIdentifier mIdentifier;
     MockEventHubInterface mMockEventHub;
     sp<FakeInputReaderPolicy> mFakePolicy;
     MockInputReaderContext mMockInputReaderContext;
     std::unique_ptr<MockInputDevice> mDevice;
+    TestInputQueue mFakeListener;
 
     std::unique_ptr<InputDeviceContext> mDeviceContext;
     InputReaderConfiguration mReaderConfiguration;
@@ -73,17 +80,45 @@ protected:
 };
 
 /**
+ * A variant of InputMapperUnitTest that also runs NotifyMotionArgs produced by the mapper through
+ * an InputVerifier.
+ *
+ * When using this class, all args produced by the mapper need to be run through the verifier, so
+ * that it gets a full view of the input stream. This means that wrapper functions such as
+ * reconfigureMapper must be used instead of calling functions on the mapper directly.
+ */
+class VerifyingInputMapperUnitTest : public InputMapperUnitTest {
+protected:
+    VerifyingInputMapperUnitTest();
+
+    using InputMapperUnitTest::process;
+    virtual void process(nsecs_t when, nsecs_t readTime, int32_t type, int32_t code,
+                         int32_t value) override;
+    virtual void processArgs(const std::list<NotifyArgs>& args) override;
+
+    void reconfigureMapper(nsecs_t when, const InputReaderConfiguration& config,
+                           ConfigurationChanges changes);
+
+    void resetMapper(nsecs_t when);
+
+private:
+    void processMotionArgs(const std::list<NotifyArgs>& args);
+
+    InputVerifier mVerifier;
+};
+
+/**
  * Deprecated - use InputMapperUnitTest instead.
  */
 class InputMapperTest : public testing::Test {
 protected:
     static const char* DEVICE_NAME;
     static const char* DEVICE_LOCATION;
-    static constexpr int32_t DEVICE_ID = END_RESERVED_ID + 1000;
+    static constexpr DeviceId DEVICE_ID = END_RESERVED_ID + 1000;
     static constexpr int32_t DEVICE_GENERATION = 2;
     static constexpr int32_t DEVICE_CONTROLLER_NUMBER = 0;
     static const ftl::Flags<InputDeviceClass> DEVICE_CLASSES;
-    static constexpr int32_t EVENTHUB_ID = 1;
+    static constexpr RawDeviceId EVENTHUB_ID = 1;
 
     std::shared_ptr<FakeEventHub> mFakeEventHub;
     sp<FakeInputReaderPolicy> mFakePolicy;
@@ -100,20 +135,6 @@ protected:
     std::shared_ptr<InputDevice> newDevice(int32_t deviceId, const std::string& name,
                                            const std::string& location, int32_t eventHubId,
                                            ftl::Flags<InputDeviceClass> classes, int bus = 0);
-    template <class T, typename... Args>
-    T& addMapperAndConfigure(Args... args) {
-        T& mapper =
-                mDevice->addMapper<T>(EVENTHUB_ID, mFakePolicy->getReaderConfiguration(), args...);
-        configureDevice(/*changes=*/{});
-        std::list<NotifyArgs> resetArgList = mDevice->reset(ARBITRARY_TIME);
-        resetArgList += mapper.reset(ARBITRARY_TIME);
-        // Loop the reader to flush the input listener queue.
-        for (const NotifyArgs& loopArgs : resetArgList) {
-            mFakeListener->notify(loopArgs);
-        }
-        mReader->loopOnce();
-        return mapper;
-    }
 
     template <class T, typename... Args>
     T& constructAndAddMapper(Args... args) {

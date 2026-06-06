@@ -26,6 +26,8 @@
 
 #include <binder/IInterface.h>
 
+#include <android/native_window.h>
+#include <system/window.h>
 #include <ui/BufferQueueDefs.h>
 #include <ui/Fence.h>
 #include <ui/GraphicBuffer.h>
@@ -47,6 +49,11 @@
 #include <com_android_graphics_libgui_flags.h>
 
 namespace android {
+
+namespace gui {
+class IBLASTBufferQueue;
+}
+
 // ----------------------------------------------------------------------------
 
 class IProducerListener;
@@ -108,6 +115,34 @@ public:
         USE_BUFFER_HUB = 0x62687562, // 'bhub'
     };
 
+#ifndef NO_BINDER
+    struct SurfaceConfig : public Parcelable {
+#else
+    struct SurfaceConfig {
+#endif
+        SurfaceConfig() = default;
+
+        // Moveable.
+        SurfaceConfig(SurfaceConfig&& src) = default;
+        SurfaceConfig& operator=(SurfaceConfig&& src) = default;
+        // Not copyable.
+        SurfaceConfig(const SurfaceConfig& src) = delete;
+        SurfaceConfig& operator=(const SurfaceConfig& src) = delete;
+
+        uint64_t uniqueId = 0;
+        String8 consumerName;
+        size_t slotCount = BufferQueueDefs::NUM_BUFFER_SLOTS;
+        bool isSlotExpansionAllowed = false;
+        uint32_t generationNumber = 0;
+
+#ifndef NO_BINDER
+        virtual status_t writeToParcel(android::Parcel* parcel) const override;
+        virtual status_t readFromParcel(const android::Parcel* parcel) override;
+#endif
+    };
+
+    virtual status_t getConfigForSurface(SurfaceConfig* outConfig);
+
     // requestBuffer requests a new buffer for the given index. The server (i.e.
     // the IGraphicBufferProducer implementation) assigns the newly created
     // buffer to the given slot index, and the client is expected to mirror the
@@ -124,7 +159,6 @@ public:
     //              * buffer specified by the slot is not dequeued
     virtual status_t requestBuffer(int slot, sp<GraphicBuffer>* buf) = 0;
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_UNLIMITED_SLOTS)
     // extendSlotCount sets the maximum slot count (SLOT_COUNT) to the given
     //  size. This feature must be enabled by the consumer to function via
     // IGraphicBufferConsumer::allowUnlimitedSlots. This must be called before
@@ -146,7 +180,6 @@ public:
     //               (initialized to 64, then whatever the last call to this
     //               was)
     virtual status_t extendSlotCount(int size);
-#endif
 
     // setMaxDequeuedBufferCount sets the maximum number of buffers that can be
     // dequeued by the producer at one time. If this method succeeds, any new
@@ -362,12 +395,11 @@ public:
         QueueBufferInput() = default;
 
         inline void deflate(int64_t* outTimestamp, bool* outIsAutoTimestamp,
-                android_dataspace* outDataSpace,
-                Rect* outCrop, int* outScalingMode,
-                uint32_t* outTransform, sp<Fence>* outFence,
-                uint32_t* outStickyTransform = nullptr,
-                bool* outGetFrameTimestamps = nullptr,
-                int* outSlot = nullptr) const {
+                            android_dataspace* outDataSpace, Rect* outCrop, int* outScalingMode,
+                            uint32_t* outTransform, sp<Fence>* outFence,
+                            uint32_t* outStickyTransform = nullptr,
+                            bool* outGetFrameTimestamps = nullptr, int* outSlot = nullptr,
+                            bool* outIsDroppable = nullptr) const {
             *outTimestamp = timestamp;
             *outIsAutoTimestamp = bool(isAutoTimestamp);
             *outDataSpace = dataSpace;
@@ -383,6 +415,9 @@ public:
             }
             if (outSlot) {
                 *outSlot = slot;
+            }
+            if (outIsDroppable) {
+                *outIsDroppable = isDroppable;
             }
         }
 
@@ -417,6 +452,7 @@ public:
         sp<Fence> fence;
         Region surfaceDamage;
         bool getFrameTimestamps{false};
+        bool isDroppable{false};
         int slot{-1};
         HdrMetadata hdrMetadata;
         std::optional<PictureProfileHandle> pictureProfileHandle;
@@ -446,6 +482,7 @@ public:
         uint64_t nextFrameNumber{0};
         FrameEventHistoryDelta frameTimestamps;
         bool bufferReplaced{false};
+        uint64_t bufferReplacedFrameId{0};
         int maxBufferCount{BufferQueueDefs::NUM_BUFFER_SLOTS};
         bool isSlotExpansionAllowed{false};
         status_t result{NO_ERROR};
@@ -727,9 +764,20 @@ public:
     virtual status_t setFrameRate(float frameRate, int8_t compatibility,
                                   int8_t changeFrameRateStrategy);
 
+    // Control CPU throttling for Vulkan/EGL producers
+    virtual status_t setProducerThrottlingEnabled(bool enabled);
+    // Returns whether CPU throttling is enabled for Vulkan/EGL producers
+    virtual status_t isProducerThrottlingEnabled(bool* outEnabled) const;
+
+    // Gets the BLASTBufferQueue instance for this producer, if it exists.
+    virtual sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const;
+
 #if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_EXTENDEDALLOCATE)
     virtual status_t setAdditionalOptions(const std::vector<gui::AdditionalOptions>& options);
 #endif
+
+    // setPresentMode sets the buffer acquisition mode.
+    virtual status_t setPresentMode(int32_t mode);
 
     struct RequestBufferOutput : public Flattenable<RequestBufferOutput> {
         RequestBufferOutput() = default;
@@ -869,8 +917,7 @@ public:
     // This method behaves like a sequence of query() calls.
     // The return value of the batched method will only be about the
     // transaction. For a local call, the return value will always be NO_ERROR.
-    virtual status_t query(const std::vector<int32_t> inputs,
-                           std::vector<QueryOutput>* outputs);
+    virtual status_t query(const std::vector<int32_t>& inputs, std::vector<QueryOutput>* outputs);
 
 #ifndef NO_BINDER
     // Static method exports any IGraphicBufferProducer object to a parcel. It

@@ -17,10 +17,13 @@
 #pragma once
 
 #include <PointerControllerInterface.h>
+#include <gui/DisplayInfo.h>
 #include <input/DisplayViewport.h>
 #include <input/Input.h>
 #include <utils/BitSet.h>
+
 #include <unordered_set>
+#include <vector>
 
 namespace android {
 
@@ -49,6 +52,8 @@ public:
     void setCustomPointerIcon(const SpriteIcon& icon) override;
     void setSkipScreenshotFlagForDisplay(ui::LogicalDisplayId displayId) override;
     void clearSkipScreenshotFlags() override;
+    void setSkipOnUnsecureMirroredDisplayFlagForDisplay(ui::LogicalDisplayId displayId) override;
+    void clearSkipOnUnsecureMirroredDisplayFlags() override;
     void fade(Transition) override;
     ui::Transform getDisplayTransform() const override;
 
@@ -64,6 +69,10 @@ public:
     void assertIsSkipScreenshotFlagNotSet(ui::LogicalDisplayId displayId);
     void assertSkipScreenshotFlagChanged();
     void assertSkipScreenshotFlagNotChanged();
+    void assertIsSkipOnUnsecureMirroredDisplayFlagSet(ui::LogicalDisplayId displayId);
+    void assertIsSkipOnUnsecureMirroredDisplayFlagNotSet(ui::LogicalDisplayId displayId);
+    void assertSkipOnUnsecureMirroredDisplayFlagChanged();
+    void assertSkipOnUnsecureMirroredDisplayFlagNotChanged();
     bool isPointerShown();
 
 private:
@@ -74,6 +83,7 @@ private:
     void setSpots(const PointerCoords*, const uint32_t*, BitSet32 spotIdBits,
                   ui::LogicalDisplayId displayId) override;
     void clearSpots() override;
+    void onDisplayInfosChanged(const std::vector<gui::DisplayInfo>&) override {}
 
     const bool mEnabled;
     bool mHaveBounds{false};
@@ -88,6 +98,8 @@ private:
     std::map<ui::LogicalDisplayId, std::vector<int32_t>> mSpotsByDisplay;
     std::unordered_set<ui::LogicalDisplayId> mDisplaysToSkipScreenshot;
     bool mDisplaysToSkipScreenshotFlagChanged{false};
+    std::unordered_set<ui::LogicalDisplayId> mDisplaysToSkipOnUnsecureMirrored;
+    bool mDisplaysToSkipOnUnsecureMirroredFlagChanged{false};
 };
 
 } // namespace android

@@ -24,6 +24,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <string>
 #ifndef BINDER_DISABLE_BLOB
 #include <sys/mman.h>
 #endif // BINDER_DISABLE_BLOB
@@ -90,9 +92,6 @@ static size_t pad_size(size_t s) {
     }
     return PAD_SIZE_UNSAFE(s);
 }
-
-// Note: must be kept in sync with android/os/StrictMode.java's PENALTY_GATHER
-#define STRICT_MODE_PENALTY_GATHER (1 << 31)
 
 namespace android {
 
@@ -217,7 +216,7 @@ static int toRawFd(const std::variant<unique_fd, borrowed_fd>& v) {
     return std::visit([](const auto& fd) { return fd.get(); }, v);
 }
 
-Parcel::RpcFields::RpcFields(const sp<RpcSession>& session) : mSession(session) {
+Parcel::RpcFields::RpcFields(sp<RpcSession>&& session) : mSession(std::move(session)) {
     LOG_ALWAYS_FATAL_IF(mSession == nullptr);
 }
 
@@ -260,7 +259,7 @@ status_t Parcel::flattenBinder(const sp<IBinder>& binder) {
             status_t status = writeInt32(RpcFields::TYPE_BINDER); // non-null
             if (status != OK) return status;
             uint64_t address;
-            status = rpcFields->mSession->state()->onBinderLeaving(rpcFields->mSession, binder,
+            status = rpcFields->mSession->state()->onBinderLeaving(*rpcFields->mSession, binder,
                                                                    &address);
             if (status != OK) return status;
             status = writeUint64(address);
@@ -361,7 +360,17 @@ status_t Parcel::readPartialRpcObject(T* val) const {
 }
 
 status_t Parcel::readRpcObjectType(int32_t* objectType) const {
-    return readPartialRpcObject(objectType);
+    if (status_t status = readPartialRpcObject(objectType); status != OK) {
+        return status;
+    }
+    switch (*objectType) {
+        case RpcFields::TYPE_BINDER_NULL:
+        case RpcFields::TYPE_BINDER:
+        case RpcFields::TYPE_NATIVE_FILE_DESCRIPTOR:
+            return OK;
+        default:
+            return BAD_VALUE;
+    }
 }
 
 status_t Parcel::readRpcBinderAddress(uint64_t* addr) const {
@@ -374,14 +383,14 @@ status_t Parcel::readRpcFdIndex(int32_t* fdIndex) const {
 
 constexpr size_t Parcel::getRpcObjectSize(int32_t objectType) {
     switch (objectType) {
+        case RpcFields::TYPE_BINDER_NULL:
+            return sizeof(RpcFields::ObjectType);
         case RpcFields::TYPE_BINDER:
             return sizeof(RpcFields::ObjectType) + sizeof(uint64_t);
-            break;
         case RpcFields::TYPE_NATIVE_FILE_DESCRIPTOR:
             return sizeof(RpcFields::ObjectType) + sizeof(int32_t);
-            break;
         default:
-            LOG_ALWAYS_FATAL("Unknown RpcFields type: %" PRId32, objectType);
+            LOG_ALWAYS_FATAL("BUG: Unknown RpcFields type: %" PRId32, objectType);
     }
 }
 
@@ -420,7 +429,7 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
             if (binder == nullptr) {
                 if (rpcFields->mSendState == RpcFields::RpcSendState::RECEIVED) {
                     if (status_t status =
-                                rpcFields->mSession->state()->onBinderEntering(rpcFields->mSession,
+                                rpcFields->mSession->state()->onBinderEntering(*rpcFields->mSession,
                                                                                addr, &binder);
                         status != OK)
                         return status;
@@ -429,7 +438,7 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
 
                     if (status_t status =
                                 rpcFields->mSession->state()
-                                        ->flushExcessBinderRefs(rpcFields->mSession, addr, binder);
+                                        ->flushExcessBinderRefs(*rpcFields->mSession, addr, binder);
                         status != OK) {
                         return status;
                     }
@@ -787,7 +796,7 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
 
                     uint64_t leavingAddress;
                     if (status_t status =
-                                rpcFields->mSession->state()->onBinderLeaving(rpcFields->mSession,
+                                rpcFields->mSession->state()->onBinderLeaving(*rpcFields->mSession,
                                                                               binder,
                                                                               &leavingAddress);
                         status != OK) {
@@ -1068,11 +1077,11 @@ void Parcel::markForBinder(const sp<IBinder>& binder) {
     }
 }
 
-void Parcel::markForRpc(const sp<RpcSession>& session) {
+void Parcel::markForRpc(sp<RpcSession> session) {
     LOG_ALWAYS_FATAL_IF(mData != nullptr && mOwner == nullptr,
                         "format must be set before data is written OR on IPC data");
 
-    mVariantFields.emplace<RpcFields>(session);
+    mVariantFields.emplace<RpcFields>(std::move(session));
 }
 
 bool Parcel::isForRpc() const {
@@ -1124,7 +1133,7 @@ status_t Parcel::writeInterfaceToken(const char16_t* str, size_t len) {
     if (auto* kernelFields = maybeKernelFields()) {
 #ifdef BINDER_WITH_KERNEL_IPC
         const IPCThreadState* threadState = IPCThreadState::self();
-        writeInt32(threadState->getStrictModePolicy() | STRICT_MODE_PENALTY_GATHER);
+        writeInt32(threadState->getStrictModePolicy() | IPCThreadState::STRICT_MODE_PENALTY_GATHER);
         updateWorkSourceRequestHeaderPosition();
         writeInt32(threadState->shouldPropagateWorkSource() ? threadState->getCallingWorkSourceUid()
                                                             : IPCThreadState::kUnsetWorkSource);
@@ -1202,8 +1211,13 @@ bool Parcel::enforceInterface(const char16_t* interface,
             // Not only does disk/network usage not impact the caller, but
             // there's no way to communicate back violations anyway.
             threadState->setStrictModePolicy(0);
+            // Unsetting STRICT_MODE_BINDER_HINT_MAIN_THREAD as this is a one way call
+            // and cannot block the client's main thread.
+            threadState->setClientStrictModePolicy(
+                    strictPolicy & ~IPCThreadState::STRICT_MODE_BINDER_HINT_MAIN_THREAD);
         } else {
             threadState->setStrictModePolicy(strictPolicy);
+            threadState->setClientStrictModePolicy(strictPolicy);
         }
         // WorkSource.
         updateWorkSourceRequestHeaderPosition();
@@ -1215,8 +1229,9 @@ bool Parcel::enforceInterface(const char16_t* interface,
         // fuzzers skip this check, because it is for protecting the underlying ABI, but
         // we don't want it to reduce our coverage
         if (header != kHeader && !mServiceFuzzing) {
-            ALOGE("Expecting header 0x%x but found 0x%x. Mixing copies of libbinder?", kHeader,
-                  header);
+            ALOGE("Expecting header 0x%x but found 0x%x before position %zu. Mixing copies of "
+                  "libbinder?",
+                  kHeader, header, mDataPos);
             return false;
         }
 #else  // BINDER_WITH_KERNEL_IPC
@@ -1382,9 +1397,9 @@ restart_write:
     return nullptr;
 }
 
-status_t Parcel::writeUtf8AsUtf16(const std::string& str) {
-    const uint8_t* strData = (uint8_t*)str.data();
-    const size_t strLen= str.length();
+status_t Parcel::writeUtf8AsUtf16(std::string_view sv) {
+    const uint8_t* strData = (uint8_t*)sv.data();
+    const size_t strLen = sv.size();
     const ssize_t utf16Len = utf8_to_utf16_length(strData, strLen);
     if (utf16Len < 0 || utf16Len > std::numeric_limits<int32_t>::max()) {
         return BAD_VALUE;
@@ -1406,7 +1421,9 @@ status_t Parcel::writeUtf8AsUtf16(const std::string& str) {
     return NO_ERROR;
 }
 
-
+status_t Parcel::writeUtf8AsUtf16(const std::string& str) {
+    return writeUtf8AsUtf16(std::string_view(str));
+}
 status_t Parcel::writeUtf8AsUtf16(const std::optional<std::string>& str) { return writeData(str); }
 status_t Parcel::writeUtf8AsUtf16(const std::unique_ptr<std::string>& str) { return writeData(str); }
 
@@ -2980,7 +2997,7 @@ void Parcel::makeDangerousViewOf(Parcel* p) {
             }
         }
         status_t result =
-                rpcSetDataReference(rf->mSession, p->mData, p->mDataSize,
+                rpcSetDataReference(*rf->mSession, p->mData, p->mDataSize,
                                     rf->mObjectPositions.data(), rf->mObjectPositions.size(),
                                     std::move(fds), do_nothing_release_func);
         LOG_ALWAYS_FATAL_IF(result != OK, "Failed: %s", statusToString(result).c_str());
@@ -3081,13 +3098,11 @@ void Parcel::rpcSend() const {
 }
 
 status_t Parcel::rpcSetDataReference(
-        const sp<RpcSession>& session, const uint8_t* data, size_t dataSize,
-        const uint32_t* objectTable, size_t objectTableSize,
-        std::vector<std::variant<unique_fd, borrowed_fd>>&& ancillaryFds, release_func relFunc) {
+        RpcSession& session, const uint8_t* data, size_t dataSize, const uint32_t* objectTable,
+        size_t objectTableSize, std::vector<std::variant<unique_fd, borrowed_fd>>&& ancillaryFds,
+        release_func relFunc) {
     // this code uses 'mOwner == nullptr' to understand whether it owns memory
     LOG_ALWAYS_FATAL_IF(relFunc == nullptr, "must provide cleanup function");
-
-    LOG_ALWAYS_FATAL_IF(session == nullptr);
 
     for (size_t i = 0; i < objectTableSize; i++) {
         uint32_t minObjectEnd;
@@ -3100,13 +3115,13 @@ status_t Parcel::rpcSetDataReference(
                   " (parcel size is %zu). Terminating.",
                   objectTable[i], dataSize);
             relFunc(data, dataSize, nullptr, 0);
-            (void)session->shutdownAndWait(false);
+            (void)session.shutdownAndWait(false);
             return BAD_VALUE;
         }
     }
 
     freeData();
-    markForRpc(session);
+    markForRpc(sp<RpcSession>::fromExisting(&session));
 
     auto* rpcFields = maybeRpcFields();
     LOG_ALWAYS_FATAL_IF(rpcFields == nullptr); // guaranteed by markForRpc.
@@ -3130,7 +3145,7 @@ status_t Parcel::rpcSetDataReference(
     }
 
     // acquire and validate all objects
-    bool bindersInObjectPositions = session->getProtocolVersion() >=
+    bool bindersInObjectPositions = session.getProtocolVersion() >=
             RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS;
     size_t numFds = 0;
     for (uint32_t pos : rpcFields->mObjectPositions) {
@@ -3139,7 +3154,7 @@ status_t Parcel::rpcSetDataReference(
         if (status_t status = readRpcObjectType(&objectType); status != OK) {
             ALOGE("Failed to read object type: %s, pos: %" PRIu32 ". Terminating.",
                   statusToString(status).c_str(), pos);
-            (void)session->shutdownAndWait(false);
+            (void)session.shutdownAndWait(false);
             return status;
         }
 
@@ -3148,19 +3163,19 @@ status_t Parcel::rpcSetDataReference(
         } else if (objectType == RpcFields::TYPE_BINDER) {
             if (!bindersInObjectPositions) {
                 ALOGE("Binder objects should only be in object positions starting at protocol V2");
-                (void)session->shutdownAndWait(false);
+                (void)session.shutdownAndWait(false);
                 return BAD_VALUE;
             }
             mDataPos = pos;
             sp<IBinder> binder; // also held by mAcquiredEnteringBinders
             if (status_t status = readStrongBinder(&binder); status != OK) {
                 ALOGE("Failed to acquire binder: %s. Terminating.", statusToString(status).c_str());
-                (void)session->shutdownAndWait(false);
+                (void)session.shutdownAndWait(false);
                 return status;
             }
         } else {
             ALOGE("Unrecognized object type: %" PRId32 ". Terminating.", objectType);
-            (void)session->shutdownAndWait(false);
+            (void)session.shutdownAndWait(false);
             return BAD_VALUE;
         }
     }
@@ -3176,32 +3191,38 @@ status_t Parcel::rpcSetDataReference(
     return OK;
 }
 
-void Parcel::print(std::ostream& to, uint32_t /*flags*/) const {
-    to << "Parcel(";
+std::string Parcel::toString() const {
+    std::string res = "Parcel(";
 
     if (errorCheck() != NO_ERROR) {
         const status_t err = errorCheck();
-        to << "Error: " << (void*)(intptr_t)err << " \"" << strerror(-err) << "\"";
+        char buf[128];
+        snprintf(buf, sizeof(buf), "Error: %p \"%s\"", (void*)(intptr_t)err, strerror(-err));
+        res += buf;
     } else if (dataSize() > 0) {
-        const uint8_t* DATA = data();
-        to << "\t" << HexDump(DATA, dataSize());
+        res += "\t";
+        res += android::HexDump(data(), dataSize()).toString();
 #ifdef BINDER_WITH_KERNEL_IPC
         if (const auto* kernelFields = maybeKernelFields()) {
             const binder_size_t* OBJS = kernelFields->mObjects;
             const size_t N = objectsCount();
+            const uint8_t* DATA = data();
             for (size_t i = 0; i < N; i++) {
                 const flat_binder_object* flat =
                         reinterpret_cast<const flat_binder_object*>(DATA + OBJS[i]);
-                to << "Object #" << i << " @ " << (void*)OBJS[i] << ": "
-                   << TypeCode(flat->hdr.type & 0x7f7f7f00) << " = " << flat->binder;
+                char buf[128];
+                snprintf(buf, sizeof(buf), "Object #%zu @ %p: ", i, (void*)OBJS[i]);
+                res += buf;
+                res += android::TypeCode(flat->hdr.type & 0x7f7f7f00).toString();
+                res += " = " + std::to_string(flat->binder);
             }
         }
 #endif // BINDER_WITH_KERNEL_IPC
     } else {
-        to << "NULL";
+        res += "NULL";
     }
-
-    to << ")";
+    res += ")";
+    return res;
 }
 
 void Parcel::releaseObjects()
@@ -3391,7 +3412,9 @@ status_t Parcel::restartWrite(size_t desired)
         kernelFields->mHasFds = false;
         kernelFields->mFdsKnown = true;
     } else if (auto* rpcFields = maybeRpcFields()) {
-        *rpcFields = RpcFields(rpcFields->mSession);
+        rpcFields->mObjectPositions.clear();
+        rpcFields->mImpl.reset();
+        rpcFields->mSendState = RpcFields::RpcSendState::NOT_SENT;
     }
     mAllowFds = true;
 
@@ -3633,7 +3656,7 @@ status_t Parcel::truncateRpcObjects(size_t newObjectsSize) {
                 LOG_ALWAYS_FATAL_IF(readRpcBinderAddress(&addr) != OK,
                                     "Inconsistent acquisition state.");
                 if (status_t status =
-                            rpcFields->mSession->state()->cancelBinderLeaving(rpcFields->mSession,
+                            rpcFields->mSession->state()->cancelBinderLeaving(*rpcFields->mSession,
                                                                               addr);
                     status != OK) {
                     ALOGE("Unexpected failure releasing resources: %s",

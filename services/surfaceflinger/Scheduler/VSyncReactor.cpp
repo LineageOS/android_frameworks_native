@@ -53,15 +53,14 @@ VSyncReactor::~VSyncReactor() = default;
 bool VSyncReactor::updateTrackerWithSignaledFences() {
     bool timestampAccepted = true;
     for (auto it = mUnfiredFences.begin(); it != mUnfiredFences.end();) {
-        auto const time = FlagManager::getInstance().reset_model_flushes_fence()
-                ? (*it)->getSignalTime()
-                : (*it)->getCachedSignalTime();
+        auto const time = (*it)->getSignalTime();
         if (time == Fence::SIGNAL_TIME_PENDING) {
             it++;
         } else if (time == Fence::SIGNAL_TIME_INVALID) {
             it = mUnfiredFences.erase(it);
         } else {
-            timestampAccepted &= mTracker.addVsyncTimestamp(time);
+            timestampAccepted &=
+                    addVsyncTimestampLocked(time, VSyncTracker::VsyncTimeSource::PresentFence);
 
             it = mUnfiredFences.erase(it);
         }
@@ -95,7 +94,8 @@ bool VSyncReactor::addPresentFence(std::shared_ptr<FenceTime> fence) {
         }
         mUnfiredFences.push_back(std::move(fence));
     } else {
-        timestampAccepted &= mTracker.addVsyncTimestamp(signalTime);
+        timestampAccepted &=
+                addVsyncTimestampLocked(signalTime, VSyncTracker::VsyncTimeSource::PresentFence);
     }
 
     if (!timestampAccepted) {
@@ -120,9 +120,7 @@ void VSyncReactor::setIgnorePresentFencesInternal(bool ignore) {
 
 void VSyncReactor::updateIgnorePresentFencesInternal() {
     if (mExternalIgnoreFences || mInternalIgnoreFences) {
-        if (FlagManager::getInstance().reset_model_flushes_fence()) {
-            updateTrackerWithSignaledFences();
-        }
+        updateTrackerWithSignaledFences();
         mUnfiredFences.clear();
     }
 }
@@ -133,12 +131,18 @@ void VSyncReactor::startPeriodTransitionInternal(ftl::NonNull<DisplayModePtr> mo
     mModePtrTransitioningTo = modePtr.get();
     mMoreSamplesNeeded = true;
     setIgnorePresentFencesInternal(true);
+
+    if (!mDisplayModeId.has_value() || mDisplayModeId.value() != modePtr->getId()) {
+        mModeChangeInProgress = true;
+    }
+    mDisplayModeId = modePtr->getId();
 }
 
 void VSyncReactor::endPeriodTransition() {
     SFTRACE_FORMAT("%s %" PRIu64, __func__, mId.value);
     mModePtrTransitioningTo.reset();
     mPeriodConfirmationInProgress = false;
+    mModeChangeInProgress = false;
     mLastHwVsync.reset();
 }
 
@@ -169,7 +173,8 @@ bool VSyncReactor::periodConfirmed(nsecs_t vsync_timestamp, std::optional<nsecs_
         return true;
     }
 
-    if (!mLastHwVsync.get() && !HwcVsyncPeriod) {
+    auto const lastHwVsync = mLastHwVsync.get();
+    if (!lastHwVsync && !HwcVsyncPeriod) {
         return false;
     }
 
@@ -180,6 +185,9 @@ bool VSyncReactor::periodConfirmed(nsecs_t vsync_timestamp, std::optional<nsecs_
     if (mSupportKernelIdleTimer && !periodIsChanging) {
         // Clear out the Composer-provided period and use the allowance logic below
         HwcVsyncPeriod = {};
+        if (!lastHwVsync) {
+            return false;
+        }
     }
 
     auto const period = newPeriod ? newPeriod->ns() : mTracker.currentPeriod();
@@ -190,12 +198,12 @@ bool VSyncReactor::periodConfirmed(nsecs_t vsync_timestamp, std::optional<nsecs_
         return std::abs(*HwcVsyncPeriod - period) < allowance;
     }
 
-    auto const distance = vsync_timestamp - *mLastHwVsync.get();
+    auto const distance = vsync_timestamp - *lastHwVsync;
     return std::abs(distance - period) < allowance;
 }
 
 bool VSyncReactor::addHwVsyncTimestamp(nsecs_t timestamp, std::optional<nsecs_t> hwcVsyncPeriod,
-                                       bool* periodFlushed) {
+                                       bool* periodFlushed, VSyncTracker::VsyncTimeSource source) {
     assert(periodFlushed);
 
     std::lock_guard lock(mMutex);
@@ -206,11 +214,10 @@ bool VSyncReactor::addHwVsyncTimestamp(nsecs_t timestamp, std::optional<nsecs_t>
             *periodFlushed = true;
         }
 
-        if (mLastHwVsync.get() &&
-            (!FlagManager::getInstance().add_first_vsync_to_tracker() || !mLastHwVsync.isFirst())) {
-            mTracker.addVsyncTimestamp(*mLastHwVsync.get());
+        if (mLastHwVsync.get() && !mLastHwVsync.isFirst()) {
+            addVsyncTimestampLocked(*mLastHwVsync.get(), source);
         }
-        mTracker.addVsyncTimestamp(timestamp);
+        addVsyncTimestampLocked(timestamp, source);
 
         endPeriodTransition();
         mMoreSamplesNeeded = mTracker.needsMoreSamples();
@@ -218,15 +225,15 @@ bool VSyncReactor::addHwVsyncTimestamp(nsecs_t timestamp, std::optional<nsecs_t>
         SFTRACE_FORMAT("VSR %" PRIu64 ": still confirming period", mId.value);
         mLastHwVsync.set(timestamp);
         // Add the first vsync callback to the tracker to be based on a fresh vsync
-        if (FlagManager::getInstance().add_first_vsync_to_tracker() && mLastHwVsync.isFirst()) {
-            mTracker.addVsyncTimestamp(*mLastHwVsync.get());
+        if (mLastHwVsync.isFirst()) {
+            addVsyncTimestampLocked(*mLastHwVsync.get(), source);
         }
         mMoreSamplesNeeded = true;
         *periodFlushed = false;
     } else {
         SFTRACE_FORMAT("VSR %" PRIu64 ": adding sample", mId.value);
         *periodFlushed = false;
-        mTracker.addVsyncTimestamp(timestamp);
+        addVsyncTimestampLocked(timestamp, source);
         mMoreSamplesNeeded = mTracker.needsMoreSamples();
     }
 
@@ -250,6 +257,21 @@ void VSyncReactor::resetModel() {
     std::lock_guard lock(mMutex);
     updateTrackerWithSignaledFences();
     mTracker.resetModel();
+}
+
+void VSyncReactor::reportModelAccuracyMetric(VSyncTracker::ModelAccuracy accuracy,
+                                             VSyncTracker::VsyncTimeSource source,
+                                             bool accepted) const {
+    const ModelAccuracyMetric metric = {accuracy, source, isModeChangeInProgress(), accepted};
+    SFTRACE_FORMAT(VSYNC_PREDICTION_ERROR_REPORT ": %s", metric.to_string().c_str());
+}
+
+bool VSyncReactor::addVsyncTimestampLocked(nsecs_t timestamp,
+                                           VSyncTracker::VsyncTimeSource source) {
+    const auto accuracy = mTracker.getModelAccuracy(timestamp);
+    const bool accepted = mTracker.addVsyncTimestamp(timestamp);
+    reportModelAccuracyMetric(accuracy, source, accepted);
+    return accepted;
 }
 
 void VSyncReactor::dump(std::string& result) const {

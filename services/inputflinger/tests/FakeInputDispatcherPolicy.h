@@ -36,6 +36,7 @@
 #include <android-base/thread_annotations.h>
 #include <binder/IBinder.h>
 #include <dispatcher/Entry.h>
+#include <gmock/gmock.h>
 #include <gui/PidUid.h>
 #include <gui/WindowInfo.h>
 #include <input/BlockingQueue.h>
@@ -66,6 +67,28 @@ public:
         }
     };
 
+    struct PreNoFocusedWindowAnrResult {
+        std::shared_ptr<InputApplicationHandle> appHandle;
+        int32_t eventId;
+        std::chrono::milliseconds elapsedDuration;
+        std::chrono::milliseconds timeoutDuration;
+    };
+
+    struct PreWindowUnresponsiveResult {
+        sp<IBinder> token;
+        std::optional<gui::Pid> pid;
+        int32_t eventId;
+        std::chrono::milliseconds elapsedDuration;
+        std::chrono::milliseconds timeoutDuration;
+    };
+
+    struct DropEvent {
+        sp<IBinder> token;
+        vec2 location;
+        vec2 rawLocation;
+        int32_t metaState;
+    };
+
     void assertFilterInputEventWasCalled(const NotifyKeyArgs& args);
     void assertFilterInputEventWasCalled(const NotifyMotionArgs& args, vec2 point);
     void assertFilterInputEventWasNotCalled();
@@ -84,6 +107,18 @@ public:
     void assertNotifyWindowUnresponsiveWasCalled(std::chrono::nanoseconds timeout,
                                                  const sp<IBinder>& expectedToken,
                                                  std::optional<gui::Pid> expectedPid);
+    void assertNotifyPreNoFocusedWindowAnrWasCalled(
+            std::chrono::nanoseconds waitDuration, std::chrono::milliseconds expectedTimeout,
+            const std::shared_ptr<InputApplicationHandle>& expectedApplication);
+    void assertNotifyPreNoFocusedWindowAnrWasNotCalled(std::chrono::nanoseconds timeout);
+
+    void assertNotifyPreWindowUnresponsiveWasCalled(std::chrono::nanoseconds waitDuration,
+                                                    const sp<gui::WindowInfoHandle>& window);
+    void assertNotifyPreWindowUnresponsiveWasCalled(std::chrono::nanoseconds waitDuration,
+                                                    const sp<IBinder>& expectedToken,
+                                                    std::optional<gui::Pid> expectedPid);
+    void assertNotifyPreWindowUnresponsiveWasNotCalled(std::chrono::nanoseconds timeout);
+
     /** Wrap call with ASSERT_NO_FATAL_FAILURE() to ensure the return value is valid. */
     sp<IBinder> getUnresponsiveWindowToken(std::chrono::nanoseconds timeout);
     void assertNotifyWindowResponsiveWasCalled(const sp<IBinder>& expectedToken,
@@ -94,8 +129,9 @@ public:
     PointerCaptureRequest assertSetPointerCaptureCalled(const sp<gui::WindowInfoHandle>& window,
                                                         PointerCaptureMode mode);
     void assertSetPointerCaptureNotCalled();
-    void assertDropTargetEquals(const InputDispatcherInterface& dispatcher,
-                                const sp<IBinder>& targetToken);
+    void assertNotifyDropWindowWasCalled(const InputDispatcherInterface& dispatcher,
+                                         const sp<IBinder>& targetToken, vec2 location,
+                                         vec2 rawLocation, int32_t metaState);
     void assertNotifyInputChannelBrokenWasCalled(const sp<IBinder>& token);
     std::chrono::nanoseconds getKeyWaitingForEventsTimeout() override;
     void setStaleEventTimeout(std::chrono::nanoseconds timeout);
@@ -119,6 +155,9 @@ public:
      */
     void setInterceptKeyBeforeDispatchingResult(
             std::variant<nsecs_t, inputdispatcher::KeyEntry::InterceptKeyResult> result);
+    void assertInterceptKeyPolicyFlags(uint32_t expectedFlags);
+    void assertInterceptMotionPolicyFlags(uint32_t expectedFlags);
+    void assertInterceptMotionBeforeQueueingNotCalled();
     void assertFocusedDisplayNotified(ui::LogicalDisplayId expectedDisplay);
     void assertKeyConsumedByPolicy(const ::testing::Matcher<KeyEvent>& matcher);
     void assertNoKeysConsumedByPolicy();
@@ -143,8 +182,16 @@ private:
     std::queue<sp<IBinder>> mBrokenInputChannels GUARDED_BY(mLock);
     std::condition_variable mNotifyInputChannelBroken;
 
-    sp<IBinder> mDropTargetWindowToken GUARDED_BY(mLock);
-    bool mNotifyDropWindowWasCalled GUARDED_BY(mLock) = false;
+    // ANR pre-anr handling
+    std::queue<PreNoFocusedWindowAnrResult> mPreNoFocusedWindowAnrs GUARDED_BY(mLock);
+    std::condition_variable mNotifyPreNoFocusedWindowAnr;
+
+    std::queue<PreWindowUnresponsiveResult> mPreWindowUnresponsives GUARDED_BY(mLock);
+    std::condition_variable mNotifyPreWindowUnresponsive;
+
+    // Drag and drop
+    std::queue<DropEvent> mDropEvents GUARDED_BY(mLock);
+    std::condition_variable mNotifyDropWindow;
 
     std::condition_variable mNotifyUserActivity;
     std::queue<UserActivityPokeEvent> mUserActivityPokeEvents;
@@ -156,6 +203,11 @@ private:
     BlockingQueue<KeyEvent> mKeysConsumedByPolicy;
 
     BlockingQueue<std::pair<int32_t /*deviceId*/, std::set<gui::Uid>>> mNotifiedInteractions;
+
+    std::queue<uint32_t> mInterceptKeyPolicyFlags GUARDED_BY(mLock);
+    std::queue<uint32_t> mInterceptMotionPolicyFlags GUARDED_BY(mLock);
+    std::condition_variable mNotifyInterceptKey;
+    std::condition_variable mNotifyInterceptMotion;
 
     std::condition_variable mNotifyUnhandledKey;
     std::queue<int32_t> mReportedUnhandledKeycodes GUARDED_BY(mLock);
@@ -178,23 +230,34 @@ private:
             REQUIRES(mLock);
 
     void notifyWindowUnresponsive(const sp<IBinder>& connectionToken, std::optional<gui::Pid> pid,
-                                  const std::string&) override;
+                                  const std::string&, int32_t eventId, nsecs_t eventTime,
+                                  std::chrono::milliseconds timeoutDuration) override;
     void notifyWindowResponsive(const sp<IBinder>& connectionToken,
                                 std::optional<gui::Pid> pid) override;
-    void notifyNoFocusedWindowAnr(
-            const std::shared_ptr<InputApplicationHandle>& applicationHandle) override;
+    void notifyNoFocusedWindowAnr(const std::shared_ptr<InputApplicationHandle>& applicationHandle,
+                                  int32_t eventId, nsecs_t eventTime,
+                                  std::chrono::milliseconds timeoutDuration) override;
+    void notifyPreNoFocusedWindowAnr(
+            const std::shared_ptr<InputApplicationHandle>& inputApplicationHandle, int32_t eventId,
+            std::chrono::milliseconds elapsedDuration,
+            std::chrono::milliseconds timeoutDuration) override;
+    void notifyPreWindowUnresponsive(const sp<IBinder>& token, std::optional<gui::Pid> pid,
+                                     int32_t eventId, std::chrono::milliseconds elapsedMs,
+                                     std::chrono::milliseconds timeoutDuration) override;
+
     void notifyInputChannelBroken(const sp<IBinder>& connectionToken) override;
     void notifyFocusChanged(const sp<IBinder>&, const sp<IBinder>&) override;
-    void notifySensorEvent(int32_t deviceId, InputDeviceSensorType sensorType,
+    void notifySensorEvent(DeviceId deviceId, InputDeviceSensorType sensorType,
                            InputDeviceSensorAccuracy accuracy, nsecs_t timestamp,
                            const std::vector<float>& values) override;
-    void notifySensorAccuracy(int deviceId, InputDeviceSensorType sensorType,
+    void notifySensorAccuracy(DeviceId deviceId, InputDeviceSensorType sensorType,
                               InputDeviceSensorAccuracy accuracy) override;
-    void notifyVibratorState(int32_t deviceId, bool isOn) override;
+    void notifyVibratorState(DeviceId deviceId, bool isOn) override;
     bool filterInputEvent(const InputEvent& inputEvent, uint32_t policyFlags) override;
-    void interceptKeyBeforeQueueing(const KeyEvent& inputEvent, uint32_t&) override;
-    void interceptMotionBeforeQueueing(ui::LogicalDisplayId, uint32_t, int32_t, nsecs_t,
-                                       uint32_t&) override;
+    void interceptKeyBeforeQueueing(const KeyEvent& inputEvent, uint32_t& policyFlags) override;
+    void interceptMotionBeforeQueueing(ui::LogicalDisplayId displayId, uint32_t source,
+                                       int32_t action, nsecs_t when,
+                                       uint32_t& policyFlags) override;
     std::variant<nsecs_t, inputdispatcher::KeyEntry::InterceptKeyResult>
     interceptKeyBeforeDispatching(const sp<IBinder>&, const KeyEvent&, uint32_t) override;
     std::optional<KeyEvent> dispatchUnhandledKey(const sp<IBinder>&, const KeyEvent& event,
@@ -206,7 +269,8 @@ private:
     bool isStaleEvent(nsecs_t currentTime, nsecs_t eventTime) override;
     void onPointerDownOutsideFocus(const sp<IBinder>& newToken) override;
     void setPointerCapture(const PointerCaptureRequest& request) override;
-    void notifyDropWindow(const sp<IBinder>& token, float x, float y) override;
+    void notifyDropWindow(const sp<IBinder>& token, vec2 location, vec2 rawLocation,
+                          int32_t metaState) override;
     void notifyDeviceInteraction(int32_t deviceId, nsecs_t timestamp,
                                  const std::set<gui::Uid>& uids) override;
     void notifyFocusedDisplayChanged(ui::LogicalDisplayId displayId) override;

@@ -119,7 +119,7 @@ status_t KeyMap::loadKeyLayout(const InputDeviceIdentifier& deviceIdentifier,
     }
 
     base::Result<std::shared_ptr<KeyLayoutMap>> ret = KeyLayoutMap::load(path);
-    if (ret.ok()) {
+    if (ret.has_value()) {
         keyLayoutMap = *ret;
         keyLayoutFile = path;
         return OK;
@@ -133,7 +133,7 @@ status_t KeyMap::loadKeyLayout(const InputDeviceIdentifier& deviceIdentifier,
                                                                           KEY_LAYOUT,
                                                                   "_fallback"));
     ret = KeyLayoutMap::load(fallbackPath);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret.error().code();
     }
     keyLayoutMap = *ret;
@@ -151,7 +151,7 @@ status_t KeyMap::loadKeyCharacterMap(const InputDeviceIdentifier& deviceIdentifi
 
     base::Result<std::shared_ptr<KeyCharacterMap>> ret =
             KeyCharacterMap::load(path, KeyCharacterMap::Format::BASE);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret.error().code();
     }
     keyCharacterMap = *ret;

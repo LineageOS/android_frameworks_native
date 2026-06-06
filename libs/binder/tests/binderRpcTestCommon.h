@@ -31,6 +31,7 @@
 #include <binder/RpcThreads.h>
 #include <binder/RpcTransport.h>
 #include <binder/RpcTransportRaw.h>
+#include <log/log.h>
 #include <unistd.h>
 #include <cinttypes>
 #include <string>
@@ -321,6 +322,7 @@ public:
 class MyBinderRpcTestBase : public BnBinderRpcTest {
 public:
     int port = 0;
+    int mClientUid = -1;
 
     Status sendString(const std::string& str) override {
         (void)str;
@@ -340,7 +342,7 @@ public:
     }
     Status pingMe(const sp<IBinder>& binder, int32_t* out) override {
         if (binder == nullptr) {
-            std::cout << "Received null binder!" << std::endl;
+            ALOGE("Received null binder!");
             return Status::fromExceptionCode(Status::EX_NULL_POINTER);
         }
         *out = binder->pingBinder();
@@ -352,6 +354,11 @@ public:
     }
     Status repeatBytes(const std::vector<uint8_t>& bytes, std::vector<uint8_t>* out) override {
         *out = bytes;
+        return Status::ok();
+    }
+    Status repeatStrings(const std::vector<std::string>& strings,
+                         std::vector<std::string>* out) override {
+        *out = strings;
         return Status::ok();
     }
     static sp<IBinder> mHeldBinder;
@@ -494,6 +501,8 @@ public:
     }
 
     Status blockingRecvInt(int* /*n*/) override { return Status::fromStatusT(UNKNOWN_TRANSACTION); }
+
+    Status getClientUid(int* /*uid*/) override { return Status::fromStatusT(UNKNOWN_TRANSACTION); }
 };
 
 } // namespace android

@@ -17,9 +17,11 @@
 #pragma once
 
 #include <com_android_input_flags.h>
+#include <expected>
+#include <flat_map>
 
 #include "AnrTracker.h"
-#include "CancelationOptions.h"
+#include "CancellationOptions.h"
 #include "DragState.h"
 #include "Entry.h"
 #include "FocusResolver.h"
@@ -30,8 +32,6 @@
 #include "InputTarget.h"
 #include "InputThread.h"
 #include "InputTracingBackendInterface.h"
-#include "LatencyAggregator.h"
-#include "LatencyAggregatorWithHistograms.h"
 #include "LatencyTracker.h"
 #include "Monitor.h"
 #include "TouchState.h"
@@ -44,6 +44,7 @@
 #include <gui/WindowInfosUpdate.h>
 #include <input/Input.h>
 #include <input/InputTransport.h>
+#include <jni.h>
 #include <limits.h>
 #include <powermanager/PowerManager.h>
 #include <stddef.h>
@@ -53,8 +54,10 @@
 #include <utils/Timers.h>
 #include <utils/threads.h>
 #include <bitset>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <flat_set>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -90,9 +93,9 @@ public:
 
     explicit InputDispatcher(InputDispatcherPolicyInterface&,
                              std::shared_ptr<input_trace::InputTracingBackendInterface>,
-                             JNIEnv* env);
+                             JavaVM* vm);
     // Creates a dispatcher without tracing. Used in some tests.
-    explicit InputDispatcher(InputDispatcherPolicyInterface& policy, JNIEnv* env);
+    explicit InputDispatcher(InputDispatcherPolicyInterface& policy, JavaVM* vm);
     ~InputDispatcher() override;
 
     void dump(std::string& dump) const override;
@@ -102,6 +105,8 @@ public:
     status_t stop() override;
 
     void notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) override;
+    void notifyWindowInfos(const NotifyWindowInfosArgs& args) override;
+    void notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) override;
     void notifyKey(const NotifyKeyArgs& args) override;
     void notifyMotion(const NotifyMotionArgs& args) override;
     void notifySwitch(const NotifySwitchArgs& args) override;
@@ -113,7 +118,7 @@ public:
     android::os::InputEventInjectionResult injectInputEvent(
             const InputEvent* event, std::optional<gui::Uid> targetUid,
             android::os::InputEventInjectionSync syncMode, std::chrono::milliseconds timeout,
-            uint32_t policyFlags) override;
+            uint32_t rawPolicyFlags) override;
 
     std::unique_ptr<VerifiedInputEvent> verifyInputEvent(const InputEvent& event) override;
 
@@ -132,12 +137,16 @@ public:
                               bool isDragDrop, bool transferEntireGesture) override;
     bool transferTouchOnDisplay(const sp<IBinder>& destChannelToken,
                                 ui::LogicalDisplayId displayId) override;
+    bool waitForWindow(const sp<IBinder>& windowToken,
+                       std::chrono::nanoseconds timeout) const override;
 
     base::Result<std::unique_ptr<InputChannel>> createInputChannel(
             const std::string& name) override;
     void setFocusedWindow(const android::gui::FocusRequest&) override;
     base::Result<std::unique_ptr<InputChannel>> createFocusInputMonitor(
-            ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid) override;
+            ui::LogicalDisplayId displayId, const std::string& name, gui::Pid pid,
+            std::chrono::nanoseconds timeout) override;
+
     status_t removeInputChannel(const sp<IBinder>& connectionToken) override;
     status_t pilferPointers(const sp<IBinder>& token) override;
     void requestPointerCapture(const sp<IBinder>& windowToken, PointerCaptureMode mode) override;
@@ -154,9 +163,6 @@ public:
 
     void cancelCurrentTouch() override;
 
-    // Public to allow tests to verify that a Monitor can get ANR.
-    void setMonitorDispatchingTimeoutForTest(std::chrono::nanoseconds timeout);
-
     void setKeyRepeatConfiguration(std::chrono::nanoseconds timeout, std::chrono::nanoseconds delay,
                                    bool keyRepeatEnabled) override;
 
@@ -166,6 +172,8 @@ public:
     void setInputMethodConnectionIsActive(bool isActive) override;
 
     void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph) override;
+
+    void setNonInteractiveDisplays(const std::flat_set<ui::LogicalDisplayId>& displayIds) override;
 
 private:
     enum class DropReason {
@@ -177,7 +185,7 @@ private:
         NO_POINTER_CAPTURE,
     };
 
-    JNIEnv* mJniEnv;
+    JavaVM* mVm;
     std::unique_ptr<InputThread> mThread;
 
     InputDispatcherPolicyInterface& mPolicy;
@@ -187,13 +195,13 @@ private:
 
     std::condition_variable mDispatcherIsAlive;
     mutable std::condition_variable mDispatcherEnteredIdle;
+    mutable std::condition_variable mWindowInfosCondition;
 
     // Input event tracer. The tracer will only exist on builds where input tracing is allowed.
     std::unique_ptr<trace::InputTracerInterface> mTracer GUARDED_BY(mLock);
 
     sp<Looper> mLooper;
 
-    std::shared_ptr<const EventEntry> mPendingEvent GUARDED_BY(mLock);
     std::deque<std::shared_ptr<const EventEntry>> mInboundQueue GUARDED_BY(mLock);
     std::deque<std::shared_ptr<const EventEntry>> mRecentQueue GUARDED_BY(mLock);
 
@@ -242,6 +250,9 @@ private:
 
         // Find a monitor pid by the provided token.
         std::optional<gui::Pid> findMonitorPidByToken(const sp<IBinder>& token) const;
+        // Find a monitor timeout by the provided token.
+        std::optional<std::chrono::nanoseconds> findMonitorTimeoutByToken(
+                const sp<IBinder>& token) const;
         void forEachMonitorConnection(
                 std::function<void(const std::shared_ptr<Connection>&)> f) const;
         void forEachMonitorConnection(
@@ -251,6 +262,7 @@ private:
         void createFocusInputMonitor(ui::LogicalDisplayId displayId,
                                      std::unique_ptr<InputChannel>&& inputChannel,
                                      const IdGenerator& idGenerator, gui::Pid pid,
+                                     std::chrono::nanoseconds timeout,
                                      std::function<int(int)> callback);
 
         status_t removeConnection(const std::shared_ptr<Connection>& connection);
@@ -269,7 +281,7 @@ private:
 
         // Input channels that will receive a copy of all non-pointer input events sent to the
         // focused window on the provided display.
-        std::unordered_map<ui::LogicalDisplayId, std::vector<Monitor>> mFocusInputMonitorsByDisplay;
+        std::flat_map<ui::LogicalDisplayId, std::vector<Monitor>> mFocusInputMonitorsByDisplay;
 
         void removeMonitorChannel(const sp<IBinder>& connectionToken);
     };
@@ -292,11 +304,15 @@ private:
 
         void setDisplayInfos(const std::vector<android::gui::DisplayInfo>& displayInfos);
 
+        bool hasDisplay(ui::LogicalDisplayId displayId) const;
+
         void removeDisplay(ui::LogicalDisplayId displayId);
 
         void setMaximumObscuringOpacityForTouch(float opacity);
 
         void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph);
+
+        std::vector<ui::LogicalDisplayId> getDisplaysInTopology() const;
 
         // Get a reference to window handles by display, return an empty vector if not found.
         const std::vector<sp<android::gui::WindowInfoHandle>>& getWindowHandlesForDisplay(
@@ -370,11 +386,9 @@ private:
         sp<android::gui::WindowInfoHandle> findWindowHandleOnDisplay(
                 const sp<IBinder>& windowHandleToken, ui::LogicalDisplayId displayId) const;
 
-        std::unordered_map<ui::LogicalDisplayId /*displayId*/,
-                           std::vector<sp<android::gui::WindowInfoHandle>>>
+        std::flat_map<ui::LogicalDisplayId, std::vector<sp<android::gui::WindowInfoHandle>>>
                 mWindowHandlesByDisplay;
-        std::unordered_map<ui::LogicalDisplayId /*displayId*/, android::gui::DisplayInfo>
-                mDisplayInfos;
+        std::flat_map<ui::LogicalDisplayId, android::gui::DisplayInfo> mDisplayInfos;
         float mMaximumObscuringOpacityForTouch{1.0f};
 
         // Topology is initialized with default-constructed value, which is an empty topology until
@@ -405,7 +419,7 @@ private:
                                     std::function<void()> dump,
                                     std::vector<InputTarget>& inputTargets);
 
-        base::Result<std::vector<InputTarget>, android::os::InputEventInjectionResult>
+        std::expected<std::vector<InputTarget>, android::os::InputEventInjectionResult>
         findTouchedWindowTargets(nsecs_t currentTime, const MotionEntry& entry,
                                  const sp<android::gui::WindowInfoHandle> dragWindow,
                                  std::function<void(const MotionEntry&)> addDragEvent,
@@ -414,7 +428,7 @@ private:
         sp<android::gui::WindowInfoHandle> findTouchedForegroundWindow(
                 ui::LogicalDisplayId displayId) const;
 
-        bool hasTouchingOrHoveringPointers(ui::LogicalDisplayId displayId, int32_t deviceId) const;
+        bool hasTouchingOrHoveringPointers(ui::LogicalDisplayId displayId, DeviceId deviceId) const;
 
         bool isPointerInWindow(const sp<android::IBinder>& token, ui::LogicalDisplayId displayId,
                                DeviceId deviceId, int32_t pointerId) const;
@@ -432,8 +446,8 @@ private:
         std::string dump() const;
 
         // Updates the touchState for display from WindowInfo,
-        // returns list of CancelationOptions for every cancelled touch
-        std::list<CancelationOptions> updateFromWindowInfo(
+        // returns list of CancellationOptions for every cancelled touch
+        std::list<CancellationOptions> updateFromWindowInfo(
                 ui::LogicalDisplayId displayId,
                 const std::unique_ptr<trace::EventTrackerInterface>& traceTracker);
 
@@ -443,26 +457,26 @@ private:
         // pointers, list of cancelled windows and pointers on successful transfer.
         std::optional<
                 std::tuple<sp<gui::WindowInfoHandle>, DeviceId, std::vector<PointerProperties>,
-                           std::list<CancelationOptions>, std::list<PointerDownArgs>>>
+                           std::list<CancellationOptions>, std::list<PointerDownArgs>>>
         transferTouchGesture(const sp<IBinder>& fromToken, const sp<IBinder>& toToken,
                              bool transferEntireGesture,
                              const std::unique_ptr<trace::EventTrackerInterface>& traceTracker);
 
-        base::Result<std::list<CancelationOptions>, status_t> pilferPointers(
+        base::Result<std::list<CancellationOptions>, status_t> pilferPointers(
                 const sp<IBinder>& token, const Connection& requestingConnection,
                 const std::unique_ptr<trace::EventTrackerInterface>& traceTracker);
 
         void clear();
 
     private:
-        std::unordered_map<ui::LogicalDisplayId, TouchState> mTouchStatesByDisplay;
+        std::flat_map<ui::LogicalDisplayId, TouchState> mTouchStatesByDisplay;
 
         // As there can be only one CursorState per topology group, we will treat all displays in
         // the topology as one connected display-group. These will be identified by
         // DisplayTopologyGraph::primaryDisplayId.
         // Cursor on the any of the displays that are not part of the topology will be identified by
         // the displayId similar to mTouchStatesByDisplay.
-        std::unordered_map<ui::LogicalDisplayId, TouchState> mCursorStateByDisplay;
+        std::flat_map<ui::LogicalDisplayId, TouchState> mCursorStateByDisplay;
 
         // The supplied lambda is invoked for each touch and cursor state of the display.
         // The function iterates until the lambda returns true, effectively performing a 'break'
@@ -483,7 +497,8 @@ private:
         std::optional<std::tuple<TouchState&, TouchedWindow&, ui::LogicalDisplayId>>
         findTouchStateWindowAndDisplay(const sp<IBinder>& token);
 
-        std::pair<std::list<CancelationOptions>, std::list<PointerDownArgs>> transferWallpaperTouch(
+        std::pair<std::list<CancellationOptions>, std::list<PointerDownArgs>>
+        transferWallpaperTouch(
                 const sp<gui::WindowInfoHandle> fromWindowHandle,
                 const sp<gui::WindowInfoHandle> toWindowHandle, TouchState& state,
                 DeviceId deviceId, const std::vector<PointerProperties>& pointers,
@@ -505,11 +520,11 @@ private:
         // and false otherwise.
         bool isStylusActiveInDisplay(ui::LogicalDisplayId displayId) const;
 
-        std::list<CancelationOptions> eraseRemovedWindowsFromWindowInfo(
+        std::list<CancellationOptions> eraseRemovedWindowsFromWindowInfo(
                 TouchState& state, ui::LogicalDisplayId displayId,
                 const std::unique_ptr<trace::EventTrackerInterface>& traceTracker);
 
-        std::list<CancelationOptions> updateHoveringStateFromWindowInfo(
+        std::list<CancellationOptions> updateHoveringStateFromWindowInfo(
                 TouchState& state, ui::LogicalDisplayId displayId,
                 const std::unique_ptr<trace::EventTrackerInterface>& traceTracker);
 
@@ -564,7 +579,8 @@ private:
                                  const std::string& reason) REQUIRES(mLock);
     // Enqueues a drag event.
     void enqueueDragEventLocked(const sp<android::gui::WindowInfoHandle>& windowToken,
-                                bool isExiting, const int32_t rawX, const int32_t rawY)
+                                bool isExiting, const int32_t rawX, const int32_t rawY,
+                                const uint32_t inputSource, const int32_t metaState)
             REQUIRES(mLock);
 
     // Adds an event to a queue of recent events for debugging purposes.
@@ -594,7 +610,7 @@ private:
                                                 const ui::Transform& injectedTransform) const
             REQUIRES(mLock);
     // Per-display correction of injected events
-    std::map<android::ui::LogicalDisplayId, InputVerifier> mInputFilterVerifiersByDisplay
+    std::flat_map<android::ui::LogicalDisplayId, InputVerifier> mInputFilterVerifiersByDisplay
             GUARDED_BY(mLock);
     std::condition_variable mInjectionSyncFinished;
     void incrementPendingForegroundDispatches(const EventEntry& entry);
@@ -607,6 +623,11 @@ private:
     } mKeyRepeatState GUARDED_BY(mLock);
 
     void resetKeyRepeatLocked() REQUIRES(mLock);
+    /**
+     * If a key is being repeated, synthesize the repeat and place it into the inbound queue
+     * for processing. Return the time at which the dispatcher should wake up next.
+     */
+    nsecs_t processKeyRepeatLocked(nsecs_t currentTime) REQUIRES(mLock);
     std::shared_ptr<KeyEntry> synthesizeKeyRepeatLocked(nsecs_t currentTime) REQUIRES(mLock);
 
     // Deferred command processing.
@@ -614,13 +635,17 @@ private:
     bool runCommandsLockedInterruptable() REQUIRES(mLock);
     void postCommandLocked(Command&& command) REQUIRES(mLock);
 
-    // The dispatching timeout to use for Monitors.
-    std::chrono::nanoseconds mMonitorDispatchingTimeout GUARDED_BY(mLock);
+    nsecs_t processPreAnrsLocked() REQUIRES(mLock);
 
     nsecs_t processAnrsLocked() REQUIRES(mLock);
+
+    nsecs_t processConnectionPreAnrsLocked() REQUIRES(mLock);
+
     void processLatencyStatisticsLocked() REQUIRES(mLock);
     std::chrono::nanoseconds getDispatchingTimeoutLocked(
             const std::shared_ptr<Connection>& connection) REQUIRES(mLock);
+    std::optional<gui::Pid> getReportedPidLocked(const Connection& connection) const
+            REQUIRES(mLock);
 
     // Input filter processing.
     bool shouldSendKeyToInputFilterLocked(const NotifyKeyArgs& args) REQUIRES(mLock);
@@ -628,7 +653,6 @@ private:
 
     // Inbound event processing.
     void drainInboundQueueLocked() REQUIRES(mLock);
-    void releasePendingEventLocked() REQUIRES(mLock);
     void releaseInboundEventLocked(std::shared_ptr<const EventEntry> entry) REQUIRES(mLock);
 
     // Dispatch state.
@@ -639,30 +663,33 @@ private:
     // This map is not really needed, but it helps a lot with debugging (dumpsys input).
     // In the java layer, touch mode states are spread across multiple DisplayContent objects,
     // making harder to snapshot and retrieve them.
-    std::map<ui::LogicalDisplayId /*displayId*/, bool /*inTouchMode*/> mTouchModePerDisplay
+    std::flat_map<ui::LogicalDisplayId, uint8_t /*inTouchMode*/> mTouchModePerDisplay
             GUARDED_BY(mLock);
 
-    class DispatcherWindowListener : public gui::WindowInfosListener {
-    public:
-        explicit DispatcherWindowListener(InputDispatcher& dispatcher) : mDispatcher(dispatcher){};
-        void onWindowInfosChanged(const gui::WindowInfosUpdate&) override;
-
-    private:
-        InputDispatcher& mDispatcher;
-    };
-    sp<gui::WindowInfosListener> mWindowInfoListener;
-
     void setInputWindowsLocked(
-            const std::vector<sp<android::gui::WindowInfoHandle>>& inputWindowHandles,
-            ui::LogicalDisplayId displayId) REQUIRES(mLock);
+            const std::flat_map<ui::LogicalDisplayId,
+                                std::vector<sp<android::gui::WindowInfoHandle>>>& handlesPerDisplay)
+            REQUIRES(mLock);
 
     sp<android::gui::WindowInfoHandle> getFocusedWindowHandleLocked(
             ui::LogicalDisplayId displayId) const REQUIRES(mLock);
 
-    // Returns all the input targets (with their respective input channels) from the window handles
-    // passed as argument.
+    // TODO: Rename this function to "getVisibleInputTargetsFromWindowHandlesLocked"
+    // Returns all the input targets (with their respective input channels) from the window
+    // handles passed as argument.
     std::vector<InputTarget> getInputTargetsFromWindowHandlesLocked(
-            const std::vector<sp<android::gui::WindowInfoHandle>>& windowHandles) const
+            const std::vector<sp<android::gui::WindowInfoHandle>>& windowHandles,
+            bool inTouchMode) const REQUIRES(mLock);
+
+    void dispatchTouchModeToNewlyVisibleWindowsLocked(
+            ui::LogicalDisplayId displayId,
+            const std::vector<sp<android::gui::WindowInfoHandle>>& oldWindowHandles,
+            const std::vector<sp<android::gui::WindowInfoHandle>>& newWindowHandles)
+            REQUIRES(mLock);
+
+    std::vector<sp<IBinder>> computeNewlyVisibleWindowsLocked(
+            const std::vector<sp<android::gui::WindowInfoHandle>>& oldWindowHandles,
+            const std::vector<sp<android::gui::WindowInfoHandle>>& newWindowHandles) const
             REQUIRES(mLock);
 
     /*
@@ -672,13 +699,15 @@ private:
             const std::vector<sp<android::gui::WindowInfoHandle>>& inputWindowHandles,
             ui::LogicalDisplayId displayId) REQUIRES(mLock);
 
+    void cancelDragOnDisplaysLocked(const std::vector<ui::LogicalDisplayId>& displays)
+            REQUIRES(mLock);
     std::unique_ptr<DragState> mDragState GUARDED_BY(mLock);
 
     void setFocusedApplicationLocked(
             ui::LogicalDisplayId displayId,
             const std::shared_ptr<InputApplicationHandle>& inputApplicationHandle) REQUIRES(mLock);
     // Focused applications.
-    std::unordered_map<ui::LogicalDisplayId /*displayId*/, std::shared_ptr<InputApplicationHandle>>
+    std::flat_map<ui::LogicalDisplayId, std::shared_ptr<InputApplicationHandle>>
             mFocusedApplicationHandlesByDisplay GUARDED_BY(mLock);
 
     // Top focused display.
@@ -718,8 +747,7 @@ private:
 
     // The connection tokens of the channels that the user last interacted (used for debugging and
     // when switching touch mode state).
-    std::unordered_map<ui::LogicalDisplayId,
-                       std::unordered_set<sp<IBinder>, StrongPointerHash<IBinder>>>
+    std::flat_map<ui::LogicalDisplayId, std::unordered_set<sp<IBinder>, StrongPointerHash<IBinder>>>
             mInteractionConnectionTokensByDisplay GUARDED_BY(mLock);
 
     void processInteractionsLocked(const EventEntry& entry, const std::vector<InputTarget>& targets)
@@ -750,6 +778,45 @@ private:
     void logOutboundMotionDetails(const char* prefix, const MotionEntry& entry);
 
     /**
+     * Consolidated state for a "no focused window" ANR.
+     */
+    struct NoFocusedWindowAnrState {
+        /** The timestamp in nanoseconds at which we started waiting for a focused window before
+         * declaring an ANR.
+         */
+        nsecs_t eventTime;
+
+        /** The timestamp in nanoseconds at which the ANR is raised. */
+        nsecs_t timeoutEndTime;
+
+        /**
+         * The focused application at the time when no focused window was present.
+         * Used to raise an ANR when we have no focused window.
+         */
+        std::shared_ptr<InputApplicationHandle> applicationHandle;
+
+        /** Id of the event. */
+        int32_t eventId;
+
+        /** The configured ANR timeout threshold in milliseconds after which ANR is raised. */
+        std::chrono::milliseconds timeoutDuration;
+
+        /** Whether a pre-ANR notification has already been sent for this ANR. */
+        bool notifiedPreAnr = false;
+
+        explicit NoFocusedWindowAnrState(nsecs_t eventTime, nsecs_t timeoutEndTime,
+                                         std::shared_ptr<InputApplicationHandle> applicationHandle,
+                                         int32_t eventId, std::chrono::milliseconds timeoutDuration)
+              : eventTime(eventTime),
+                timeoutEndTime(timeoutEndTime),
+                applicationHandle(std::move(applicationHandle)),
+                eventId(eventId),
+                timeoutDuration(timeoutDuration) {}
+    };
+
+    std::optional<NoFocusedWindowAnrState> mNoFocusedWindowAnrState GUARDED_BY(mLock);
+
+    /**
      * This field is set if there is no focused window, and we have an event that requires
      * a focused window to be dispatched (for example, a KeyEvent).
      * When this happens, we will wait until *mNoFocusedWindowTimeoutTime before
@@ -772,20 +839,22 @@ private:
             REQUIRES(mLock);
 
     /**
-     * The focused application at the time when no focused window was present.
-     * Used to raise an ANR when we have no focused window.
-     */
-    std::shared_ptr<InputApplicationHandle> mAwaitedFocusedApplication GUARDED_BY(mLock);
-    /**
      * The displayId that the focused application is associated with.
      */
     ui::LogicalDisplayId mAwaitedApplicationDisplayId GUARDED_BY(mLock);
     void processNoFocusedWindowAnrLocked() REQUIRES(mLock);
 
+    nsecs_t processNoFocusedWindowPreAnrLocked() REQUIRES(mLock);
     /**
      * Tell policy about a window or a monitor that just became unresponsive. Starts ANR.
+     *
+     * Note: For window unresponsive ANR, the timeoutDuration is the actual elapsed time waited
+     * before ANR is raised. This is different from No focused window ANR where it is the configured
+     * timeout threshold.
      */
-    void processConnectionUnresponsiveLocked(const Connection& connection, std::string reason)
+    void processConnectionUnresponsiveLocked(const Connection& connection, std::string reason,
+                                             int32_t eventId, nsecs_t eventTime,
+                                             std::chrono::milliseconds timeoutDuration)
             REQUIRES(mLock);
     /**
      * Tell policy about a window or a monitor that just became responsive.
@@ -793,7 +862,9 @@ private:
     void processConnectionResponsiveLocked(const Connection& connection) REQUIRES(mLock);
 
     void sendWindowUnresponsiveCommandLocked(const sp<IBinder>& connectionToken,
-                                             std::optional<gui::Pid> pid, std::string reason)
+                                             std::optional<gui::Pid> pid, std::string reason,
+                                             int32_t eventId, nsecs_t eventTime,
+                                             std::chrono::milliseconds timeoutDuration)
             REQUIRES(mLock);
     void sendWindowResponsiveCommandLocked(const sp<IBinder>& connectionToken,
                                            std::optional<gui::Pid> pid) REQUIRES(mLock);
@@ -814,7 +885,7 @@ private:
     void resetNoFocusedWindowTimeoutLocked() REQUIRES(mLock);
 
     ui::LogicalDisplayId getTargetDisplayId(const EventEntry& entry);
-    base::Result<sp<android::gui::WindowInfoHandle>, android::os::InputEventInjectionResult>
+    std::expected<sp<android::gui::WindowInfoHandle>, android::os::InputEventInjectionResult>
     findFocusedWindowTargetLocked(nsecs_t currentTime, const EventEntry& entry,
                                   nsecs_t& nextWakeupTime) REQUIRES(mLock);
 
@@ -829,7 +900,8 @@ private:
     // Enqueue a drag event if needed, and update the touch state.
     // Uses findTouchedWindowTargetsLocked to make the decision
     void addDragEventLocked(const MotionEntry& entry) REQUIRES(mLock);
-    void finishDragAndDrop(ui::LogicalDisplayId displayId, float x, float y) REQUIRES(mLock);
+    void finishDragAndDrop(ui::LogicalDisplayId displayId, float x, float y, int32_t metaState)
+            REQUIRES(mLock);
 
     std::string getApplicationWindowLabel(const InputApplicationHandle* applicationHandle,
                                           const sp<android::gui::WindowInfoHandle>& windowHandle);
@@ -871,18 +943,18 @@ private:
     void dispatchPointerDownOutsideFocus(uint32_t source, int32_t action,
                                          const sp<IBinder>& newToken) REQUIRES(mLock);
 
-    void synthesizeCancelationEventsForAllConnectionsLocked(CancelationOptions&& options)
+    void synthesizeCancellationEventsForAllConnectionsLocked(CancellationOptions&& options)
             REQUIRES(mLock);
-    void synthesizeCancelationEventsForMonitorsLocked(const CancelationOptions& options)
+    void synthesizeCancellationEventsForMonitorsLocked(const CancellationOptions& options)
             REQUIRES(mLock);
-    void synthesizeCancelationEventsForWindowLocked(const CancelationOptions&,
-                                                    const std::shared_ptr<Connection>& = nullptr)
+    void synthesizeCancellationEventsForWindowLocked(const CancellationOptions&,
+                                                     const std::shared_ptr<Connection>& = nullptr)
             REQUIRES(mLock);
     // This is a convenience function used to generate cancellation for a connection without having
     // to check whether it's a monitor or a window. For non-monitors, the window handle must not be
     // null. Always prefer the "-ForWindow" method above when explicitly dealing with windows.
-    void synthesizeCancelationEventsForConnectionLocked(
-            const std::shared_ptr<Connection>& connection, const CancelationOptions& options,
+    void synthesizeCancellationEventsForConnectionLocked(
+            const std::shared_ptr<Connection>& connection, const CancellationOptions& options,
             const sp<gui::WindowInfoHandle>& window) REQUIRES(mLock);
 
     void synthesizePointerDownEventsForConnectionLocked(
@@ -901,7 +973,11 @@ private:
 
     // Dump state.
     void dumpDispatchStateLocked(std::string& dump) const REQUIRES(mLock);
-    void logDispatchStateLocked() const REQUIRES(mLock);
+    // Logs the dispatcher state to logcat.
+    // A delay may be added to avoid overwhelming the logcat buffer. This delay should be zero
+    // unless we are crashing after the log to prevent the system monitor from incorrectly
+    // detecting a deadlock while this thread sleeps.
+    void logDispatchStateLocked(std::chrono::milliseconds delay = 1ms) const REQUIRES(mLock);
     std::string dumpPointerCaptureStateLocked() const REQUIRES(mLock);
 
     status_t removeInputChannelLocked(const std::shared_ptr<Connection>& connection, bool notify)
@@ -920,7 +996,8 @@ private:
             REQUIRES(mLock);
     void sendFocusChangedCommandLocked(const sp<IBinder>& oldToken, const sp<IBinder>& newToken)
             REQUIRES(mLock);
-    void sendDropWindowCommandLocked(const sp<IBinder>& token, float x, float y) REQUIRES(mLock);
+    void sendDropWindowCommandLocked(const sp<IBinder>& token, vec2 location, vec2 rawLocation,
+                                     int32_t metaState) REQUIRES(mLock);
     void onAnrLocked(const std::shared_ptr<Connection>& connection) REQUIRES(mLock);
     void onAnrLocked(std::shared_ptr<InputApplicationHandle> application) REQUIRES(mLock);
     void updateLastAnrStateLocked(const sp<android::gui::WindowInfoHandle>& window,
@@ -929,7 +1006,15 @@ private:
                                   const std::string& reason) REQUIRES(mLock);
     void updateLastAnrStateLocked(const std::string& windowLabel, const std::string& reason)
             REQUIRES(mLock);
-    std::map<ui::LogicalDisplayId, InputVerifier> mVerifiersByDisplay;
+    void onPreAnrLocked(const std::shared_ptr<InputApplicationHandle>& inputApplicationHandle,
+                        int32_t eventId, std::chrono::milliseconds elapsedDuration,
+                        std::chrono::milliseconds timeoutDuration) REQUIRES(mLock);
+    void onPreAnrLocked(const std::shared_ptr<Connection>& connection) REQUIRES(mLock);
+
+    // Input verifiers for each display.
+    // In the case of mouse/touchpad cursor events, the verifier on the primary display
+    // in the topology group will be used.
+    std::flat_map<ui::LogicalDisplayId, InputVerifier> mVerifiersByDisplay;
     // Returns a fallback KeyEntry that should be sent to the connection, if required.
     std::unique_ptr<const KeyEntry> afterKeyEventLockedInterruptable(
             const std::shared_ptr<Connection>& connection, DispatchEntry* dispatchEntry,
@@ -954,9 +1039,20 @@ private:
 
     sp<InputReporterInterface> mReporter;
 
-    /** Stores the value of the input flag for per device input latency metrics. */
-    const bool mPerDeviceInputLatencyMetricsFlag =
-            com::android::input::flags::enable_per_device_input_latency_metrics();
+    /** Stores the value of the flag for dispatching touch mode to visible windows only. */
+    const bool mDispatchTouchModeToVisibleWindowsOnly =
+            com::android::input::flags::dispatch_touch_mode_to_visible_windows_only();
+
+    /** Stores the value of the flag for ANR warning callback from input dispatcher. */
+    bool mAnrWarningCallbackInputDispatcherEnabled{
+            com::android::input::flags::enable_anr_warning_callback_input_dispatcher()};
+
+    std::flat_set<ui::LogicalDisplayId> mNonInteractiveDisplays GUARDED_BY(mLock);
+    bool isDisplayInteractiveLocked(ui::LogicalDisplayId displayId) const REQUIRES(mLock);
+    bool shouldAllowPolicyToInterceptKey(ui::LogicalDisplayId displayId,
+                                         uint32_t& policyFlags) const;
+    bool shouldAllowPolicyToInterceptMotion(ui::LogicalDisplayId displayId,
+                                            uint32_t& policyFlags) const;
 };
 
 } // namespace android::inputdispatcher

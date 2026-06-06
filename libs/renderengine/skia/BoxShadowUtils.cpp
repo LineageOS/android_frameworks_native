@@ -1,182 +1,315 @@
-
 #include "BoxShadowUtils.h"
 
 #include <common/trace.h>
-#include <include/core/SkBlurTypes.h>
-#include <include/core/SkCanvas.h>
-#include <include/core/SkColor.h>
-#include <include/core/SkColorFilter.h>
+#include <include/core/SkBitmap.h>
 #include <include/core/SkImage.h>
-#include <include/core/SkImageInfo.h>
-#include <include/core/SkMaskFilter.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkRRect.h>
-#include <include/core/SkRect.h>
-#include <include/core/SkShader.h>
-#include <include/core/SkSurface.h>
 #include <include/core/SkVertices.h>
-#include <ui/BlurRegion.h>
+#include <cmath>
+#include <cstring>
 
 namespace android::renderengine::skia {
 
-namespace {
+// A shadow shader that uses a 9-patch mesh. It works similarly to Skia's
+// ShadowRRectOp fragment shader. The distance from the center is normalized
+// and used to look up the shadow opacity in a precomputed table (LUT).
+//
+// We use two uniforms, lutScale and lutBias, to map the distance to the LUT:
+//   texX = d * lutScale + lutBias
+//
+const SkString kEffectSource_BoxShadowEffect(R"(
+uniform shader u_blurLUT;
+uniform half4  u_shadowColor;
+uniform float  u_lutScale;
+uniform float  u_lutBias;
 
-const float kSigmaFactor = 3.0;
-const float kSin45Deg = 0.7071067811f;
+half4 main(float2 offset) {
+    float d = length(offset);
+    float texX = clamp(d * u_lutScale + u_lutBias, 0.0, 255.0);
+    half factor = u_blurLUT.eval(float2(texX, 0.5)).a;
+    return u_shadowColor * factor;
+}
+)");
 
-sk_sp<SkImage> makeBlurredRRect(SkiaGpuContext* context, float sigma, float cornerRadius) {
-    float kernelRadius = kSigmaFactor * sigma;
-    float size = kernelRadius + cornerRadius + cornerRadius + kernelRadius;
-
-    SkRect rrectBounds = SkRect::MakeXYWH(kernelRadius, kernelRadius, size - 2 * kernelRadius,
-                                          size - 2 * kernelRadius);
-    SkRRect rrectToBlur = SkRRect::MakeRectXY(rrectBounds, cornerRadius, cornerRadius);
-
-    SkImageInfo info = SkImageInfo::Make(size, size, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
-
-    sk_sp<SkSurface> surface = context->createRenderTarget(info);
-    LOG_ALWAYS_FATAL_IF(surface == nullptr,
-                        "Failed to create render target for box shadow texture!");
-
-    SkCanvas* canvas = surface->getCanvas();
-    canvas->clear(SK_ColorTRANSPARENT);
-
-    SkPaint blurPaint;
-    blurPaint.setAntiAlias(true);
-    blurPaint.setColor(SK_ColorWHITE);
-    blurPaint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, sigma));
-
-    canvas->drawRRect(rrectToBlur, blurPaint);
-    return surface->makeImageSnapshot()->withDefaultMipmaps();
+// 256x1 Alpha-8 LUT storing 0.5*erfc(t), t in [-4,+4].
+// Skia handles uploading this CPU-backed LUT to the GPU automatically.
+static sk_sp<SkImage> makeBlurLUT() {
+    constexpr int kSize = 256;
+    SkBitmap bmp;
+    bmp.allocPixels(SkImageInfo::Make(kSize, 1, kAlpha_8_SkColorType, kPremul_SkAlphaType));
+    auto* px = reinterpret_cast<uint8_t*>(bmp.getPixels());
+    for (int i = 0; i < kSize; i++) {
+        float t = (static_cast<float>(i) / 255.0f) * 8.0f - 4.0f;
+        px[i] = static_cast<uint8_t>(0.5f * erfcf(t) * 255.0f + 0.5f);
+    }
+    bmp.setImmutable();
+    return SkImages::PinnableRasterFromBitmap(bmp);
 }
 
-void drawNineSlice(SkCanvas* canvas, const sk_sp<SkShader> shader, const SkRect& dest,
-                   const SkColor& color, float cornerScale) {
-    int kVertexCount = 16;
-    // 8 quads * 6 indices per quad
-    int kImageIndexCount = 8 * 6;
+// 9-patch mesh
+//
+//  0 -- 1 ----- 2 -- 3
+//  | \  |  \    | /  |
+//  4 -- 5 ----- 6 -- 7
+//  | /  |  /    | /  |
+//  8 -- 9 -----10 --11
+//  | /  |  \    | \  |
+// 12 --13 -----14 --15
+//
+// Inner vertices (5,6,9,10): offset = (0,0), d = 0  (fully opaque)
+// Edge  vertices:            offset perpendicular to edge, |offset| = 1
+// Corner vertices:           offset along 45 degree diagonal, |offset| = 1
 
-    SkVertices::Builder builder(SkVertices::kTriangles_VertexMode, kVertexCount, kImageIndexCount,
+static constexpr uint16_t kIndices[54] = {
+        // Top row
+        0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 3, 3, 6, 7,
+        // Middle row
+        4, 8, 5, 5, 8, 9, 5, 9, 6, 6, 9, 10, 6, 10, 7, 7, 10, 11,
+        // Bottom row
+        8, 12, 9, 9, 12, 13, 9, 13, 14, 9, 14, 10, 10, 14, 15, 10, 15, 11};
+
+// This table defines the offset directions for the 16 vertices in row-major order.
+// We intentionally leave corner offsets un-normalized (e.g., -1, -1) so the
+// distance calculation scales evenly in all directions.
+static constexpr float kOffsets[16][2] = {
+        {-1, -1}, {0, -1}, {0, -1}, {1, -1}, {-1, 0}, {0, 0}, {0, 0}, {1, 0},
+        {-1, 0},  {0, 0},  {0, 0},  {1, 0},  {-1, 1}, {0, 1}, {0, 1}, {1, 1},
+};
+
+static sk_sp<SkVertices> buildShadowMesh(const SkRect& rect, float cornerRadius, float spreadRadius,
+                                         float offsetX, float offsetY, float sigma) {
+    float cr = cornerRadius + spreadRadius;
+    float extent = sigma * 3.0f;
+
+    SkRect layerRect = rect.makeOutset(spreadRadius, spreadRadius).makeOffset(offsetX, offsetY);
+
+    // Calculate the inner rectangle so the rounded corners fit inside the corner quads.
+    float insetX = fminf(cr, layerRect.width() * 0.5f);
+    float insetY = fminf(cr, layerRect.height() * 0.5f);
+
+    float xs[4] = {layerRect.fLeft - extent, layerRect.fLeft + insetX, layerRect.fRight - insetX,
+                   layerRect.fRight + extent};
+    float ys[4] = {layerRect.fTop - extent, layerRect.fTop + insetY, layerRect.fBottom - insetY,
+                   layerRect.fBottom + extent};
+
+    SkVertices::Builder builder(SkVertices::kTriangles_VertexMode, 16, 54,
                                 SkVertices::kHasTexCoords_BuilderFlag);
+    SkPoint* positions = builder.positions();
+    SkPoint* texcoords = builder.texCoords();
 
-    SkImage* image = shader->isAImage(nullptr, (SkTileMode*)nullptr);
-    float s = static_cast<float>(image->width());
-
-    // Corner source size.
-    float c = s / 2.0f;
-
-    // Clamp corner dest size to prevent corners from overlapping.
-    float dstCornerSize = c * cornerScale;
-    float xc = std::min(dstCornerSize, 0.5f * (dest.fRight - dest.fLeft));
-    float yc = std::min(dstCornerSize, 0.5f * (dest.fBottom - dest.fTop));
-
-    // Dest coordinates
-    float dx[] = {dest.fLeft, dest.fLeft + xc, dest.fRight - xc, dest.fRight};
-    float dy[] = {dest.fTop, dest.fTop + yc, dest.fBottom - yc, dest.fBottom};
-
-    // Source coordinates adjusted to take into account dest center tile expansion.
-    float sx[] = {0.0f, c, c, s};
-    float sy[] = {0.0f, c, c, s};
-
-    SkPoint* posPtr = builder.positions();
-    SkPoint* texPtr = builder.texCoords();
-
-    // Populate the 16 vertices
-    for (int j = 0; j < 4; ++j) {
-        for (int i = 0; i < 4; ++i) {
-            int v_idx = j * 4 + i;
-            posPtr[v_idx] = {dx[i], dy[j]};
-            texPtr[v_idx] = {sx[i], sy[j]};
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            int i = r * 4 + c;
+            positions[i] = {xs[c], ys[r]};
+            texcoords[i] = {kOffsets[i][0], kOffsets[i][1]};
         }
     }
 
-    uint16_t* indicesPtr = builder.indices();
-    int indicesOffset = 0;
-
-    // Add indices for the 8 image patches
-    for (int j = 0; j < 3; ++j) {
-        for (int i = 0; i < 3; ++i) {
-            if (i == 1 && j == 1) continue; // skip center
-
-            uint16_t v00 = j * 4 + i;
-            uint16_t v01 = j * 4 + (i + 1);
-            uint16_t v10 = (j + 1) * 4 + i;
-            uint16_t v11 = (j + 1) * 4 + (i + 1);
-
-            indicesPtr[indicesOffset + 0] = v00;
-            indicesPtr[indicesOffset + 1] = v01;
-            indicesPtr[indicesOffset + 2] = v10;
-
-            indicesPtr[indicesOffset + 3] = v01;
-            indicesPtr[indicesOffset + 4] = v11;
-            indicesPtr[indicesOffset + 5] = v10;
-            indicesOffset += 6;
-        }
-    }
-
-    sk_sp<SkVertices> skirtVerts = builder.detach();
-
-    SkPaint skirtPaint;
-    skirtPaint.setColorFilter(SkColorFilters::Blend(color, SkBlendMode::kSrcIn));
-    skirtPaint.setShader(shader);
-    skirtPaint.setAntiAlias(false);
-    canvas->drawVertices(skirtVerts, /*ignored*/ SkBlendMode::kSrcOver, skirtPaint);
+    memcpy(builder.indices(), kIndices, sizeof(kIndices));
+    return builder.detach();
 }
 
-} // namespace
-
-void BoxShadowUtils::init(SkiaGpuContext* context) {
-    int memorySize = 0;
-    for (int i = 0; i < kSupportedBlurRadius.size(); i++) {
-        float blurRadius = kSupportedBlurRadius[i];
-        float sigma = convertBlurUserRadiusToSigma(blurRadius);
-        sk_sp<SkImage> image = makeBlurredRRect(context, sigma, kDefaultCornerRadius);
-        SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kLinear);
-        mBlurImages[i] = image->makeShader(sampling);
-
-        memorySize += image->width() * image->height() * 4;
-    }
-
-    ALOGI("[BoxShadowUtils] Shadow memory size: %d MB", memorySize / (1024 * 1024));
-}
-
-void BoxShadowUtils::cleanup() {
-    for (int i = 0; i < kSupportedBlurRadius.size(); i++) {
-        mBlurImages[i] = nullptr;
-    }
+BoxShadowUtils::BoxShadowUtils(RuntimeEffectManager& manager) : mManager(manager) {
+    mBlurLUT = makeBlurLUT();
 }
 
 void BoxShadowUtils::drawBoxShadows(SkCanvas* canvas, const SkRect& rect, float cornerRadius,
-                                    const android::gui::BoxShadowSettings& settings) {
-    for (const gui::BoxShadowSettings::BoxShadowParams& box : settings.boxShadows) {
-        SkRect boxRect = rect;
-        boxRect.outset(box.spreadRadius, box.spreadRadius);
-        boxRect.offset(box.offsetX, box.offsetY);
+                                    const android::gui::BoxShadowSettings& settings,
+                                    bool supportsFpk, bool isInteriorOccluded,
+                                    const sk_sp<SkColorFilter>& colorTransform) {
+    SFTRACE_NAME("drawBoxShadows_MultipleLayers");
+    if (settings.boxShadows.empty()) {
+        return;
+    }
 
-        float desiredCornerRadius = std::max(4.0f, cornerRadius + box.spreadRadius);
-        float cornerScale = desiredCornerRadius / kDefaultCornerRadius;
+    auto lutShader = mBlurLUT->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
+                                          SkSamplingOptions(SkFilterMode::kLinear));
 
-        float optimalBlurRadius = kDefaultCornerRadius * (box.blurRadius / desiredCornerRadius);
+    // Draw each shadow layer separately (ambient first, key on top).
+    for (size_t i = settings.boxShadows.size(); i > 0; i--) {
+        const auto& params = settings.boxShadows[i - 1];
 
-        int blurRadiusIndex = 0;
-        float minError = std::abs(optimalBlurRadius - kSupportedBlurRadius[0]);
-        for (int i = 1; i < kSupportedBlurRadius.size(); i++) {
-            float err = std::abs(optimalBlurRadius - kSupportedBlurRadius[i]);
-            if (err <= minError) {
-                blurRadiusIndex = i;
-                minError = err;
-            }
-        }
+        float sigma = convertBlurUserRadiusToSigma(params.blurRadius);
+        float cr = cornerRadius + params.spreadRadius;
+        float invSigmaSqrt2 = 1.0f / (sigma * 1.41421356f);
 
-        float effectiveBlurRadius = kSupportedBlurRadius[blurRadiusIndex];
-        float sigma = convertBlurUserRadiusToSigma(effectiveBlurRadius);
+        // The distance d in the range [0, 1] maps to an SDF value in the range [-cr, +3 * sigma]
+        // along straight edges.
+        float distScale = invSigmaSqrt2 * (255.0f / 8.0f);
+        float lutScale = (cr + 3.0f * sigma) * distScale;
+        float lutBias = -cr * distScale + 127.5f;
 
-        float kernelRadius = sigma * kSigmaFactor * cornerScale;
-        boxRect.outset(kernelRadius, kernelRadius);
+        auto mesh = buildShadowMesh(rect, cornerRadius, params.spreadRadius, params.offsetX,
+                                    params.offsetY, sigma);
+        if (!mesh) continue;
 
-        sk_sp<SkShader> shader = mBlurImages[blurRadiusIndex];
-        drawNineSlice(canvas, shader, boxRect, box.color, cornerScale);
+        SkRuntimeShaderBuilder builder(mManager.mKnownEffects[kBoxShadowEffect]);
+        builder.uniform("u_shadowColor") = SkColor4f::FromColor(params.color);
+        builder.uniform("u_lutScale") = lutScale;
+        builder.uniform("u_lutBias") = lutBias;
+        builder.child("u_blurLUT") = lutShader;
+
+        SkPaint paint;
+        paint.setAntiAlias(false);
+        paint.setColorFilter(colorTransform);
+        paint.setShader(builder.makeShader());
+
+        canvas->drawVertices(mesh, SkBlendMode::kDst, paint);
+    }
+
+    if (supportsFpk && isInteriorOccluded) {
+        SFTRACE_NAME("FPKOpt_MultipleLayers");
+        float kSin45Deg = 0.70710678118f;
+        SkRect killRect = rect;
+        float inset = (1.0f - kSin45Deg) * cornerRadius;
+        killRect.inset(inset, inset);
+        // Must be pixel aligned to generate glClear
+        killRect.fLeft = ceilf(killRect.fLeft);
+        killRect.fTop = ceilf(killRect.fTop);
+        killRect.fRight = floorf(killRect.fRight);
+        killRect.fBottom = floorf(killRect.fBottom);
+        SkPaint p;
+        p.setAntiAlias(false);
+        p.setColor(0);
+        // This optimization is just for Ganesh and can be removed once graphite is
+        // enabled.
+        // E.g. on ARM Mali-G710 MP7 with 4 chrome windows open this
+        // reduces GPU work period from 16ms to 10ms.
+        p.setBlendMode(SkBlendMode::kSrc);
+        canvas->drawRect(killRect, p);
     }
 }
 
+void BoxShadowUtils::drawBorder(SkCanvas* canvas, const SkRect& rect, float cornerRadius,
+                                const SkColor4f& color, float borderWidth,
+                                const sk_sp<SkColorFilter>& colorTransform) {
+    SFTRACE_CALL();
+    if (borderWidth <= 0) return;
+
+    float r = cornerRadius;
+    if (r > rect.width() * 0.5f) r = rect.width() * 0.5f;
+    if (r > rect.height() * 0.5f) r = rect.height() * 0.5f;
+
+    // Prepare color and transparent color for fringe
+    SkColor c = color.toSkColor();
+    SkColor c0 = SkColorSetA(c, 0);
+
+    float x0 = rect.fLeft;
+    float y0 = rect.fTop;
+    float x1 = rect.fRight;
+    float y1 = rect.fBottom;
+
+    // Corner centers
+    SkPoint cc[4] = {
+            {x1 - r, y0 + r}, // top-right
+            {x1 - r, y1 - r}, // bottom-right
+            {x0 + r, y1 - r}, // bottom-left
+            {x0 + r, y0 + r}, // top-left
+    };
+
+    float sa[4] = {-SK_ScalarPI * 0.5f, 0, SK_ScalarPI * 0.5f, SK_ScalarPI};
+    const int kNumSegs = std::clamp((int)ceilf(r * 0.5f), 1, 16);
+
+    // Number of points in the perimeter path (4 corners * (segments + 1))
+    int nPerim = 4 * (kNumSegs + 1);
+
+    // We need 4 vertices per perimeter point for the stroke:
+    // 0: Outer fringe edge (alpha 0)
+    // 1: Outer stroke edge (alpha full)
+    // 2: Inner stroke edge (alpha full)
+    // 3: Inner fringe edge (alpha 0)
+    int vertexCount = nPerim * 4;
+
+    // 6 indices per quad segment (2 triangles * 3 vertices).
+    // There are 3 strips (outer fringe, stroke body, inner fringe).
+    // So 3 strips * 2 triangles * 3 indices = 18 indices per segment step.
+    int indexCount = nPerim * 18;
+
+    // Max segments is 16.
+    // Max nPerim = 4 * (16 + 1) = 68.
+    // Max vertexCount = 68 * 4 = 272.
+    // Max indexCount = 68 * 18 = 1224.
+    SkPoint pos[272];
+    SkColor colors[272];
+    uint16_t indices[1224];
+
+    int vIndex = 0;
+
+    float outset = 0.5f;              // half-pixel for AA fringe center
+    float inset = borderWidth - 0.5f; // inner edge of opaque stroke
+
+    for (int cIdx = 0; cIdx < 4; cIdx++) {
+        for (int s = 0; s <= kNumSegs; s++) {
+            float a = sa[cIdx] + (SK_ScalarPI * 0.5f) * (float)s / (float)kNumSegs;
+            float nx = cosf(a);
+            float ny = sinf(a);
+
+            // Point on the rect boundary
+            float px = cc[cIdx].fX + nx * r;
+            float py = cc[cIdx].fY + ny * r;
+
+            // 0: Outer fringe edge (transparent) -
+            pos[vIndex] = {px + nx * outset, py + ny * outset};
+            colors[vIndex] = c0;
+            vIndex++;
+
+            // 1: Outer stroke edge (opaque)
+            pos[vIndex] = {px - nx * 0.5f, py - ny * 0.5f};
+            colors[vIndex] = c;
+            vIndex++;
+
+            // 2: Inner stroke edge (opaque)
+            pos[vIndex] = {px - nx * inset, py - ny * inset};
+            colors[vIndex] = c;
+            vIndex++;
+
+            // 3: Inner fringe edge (transparent)
+            pos[vIndex] = {px - nx * (borderWidth + 0.5f), py - ny * (borderWidth + 0.5f)};
+            colors[vIndex] = c0;
+            vIndex++;
+        }
+    }
+
+    int idx = 0;
+    for (int i = 0; i < nPerim; i++) {
+        int next = (i + 1) % nPerim;
+
+        int base = i * 4;
+        int nextBase = next * 4;
+
+        // Strip 1: Outer fringe (0 -> 1)
+        indices[idx++] = base + 0;
+        indices[idx++] = nextBase + 0;
+        indices[idx++] = base + 1;
+        indices[idx++] = nextBase + 0;
+        indices[idx++] = nextBase + 1;
+        indices[idx++] = base + 1;
+
+        // Strip 2: Stroke body (1 -> 2)
+        indices[idx++] = base + 1;
+        indices[idx++] = nextBase + 1;
+        indices[idx++] = base + 2;
+        indices[idx++] = nextBase + 1;
+        indices[idx++] = nextBase + 2;
+        indices[idx++] = base + 2;
+
+        // Strip 3: Inner fringe (2 -> 3)
+        indices[idx++] = base + 2;
+        indices[idx++] = nextBase + 2;
+        indices[idx++] = base + 3;
+        indices[idx++] = nextBase + 2;
+        indices[idx++] = nextBase + 3;
+        indices[idx++] = base + 3;
+    }
+
+    sk_sp<SkVertices> vertices =
+            SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, vertexCount, pos, nullptr,
+                                 colors, indexCount, indices);
+
+    SkPaint paint;
+    paint.setColor(SK_ColorWHITE);
+    paint.setBlendMode(SkBlendMode::kSrcOver);
+    paint.setAntiAlias(false);
+    paint.setColorFilter(colorTransform);
+    canvas->drawVertices(vertices, SkBlendMode::kModulate, paint);
+}
 } // namespace android::renderengine::skia

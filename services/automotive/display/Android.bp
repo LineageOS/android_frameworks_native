@@ -52,7 +52,7 @@ cc_binary {
     ],
 
     cflags: [
-        "-DLOG_TAG=\"AutomotiveDisplayService\""
+        "-DLOG_TAG=\"AutomotiveDisplayService\"",
     ],
 
     vintf_fragment_modules: [

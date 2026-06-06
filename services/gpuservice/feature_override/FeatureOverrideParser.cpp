@@ -88,7 +88,7 @@ feature_override::FeatureOverrideProtos readFeatureConfigProtos(const std::strin
 
     std::ifstream protobufBinaryFile(configFilePath.c_str());
     if (protobufBinaryFile.fail()) {
-        ALOGE("Failed to open feature config file: `%s`.", configFilePath.c_str());
+        ALOGI("Failed to open feature config file: `%s`.", configFilePath.c_str());
         return overridesProtos;
     }
 

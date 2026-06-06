@@ -105,8 +105,7 @@ sp<Choreographer> Choreographer::getForThread() {
 }
 
 Choreographer::Choreographer(const sp<Looper>& looper, const sp<IBinder>& layerHandle)
-      : DisplayEventDispatcher(looper, gui::ISurfaceComposer::VsyncSource::eVsyncSourceApp, {},
-                               layerHandle),
+      : DisplayEventDispatcher(looper, {}, layerHandle),
         mLooper(looper),
         mThreadId(std::this_thread::get_id()) {
     std::lock_guard<std::mutex> _l(gChoreographers.lock);
@@ -349,21 +348,11 @@ void Choreographer::dispatchHotplugConnectionError(nsecs_t, int32_t connectionEr
           this, connectionError);
 }
 
-void Choreographer::dispatchModeChangedWithFrameRateOverrides(nsecs_t, PhysicalDisplayId, int32_t,
-                                                              nsecs_t, nsecs_t, nsecs_t,
-                                                              std::vector<FrameRateOverride>) {
+void Choreographer::dispatchModeChangedWithFrameRateOverrides(
+        nsecs_t, PhysicalDisplayId, int32_t, nsecs_t, nsecs_t, nsecs_t,
+        const std::vector<FrameRateOverride>&, const std::vector<SupportedRefreshRate>&) {
     LOG_ALWAYS_FATAL(
             "dispatchModeChangedWithFrameRateOverrides was called but was never registered");
-}
-
-void Choreographer::dispatchModeChanged(nsecs_t, PhysicalDisplayId, int32_t, nsecs_t, nsecs_t,
-                                        nsecs_t) {
-    LOG_ALWAYS_FATAL("dispatchModeChanged was called but was never registered");
-}
-
-void Choreographer::dispatchFrameRateOverrides(nsecs_t, PhysicalDisplayId,
-                                               std::vector<FrameRateOverride>) {
-    LOG_ALWAYS_FATAL("dispatchFrameRateOverrides was called but was never registered");
 }
 
 void Choreographer::dispatchNullEvent(nsecs_t, PhysicalDisplayId) {

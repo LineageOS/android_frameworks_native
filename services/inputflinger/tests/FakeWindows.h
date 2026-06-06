@@ -94,7 +94,9 @@ public:
 
     void consumeFocusEvent(bool hasFocus, bool inTouchMode);
     void consumeCaptureEvent(bool hasCapture);
+
     void consumeDragEvent(bool isExiting, float x, float y);
+    void consumeDragEvent(const ::testing::Matcher<DragEvent>& matcher);
     void consumeTouchModeEvent(bool inTouchMode);
 
     void assertNoEvents(std::chrono::milliseconds timeout);
@@ -299,9 +301,13 @@ public:
         consumeMotionEvent(
                 testing::AllOf(WithMotionAction(AMOTION_EVENT_ACTION_DOWN),
                                testing::Conditional(expectedDisplayId.has_value(),
-                                                    WithDisplayId(*expectedDisplayId), testing::_),
+                                                    WithDisplayId(expectedDisplayId.value_or(
+                                                            ui::LogicalDisplayId::DEFAULT)),
+                                                    testing::_),
                                testing::Conditional(expectedFlags.has_value(),
-                                                    WithFlags(*expectedFlags), testing::_)));
+                                                    WithFlags(expectedFlags.value_or(
+                                                            ftl::Flags<MotionFlag>{})),
+                                                    testing::_)));
     }
 
     inline void consumeMotionPointerDown(
@@ -367,6 +373,11 @@ public:
 
     inline void consumeDragEvent(bool isExiting, float x, float y) {
         mInputReceiver->consumeDragEvent(isExiting, x, y);
+    }
+
+    inline void consumeDragEvent(const ::testing::Matcher<DragEvent>& matcher) {
+        ASSERT_NE(mInputReceiver, nullptr);
+        mInputReceiver->consumeDragEvent(matcher);
     }
 
     inline void consumeTouchModeEvent(bool inTouchMode) {

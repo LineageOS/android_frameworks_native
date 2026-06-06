@@ -67,8 +67,11 @@ bool equalGpuIdUid(const android::gpuwork::GpuIdUid& l, const android::gpuwork::
 template <class Key, class Value>
 bool getBpfMap(const char* mapPath, bpf::BpfMap<Key, Value>* out) {
     errno = 0;
-    auto map = bpf::BpfMap<Key, Value>(mapPath);
-    if (!map.isValid()) {
+
+    // Note: BpfMap ctor calls abort() on failure, so use init() instead.
+
+    bpf::BpfMap<Key, Value> map;
+    if (!map.init(mapPath).has_value()) {
         ALOGW("Failed to create bpf map from %s [%d(%s)]", mapPath, errno, strerror(errno));
         return false;
     }
@@ -464,7 +467,7 @@ void GpuWork::clearMapIfNeeded() {
     }
 
     base::Result<GlobalData> globalData = mGpuWorkGlobalDataMap.readValue(0);
-    if (!globalData.ok()) {
+    if (!globalData.has_value()) {
         ALOGW("Could not read BPF global data map entry");
         return;
     }
@@ -490,7 +493,7 @@ void GpuWork::clearMap() {
     }
 
     base::Result<GlobalData> globalData = mGpuWorkGlobalDataMap.readValue(0);
-    if (!globalData.ok()) {
+    if (!globalData.has_value()) {
         ALOGW("Could not read BPF global data map entry");
         return;
     }
@@ -509,7 +512,7 @@ void GpuWork::clearMap() {
     base::Result<GpuIdUid> key = mGpuWorkMap.getFirstKey();
 
     for (size_t i = 0; i < MAX_TRACKED_GPU_ID_UIDS; ++i) {
-        if (!key.ok()) {
+        if (!key.has_value()) {
             break;
         }
         base::Result<GpuIdUid> previousKey = key;

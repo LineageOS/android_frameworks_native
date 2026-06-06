@@ -129,16 +129,16 @@ static common::Button getActionButton(int32_t actionButton) {
     return static_cast<common::Button>(actionButton);
 }
 
-static common::Flag getFlags(int32_t flags) {
+static common::Flag getFlags(ftl::Flags<MotionFlag> flags) {
     static_assert(static_cast<common::Flag>(AMOTION_EVENT_FLAG_WINDOW_IS_OBSCURED) ==
                   common::Flag::WINDOW_IS_OBSCURED);
     static_assert(static_cast<common::Flag>(AMOTION_EVENT_FLAG_IS_GENERATED_GESTURE) ==
                   common::Flag::IS_GENERATED_GESTURE);
     static_assert(static_cast<common::Flag>(AMOTION_EVENT_FLAG_TAINTED) == common::Flag::TAINTED);
-    return static_cast<common::Flag>(flags);
+    return static_cast<common::Flag>(flags.get());
 }
 
-static common::PolicyFlag getPolicyFlags(int32_t flags) {
+static common::PolicyFlag getPolicyFlags(ftl::Flags<PolicyFlag> flags) {
     static_assert(static_cast<common::PolicyFlag>(POLICY_FLAG_WAKE) == common::PolicyFlag::WAKE);
     static_assert(static_cast<common::PolicyFlag>(POLICY_FLAG_VIRTUAL) ==
                   common::PolicyFlag::VIRTUAL);
@@ -158,7 +158,7 @@ static common::PolicyFlag getPolicyFlags(int32_t flags) {
                   common::PolicyFlag::INTERACTIVE);
     static_assert(static_cast<common::PolicyFlag>(POLICY_FLAG_PASS_TO_USER) ==
                   common::PolicyFlag::PASS_TO_USER);
-    return static_cast<common::PolicyFlag>(flags);
+    return static_cast<common::PolicyFlag>(flags.get());
 }
 
 static common::Meta getMetastate(int32_t state) {
@@ -335,12 +335,11 @@ MotionEvent toMotionEvent(const NotifyMotionArgs& args, const ui::Transform* tra
 
     MotionEvent event;
     event.initialize(args.id, args.deviceId, args.source, args.displayId, *hmac, args.action,
-                     args.actionButton, ftl::Flags<MotionFlag>(args.flags),
-                     AMOTION_EVENT_EDGE_FLAG_NONE, args.metaState, args.buttonState,
-                     args.classification, *transform, args.xPrecision, args.yPrecision,
-                     args.xCursorPosition, args.yCursorPosition, *rawTransform, args.downTime,
-                     args.eventTime, args.getPointerCount(), args.pointerProperties.data(),
-                     args.pointerCoords.data());
+                     args.actionButton, args.flags, AMOTION_EVENT_EDGE_FLAG_NONE, args.metaState,
+                     args.buttonState, args.classification, *transform, args.xPrecision,
+                     args.yPrecision, args.xCursorPosition, args.yCursorPosition, *rawTransform,
+                     args.downTime, args.eventTime, args.getPointerCount(),
+                     args.pointerProperties.data(), args.pointerCoords.data());
     return event;
 }
 

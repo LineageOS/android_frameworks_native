@@ -34,6 +34,7 @@ cc_defaults {
         "-DANDROID_UTILS_REF_BASE_DISABLE_IMPLICIT_CONSTRUCTION",
         "-Wall",
         "-Werror",
+        "-Werror=reorder-init-list",
         "-Wextra",
         "-Wno-unused-parameter",
         "-Wshadow",
@@ -89,7 +90,9 @@ filegroup {
         "InputDeviceMetricsCollector.cpp",
         "InputFilter.cpp",
         "InputFilterCallbacks.cpp",
+        "InteractionReporter.cpp",
         "InputProcessor.cpp",
+        "MotionButtonInterceptor.cpp",
         "PointerChoreographer.cpp",
         "PreferStylusOverTouchBlocker.cpp",
         "UnwantedInteractionBlocker.cpp",
@@ -109,7 +112,9 @@ cc_defaults {
     srcs: [":libinputflinger_sources"],
     shared_libs: [
         "android.hardware.input.processor-V1-ndk",
+        "attentionmanager_native_aidl-cpp",
         "com.android.server.inputflinger-ndk",
+        "libattention_native",
         "libbase",
         "libbinder",
         "libbinder_ndk",
@@ -122,6 +127,7 @@ cc_defaults {
         "liblog",
         "libprocessgroup",
         "libprotobuf-cpp-lite",
+        "libprotolog",
         "libstatslog_inputflinger",
         "libstatspull",
         "libstatssocket",
@@ -176,10 +182,10 @@ cc_library_shared {
     shared_libs: [
         // This should consist only of dependencies from inputflinger. Other dependencies should be
         // in cc_defaults so that they are included in the tests.
-        "libPlatformProperties",
         "libinputreporter",
     ],
     static_libs: [
+        "libPlatformProperties",
         "libinputdispatcher",
     ],
     export_static_lib_headers: [
@@ -188,9 +194,6 @@ cc_library_shared {
     ],
     export_header_lib_headers: [
         "libinputflinger_headers",
-    ],
-    export_shared_lib_headers: [
-        "packagemanager_aidl-cpp",
     ],
 }
 

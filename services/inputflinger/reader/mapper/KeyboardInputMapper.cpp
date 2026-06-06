@@ -265,14 +265,18 @@ std::list<NotifyArgs> KeyboardInputMapper::processKey(nsecs_t when, nsecs_t read
     std::list<NotifyArgs> out;
     int32_t keyCode;
     int32_t keyMetaState;
-    uint32_t policyFlags;
+    ftl::Flags<PolicyFlag> policyFlags;
     int32_t flags = AKEY_EVENT_FLAG_FROM_SYSTEM;
 
-    if (getDeviceContext().mapKey(scanCode, usageCode, mMetaState, &keyCode, &keyMetaState,
-                                  &policyFlags)) {
+    std::optional<MappedKey> mappedKey = getDeviceContext().mapKey(scanCode, usageCode, mMetaState);
+    if (mappedKey) {
+        keyCode = mappedKey->keyCode;
+        keyMetaState = mappedKey->metaState;
+        policyFlags = mappedKey->flags;
+    } else {
         keyCode = AKEYCODE_UNKNOWN;
         keyMetaState = mMetaState;
-        policyFlags = 0;
+        policyFlags = {};
     }
 
     nsecs_t downTime = when;
@@ -291,11 +295,11 @@ std::list<NotifyArgs> KeyboardInputMapper::processKey(nsecs_t when, nsecs_t read
             flags = mKeyDowns[*keyDownIndex].flags;
         } else {
             // key down
-            if ((policyFlags & POLICY_FLAG_VIRTUAL) &&
+            if (policyFlags.test(PolicyFlag::VIRTUAL) &&
                 getContext()->shouldDropVirtualKey(when, keyCode, scanCode)) {
                 return out;
             }
-            if (policyFlags & POLICY_FLAG_GESTURE) {
+            if (policyFlags.test(PolicyFlag::GESTURE)) {
                 out += getDeviceContext().cancelTouch(when, readTime);
                 flags |= AKEY_EVENT_FLAG_KEEP_TOUCH_MODE;
             }
@@ -351,13 +355,13 @@ std::list<NotifyArgs> KeyboardInputMapper::processKey(nsecs_t when, nsecs_t read
     // prevented (e.g. TV remotes), the key layout file should specify the policy flags for each
     // wake key individually.
     if (down && !mParameters.doNotWakeByDefault &&
-        (getDeviceContext().isExternal() || wakeOnAlphabeticKeyboard(keyboardType)) &&
+        (getDeviceContext().isExternal() || (KeyboardType::ALPHABETIC == keyboardType)) &&
         !(keyboardType != KeyboardType::ALPHABETIC && isMediaKey(keyCode))) {
-        policyFlags |= POLICY_FLAG_WAKE;
+        policyFlags |= PolicyFlag::WAKE;
     }
 
     if (mParameters.handlesKeyRepeat) {
-        policyFlags |= POLICY_FLAG_DISABLE_KEY_REPEAT;
+        policyFlags |= PolicyFlag::DISABLE_KEY_REPEAT;
     }
 
     out.emplace_back(NotifyKeyArgs(getContext()->getNextId(), when, readTime, deviceId,
@@ -484,7 +488,7 @@ std::list<NotifyArgs> KeyboardInputMapper::cancelAllDownKeys(nsecs_t when) {
     for (size_t i = 0; i < n; i++) {
         out.emplace_back(
                 NotifyKeyArgs(getContext()->getNextId(), when, systemTime(SYSTEM_TIME_MONOTONIC),
-                              getDeviceId(), getEventSource(), getDisplayId(), /*policyFlags=*/0,
+                              getDeviceId(), getEventSource(), getDisplayId(), /*policyFlags=*/{},
                               AKEY_EVENT_ACTION_UP, mKeyDowns[i].flags | AKEY_EVENT_FLAG_CANCELED,
                               mKeyDowns[i].keyCode, mKeyDowns[i].scanCode, AMETA_NONE,
                               mKeyDowns[i].downTime));
@@ -507,10 +511,6 @@ uint32_t KeyboardInputMapper::getEventSource() const {
     const auto deviceSources = getDeviceContext().getDeviceSources();
     LOG_ALWAYS_FATAL_IF((deviceSources & mMapperSource) != mMapperSource);
     return deviceSources & ALL_KEYBOARD_SOURCES;
-}
-
-bool KeyboardInputMapper::wakeOnAlphabeticKeyboard(const KeyboardType keyboardType) const {
-    return mEnableAlphabeticKeyboardWakeFlag && (KeyboardType::ALPHABETIC == keyboardType);
 }
 
 } // namespace android

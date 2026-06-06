@@ -170,6 +170,7 @@ bool operator==(const LayerState& lhs, const LayerState& rhs) {
             lhs.mColorTransform == rhs.mColorTransform &&
             lhs.mCompositionType == rhs.mCompositionType &&
             lhs.mSidebandStream == rhs.mSidebandStream && lhs.mBuffer == rhs.mBuffer &&
+            lhs.mIsTextureSamplingBehind == rhs.mIsTextureSamplingBehind &&
             (lhs.mCompositionType.get() !=
                      aidl::android::hardware::graphics::composer3::Composition::SOLID_COLOR ||
              lhs.mSolidColor == rhs.mSolidColor);
@@ -178,7 +179,11 @@ bool operator==(const LayerState& lhs, const LayerState& rhs) {
 NonBufferHash getNonBufferHash(const std::vector<const LayerState*>& layers) {
     size_t hash = 0;
     for (const auto layer : layers) {
-        android::hashCombineSingleHashed(hash, layer->getHash());
+        if (layer->isMoving() || layer->isNewTopLayer()) {
+            android::hashCombineSingleHashed(hash, static_cast<size_t>(layer->getId()));
+        } else {
+            android::hashCombineSingleHashed(hash, layer->getHash());
+        }
     }
 
     return hash;

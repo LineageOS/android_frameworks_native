@@ -95,15 +95,21 @@ renderengine::DisplaySettings ScreenCaptureOutput::generateClientCompositionDisp
     if (mEnableLocalTonemapping) {
         clientCompositionDisplay.tonemapStrategy =
                 renderengine::DisplaySettings::TonemapStrategy::Local;
+    }
+
         if (static_cast<ui::PixelFormat>(buffer->getPixelFormat()) == ui::PixelFormat::RGBA_FP16) {
             clientCompositionDisplay.targetHdrSdrRatio =
                     getState().displayBrightnessNits / getState().sdrWhitePointNits;
         } else {
             clientCompositionDisplay.targetHdrSdrRatio = 1.f;
         }
-    }
 
     return clientCompositionDisplay;
+}
+
+const aidl::android::hardware::graphics::composer3::OverlayProperties*
+ScreenCaptureOutput::getOverlaySupport() {
+    return &getCompositionEngine().getHwComposer().getOverlaySupport();
 }
 
 std::unordered_map<int32_t, aidl::android::hardware::graphics::composer3::Luts>
@@ -120,9 +126,20 @@ ScreenCaptureOutput::generateLuts() {
                     ? std::make_optional(
                               static_cast<ui::PixelFormat>(layerFEState->buffer->getPixelFormat()))
                     : std::nullopt;
+            ftl::Flags<HdrMetadataOptions> hdrOptions;
+            if (layerFEState->hdrMetadata.validTypes != 0) {
+                hdrOptions |= HdrMetadataOptions::HasHdrMetadata;
+            }
+            if (layerFEState->agtm.has_value()) {
+                hdrOptions |= HdrMetadataOptions::HasSmpte2094_50;
+            }
+
             const auto hdrType = getHdrRenderType(layerState.dataspace, pixelFormat,
-                                                  layerFEState->desiredHdrSdrRatio);
-            if (layerFEState->buffer && !layerFEState->luts &&
+                                                  layerFEState->desiredHdrSdrRatio, hdrOptions);
+            std::optional<std::vector<uint8_t>> smpte2094_50;
+            const bool hasAgtm = layerFEState->buffer &&
+                    layerFEState->buffer->getSmpte2094_50(&smpte2094_50) == OK && smpte2094_50;
+            if (layerFEState->buffer && !layerFEState->luts && !hasAgtm &&
                 hdrType == HdrRenderType::GENERIC_HDR) {
                 buffers.push_back(layerFEState->buffer);
                 layerIds.push_back(layer->getLayerFE().getSequence());

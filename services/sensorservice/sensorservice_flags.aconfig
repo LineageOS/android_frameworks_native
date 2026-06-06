@@ -2,13 +2,6 @@ package: "com.android.frameworks.sensorservice.flags"
 container: "system"
 
 flag {
-  name: "dynamic_sensor_hal_reconnect_handling"
-  namespace: "sensors"
-  description: "This flag controls if the dynamic sensor data will be clean up after HAL is disconnected."
-  bug: "307782607"
-}
-
-flag {
   name: "sensor_device_on_dynamic_sensor_disconnected"
   namespace: "sensors"
   description: "This flag controls if the callback onDynamicSensorsDisconnected is implemented or not."
@@ -54,16 +47,6 @@ flag {
   namespace: "sensors"
   description: "Processes UID state changes on the SensorEventAckReceiver thread instead of calling (UI) thread"
   bug: "399607981"
-  metadata {
-    purpose: PURPOSE_BUGFIX
-  }
-}
-
-flag {
-  name: "suspend_sensor_event_delivery_on_frozen_pid"
-  namespace: "sensors"
-  description: "Enables SensorService to check the frozen state of client PIDs and suspend sensor event delivery over sockets to processes that are frozen."
-  bug: "409841081"
   metadata {
     purpose: PURPOSE_BUGFIX
   }

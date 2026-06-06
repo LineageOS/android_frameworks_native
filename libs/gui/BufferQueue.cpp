@@ -18,6 +18,15 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 //#define LOG_NDEBUG 0
 
+#ifndef NO_BINDER
+#include <android/gui/IBLASTBufferQueue.h>
+#else
+#include <utils/RefBase.h>
+namespace android::gui {
+class IBLASTBufferQueue : public RefBase {};
+}
+#endif
+
 #include <gui/BufferQueue.h>
 #include <gui/BufferQueueConsumer.h>
 #include <gui/BufferQueueCore.h>
@@ -106,14 +115,20 @@ void BufferQueue::ProxyConsumerListener::onSetFrameRate(float frameRate, int8_t 
     }
 }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_UNLIMITED_SLOTS)
+sp<gui::IBLASTBufferQueue> BufferQueue::ProxyConsumerListener::getBLASTBufferQueue() const {
+    sp<ConsumerListener> listener(mConsumerListener.promote());
+    if (listener != nullptr) {
+        return listener->getBLASTBufferQueue();
+    }
+    return nullptr;
+}
+
 void BufferQueue::ProxyConsumerListener::onSlotCountChanged(int slotCount) {
     sp<ConsumerListener> listener(mConsumerListener.promote());
     if (listener != nullptr) {
         listener->onSlotCountChanged(slotCount);
     }
 }
-#endif
 
 void BufferQueue::createBufferQueue(sp<IGraphicBufferProducer>* outProducer,
         sp<IGraphicBufferConsumer>* outConsumer,

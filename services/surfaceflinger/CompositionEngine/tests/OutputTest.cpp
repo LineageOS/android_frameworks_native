@@ -20,7 +20,6 @@
 #include <android-base/stringprintf.h>
 #include <com_android_graphics_libgui_flags.h>
 #include <com_android_graphics_surfaceflinger_flags.h>
-#include <com_android_input_flags.h>
 #include <common/FlagManager.h>
 #include <common/test/FlagUtils.h>
 #include <compositionengine/LayerFECompositionState.h>
@@ -50,8 +49,6 @@
 namespace android::compositionengine {
 namespace {
 
-namespace input_flags = com::android::input::flags;
-
 using namespace com::android::graphics::surfaceflinger;
 
 using testing::_;
@@ -73,6 +70,8 @@ using testing::Return;
 using testing::ReturnRef;
 using testing::SetArgPointee;
 using testing::StrictMock;
+
+using DrawingOptions = renderengine::RenderEngine::DrawingOptions;
 
 constexpr auto TR_IDENT = 0u;
 constexpr auto TR_ROT_90 = HAL_TRANSFORM_ROT_90;
@@ -637,40 +636,7 @@ TEST_F(OutputTest, getDirtyRegion) {
     EXPECT_THAT(mOutput->getDirtyRegion(), RegionEq(Region(Rect(50, 200))));
 }
 
-/*
- * Output::includesLayer()
- */
-
-TEST_F_WITH_FLAGS(OutputTest, layerFiltering,
-                  REQUIRES_FLAGS_DISABLED(ACONFIG_FLAG(input_flags, connected_displays_cursor))) {
-    const ui::LayerStack layerStack1{123u};
-    const ui::LayerStack layerStack2{456u};
-
-    // If the output is associated to layerStack1 and to an internal display...
-    mOutput->setLayerFilter({layerStack1, true});
-
-    // It excludes layers with no layer stack, internal-only or not.
-    EXPECT_FALSE(mOutput->includesLayer({ui::UNASSIGNED_LAYER_STACK, false}));
-    EXPECT_FALSE(mOutput->includesLayer({ui::UNASSIGNED_LAYER_STACK, true}));
-
-    // It includes layers on layerStack1, internal-only or not.
-    EXPECT_TRUE(mOutput->includesLayer({layerStack1, false}));
-    EXPECT_TRUE(mOutput->includesLayer({layerStack1, true}));
-    EXPECT_FALSE(mOutput->includesLayer({layerStack2, true}));
-    EXPECT_FALSE(mOutput->includesLayer({layerStack2, false}));
-
-    // If the output is associated to layerStack1 but not to an internal display...
-    mOutput->setLayerFilter({layerStack1, false});
-
-    // It includes layers on layerStack1, unless they are internal-only.
-    EXPECT_TRUE(mOutput->includesLayer({layerStack1, false}));
-    EXPECT_FALSE(mOutput->includesLayer({layerStack1, true}));
-    EXPECT_FALSE(mOutput->includesLayer({layerStack2, true}));
-    EXPECT_FALSE(mOutput->includesLayer({layerStack2, false}));
-}
-
-TEST_F_WITH_FLAGS(OutputTest, layerFiltering_skipScreenshot,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(input_flags, connected_displays_cursor))) {
+TEST_F(OutputTest, layerFiltering_skipScreenshot) {
     const ui::LayerStack layerStack1{123u};
     const ui::LayerStack layerStack2{456u};
 
@@ -708,56 +674,7 @@ TEST_F(OutputTest, layerFilteringWithoutCompositionState) {
     EXPECT_FALSE(mOutput->includesLayer(layerFE));
 }
 
-TEST_F_WITH_FLAGS(OutputTest, layerFilteringWithCompositionState,
-                  REQUIRES_FLAGS_DISABLED(ACONFIG_FLAG(input_flags, connected_displays_cursor))) {
-    NonInjectedLayer layer;
-    sp<LayerFE> layerFE(layer.layerFE);
-
-    const ui::LayerStack layerStack1{123u};
-    const ui::LayerStack layerStack2{456u};
-
-    // If the output is associated to layerStack1 and to an internal display...
-    mOutput->setLayerFilter({layerStack1, true});
-
-    // It excludes layers with no layer stack, internal-only or not.
-    layer.layerFEState.outputFilter = {ui::UNASSIGNED_LAYER_STACK, false};
-    EXPECT_FALSE(mOutput->includesLayer(layerFE));
-
-    layer.layerFEState.outputFilter = {ui::UNASSIGNED_LAYER_STACK, true};
-    EXPECT_FALSE(mOutput->includesLayer(layerFE));
-
-    // It includes layers on layerStack1, internal-only or not.
-    layer.layerFEState.outputFilter = {layerStack1, false};
-    EXPECT_TRUE(mOutput->includesLayer(layerFE));
-
-    layer.layerFEState.outputFilter = {layerStack1, true};
-    EXPECT_TRUE(mOutput->includesLayer(layerFE));
-
-    layer.layerFEState.outputFilter = {layerStack2, true};
-    EXPECT_FALSE(mOutput->includesLayer(layerFE));
-
-    layer.layerFEState.outputFilter = {layerStack2, false};
-    EXPECT_FALSE(mOutput->includesLayer(layerFE));
-
-    // If the output is associated to layerStack1 but not to an internal display...
-    mOutput->setLayerFilter({layerStack1, false});
-
-    // It includes layers on layerStack1, unless they are internal-only.
-    layer.layerFEState.outputFilter = {layerStack1, false};
-    EXPECT_TRUE(mOutput->includesLayer(layerFE));
-
-    layer.layerFEState.outputFilter = {layerStack1, true};
-    EXPECT_FALSE(mOutput->includesLayer(layerFE));
-
-    layer.layerFEState.outputFilter = {layerStack2, true};
-    EXPECT_FALSE(mOutput->includesLayer(layerFE));
-
-    layer.layerFEState.outputFilter = {layerStack2, false};
-    EXPECT_FALSE(mOutput->includesLayer(layerFE));
-}
-
-TEST_F_WITH_FLAGS(OutputTest, layerFilteringWithCompositionState_skipScreenshot,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(input_flags, connected_displays_cursor))) {
+TEST_F(OutputTest, layerFilteringWithCompositionState_skipScreenshot) {
     NonInjectedLayer layer;
     sp<LayerFE> layerFE(layer.layerFE);
 
@@ -803,6 +720,44 @@ TEST_F_WITH_FLAGS(OutputTest, layerFilteringWithCompositionState_skipScreenshot,
     EXPECT_FALSE(mOutput->includesLayer(layerFE));
 
     layer.layerFEState.outputFilter = {.layerStack = layerStack2, .skipScreenshot = false};
+    EXPECT_FALSE(mOutput->includesLayer(layerFE));
+}
+
+TEST_F(OutputTest, layerFilteringWithCompositionState_filterMask) {
+    NonInjectedLayer layer;
+    sp<LayerFE> layerFE(layer.layerFE);
+
+    const ui::LayerStack layerStack{123u};
+
+    // Output with no filter mask
+    mOutput->setLayerFilter({.layerStack = layerStack, .filterMask = 0});
+    layer.layerFEState.outputFilter = {.layerStack = layerStack};
+
+    // Layer with compositionFilterFlag 0 is included
+    layer.layerFEState.outputFilter.filterMask = 0;
+    EXPECT_TRUE(mOutput->includesLayer(layerFE));
+
+    // Layer with compositionFilterFlag 1 is included
+    layer.layerFEState.outputFilter.filterMask = 1;
+    EXPECT_TRUE(mOutput->includesLayer(layerFE));
+
+    // Output with filter mask 1
+    mOutput->setLayerFilter({.layerStack = layerStack, .filterMask = 1});
+
+    // Layer with compositionFilterFlag 0 is included
+    layer.layerFEState.outputFilter.filterMask = 0;
+    EXPECT_TRUE(mOutput->includesLayer(layerFE));
+
+    // Layer with compositionFilterFlag 1 is excluded
+    layer.layerFEState.outputFilter.filterMask = 1;
+    EXPECT_FALSE(mOutput->includesLayer(layerFE));
+
+    // Layer with compositionFilterFlag 2 is included
+    layer.layerFEState.outputFilter.filterMask = 2;
+    EXPECT_TRUE(mOutput->includesLayer(layerFE));
+
+    // Layer with compositionFilterFlag 3 is excluded (1 & 3 == 1 != 0)
+    layer.layerFEState.outputFilter.filterMask = 3;
     EXPECT_FALSE(mOutput->includesLayer(layerFE));
 }
 
@@ -904,6 +859,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, updatesLayerContentForAllLayers
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer1.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer1.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer2.outputLayer,
                 updateCompositionState(false, false, ui::Transform::ROT_180, _));
     EXPECT_CALL(*layer2.outputLayer,
@@ -911,6 +867,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, updatesLayerContentForAllLayers
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer2.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer2.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer3.outputLayer,
                 updateCompositionState(false, false, ui::Transform::ROT_180, _));
     EXPECT_CALL(*layer3.outputLayer,
@@ -918,6 +875,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, updatesLayerContentForAllLayers
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer3.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer3.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
 
     injectOutputLayer(layer1);
     injectOutputLayer(layer2);
@@ -927,7 +885,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, updatesLayerContentForAllLayers
 
     CompositionRefreshArgs args;
     args.updatingGeometryThisFrame = false;
-    args.devOptForceClientComposition = false;
+    args.forcedClientCompositionLayerStacks = {};
     args.internalDisplayRotationFlags = ui::Transform::ROT_180;
     mOutput->updateCompositionState(args);
     mOutput->planComposition();
@@ -946,18 +904,21 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, updatesLayerGeometryAndContentF
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer1.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer1.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer2.outputLayer, updateCompositionState(true, false, ui::Transform::ROT_0, _));
     EXPECT_CALL(*layer2.outputLayer,
                 writeStateToHWC(/*includeGeometry*/ true, /*skipLayer*/ false, z++,
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer2.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer2.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer3.outputLayer, updateCompositionState(true, false, ui::Transform::ROT_0, _));
     EXPECT_CALL(*layer3.outputLayer,
                 writeStateToHWC(/*includeGeometry*/ true, /*skipLayer*/ false, z++,
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer3.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer3.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
 
     injectOutputLayer(layer1);
     injectOutputLayer(layer2);
@@ -967,7 +928,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, updatesLayerGeometryAndContentF
 
     CompositionRefreshArgs args;
     args.updatingGeometryThisFrame = true;
-    args.devOptForceClientComposition = false;
+    args.forcedClientCompositionLayerStacks = {};
     mOutput->updateCompositionState(args);
     mOutput->planComposition();
     mOutput->writeCompositionState(args);
@@ -984,6 +945,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, forcesClientCompositionForAllLa
                 writeStateToHWC(/*includeGeometry*/ false, /*skipLayer*/ false, z++,
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
+    EXPECT_CALL(*layer1.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer1.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
     EXPECT_CALL(*layer2.outputLayer, updateCompositionState(false, true, ui::Transform::ROT_0, _));
     EXPECT_CALL(*layer2.outputLayer,
@@ -991,12 +953,14 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, forcesClientCompositionForAllLa
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer2.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer2.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer3.outputLayer, updateCompositionState(false, true, ui::Transform::ROT_0, _));
     EXPECT_CALL(*layer3.outputLayer,
                 writeStateToHWC(/*includeGeometry*/ false, /*skipLayer*/ false, z++,
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer3.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer3.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
 
     injectOutputLayer(layer1);
     injectOutputLayer(layer2);
@@ -1006,7 +970,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, forcesClientCompositionForAllLa
 
     CompositionRefreshArgs args;
     args.updatingGeometryThisFrame = false;
-    args.devOptForceClientComposition = true;
+    args.forcedClientCompositionLayerStacks = {mOutput->getState().layerFilter.layerStack};
     mOutput->updateCompositionState(args);
     mOutput->planComposition();
     mOutput->writeCompositionState(args);
@@ -1020,10 +984,14 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, peekThroughLayerChangesOrder) {
     InjectedLayer layer3;
 
     InSequence seq;
+    EXPECT_CALL(*layer0.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer0.outputLayer, updateCompositionState(true, false, ui::Transform::ROT_0, _));
+    EXPECT_CALL(*layer1.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer1.outputLayer, updateCompositionState(true, false, ui::Transform::ROT_0, _));
     EXPECT_CALL(*layer1.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer2.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer2.outputLayer, updateCompositionState(true, false, ui::Transform::ROT_0, _));
+    EXPECT_CALL(*layer3.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer3.outputLayer, updateCompositionState(true, false, ui::Transform::ROT_0, _));
 
     uint32_t z = 0;
@@ -1062,7 +1030,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, peekThroughLayerChangesOrder) {
 
     CompositionRefreshArgs args;
     args.updatingGeometryThisFrame = true;
-    args.devOptForceClientComposition = false;
+    args.forcedClientCompositionLayerStacks = {};
     mOutput->updateCompositionState(args);
     mOutput->planComposition();
 
@@ -1153,9 +1121,9 @@ struct OutputPrepareFrameAsyncTest : public testing::Test {
                 chooseCompositionStrategyAsync,
                 std::future<bool>(std::optional<android::HWComposer::DeviceRequestedChanges>*));
         MOCK_METHOD3(composeSurfaces,
-                     std::optional<base::unique_fd>(const Region&,
-                                                    std::shared_ptr<renderengine::ExternalTexture>,
-                                                    base::unique_fd&));
+                     base::expected<base::unique_fd, status_t>(const Region&,
+                                                               std::shared_ptr<renderengine::ExternalTexture>,
+                                                               base::unique_fd&));
         MOCK_METHOD0(resetCompositionStrategy, void());
     };
 
@@ -2152,12 +2120,10 @@ struct OutputPresentTest : public testing::Test {
         MOCK_METHOD(void, setHintSessionRequiresRenderEngine, (bool requiresRenderEngine),
                     (override));
         MOCK_METHOD(bool, isPowerHintSessionEnabled, (), (override));
-        MOCK_METHOD(bool, isPowerHintSessionGpuReportingEnabled, (), (override));
     };
 
     OutputPresentTest() {
         EXPECT_CALL(mOutput, isPowerHintSessionEnabled()).WillRepeatedly(Return(true));
-        EXPECT_CALL(mOutput, isPowerHintSessionGpuReportingEnabled()).WillRepeatedly(Return(true));
     }
 
     StrictMock<OutputPartialMock> mOutput;
@@ -3042,9 +3008,9 @@ struct OutputDevOptRepaintFlashTest : public testing::Test {
         // mock implementations.
         MOCK_METHOD(Region, getDirtyRegion, (), (const));
         MOCK_METHOD3(composeSurfaces,
-                     std::optional<base::unique_fd>(const Region&,
-                                                    std::shared_ptr<renderengine::ExternalTexture>,
-                                                    base::unique_fd&));
+                     base::expected<base::unique_fd, status_t>(const Region&,
+                                                               std::shared_ptr<renderengine::ExternalTexture>,
+                                                               base::unique_fd&));
         MOCK_METHOD(void, presentFrameAndReleaseLayers, (bool flushEvenWhenDisabled));
         MOCK_METHOD0(prepareFrame, void());
         MOCK_METHOD0(updateProtectedContentState, void());
@@ -3128,9 +3094,9 @@ struct OutputFinishFrameTest : public testing::Test {
         // Sets up the helper functions called by the function under test to use
         // mock implementations.
         MOCK_METHOD3(composeSurfaces,
-                     std::optional<base::unique_fd>(const Region&,
-                                                    std::shared_ptr<renderengine::ExternalTexture>,
-                                                    base::unique_fd&));
+                     base::expected<base::unique_fd, status_t>(const Region&,
+                                                               std::shared_ptr<renderengine::ExternalTexture>,
+                                                               base::unique_fd&));
         MOCK_METHOD(void, presentFrameAndReleaseLayers, (bool flushEvenWhenDisabled), (override));
         MOCK_METHOD0(updateProtectedContentState, void());
         MOCK_METHOD2(dequeueRenderBuffer,
@@ -3138,7 +3104,6 @@ struct OutputFinishFrameTest : public testing::Test {
         MOCK_METHOD(void, setHintSessionGpuFence, (std::unique_ptr<FenceTime> && gpuFence),
                     (override));
         MOCK_METHOD(bool, isPowerHintSessionEnabled, (), (override));
-        MOCK_METHOD(bool, isPowerHintSessionGpuReportingEnabled, (), (override));
     };
 
     OutputFinishFrameTest() {
@@ -3148,7 +3113,6 @@ struct OutputFinishFrameTest : public testing::Test {
         EXPECT_CALL(mOutput, getCompositionEngine()).WillRepeatedly(ReturnRef(mCompositionEngine));
         EXPECT_CALL(mCompositionEngine, getRenderEngine()).WillRepeatedly(ReturnRef(mRenderEngine));
         EXPECT_CALL(mOutput, isPowerHintSessionEnabled()).WillRepeatedly(Return(true));
-        EXPECT_CALL(mOutput, isPowerHintSessionGpuReportingEnabled()).WillRepeatedly(Return(true));
     }
 
     StrictMock<OutputPartialMock> mOutput;
@@ -3169,23 +3133,8 @@ TEST_F(OutputFinishFrameTest, takesEarlyOutifComposeSurfacesReturnsNoFence) {
     mOutput.mState.isEnabled = true;
     EXPECT_CALL(mOutput, updateProtectedContentState());
     EXPECT_CALL(mOutput, dequeueRenderBuffer(_, _)).WillOnce(Return(true));
-    EXPECT_CALL(mOutput, composeSurfaces(RegionEq(Region::INVALID_REGION), _, _));
-
-    impl::GpuCompositionResult result;
-    mOutput.finishFrame(std::move(result));
-}
-
-TEST_F(OutputFinishFrameTest, queuesBufferIfComposeSurfacesReturnsAFenceWithAdpfGpuOff) {
-    EXPECT_CALL(mOutput, isPowerHintSessionGpuReportingEnabled()).WillOnce(Return(false));
-    mOutput.mState.isEnabled = true;
-
-    InSequence seq;
-    EXPECT_CALL(mOutput, updateProtectedContentState());
-    EXPECT_CALL(mOutput, dequeueRenderBuffer(_, _)).WillOnce(Return(true));
     EXPECT_CALL(mOutput, composeSurfaces(RegionEq(Region::INVALID_REGION), _, _))
-            .WillOnce(Return(ByMove(base::unique_fd())));
-    EXPECT_CALL(mOutput, setHintSessionGpuFence(_));
-    EXPECT_CALL(*mRenderSurface, queueBuffer(_, 1.f));
+            .WillOnce(Return(base::unexpected(BAD_VALUE)));
 
     impl::GpuCompositionResult result;
     mOutput.finishFrame(std::move(result));
@@ -3207,7 +3156,6 @@ TEST_F(OutputFinishFrameTest, queuesBufferIfComposeSurfacesReturnsAFence) {
 }
 
 TEST_F(OutputFinishFrameTest, queuesBufferWithHdrSdrRatio) {
-    SET_FLAG_FOR_TEST(flags::fp16_client_target, true);
     mOutput.mState.isEnabled = true;
 
     InSequence seq;
@@ -3313,8 +3261,6 @@ struct OutputPostFramebufferTest : public testing::Test {
 };
 
 TEST_F(OutputPostFramebufferTest, ifNotEnabledDoesNothing) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::flush_buffer_slots_to_uncache,
-                      true);
     mOutput.mState.isEnabled = false;
     EXPECT_CALL(mOutput, executeCommands()).Times(0);
     EXPECT_CALL(mOutput, presentFrame()).Times(0);
@@ -3324,8 +3270,6 @@ TEST_F(OutputPostFramebufferTest, ifNotEnabledDoesNothing) {
 }
 
 TEST_F(OutputPostFramebufferTest, ifNotEnabledExecutesCommandsIfFlush) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::flush_buffer_slots_to_uncache,
-                      true);
     mOutput.mState.isEnabled = false;
     EXPECT_CALL(mOutput, executeCommands());
     EXPECT_CALL(mOutput, presentFrame()).Times(0);
@@ -3335,8 +3279,6 @@ TEST_F(OutputPostFramebufferTest, ifNotEnabledExecutesCommandsIfFlush) {
 }
 
 TEST_F(OutputPostFramebufferTest, ifEnabledDoNotExecuteCommands) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::flush_buffer_slots_to_uncache,
-                      true);
     mOutput.mState.isEnabled = true;
 
     compositionengine::Output::FrameFences frameFences;
@@ -3358,8 +3300,6 @@ TEST_F(OutputPostFramebufferTest, ifEnabledDoNotExecuteCommands2) {
     // Same test as ifEnabledDoNotExecuteCommands, but with this variable set to false.
     constexpr bool kFlushEvenWhenDisabled = false;
 
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::flush_buffer_slots_to_uncache,
-                      true);
     mOutput.mState.isEnabled = true;
 
     compositionengine::Output::FrameFences frameFences;
@@ -3396,6 +3336,16 @@ TEST_F(OutputPostFramebufferTest, ifEnabledMustFlipThenPresentThenSendPresentCom
 }
 
 TEST_F(OutputPostFramebufferTest, releaseFencesAreSetInLayerFE) {
+    // Fence::merge() always happens with this flag on, which returns a different Fence instance
+    // even if one of the fence is a NO_FENCE. The checks in this test is for the specific instance.
+    // Therefore, disable the flag and re-write it with a looser check when we clean up the flag.
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              force_slower_follower_gpu_composition,
+                      false);
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              force_slower_follower_gpu_composition_platform,
+                      false);
+
     // Simulate getting release fences from each layer, and ensure they are passed to the
     // front-end layer interface for each layer correctly.
     mOutput.mState.isEnabled = true;
@@ -3455,6 +3405,9 @@ TEST_F(OutputPostFramebufferTest, releaseFencesAreSetInLayerFE) {
 }
 
 TEST_F(OutputPostFramebufferTest, setReleaseFencesIncludeClientTargetAcquireFence) {
+    SET_FLAG_FOR_TEST(flags::force_slower_follower_gpu_composition, false);
+    SET_FLAG_FOR_TEST(flags::force_slower_follower_gpu_composition_platform, false);
+
     mOutput.mState.isEnabled = true;
     mOutput.mState.usesClientComposition = true;
 
@@ -3484,6 +3437,140 @@ TEST_F(OutputPostFramebufferTest, setReleaseFencesIncludeClientTargetAcquireFenc
     EXPECT_CALL(*mLayer1.layerFE, setReleaseFence).WillOnce(Return());
     EXPECT_CALL(*mLayer2.layerFE, setReleaseFence).WillOnce(Return());
     EXPECT_CALL(*mLayer3.layerFE, setReleaseFence).WillOnce(Return());
+    EXPECT_CALL(*mLayer1.layerFE, setReleasedBuffer(_)).WillOnce([&](sp<GraphicBuffer> buffer) {
+        EXPECT_EQ(layer1State.buffer, buffer);
+    });
+    EXPECT_CALL(*mLayer2.layerFE, setReleasedBuffer(_)).WillOnce([&](sp<GraphicBuffer> buffer) {
+        EXPECT_EQ(layer2State.buffer, buffer);
+    });
+    EXPECT_CALL(*mLayer3.layerFE, setReleasedBuffer(_)).WillOnce([&](sp<GraphicBuffer> buffer) {
+        EXPECT_EQ(layer3State.buffer, buffer);
+    });
+    constexpr bool kFlushEvenWhenDisabled = false;
+    mOutput.presentFrameAndReleaseLayers(kFlushEvenWhenDisabled);
+}
+
+TEST_F(OutputPostFramebufferTest, setReleaseFencesIncludeLastClientTargetAcquireFence) {
+    SET_FLAG_FOR_TEST(flags::force_slower_follower_gpu_composition, true);
+    SET_FLAG_FOR_TEST(flags::force_slower_follower_gpu_composition_platform, true);
+
+    mOutput.mState.isEnabled = true;
+    mOutput.mState.usesClientComposition = true;
+
+    Output::FrameFences frameFences;
+    frameFences.layerFences.emplace(&mLayer1.hwc2Layer, sp<Fence>::make());
+    frameFences.layerFences.emplace(&mLayer2.hwc2Layer, sp<Fence>::make());
+    frameFences.layerFences.emplace(&mLayer3.hwc2Layer, sp<Fence>::make());
+    sp<Fence> targetAcquireFence = sp<Fence>::make();
+    frameFences.clientTargetAcquireFence = targetAcquireFence;
+
+    // Set up layerfe buffers
+    LayerFECompositionState layer1State;
+    layer1State.buffer = sp<GraphicBuffer>::make();
+    LayerFECompositionState layer2State;
+    layer2State.buffer = sp<GraphicBuffer>::make();
+    LayerFECompositionState layer3State;
+    layer3State.buffer = nullptr;
+
+    // No point in sending a real fence since Fence::merge() will clobber it to a NO_FENCE anyways.
+    EXPECT_CALL(*mLayer1.layerFE, getAndClearLastClientTargetAcquireFence())
+            .WillOnce(Return(Fence::NO_FENCE));
+    EXPECT_CALL(*mLayer2.layerFE, getAndClearLastClientTargetAcquireFence())
+            .WillOnce(Return(Fence::NO_FENCE));
+    EXPECT_CALL(*mLayer3.layerFE, getAndClearLastClientTargetAcquireFence())
+            .WillOnce(Return(Fence::NO_FENCE));
+
+    EXPECT_CALL(*mLayer1.layerFE, setLastClientTargetAcquireFence(FenceResult(targetAcquireFence)))
+            .Times(1);
+    EXPECT_CALL(*mLayer2.layerFE, setLastClientTargetAcquireFence(FenceResult(targetAcquireFence)))
+            .Times(1);
+    EXPECT_CALL(*mLayer3.layerFE, setLastClientTargetAcquireFence(FenceResult(targetAcquireFence)))
+            .Times(1);
+
+    EXPECT_CALL(mOutput, presentFrame()).WillOnce(Return(frameFences));
+    EXPECT_CALL(*mRenderSurface, onPresentDisplayCompleted());
+
+    EXPECT_CALL(*mLayer1.layerFE, getCompositionState()).WillOnce(Return(&layer1State));
+    EXPECT_CALL(*mLayer2.layerFE, getCompositionState()).WillOnce(Return(&layer2State));
+    EXPECT_CALL(*mLayer3.layerFE, getCompositionState()).WillOnce(Return(&layer3State));
+
+    // Fence::merge is called, and since none of the fences are actually valid,
+    // Fence::NO_FENCE is returned and passed to each setReleaseFence() call.
+    // This is the best we can do without creating a real kernel fence object.
+    EXPECT_CALL(*mLayer1.layerFE, setReleaseFence).WillOnce(Return());
+    EXPECT_CALL(*mLayer2.layerFE, setReleaseFence).WillOnce(Return());
+    EXPECT_CALL(*mLayer3.layerFE, setReleaseFence).WillOnce(Return());
+    EXPECT_CALL(*mLayer1.layerFE, setReleasedBuffer(_)).WillOnce([&](sp<GraphicBuffer> buffer) {
+        EXPECT_EQ(layer1State.buffer, buffer);
+    });
+    EXPECT_CALL(*mLayer2.layerFE, setReleasedBuffer(_)).WillOnce([&](sp<GraphicBuffer> buffer) {
+        EXPECT_EQ(layer2State.buffer, buffer);
+    });
+    EXPECT_CALL(*mLayer3.layerFE, setReleasedBuffer(_)).WillOnce([&](sp<GraphicBuffer> buffer) {
+        EXPECT_EQ(layer3State.buffer, buffer);
+    });
+    constexpr bool kFlushEvenWhenDisabled = false;
+    mOutput.presentFrameAndReleaseLayers(kFlushEvenWhenDisabled);
+}
+
+TEST_F(OutputPostFramebufferTest, setReleaseFencesNoLayerOrLastAcquiredFence) {
+    SET_FLAG_FOR_TEST(flags::force_slower_follower_gpu_composition, true);
+    SET_FLAG_FOR_TEST(flags::force_slower_follower_gpu_composition_platform, true);
+
+    mOutput.mState.isEnabled = true;
+    mOutput.mState.usesClientComposition = true;
+
+    Output::FrameFences frameFences;
+    frameFences.layerFences.emplace(&mLayer1.hwc2Layer, sp<Fence>::make());
+    frameFences.layerFences.emplace(&mLayer2.hwc2Layer, sp<Fence>::make());
+    frameFences.layerFences.emplace(&mLayer3.hwc2Layer, sp<Fence>::make());
+    sp<Fence> targetAcquireFence = sp<Fence>::make();
+    frameFences.clientTargetAcquireFence = targetAcquireFence;
+
+    // Set up layerfe buffers
+    LayerFECompositionState layer1State;
+    layer1State.buffer = sp<GraphicBuffer>::make();
+    LayerFECompositionState layer2State;
+    layer2State.buffer = sp<GraphicBuffer>::make();
+    LayerFECompositionState layer3State;
+    layer3State.buffer = nullptr;
+
+    EXPECT_CALL(*mLayer1.layerFE, getAndClearLastClientTargetAcquireFence())
+            .WillOnce(Return(Fence::NO_FENCE));
+    EXPECT_CALL(*mLayer2.layerFE, getAndClearLastClientTargetAcquireFence())
+            .WillOnce(Return(Fence::NO_FENCE));
+    EXPECT_CALL(*mLayer3.layerFE, getAndClearLastClientTargetAcquireFence())
+            .WillOnce(Return(Fence::NO_FENCE));
+
+    EXPECT_CALL(*mLayer1.layerFE, setLastClientTargetAcquireFence(FenceResult(targetAcquireFence)))
+            .Times(1);
+    EXPECT_CALL(*mLayer2.layerFE, setLastClientTargetAcquireFence(FenceResult(targetAcquireFence)))
+            .Times(1);
+    EXPECT_CALL(*mLayer3.layerFE, setLastClientTargetAcquireFence(FenceResult(targetAcquireFence)))
+            .Times(1);
+
+    EXPECT_CALL(mOutput, presentFrame()).WillOnce(Return(frameFences));
+    EXPECT_CALL(*mRenderSurface, onPresentDisplayCompleted());
+
+    EXPECT_CALL(*mLayer1.layerFE, getCompositionState()).WillOnce(Return(&layer1State));
+    EXPECT_CALL(*mLayer2.layerFE, getCompositionState()).WillOnce(Return(&layer2State));
+    EXPECT_CALL(*mLayer3.layerFE, getCompositionState()).WillOnce(Return(&layer3State));
+
+    // If there's no present fence nor last composition acquire fence, use the current target
+    // acquire fence as the release fence instead of just sending a NO_FENCE which would lead to
+    // immediate release.
+    EXPECT_CALL(*mLayer1.layerFE, setReleaseFence)
+            .WillOnce([&targetAcquireFence](FenceResult fenceResult) {
+                EXPECT_EQ(FenceResult(targetAcquireFence), fenceResult);
+            });
+    EXPECT_CALL(*mLayer2.layerFE, setReleaseFence)
+            .WillOnce([&targetAcquireFence](FenceResult fenceResult) {
+                EXPECT_EQ(FenceResult(targetAcquireFence), fenceResult);
+            });
+    EXPECT_CALL(*mLayer3.layerFE, setReleaseFence)
+            .WillOnce([&targetAcquireFence](FenceResult fenceResult) {
+                EXPECT_EQ(FenceResult(targetAcquireFence), fenceResult);
+            });
     EXPECT_CALL(*mLayer1.layerFE, setReleasedBuffer(_)).WillOnce([&](sp<GraphicBuffer> buffer) {
         EXPECT_EQ(layer1State.buffer, buffer);
     });
@@ -3564,7 +3651,6 @@ struct OutputComposeSurfacesTest : public testing::Test {
                     (override));
         MOCK_METHOD(void, setHintSessionRequiresRenderEngine, (bool), (override));
         MOCK_METHOD(bool, isPowerHintSessionEnabled, (), (override));
-        MOCK_METHOD(bool, isPowerHintSessionGpuReportingEnabled, (), (override));
     };
 
     OutputComposeSurfacesTest() {
@@ -3595,28 +3681,24 @@ struct OutputComposeSurfacesTest : public testing::Test {
         EXPECT_CALL(*mDisplayColorProfile, getHdrCapabilities())
                 .WillRepeatedly(ReturnRef(kHdrCapabilities));
         EXPECT_CALL(mOutput, isPowerHintSessionEnabled()).WillRepeatedly(Return(true));
-        EXPECT_CALL(mOutput, isPowerHintSessionGpuReportingEnabled()).WillRepeatedly(Return(true));
     }
 
     struct ExecuteState : public CallOrderStateMachineHelper<TestType, ExecuteState> {
         auto execute() {
             base::unique_fd fence;
             std::shared_ptr<renderengine::ExternalTexture> externalTexture;
-            const bool success =
-                    getInstance()->mOutput.dequeueRenderBuffer(&fence, &externalTexture);
-            if (success) {
-                getInstance()->mReadyFence =
-                        getInstance()->mOutput.composeSurfaces(kDebugRegion, externalTexture,
-                                                               fence);
-            }
+            getInstance()->mOutput.dequeueRenderBuffer(&fence, &externalTexture);
+            getInstance()->mReadyFence =
+                    getInstance()->mOutput.composeSurfaces(kDebugRegion, externalTexture,
+                                                           fence);
             return nextState<FenceCheckState>();
         }
     };
 
     struct FenceCheckState : public CallOrderStateMachineHelper<TestType, FenceCheckState> {
-        void expectNoFenceWasReturned() { EXPECT_FALSE(getInstance()->mReadyFence); }
+        void expectNoFenceWasReturned() { EXPECT_FALSE(getInstance()->mReadyFence.has_value()); }
 
-        void expectAFenceWasReturned() { EXPECT_TRUE(getInstance()->mReadyFence); }
+        void expectAFenceWasReturned() { EXPECT_TRUE(getInstance()->mReadyFence.has_value()); }
     };
 
     // Call this member function to start using the mini-DSL defined above.
@@ -3656,7 +3738,7 @@ struct OutputComposeSurfacesTest : public testing::Test {
                                      renderengine::impl::ExternalTexture::Usage::READABLE |
                                              renderengine::impl::ExternalTexture::Usage::WRITEABLE);
 
-    std::optional<base::unique_fd> mReadyFence;
+    base::expected<base::unique_fd, status_t> mReadyFence;
 };
 
 const Rect OutputComposeSurfacesTest::kDefaultOutputFrame{1001, 1002, 1003, 1004};
@@ -3705,19 +3787,6 @@ TEST_F(OutputComposeSurfacesTest, doesMinimalWorkIfDequeueBufferFailsForClientCo
     verify().execute().expectNoFenceWasReturned();
 }
 
-TEST_F(OutputComposeSurfacesTest,
-       doesMinimalWorkIfDequeueBufferFailsForNoClientCompositionButFlipClientTargetRequested) {
-    mOutput.mState.usesClientComposition = false;
-    mOutput.mState.flipClientTarget = true;
-
-    EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(false));
-    EXPECT_CALL(mRenderEngine, isProtected()).WillRepeatedly(Return(false));
-
-    EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillOnce(Return(nullptr));
-
-    verify().execute().expectNoFenceWasReturned();
-}
-
 TEST_F(OutputComposeSurfacesTest, handlesZeroCompositionRequests) {
     EXPECT_CALL(mOutput, getSkipColorTransform()).WillRepeatedly(Return(false));
     EXPECT_CALL(*mDisplayColorProfile, hasWideColorGamut()).WillRepeatedly(Return(true));
@@ -3729,11 +3798,12 @@ TEST_F(OutputComposeSurfacesTest, handlesZeroCompositionRequests) {
             .WillRepeatedly(Return());
 
     EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillRepeatedly(Return(mOutputBuffer));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, IsEmpty(), _, _))
+    EXPECT_CALL(mRenderEngine, drawLayers(_, IsEmpty(), _, _, _))
             .WillRepeatedly([&](const renderengine::DisplaySettings&,
                                 const std::vector<renderengine::LayerSettings>&,
                                 const std::shared_ptr<renderengine::ExternalTexture>&,
-                                base::unique_fd&&) -> ftl::Future<FenceResult> {
+                                base::unique_fd&&,
+                                const ftl::Flags<DrawingOptions>) -> ftl::Future<FenceResult> {
                 return ftl::yield<FenceResult>(Fence::NO_FENCE);
             });
     verify().execute().expectAFenceWasReturned();
@@ -3760,11 +3830,12 @@ TEST_F(OutputComposeSurfacesTest, buildsAndRendersRequestList) {
                     }));
 
     EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillRepeatedly(Return(mOutputBuffer));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _))
+    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _, _))
             .WillRepeatedly([&](const renderengine::DisplaySettings&,
                                 const std::vector<renderengine::LayerSettings>&,
                                 const std::shared_ptr<renderengine::ExternalTexture>&,
-                                base::unique_fd&&) -> ftl::Future<FenceResult> {
+                                base::unique_fd&&,
+                                const ftl::Flags<DrawingOptions>) -> ftl::Future<FenceResult> {
                 return ftl::yield<FenceResult>(Fence::NO_FENCE);
             });
 
@@ -3794,11 +3865,12 @@ TEST_F(OutputComposeSurfacesTest,
                     }));
 
     EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillRepeatedly(Return(mOutputBuffer));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _))
+    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _, _))
             .WillRepeatedly([&](const renderengine::DisplaySettings&,
                                 const std::vector<renderengine::LayerSettings>&,
                                 const std::shared_ptr<renderengine::ExternalTexture>&,
-                                base::unique_fd&&) -> ftl::Future<FenceResult> {
+                                base::unique_fd&&,
+                                const ftl::Flags<DrawingOptions>) -> ftl::Future<FenceResult> {
                 return ftl::yield<FenceResult>(Fence::NO_FENCE);
             });
 
@@ -3823,7 +3895,7 @@ TEST_F(OutputComposeSurfacesTest, renderDuplicateClientCompositionRequestsWithou
             .WillRepeatedly(Return());
 
     EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillRepeatedly(Return(mOutputBuffer));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _))
+    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _, _))
             .Times(2)
             .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))))
             .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
@@ -3853,7 +3925,7 @@ TEST_F(OutputComposeSurfacesTest, skipDuplicateClientCompositionRequests) {
             .WillRepeatedly(Return());
 
     EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillRepeatedly(Return(mOutputBuffer));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _))
+    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _, _))
             .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
     EXPECT_CALL(mOutput, setExpensiveRenderingExpected(false));
 
@@ -3866,50 +3938,6 @@ TEST_F(OutputComposeSurfacesTest, skipDuplicateClientCompositionRequests) {
     EXPECT_CALL(mOutput, setHintSessionGpuFence(_)).Times(0);
     verify().execute().expectAFenceWasReturned();
     EXPECT_TRUE(mOutput.mState.reusedClientComposition);
-}
-
-TEST_F(OutputComposeSurfacesTest, clientCompositionIfBufferChangesWithAdpfGpuOff) {
-    EXPECT_CALL(mOutput, isPowerHintSessionGpuReportingEnabled()).WillOnce(Return(false));
-    LayerFE::LayerSettings r1;
-    LayerFE::LayerSettings r2;
-
-    r1.geometry.boundaries = FloatRect{1, 2, 3, 4};
-    r2.geometry.boundaries = FloatRect{5, 6, 7, 8};
-
-    EXPECT_CALL(mOutput, getSkipColorTransform()).WillRepeatedly(Return(false));
-    EXPECT_CALL(*mDisplayColorProfile, hasWideColorGamut()).WillRepeatedly(Return(true));
-    EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(false));
-    EXPECT_CALL(mRenderEngine, isProtected()).WillRepeatedly(Return(false));
-    EXPECT_CALL(mOutput, generateClientCompositionRequests(_, kDefaultOutputDataspace, _))
-            .WillRepeatedly(Return(std::vector<LayerFE::LayerSettings>{r1, r2}));
-    EXPECT_CALL(mOutput, appendRegionFlashRequests(RegionEq(kDebugRegion), _))
-            .WillRepeatedly(Return());
-
-    const auto otherOutputBuffer = std::make_shared<
-            renderengine::impl::
-                    ExternalTexture>(sp<GraphicBuffer>::make(), mRenderEngine,
-                                     renderengine::impl::ExternalTexture::Usage::READABLE |
-                                             renderengine::impl::ExternalTexture::Usage::WRITEABLE);
-    EXPECT_CALL(*mRenderSurface, dequeueBuffer(_))
-            .WillOnce(Return(mOutputBuffer))
-            .WillOnce(Return(otherOutputBuffer));
-    base::unique_fd fd(open("/dev/null", O_RDONLY));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _))
-            .WillRepeatedly([&](const renderengine::DisplaySettings&,
-                                const std::vector<renderengine::LayerSettings>&,
-                                const std::shared_ptr<renderengine::ExternalTexture>&,
-                                base::unique_fd&&) -> ftl::Future<FenceResult> {
-                return ftl::yield<FenceResult>(sp<Fence>::make(std::move(fd)));
-            });
-
-    EXPECT_CALL(mOutput, setHintSessionRequiresRenderEngine(true));
-    EXPECT_CALL(mOutput, setHintSessionGpuStart(_)).Times(0);
-    EXPECT_CALL(mOutput, setHintSessionGpuFence(_)).Times(0);
-    verify().execute().expectAFenceWasReturned();
-    EXPECT_FALSE(mOutput.mState.reusedClientComposition);
-
-    verify().execute().expectAFenceWasReturned();
-    EXPECT_FALSE(mOutput.mState.reusedClientComposition);
 }
 
 TEST_F(OutputComposeSurfacesTest, clientCompositionIfBufferChanges) {
@@ -3937,11 +3965,12 @@ TEST_F(OutputComposeSurfacesTest, clientCompositionIfBufferChanges) {
             .WillOnce(Return(mOutputBuffer))
             .WillOnce(Return(otherOutputBuffer));
     base::unique_fd fd(open("/dev/null", O_RDONLY));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _))
+    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _, _))
             .WillRepeatedly([&](const renderengine::DisplaySettings&,
                                 const std::vector<renderengine::LayerSettings>&,
                                 const std::shared_ptr<renderengine::ExternalTexture>&,
-                                base::unique_fd&&) -> ftl::Future<FenceResult> {
+                                base::unique_fd&&,
+                                const ftl::Flags<DrawingOptions>) -> ftl::Future<FenceResult> {
                 return ftl::yield<FenceResult>(sp<Fence>::make(std::move(fd)));
             });
 
@@ -3975,9 +4004,9 @@ TEST_F(OutputComposeSurfacesTest, clientCompositionIfRequestChanges) {
             .WillRepeatedly(Return());
 
     EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillRepeatedly(Return(mOutputBuffer));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _))
+    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r2), _, _, _))
             .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r3), _, _))
+    EXPECT_CALL(mRenderEngine, drawLayers(_, ElementsAre(r1, r3), _, _, _))
             .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
 
     verify().execute().expectAFenceWasReturned();
@@ -4091,7 +4120,7 @@ struct OutputComposeSurfacesTest_UsesExpectedDisplaySettings : public OutputComp
     struct ExpectDisplaySettingsState
           : public CallOrderStateMachineHelper<TestType, ExpectDisplaySettingsState> {
         auto thenExpectDisplaySettingsUsed(renderengine::DisplaySettings settings) {
-            EXPECT_CALL(getInstance()->mRenderEngine, drawLayers(settings, _, _, _))
+            EXPECT_CALL(getInstance()->mRenderEngine, drawLayers(settings, _, _, _, _))
                     .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
             return nextState<ExecuteState>();
         }
@@ -4339,7 +4368,6 @@ TEST_F(OutputComposeSurfacesTest_UsesExpectedDisplaySettings,
 
 TEST_F(OutputComposeSurfacesTest_UsesExpectedDisplaySettings,
        usesExpectedDisplaySettingsWithFp16Buffer) {
-    SET_FLAG_FOR_TEST(flags::fp16_client_target, true);
     verify().ifMixedCompositionIs(false)
             .andIfUsesHdr(true)
             .withDisplayBrightnessNits(kDisplayLuminance)
@@ -4400,11 +4428,12 @@ struct OutputComposeSurfacesTest_HandlesProtectedContent : public OutputComposeS
         EXPECT_CALL(mOutput, appendRegionFlashRequests(RegionEq(kDebugRegion), _))
                 .WillRepeatedly(Return());
         EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillRepeatedly(Return(mOutputBuffer));
-        EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _))
+        EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
                 .WillRepeatedly([&](const renderengine::DisplaySettings&,
                                     const std::vector<renderengine::LayerSettings>&,
                                     const std::shared_ptr<renderengine::ExternalTexture>&,
-                                    base::unique_fd&&) -> ftl::Future<FenceResult> {
+                                    base::unique_fd&&,
+                                    const ftl::Flags<DrawingOptions>) -> ftl::Future<FenceResult> {
                     return ftl::yield<FenceResult>(Fence::NO_FENCE);
                 });
     }
@@ -4418,6 +4447,7 @@ TEST_F(OutputComposeSurfacesTest_HandlesProtectedContent, ifNoProtectedContentLa
     mOutput.mState.isProtected = true;
     mLayer2.mLayerFEState.hasProtectedContent = false;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, isProtected).WillOnce(Return(true));
     EXPECT_CALL(*mRenderSurface, setProtected(false));
 
@@ -4433,6 +4463,7 @@ TEST_F(OutputComposeSurfacesTest_HandlesProtectedContent, ifNotEnabled) {
     mOutput.mState.isProtected = true;
     mLayer2.mLayerFEState.hasProtectedContent = true;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
 
     // For this test, we also check the call order of key functions.
     InSequence seq;
@@ -4441,7 +4472,7 @@ TEST_F(OutputComposeSurfacesTest_HandlesProtectedContent, ifNotEnabled) {
     EXPECT_CALL(*mRenderSurface, setProtected(true));
     // Must happen after setting the protected content state.
     EXPECT_CALL(*mRenderSurface, dequeueBuffer(_)).WillRepeatedly(Return(mOutputBuffer));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _))
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
             .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
 
     base::unique_fd fd;
@@ -4456,6 +4487,7 @@ TEST_F(OutputComposeSurfacesTest_HandlesProtectedContent, ifAlreadyEnabledEveryw
     mOutput.mState.isProtected = true;
     mLayer2.mLayerFEState.hasProtectedContent = true;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, isProtected).WillOnce(Return(true));
 
     base::unique_fd fd;
@@ -4470,6 +4502,7 @@ TEST_F(OutputComposeSurfacesTest_HandlesProtectedContent, ifAlreadyEnabledInRend
     mOutput.mState.isProtected = true;
     mLayer2.mLayerFEState.hasProtectedContent = true;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, isProtected).WillOnce(Return(true));
 
     base::unique_fd fd;
@@ -4494,6 +4527,8 @@ struct OutputComposeSurfacesTest_SetsExpensiveRendering : public OutputComposeSu
 TEST_F(OutputComposeSurfacesTest_SetsExpensiveRendering, IfExepensiveOutputDataspaceIsUsed) {
     mOutput.mState.dataspace = kExpensiveOutputDataspace;
 
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
+
     LayerFE::LayerSettings layerSettings;
     EXPECT_CALL(mOutput, generateClientCompositionRequests(_, kExpensiveOutputDataspace, _))
             .WillOnce(Return(std::vector<LayerFE::LayerSettings>{layerSettings}));
@@ -4502,7 +4537,7 @@ TEST_F(OutputComposeSurfacesTest_SetsExpensiveRendering, IfExepensiveOutputDatas
     InSequence seq;
 
     EXPECT_CALL(mOutput, setExpensiveRenderingExpected(true));
-    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _))
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
             .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
 
     base::unique_fd fd;
@@ -5094,12 +5129,14 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, noBackgroundBlurWhenOpaque) {
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer1.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer1.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer2.outputLayer, updateCompositionState(false, false, ui::Transform::ROT_0, _));
     EXPECT_CALL(*layer2.outputLayer,
                 writeStateToHWC(/*includeGeometry*/ false, /*skipLayer*/ false, z++,
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer2.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer2.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
 
     layer2.layerFEState.backgroundBlurRadius = 10;
     layer2.layerFEState.isOpaque = true;
@@ -5111,7 +5148,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, noBackgroundBlurWhenOpaque) {
 
     CompositionRefreshArgs args;
     args.updatingGeometryThisFrame = false;
-    args.devOptForceClientComposition = false;
+    args.forcedClientCompositionLayerStacks = {};
     mOutput->updateCompositionState(args);
     mOutput->planComposition();
     mOutput->writeCompositionState(args);
@@ -5130,18 +5167,21 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, handlesBackgroundBlurRequests) 
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer1.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer1.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer2.outputLayer, updateCompositionState(false, true, ui::Transform::ROT_0, _));
     EXPECT_CALL(*layer2.outputLayer,
                 writeStateToHWC(/*includeGeometry*/ false, /*skipLayer*/ false, z++,
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer2.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer2.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer3.outputLayer, updateCompositionState(false, false, ui::Transform::ROT_0, _));
     EXPECT_CALL(*layer3.outputLayer,
                 writeStateToHWC(/*includeGeometry*/ false, /*skipLayer*/ false, z++,
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer3.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer3.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
 
     layer2.layerFEState.backgroundBlurRadius = 10;
     layer2.layerFEState.isOpaque = false;
@@ -5154,7 +5194,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, handlesBackgroundBlurRequests) 
 
     CompositionRefreshArgs args;
     args.updatingGeometryThisFrame = false;
-    args.devOptForceClientComposition = false;
+    args.forcedClientCompositionLayerStacks = {};
     mOutput->updateCompositionState(args);
     mOutput->planComposition();
     mOutput->writeCompositionState(args);
@@ -5173,18 +5213,21 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, handlesBlurRegionRequests) {
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer1.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer1.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer2.outputLayer, updateCompositionState(false, true, ui::Transform::ROT_0, _));
     EXPECT_CALL(*layer2.outputLayer,
                 writeStateToHWC(/*includeGeometry*/ false, /*skipLayer*/ false, z++,
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer2.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer2.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer3.outputLayer, updateCompositionState(false, false, ui::Transform::ROT_0, _));
     EXPECT_CALL(*layer3.outputLayer,
                 writeStateToHWC(/*includeGeometry*/ false, /*skipLayer*/ false, z++,
                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                 /*hasLutsProperties*/ false));
     EXPECT_CALL(*layer3.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
+    EXPECT_CALL(*layer3.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
 
     BlurRegion region;
     layer2.layerFEState.blurRegions.push_back(region);
@@ -5198,7 +5241,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, handlesBlurRegionRequests) {
 
     CompositionRefreshArgs args;
     args.updatingGeometryThisFrame = false;
-    args.devOptForceClientComposition = false;
+    args.forcedClientCompositionLayerStacks = {};
     mOutput->updateCompositionState(args);
     mOutput->planComposition();
     mOutput->writeCompositionState(args);
@@ -5239,12 +5282,15 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, assignsDisplayProfileBasedOnLay
     EXPECT_CALL(*layer1.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
     EXPECT_CALL(*layer1.outputLayer, updateCompositionState(_, _, _, _));
     EXPECT_CALL(*layer1.outputLayer, writeStateToHWC(_, _, _, _, _, _));
+    EXPECT_CALL(*layer1.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer2.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
     EXPECT_CALL(*layer2.outputLayer, updateCompositionState(_, _, _, _));
     EXPECT_CALL(*layer2.outputLayer, writeStateToHWC(_, _, _, _, _, _));
+    EXPECT_CALL(*layer2.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer3.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
     EXPECT_CALL(*layer3.outputLayer, updateCompositionState(_, _, _, _));
     EXPECT_CALL(*layer3.outputLayer, writeStateToHWC(_, _, _, _, _, _));
+    EXPECT_CALL(*layer3.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
 
     // No layer picture profiles should be committed
     EXPECT_CALL(*layer1.outputLayer, commitPictureProfileToCompositionState).Times(0);
@@ -5262,7 +5308,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, assignsDisplayProfileBasedOnLay
     mOutput->editState().isEnabled = true;
     CompositionRefreshArgs args;
     args.updatingGeometryThisFrame = false;
-    args.devOptForceClientComposition = false;
+    args.forcedClientCompositionLayerStacks = {};
     mOutput->updateCompositionState(args);
     mOutput->planComposition();
     mOutput->writeCompositionState(args);
@@ -5302,12 +5348,15 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, assignsLayerProfileBasedOnLayer
     EXPECT_CALL(*layer1.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
     EXPECT_CALL(*layer1.outputLayer, updateCompositionState(_, _, _, _));
     EXPECT_CALL(*layer1.outputLayer, writeStateToHWC(_, _, _, _, _, _));
+    EXPECT_CALL(*layer1.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer2.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
     EXPECT_CALL(*layer2.outputLayer, updateCompositionState(_, _, _, _));
     EXPECT_CALL(*layer2.outputLayer, writeStateToHWC(_, _, _, _, _, _));
+    EXPECT_CALL(*layer2.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
     EXPECT_CALL(*layer3.outputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
     EXPECT_CALL(*layer3.outputLayer, updateCompositionState(_, _, _, _));
     EXPECT_CALL(*layer3.outputLayer, writeStateToHWC(_, _, _, _, _, _));
+    EXPECT_CALL(*layer3.outputLayer, getOutput()).WillRepeatedly(ReturnRef(*mOutput));
 
     // The two highest priority layers should have their picture profiles committed
     EXPECT_CALL(*layer1.outputLayer, commitPictureProfileToCompositionState).Times(0);
@@ -5325,7 +5374,7 @@ TEST_F(OutputUpdateAndWriteCompositionStateTest, assignsLayerProfileBasedOnLayer
     mOutput->editState().isEnabled = true;
     CompositionRefreshArgs args;
     args.updatingGeometryThisFrame = false;
-    args.devOptForceClientComposition = false;
+    args.forcedClientCompositionLayerStacks = {};
     mOutput->updateCompositionState(args);
     mOutput->planComposition();
     mOutput->writeCompositionState(args);
@@ -5591,7 +5640,9 @@ TEST_F(OutputUpdateProtectedContentStateTest, ifProtectedContentLayerComposeByHW
     mLayer1.mLayerFEState.hasProtectedContent = false;
     mLayer2.mLayerFEState.hasProtectedContent = true;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, isProtected).WillOnce(Return(false));
+    EXPECT_CALL(*mRenderSurface, setProtected(true));
     EXPECT_CALL(mLayer1.mOutputLayer, requiresClientComposition()).WillRepeatedly(Return(true));
     EXPECT_CALL(mLayer2.mOutputLayer, requiresClientComposition()).WillRepeatedly(Return(false));
     mOutput.updateProtectedContentState();
@@ -5603,6 +5654,7 @@ TEST_F(OutputUpdateProtectedContentStateTest, ifProtectedContentLayerComposeByCl
     mLayer1.mLayerFEState.hasProtectedContent = false;
     mLayer2.mLayerFEState.hasProtectedContent = true;
     EXPECT_CALL(mRenderEngine, supportsProtectedContent()).WillRepeatedly(Return(true));
+    EXPECT_CALL(mRenderEngine, supportsProtectedContextRecovery()).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, isProtected).WillOnce(Return(false));
     EXPECT_CALL(*mRenderSurface, setProtected(true));
     EXPECT_CALL(mLayer1.mOutputLayer, requiresClientComposition()).WillRepeatedly(Return(true));
@@ -5631,12 +5683,10 @@ struct OutputPresentFrameAndReleaseLayersTest : public testing::Test {
         MOCK_METHOD(void, setHintSessionRequiresRenderEngine, (bool requiresRenderEngine),
                     (override));
         MOCK_METHOD(bool, isPowerHintSessionEnabled, (), (override));
-        MOCK_METHOD(bool, isPowerHintSessionGpuReportingEnabled, (), (override));
     };
 
     OutputPresentFrameAndReleaseLayersTest() {
         EXPECT_CALL(mOutput, isPowerHintSessionEnabled()).WillRepeatedly(Return(true));
-        EXPECT_CALL(mOutput, isPowerHintSessionGpuReportingEnabled()).WillRepeatedly(Return(true));
     }
 
     NiceMock<OutputPartialMock> mOutput;

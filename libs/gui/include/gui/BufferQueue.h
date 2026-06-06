@@ -74,9 +74,9 @@ public:
                 FrameEventHistoryDelta* outDelta) override;
         void onSetFrameRate(float frameRate, int8_t compatibility,
                             int8_t changeFrameRateStrategy) override;
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_UNLIMITED_SLOTS)
         void onSlotCountChanged(int slotCount) override;
-#endif
+        sp<gui::IBLASTBufferQueue> getBLASTBufferQueue() const override;
+
     private:
         // mConsumerListener is a weak reference to the IConsumerListener.  This is
         // the raison d'etre of ProxyConsumerListener.

@@ -16,7 +16,7 @@
 
 package android.os;
 
-/** {@hide} */
+/** @hide */
 parcelable CreateAppDataArgs {
     @nullable @utf8InCpp String uuid;
     @utf8InCpp String packageName;
@@ -26,4 +26,6 @@ parcelable CreateAppDataArgs {
     int previousAppId;
     @utf8InCpp String seInfo;
     int targetSdkVersion;
+    int pccId;
+    int previousPccId;
 }

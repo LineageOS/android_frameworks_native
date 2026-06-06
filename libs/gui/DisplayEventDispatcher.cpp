@@ -40,11 +40,10 @@ static const size_t EVENT_BUFFER_SIZE = 100;
 static constexpr nsecs_t WAITING_FOR_VSYNC_TIMEOUT = ms2ns(300);
 
 DisplayEventDispatcher::DisplayEventDispatcher(const sp<Looper>& looper,
-                                               gui::ISurfaceComposer::VsyncSource vsyncSource,
                                                EventRegistrationFlags eventRegistration,
                                                const sp<IBinder>& layerHandle)
       : mLooper(looper),
-        mReceiver(vsyncSource, eventRegistration, layerHandle),
+        mReceiver(eventRegistration, layerHandle),
         mWaitingForVsync(false),
         mLastVsyncCount(0),
         mLastScheduleVsyncTime(0) {
@@ -164,7 +163,6 @@ bool DisplayEventDispatcher::processPendingEvents(nsecs_t* outTimestamp,
     ssize_t n;
     while ((n = mReceiver.getEvents(buf, EVENT_BUFFER_SIZE)) > 0) {
         ALOGV("dispatcher %p ~ Read %d events.", this, int(n));
-        mFrameRateOverrides.reserve(n);
         for (ssize_t i = 0; i < n; i++) {
             const DisplayEventReceiver::Event& ev = buf[i];
             switch (ev.header.type) {
@@ -193,15 +191,6 @@ bool DisplayEventDispatcher::processPendingEvents(nsecs_t* outTimestamp,
                                                        ev.hotplug.connectionError);
                     }
                     break;
-                case DisplayEventType::DISPLAY_EVENT_MODE_CHANGE:
-                    LOG_ALWAYS_FATAL_IF(flags::unify_refresh_rate_callbacks(),
-                                        "dispatchModeChanged should not be sent when"
-                                        " refresh rate callbacks are unified");
-                    dispatchModeChanged(ev.header.timestamp, ev.header.displayId,
-                                        ev.modeChange.modeId, ev.modeChange.vsyncPeriod,
-                                        ev.modeChange.appVsyncOffset,
-                                        ev.modeChange.presentationDeadline);
-                    break;
                 case DisplayEventType::DISPLAY_EVENT_MODE_AND_FRAME_RATE_CHANGE:
                     dispatchModeChangedWithFrameRateOverrides(ev.header.timestamp,
                                                               ev.header.displayId,
@@ -209,7 +198,10 @@ bool DisplayEventDispatcher::processPendingEvents(nsecs_t* outTimestamp,
                                                               ev.modeChange.vsyncPeriod,
                                                               ev.modeChange.appVsyncOffset,
                                                               ev.modeChange.presentationDeadline,
-                                                              std::move(mFrameRateOverrides));
+                                                              mFrameRateOverrides,
+                                                              mSupportedRefreshRates);
+                    mFrameRateOverrides.clear();
+                    mSupportedRefreshRates.clear();
                     break;
                 case DisplayEventType::DISPLAY_EVENT_NULL:
                     dispatchNullEvent(ev.header.timestamp, ev.header.displayId);
@@ -217,12 +209,8 @@ bool DisplayEventDispatcher::processPendingEvents(nsecs_t* outTimestamp,
                 case DisplayEventType::DISPLAY_EVENT_FRAME_RATE_OVERRIDE:
                     mFrameRateOverrides.emplace_back(ev.frameRateOverride);
                     break;
-                case DisplayEventType::DISPLAY_EVENT_FRAME_RATE_OVERRIDE_FLUSH:
-                    LOG_ALWAYS_FATAL_IF(flags::unify_refresh_rate_callbacks(),
-                                        "dispatchFrameRateOverrides should not be sent when"
-                                        " refresh rate callbacks are unified");
-                    dispatchFrameRateOverrides(ev.header.timestamp, ev.header.displayId,
-                                               std::move(mFrameRateOverrides));
+                case DisplayEventType::DISPLAY_EVENT_SUPPORTED_REFRESH_RATE:
+                    mSupportedRefreshRates.emplace_back(ev.supportedRefreshRate);
                     break;
                 case DisplayEventType::DISPLAY_EVENT_HDCP_LEVELS_CHANGE:
                     dispatchHdcpLevelsChanged(ev.header.displayId,

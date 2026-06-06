@@ -17,9 +17,14 @@
 #pragma once
 
 #include <android-base/thread_annotations.h>
-#include <utils/Condition.h>
-#include <utils/Mutex.h>
+#include <gui/WindowInfosListener.h>
+#include <gui/WindowInfosUpdate.h>
+#include <input/DisplayTopologyGraph.h>
+#include <input/Input.h>
+#include <jni.h>
 
+#include <atomic>
+#include <bitset>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -39,6 +44,7 @@
 #include "InputReaderTracer.h"
 #include "InputThread.h"
 #include "InputTracingBackendInterface.h"
+#include "NotifyArgs.h"
 
 namespace android {
 
@@ -61,7 +67,7 @@ class InputReader : public InputReaderInterface {
 public:
     InputReader(std::shared_ptr<EventHubInterface> eventHub,
                 const sp<InputReaderPolicyInterface>& policy, InputListenerInterface& listener,
-                JNIEnv* env,
+                JavaVM* vm,
                 std::shared_ptr<input_trace::InputTracingBackendInterface> tracingBackend);
     virtual ~InputReader();
 
@@ -73,62 +79,66 @@ public:
 
     std::vector<InputDeviceInfo> getInputDevices() const override;
 
-    int32_t getScanCodeState(int32_t deviceId, uint32_t sourceMask, int32_t scanCode) override;
-    int32_t getKeyCodeState(int32_t deviceId, uint32_t sourceMask, int32_t keyCode) override;
-    int32_t getSwitchState(int32_t deviceId, uint32_t sourceMask, int32_t sw) override;
+    int32_t getScanCodeState(DeviceId deviceId, uint32_t sourceMask, int32_t scanCode) override;
+    int32_t getKeyCodeState(DeviceId deviceId, uint32_t sourceMask, int32_t keyCode) override;
+    int32_t getSwitchState(DeviceId deviceId, uint32_t sourceMask, int32_t sw) override;
 
-    int32_t getKeyCodeForKeyLocation(int32_t deviceId, int32_t locationKeyCode) const override;
+    int32_t getKeyCodeForKeyLocation(DeviceId deviceId, int32_t locationKeyCode) const override;
 
-    void toggleCapsLockState(int32_t deviceId) override;
+    void toggleCapsLockState(DeviceId deviceId) override;
 
     void resetLockedModifierState() override;
 
-    bool hasKeys(int32_t deviceId, uint32_t sourceMask, const std::vector<int32_t>& keyCodes,
+    bool hasKeys(DeviceId deviceId, uint32_t sourceMask, const std::vector<int32_t>& keyCodes,
                  uint8_t* outFlags) override;
+
+    std::bitset<32> getSupportedButtons(DeviceId deviceId, uint32_t sourceMask) const override;
 
     void requestRefreshConfiguration(ConfigurationChanges changes) override;
 
-    void vibrate(int32_t deviceId, const VibrationSequence& sequence, ssize_t repeat,
+    void vibrate(DeviceId deviceId, const VibrationSequence& sequence, ssize_t repeat,
                  int32_t token) override;
-    void cancelVibrate(int32_t deviceId, int32_t token) override;
+    void cancelVibrate(DeviceId deviceId, int32_t token) override;
 
-    bool isVibrating(int32_t deviceId) override;
+    bool isVibrating(DeviceId deviceId) override;
 
-    std::vector<int32_t> getVibratorIds(int32_t deviceId) override;
+    std::vector<int32_t> getVibratorIds(DeviceId deviceId) override;
 
-    bool canDispatchToDisplay(int32_t deviceId, ui::LogicalDisplayId displayId) override;
+    bool canDispatchToDisplay(DeviceId deviceId, ui::LogicalDisplayId displayId) override;
 
-    bool enableSensor(int32_t deviceId, InputDeviceSensorType sensorType,
+    bool enableSensor(DeviceId deviceId, InputDeviceSensorType sensorType,
                       std::chrono::microseconds samplingPeriod,
                       std::chrono::microseconds maxBatchReportLatency) override;
 
-    void disableSensor(int32_t deviceId, InputDeviceSensorType sensorType) override;
+    void disableSensor(DeviceId deviceId, InputDeviceSensorType sensorType) override;
 
-    void flushSensor(int32_t deviceId, InputDeviceSensorType sensorType) override;
+    void flushSensor(DeviceId deviceId, InputDeviceSensorType sensorType) override;
 
-    std::optional<int32_t> getBatteryCapacity(int32_t deviceId) override;
+    std::optional<int32_t> getBatteryCapacity(DeviceId deviceId) override;
 
-    std::optional<int32_t> getBatteryStatus(int32_t deviceId) override;
+    std::optional<int32_t> getBatteryStatus(DeviceId deviceId) override;
 
-    std::optional<std::string> getBatteryDevicePath(int32_t deviceId) override;
+    std::optional<std::string> getBatteryDevicePath(DeviceId deviceId) override;
 
-    std::vector<InputDeviceLightInfo> getLights(int32_t deviceId) override;
+    std::vector<InputDeviceLightInfo> getLights(DeviceId deviceId) override;
 
-    std::vector<InputDeviceSensorInfo> getSensors(int32_t deviceId) override;
+    std::vector<InputDeviceSensorInfo> getSensors(DeviceId deviceId) override;
 
-    std::optional<HardwareProperties> getTouchpadHardwareProperties(int32_t deviceId) override;
+    std::optional<HardwareProperties> getTouchpadHardwareProperties(DeviceId deviceId) override;
 
-    bool setLightColor(int32_t deviceId, int32_t lightId, int32_t color) override;
+    bool setLightColor(DeviceId deviceId, int32_t lightId, int32_t color) override;
 
-    bool setLightPlayerId(int32_t deviceId, int32_t lightId, int32_t playerId) override;
+    bool setLightPlayerId(DeviceId deviceId, int32_t lightId, int32_t playerId) override;
 
-    std::optional<int32_t> getLightColor(int32_t deviceId, int32_t lightId) override;
+    std::optional<int32_t> getLightColor(DeviceId deviceId, int32_t lightId) override;
 
-    std::optional<int32_t> getLightPlayerId(int32_t deviceId, int32_t lightId) override;
+    std::optional<int32_t> getLightPlayerId(DeviceId deviceId, int32_t lightId) override;
 
-    std::optional<std::string> getBluetoothAddress(int32_t deviceId) const override;
+    std::optional<std::string> getBluetoothAddress(DeviceId deviceId) const override;
 
-    std::filesystem::path getSysfsRootPath(int32_t deviceId) const override;
+    std::optional<std::string> getPhysicalLocationPath(DeviceId deviceId) const override;
+
+    std::filesystem::path getSysfsRootPath(DeviceId deviceId) const override;
 
     void sysfsNodeChanged(const std::string& sysfsNodePath) override;
 
@@ -136,11 +146,18 @@ public:
 
     void notifyMouseCursorFadedOnTyping() override;
 
-    bool setKernelWakeEnabled(int32_t deviceId, bool enabled) override;
+    void setInputMethodConnectionIsActive(bool isActive) override;
+
+    bool setKernelWakeEnabled(DeviceId deviceId, bool enabled) override;
+
+    std::optional<int64_t> getKernelWakeupEventCount(DeviceId deviceId) const override;
+
+    void onWindowInfosChanged(const gui::WindowInfosUpdate& update);
+    void onDisplayTopologyChanged(DisplayTopologyGraph&& topology) override;
 
 protected:
     // These members are protected so they can be instrumented by test cases.
-    virtual std::shared_ptr<InputDevice> createDeviceLocked(nsecs_t when, int32_t deviceId,
+    virtual std::shared_ptr<InputDevice> createDeviceLocked(nsecs_t when, RawDeviceId deviceId,
                                                             const InputDeviceIdentifier& identifier,
                                                             ftl::Flags<InputDeviceClass> classes)
             REQUIRES(mLock);
@@ -187,7 +204,7 @@ protected:
     mutable std::mutex mLock;
 
 private:
-    JNIEnv* mJniEnv;
+    JavaVM* mVm;
     std::unique_ptr<InputThread> mThread;
 
     std::condition_variable mReaderIsAliveCondition;
@@ -214,12 +231,12 @@ private:
 
     // An input device can represent a collection of EventHub devices. This map provides a way
     // to lookup the input device instance from the EventHub device id.
-    std::unordered_map<int32_t /*eventHubId*/, std::shared_ptr<InputDevice>> mDevices
+    std::unordered_map<RawDeviceId /*eventHubId*/, std::shared_ptr<InputDevice>> mDevices
             GUARDED_BY(mLock);
 
     // An input device contains one or more eventHubId, this map provides a way to lookup the
     // EventHubIds contained in the input device from the input device instance.
-    std::unordered_map<std::shared_ptr<InputDevice>, std::vector<int32_t> /*eventHubId*/>
+    std::unordered_map<std::shared_ptr<InputDevice>, std::vector<RawDeviceId> /*eventHubId*/>
             mDeviceToEventHubIdsMap GUARDED_BY(mLock);
 
     // true if tap-to-click on touchpad is currently disabled
@@ -237,9 +254,9 @@ private:
     [[nodiscard]] std::list<NotifyArgs> processEventsLocked(const RawEvent* rawEvents, size_t count)
             REQUIRES(mLock);
 
-    void addDeviceLocked(nsecs_t when, int32_t eventHubId) REQUIRES(mLock);
-    void removeDeviceLocked(nsecs_t when, int32_t eventHubId) REQUIRES(mLock);
-    [[nodiscard]] std::list<NotifyArgs> processEventsForDeviceLocked(int32_t eventHubId,
+    void addDeviceLocked(nsecs_t when, RawDeviceId eventHubId) REQUIRES(mLock);
+    void removeDeviceLocked(nsecs_t when, RawDeviceId eventHubId) REQUIRES(mLock);
+    [[nodiscard]] std::list<NotifyArgs> processEventsForDeviceLocked(RawDeviceId eventHubId,
                                                                      const RawEvent* rawEvents,
                                                                      size_t count) REQUIRES(mLock);
     [[nodiscard]] std::list<NotifyArgs> timeoutExpiredLocked(nsecs_t when) REQUIRES(mLock);
@@ -260,8 +277,8 @@ private:
     int32_t mGeneration GUARDED_BY(mLock);
     int32_t bumpGenerationLocked() REQUIRES(mLock);
 
-    int32_t mNextInputDeviceId GUARDED_BY(mLock);
-    int32_t nextInputDeviceIdLocked() REQUIRES(mLock);
+    DeviceId mNextInputDeviceId GUARDED_BY(mLock);
+    DeviceId nextInputDeviceIdLocked() REQUIRES(mLock);
 
     std::vector<InputDeviceInfo> getInputDevicesLocked() const REQUIRES(mLock);
 
@@ -279,14 +296,30 @@ private:
 
     // state queries
     typedef int32_t (InputDevice::*GetStateFunc)(uint32_t sourceMask, int32_t code);
-    int32_t getStateLocked(int32_t deviceId, uint32_t sourceMask, int32_t code,
+    int32_t getStateLocked(DeviceId deviceId, uint32_t sourceMask, int32_t code,
                            GetStateFunc getStateFunc) REQUIRES(mLock);
-    bool markSupportedKeyCodesLocked(int32_t deviceId, uint32_t sourceMask,
+    bool markSupportedKeyCodesLocked(DeviceId deviceId, uint32_t sourceMask,
                                      const std::vector<int32_t>& keyCodes, uint8_t* outFlags)
             REQUIRES(mLock);
 
     // find an InputDevice from an InputDevice id
-    InputDevice* findInputDeviceLocked(int32_t deviceId) const REQUIRES(mLock);
+    InputDevice* findInputDeviceLocked(DeviceId deviceId) const REQUIRES(mLock);
+
+    class ReaderWindowListener : public gui::WindowInfosListener {
+    public:
+        explicit ReaderWindowListener(InputReader& reader) : mStopped(false), mReader(reader) {}
+        void onWindowInfosChanged(const gui::WindowInfosUpdate& update) override {
+            if (!mStopped) {
+                mReader.onWindowInfosChanged(update);
+            }
+        }
+
+        std::atomic_bool mStopped;
+
+    private:
+        InputReader& mReader;
+    };
+    sp<ReaderWindowListener> mWindowListener;
 
     std::shared_ptr<InputReaderTracer> mTracer;
 };

@@ -16,10 +16,11 @@
 
 #pragma once
 
-#include <atomic>
-#include <stdint.h>
 #include <binder/Common.h>
 #include <binder/IBinder.h>
+#include <stdint.h>
+#include <atomic>
+#include <optional>
 
 // ---------------------------------------------------------------------------
 namespace android {
@@ -27,6 +28,19 @@ namespace android {
 namespace internal {
 class Stability;
 }
+
+struct TransactionCodeData {
+    // Total size of the struct
+    uint32_t totalSize;
+    // caller backend type (cpp, ndk, rust, java)
+    const char* backendType;
+
+    // function names and count
+    const char* const* names;
+    uint32_t count;
+
+    // Add fields below and check the totalSize before reading them
+};
 
 class BBinder : public IBinder {
 public:
@@ -113,6 +127,31 @@ public:
     [[nodiscard]] LIBBINDER_EXPORTED status_t setRpcClientDebug(binder::unique_fd clientFd,
                                                                 const sp<IBinder>& keepAliveBinder);
 
+    LIBBINDER_EXPORTED void setTransactionCodeMap(const TransactionCodeData* data);
+    // Returns the function name OR "#<transactionCode>"
+    // Example "foo" with transaction code 12
+    // When we have the function name it returns "foo"
+    // When we don't have the function name it returns "#12"
+    LIBBINDER_EXPORTED std::string getFunctionName(size_t transactionCode);
+    // Returns the function name and the code number. Useful for debugging and
+    // logs.
+    // Example "foo" with transaction code 12
+    // returns "foo, code: 12"
+    // or "UNKNOWN_FUNCTION_NAME, code: 12"
+    LIBBINDER_EXPORTED std::string getFunctionNameAndCode(size_t transactionCode);
+
+    class PrivateAccessor {
+    public:
+        friend class BinderTest;
+        friend class BBinder;
+        explicit PrivateAccessor(BBinder* binder) : mBinder(binder) {}
+        void setStability(int16_t level) { mBinder->setStability(level); }
+        int16_t getStability() const { return mBinder->getStability(); }
+        BBinder* mBinder;
+    };
+
+    LIBBINDER_EXPORTED PrivateAccessor getPrivateAccessor() { return PrivateAccessor(this); }
+
 protected:
     LIBBINDER_EXPORTED virtual ~BBinder();
 
@@ -121,6 +160,47 @@ protected:
                                                    uint32_t flags = 0);
 
 private:
+    friend class PrivateAccessor;
+    LIBBINDER_EXPORTED void setStability(int16_t level);
+    LIBBINDER_EXPORTED int16_t getStability() const;
+    class PackedData {
+    public:
+        void setTransactionCodeMap(const TransactionCodeData* data);
+        const TransactionCodeData* getTransactionCodeMap() const;
+
+        void setStability(uintptr_t stability);
+        uintptr_t getStability() const;
+
+        void setParceled();
+        bool isParceled() const;
+
+    private:
+        static constexpr size_t POINTER_ALIGNMENT = 16;
+        static constexpr uintptr_t POINTER_MASK = ~(POINTER_ALIGNMENT - 1);
+
+        static constexpr uintptr_t PARCELED_BIT = 1UL << 0;
+        static constexpr int STABILITY_SHIFT = 1;
+        static constexpr uintptr_t STABILITY_MASK = 0b11UL << STABILITY_SHIFT;
+        /*
+         * A packed pointer storing an address to TransactionCodeData and status flags.
+         *
+         * The data is 16-byte aligned, leaving the 4 least-significant bits (LSBs)
+         * free to be used for other flags.
+         *
+         * 64-Bit Layout:
+         * MSB                           LSB
+         * 63                3   2   1   0
+         * +-------------------+---+---+---+
+         * |      Address   | R | S | S | P |
+         * +-------------------+---+---+---+
+         *
+         * P (Bit 0)    : Parceled flag
+         * S (Bits 2:1) : Stability (2 bits)
+         * R (Bit 3     : Reserved for future use
+         */
+        std::atomic<uintptr_t> mPackedData{0};
+    };
+
                         BBinder(const BBinder& o);
             BBinder&    operator=(const BBinder& o);
 
@@ -133,19 +213,17 @@ private:
     void removeRpcServerLink(const sp<RpcServerLink>& link);
     [[nodiscard]] status_t startRecordingTransactions(const Parcel& data);
     [[nodiscard]] status_t stopRecordingTransactions();
+    [[nodiscard]] std::optional<std::string> tryGetFunctionName(size_t transactionCode);
+    status_t getTraceName(uint32_t code, char* buffer, size_t bufferSize);
+    [[nodiscard]] bool startTrace(uint32_t code);
 
     static std::atomic<bool> sGlobalInheritRt;
 
     std::atomic<Extras*> mExtras;
 
     friend ::android::internal::Stability;
-    int16_t mStability;
-    bool mParceled;
-    bool mRecordingOn;
 
-#ifdef __LP64__
-    int32_t mReserved1;
-#endif
+    PackedData mPackedData;
 };
 
 // ---------------------------------------------------------------------------

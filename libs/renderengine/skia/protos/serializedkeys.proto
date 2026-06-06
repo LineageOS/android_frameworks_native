@@ -1,0 +1,61 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto2";
+
+package android.renderengine.skia;
+
+option optimize_for = LITE_RUNTIME;
+
+// This is the info for a single serialized pipeline key
+message KeyDataProto {
+    // The last relative epoch for which this pipeline was used
+    optional uint32 last_use_epoch = 1;
+
+    // The actual serialized pipeline key data.
+    optional bytes key_data = 2;
+}
+
+// This proto buffer definition describes the format of the
+// serialized pipeline key cache file. We're using a proto buffer
+// to assist server-side creation of seeded versions of the file.
+message SerializedKeysProto {
+    optional string magic_id = 1;
+
+    optional uint32 version = 2;
+
+    // The build ID string. Currently, the cache is invalidated for
+    // each build but this will be relaxed later.
+    optional string build_id = 3;
+
+    // The next three fields make up the device fingerprint of the
+    // pipeline cache. The first two are intended to make server-side
+    // creation of cache files more robust and will invalidate
+    // the cache on mismatch. The driverVersion will currently do
+    // the same but this will be relaxed later.
+    optional string soc_manufacturer = 4;
+    optional string soc_model = 5;
+    optional uint32 driver_version = 6;
+
+    // The relative epoch at which the unprotected keys were serialized. All
+    // the 'last_use_epoch' values in 'unprot_keys' should be less than this value.
+    optional uint32 unprotected_epoch_of_save = 7;
+    repeated KeyDataProto unprotected_keys = 8;
+
+    // As above but for the protected keys.
+    optional uint32 protected_epoch_of_save = 9;
+    repeated KeyDataProto protected_keys = 10;
+}

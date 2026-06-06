@@ -89,6 +89,17 @@ enum Commands {
                         call. No-op if there was no forced pacesetter display set."
     )]
     ResetForcedPacesetter,
+
+    #[command(about = "constraints = string, Set debug mode display constraints. \
+                 Omit constraints to clear them. \
+                 Rules are separated by ';'. Constraints within a rule are separated by ','. \
+                 A mode is rejected if it violates ANY matching rule (OR logic between rules). \
+                 A rule matches if the mode satisfies the selector (e.g. 'displays=external') \
+                 AND violates the constraint (e.g. 'max_pixel_count=8M'). \
+                 Example: sfdo debug-mode-constraints \"displays=external,max_pixel_count=2M;max_pixel_count=8M\" \
+                 This rejects modes on EXTERNAL displays if they exceed 2M pixels, \
+                 OR modes on ANY display if they exceed 8M pixels in total.")]
+    DebugModeConstraints { constraints: Option<String> },
 }
 
 /// sfdo command line tool
@@ -167,6 +178,10 @@ fn main() {
         Some(Commands::ResetForcedPacesetter) => {
             let res = composer_service.resetForcedPacesetter();
             print_result("resetForcedPacesetter", res);
+        }
+        Some(Commands::DebugModeConstraints { constraints }) => {
+            let res = composer_service.setDebugDisplayModeConstraints(constraints.as_deref());
+            print_result("setDebugDisplayModeConstraints", res);
         }
         None => {
             println!("Execute SurfaceFlinger internal commands.");

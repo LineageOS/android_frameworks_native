@@ -21,9 +21,6 @@
 #include <SurfaceFlingerProperties.h>
 #include <android-base/properties.h>
 #include <android/dlext.h>
-#include <android/hardware/configstore/1.0/ISurfaceFlingerConfigs.h>
-#include <com_android_graphics_graphicsenv_flags.h>
-#include <configstore/Utils.h>
 #include <dlfcn.h>
 #include <graphicsenv/GraphicsEnv.h>
 
@@ -35,10 +32,6 @@
 #include "egl_object.h"
 #include "egl_tls.h"
 #include "private/EGL/display.h"
-
-using namespace android::hardware::configstore;
-using namespace android::hardware::configstore::V1_0;
-namespace graphicsenv_flags = com::android::graphics::graphicsenv::flags;
 
 namespace android {
 
@@ -146,35 +139,23 @@ static EGLDisplay getPlatformDisplayAngle(EGLNativeDisplayType display, egl_conn
             }
         }
 
-        if (graphicsenv_flags::angle_feature_overrides()) {
-            // Get the list of ANGLE features to enable from Global.Settings.
-            const auto& eglFeatures = GraphicsEnv::getInstance().getAngleEglFeatures();
-            for (const std::string& eglFeature : eglFeatures) {
-                enabled.push_back(eglFeature.c_str());
-            }
+        // Get the list of ANGLE features to enable from Global.Settings.
+        const auto& eglFeatures = GraphicsEnv::getInstance().getAngleEglFeatures();
+        for (const std::string& eglFeature : eglFeatures) {
+            enabled.push_back(eglFeature.c_str());
+        }
 
-            // Get the list of ANGLE features to enable/disable from gpuservice.
-            GraphicsEnv::getInstance().getAngleFeatureOverrides(enabled, disabled);
-            if (!enabled.empty()) {
-                enabled.push_back(nullptr);
-                attrs.push_back(EGL_FEATURE_OVERRIDES_ENABLED_ANGLE);
-                attrs.push_back(reinterpret_cast<EGLAttrib>(enabled.data()));
-            }
-            if (!disabled.empty()) {
-                disabled.push_back(nullptr);
-                attrs.push_back(EGL_FEATURE_OVERRIDES_DISABLED_ANGLE);
-                attrs.push_back(reinterpret_cast<EGLAttrib>(disabled.data()));
-            }
-        } else {
-            const auto& eglFeatures = GraphicsEnv::getInstance().getAngleEglFeatures();
-            if (!eglFeatures.empty()) {
-                for (const std::string& eglFeature : eglFeatures) {
-                    enabled.push_back(eglFeature.c_str());
-                }
-                enabled.push_back(nullptr);
-                attrs.push_back(EGL_FEATURE_OVERRIDES_ENABLED_ANGLE);
-                attrs.push_back(reinterpret_cast<EGLAttrib>(enabled.data()));
-            }
+        // Get the list of ANGLE features to enable/disable from gpuservice.
+        GraphicsEnv::getInstance().getAngleFeatureOverrides(enabled, disabled);
+        if (!enabled.empty()) {
+            enabled.push_back(nullptr);
+            attrs.push_back(EGL_FEATURE_OVERRIDES_ENABLED_ANGLE);
+            attrs.push_back(reinterpret_cast<EGLAttrib>(enabled.data()));
+        }
+        if (!disabled.empty()) {
+            disabled.push_back(nullptr);
+            attrs.push_back(EGL_FEATURE_OVERRIDES_DISABLED_ANGLE);
+            attrs.push_back(reinterpret_cast<EGLAttrib>(disabled.data()));
         }
 
         attrs.push_back(EGL_PLATFORM_ANGLE_TYPE_ANGLE);
@@ -356,32 +337,19 @@ EGLBoolean egl_display_t::initialize(EGLint* major, EGLint* minor) {
 
         hasColorSpaceSupport = findExtension(disp.queryString.extensions, "EGL_KHR_gl_colorspace");
 
-        // Note: CDD requires that devices supporting wide color and/or HDR color also support
-        // the EGL_KHR_gl_colorspace extension.
-        bool wideColorBoardConfig = android::sysprop::has_wide_color_display(false);
-
-        // Add wide-color extensions if device can support wide-color
-        if (wideColorBoardConfig && hasColorSpaceSupport) {
+        // If colorspace is supported, add everything that the loader handles
+        if (hasColorSpaceSupport) {
             std::vector<std::string> wideColorExtensions =
-                    {"EGL_EXT_gl_colorspace_scrgb", "EGL_EXT_gl_colorspace_scrgb_linear",
-                     "EGL_EXT_gl_colorspace_display_p3_linear", "EGL_EXT_gl_colorspace_display_p3",
-                     "EGL_EXT_gl_colorspace_display_p3_passthrough"};
+                    {"EGL_EXT_gl_colorspace_scrgb",
+                     "EGL_EXT_gl_colorspace_scrgb_linear",
+                     "EGL_EXT_gl_colorspace_display_p3_linear",
+                     "EGL_EXT_gl_colorspace_display_p3",
+                     "EGL_EXT_gl_colorspace_display_p3_passthrough",
+                     "EGL_EXT_gl_colorspace_bt2020_hlg",
+                     "EGL_EXT_gl_colorspace_bt2020_linear",
+                     "EGL_EXT_gl_colorspace_bt2020_pq"};
             extensionStrings.insert(extensionStrings.end(), wideColorExtensions.begin(),
                                     wideColorExtensions.end());
-        }
-
-        bool hasHdrBoardConfig = android::sysprop::has_HDR_display(false);
-
-        if (hasHdrBoardConfig && hasColorSpaceSupport) {
-            // hasHDRBoardConfig indicates the system is capable of supporting HDR content.
-            // Typically that means there is an HDR capable display attached, but could be
-            // support for attaching an HDR display. In either case, advertise support for
-            // HDR color spaces.
-            std::vector<std::string> hdrExtensions = {"EGL_EXT_gl_colorspace_bt2020_hlg",
-                                                      "EGL_EXT_gl_colorspace_bt2020_linear",
-                                                      "EGL_EXT_gl_colorspace_bt2020_pq"};
-            extensionStrings.insert(extensionStrings.end(), hdrExtensions.begin(),
-                                    hdrExtensions.end());
         }
 
         char const* start = gExtensionString;

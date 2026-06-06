@@ -22,19 +22,20 @@
 #include <vector>
 
 #include <PointerControllerInterface.h>
+#include <android/os/PointerCaptureMode.h>
 #include <utils/Timers.h>
 
-#include "CapturedTouchpadEventConverter.h"
-#include "EventHub.h"
+#include "AbsoluteTouchpadEventConverter.h"
 #include "InputDevice.h"
 #include "InputMapper.h"
 #include "InputReaderBase.h"
 #include "NotifyArgs.h"
 #include "accumulator/MultiTouchMotionAccumulator.h"
-#include "gestures/GestureConverter.h"
 #include "gestures/HardwareStateConverter.h"
 #include "gestures/PropertyProvider.h"
+#include "gestures/RelativeModeGestureConverter.h"
 #include "gestures/TimerProvider.h"
+#include "gestures/UncapturedGestureConverter.h"
 
 #include "include/gestures.h"
 
@@ -76,6 +77,7 @@ private:
     void resetGestureInterpreter(nsecs_t when);
     explicit TouchpadInputMapper(InputDeviceContext& deviceContext,
                                  const InputReaderConfiguration& readerConfig);
+    void configureAccelerationCurves();
     void updatePalmDetectionMetrics();
     [[nodiscard]] std::list<NotifyArgs> sendHardwareState(nsecs_t when, nsecs_t readTime,
                                                           SelfContainedHardwareState schs);
@@ -94,11 +96,14 @@ private:
     MultiTouchMotionAccumulator mMotionAccumulator;
 
     HardwareStateConverter mStateConverter;
-    GestureConverter mGestureConverter;
-    CapturedTouchpadEventConverter mCapturedEventConverter;
+    UncapturedGestureConverter mGestureConverter;
+    AbsoluteTouchpadEventConverter mAbsoluteModeEventConverter;
+    RelativeModeGestureConverter mRelativeModeGestureConverter;
     HardwareProperties mHardwareProperties;
 
-    bool mPointerCaptured = false;
+    PointerCaptureMode mCaptureMode = PointerCaptureMode::UNCAPTURED;
+    int32_t mPointerSpeed = 0;
+    bool mAccelerationEnabled = true;
     bool mResettingInterpreter = false;
     std::vector<Gesture> mGesturesToProcess;
 

@@ -1,0 +1,60 @@
+{
+  "presubmit": [
+    {
+      "name": "CtsSensorTestCases",
+      "options": [
+        {
+          "include-filter": "android.hardware.cts.SingleSensorTests#testAccelerometer_100hz"
+        },
+        {
+          "include-filter": "android.hardware.cts.SensorBatchingTests#testAccelerometer_50hz_batching"
+        },
+        {
+          "include-filter": "android.hardware.cts.SensorBatchingTests#testAccelerometer_50hz_flush"
+        },
+        {
+          "include-filter": "android.hardware.cts.SensorTest#testWakeUpFlags"
+        },
+        {
+          "include-filter": "android.hardware.cts.SensorDirectReportTest#testAccelerometerAshmemNormal"
+        },
+        {
+          "include-filter": "android.hardware.cts.SensorDirectReportTest#testAccelerometerHardwareBufferNormal"
+        }
+      ]
+    },
+    {
+      "name": "CtsSensorRatePermissionSdk30TestCases",
+      "options": [
+        {
+          "include-filter": "android.sensorratepermission.cts.directreportapi30.DirectReportAPI30Test"
+        },
+        {
+          "include-filter": "android.sensorratepermission.cts.eventconnectionapi30.EventConnectionAPI30Test"
+        }
+      ]
+    },
+    {
+      "name": "CtsSensorRatePermissionSdk31TestCases",
+      "options": [
+        {
+          "include-filter": "android.sensorratepermission.cts.directreportapi31.DirectReportAPI31Test"
+        },
+        {
+          "include-filter": "android.sensorratepermission.cts.eventconnectionapi31.EventConnectionAPI31Test"
+        },
+        {
+          "include-filter": "android.sensorratepermission.cts.returnedrateinfo.ReturnedRateInfoTest"
+        }
+      ]
+    },
+    {
+      "name": "CtsSensorRatePermissionDebuggableAPI31",
+      "options": [
+        {
+          "include-filter": "android.sensorratepermission.cts.debuggableapi31.DebuggableAPI31Test"
+        }
+      ]
+    }
+  ]
+}

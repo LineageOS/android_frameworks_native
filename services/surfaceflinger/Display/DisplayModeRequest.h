@@ -26,12 +26,18 @@ namespace android::display {
 struct DisplayModeRequest {
     scheduler::FrameRateMode mode;
 
-    // Whether to emit DisplayEventReceiver::DISPLAY_EVENT_MODE_CHANGE for a change in refresh rate
-    // or render rate. Ignored for resolution changes, which always emit the event.
+    // Whether to emit DisplayEventReceiver::DISPLAY_EVENT_MODE_AND_FRAME_RATE_CHANGE for a change
+    // in refresh rate or render rate. Ignored for resolution changes, which always emit the event.
     bool emitEvent = false;
 
     // Whether to force the request to be applied, even if the mode is unchanged.
     bool force = false;
+
+    // Whether the request is expected to happen seamlessly (without visual artifact).
+    bool seamless = false;
+
+    // The synchronization token for the request, if applicable.
+    sp<IBinder> displaySynchronizationToken;
 };
 
 inline bool operator==(const DisplayModeRequest& lhs, const DisplayModeRequest& rhs) {

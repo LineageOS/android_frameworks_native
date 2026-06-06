@@ -17,6 +17,7 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include "Display/DisplayModeController.h"
+#include "Display/DebugDisplayModeConstraints.h"
 #include "Display/DisplaySnapshot.h"
 #include "DisplayHardware/HWComposer.h"
 
@@ -25,8 +26,10 @@
 #include <common/trace.h>
 #include <ftl/concat.h>
 #include <ftl/expected.h>
+#include <ftl/fake_guard.h>
 #include <log/log.h>
 #include <utils/Errors.h>
+#include <utils/Timers.h>
 
 namespace android::display {
 
@@ -44,19 +47,13 @@ DisplayModeController::Display::Display(DisplaySnapshotRef snapshot,
         renderRateFpsTrace(concatId("RenderRateFps")),
         hasDesiredModeTrace(concatId("HasDesiredMode"), false) {}
 
-DisplayModeController::DisplayModeController() {
-    using namespace std::string_literals;
-    mSupportsHdcp = base::GetBoolProperty("debug.sf.hdcp_support"s, false);
-}
-
 void DisplayModeController::registerDisplay(PhysicalDisplayId displayId,
                                             DisplaySnapshotRef snapshotRef,
                                             RefreshRateSelectorPtr selectorPtr) {
     DisplayPtr displayPtr = std::make_unique<Display>(snapshotRef, selectorPtr);
-    // TODO: b/349703362 - Remove first condition when HDCP aidl APIs are enforced
-    displayPtr->setSecure(!supportsHdcp() ||
-                          snapshotRef.get().connectionType() ==
-                                  ui::DisplayConnectionType::Internal);
+
+    displayPtr->setSecure(snapshotRef.get().connectionType() ==
+                            ui::DisplayConnectionType::Internal);
     std::lock_guard lock(mDisplayLock);
     mDisplays.emplace_or_replace(displayId, std::move(displayPtr));
 }
@@ -68,10 +65,9 @@ void DisplayModeController::registerDisplay(DisplaySnapshotRef snapshotRef,
     const auto displayId = snapshot.displayId();
     DisplayPtr displayPtr =
             std::make_unique<Display>(snapshotRef, snapshot.displayModes(), activeModeId, config);
-    // TODO: b/349703362 - Remove first condition when HDCP aidl APIs are enforced
-    displayPtr->setSecure(!supportsHdcp() ||
-                          snapshotRef.get().connectionType() ==
-                                  ui::DisplayConnectionType::Internal);
+
+    displayPtr->setSecure(snapshotRef.get().connectionType() ==
+                            ui::DisplayConnectionType::Internal);
     std::lock_guard lock(mDisplayLock);
     mDisplays.emplace_or_replace(displayId, std::move(displayPtr));
 }
@@ -80,6 +76,28 @@ void DisplayModeController::unregisterDisplay(PhysicalDisplayId displayId) {
     std::lock_guard lock(mDisplayLock);
     const bool ok = mDisplays.erase(displayId);
     ALOGE_IF(!ok, "%s: Unknown display %s", __func__, to_string(displayId).c_str());
+}
+
+void DisplayModeController::setDebugModeConstraints(
+        std::optional<std::vector<DebugDisplayModeConstraint>> constraints) {
+    std::lock_guard lock(mDisplayLock);
+    if (!constraints) {
+        mDebugModeConstraintVerifier.reset();
+        return;
+    }
+
+    auto isExternalLocked = [this](PhysicalDisplayId id) REQUIRES(mDisplayLock) {
+        return mDisplays.get(id)
+                .transform([](const DisplayPtr& display) {
+                    return display->snapshot.get().connectionType() ==
+                            ui::DisplayConnectionType::External;
+                })
+                .value_or(false);
+    };
+
+    mDebugModeConstraintVerifier =
+            std::make_shared<DebugModeConstraintVerifier>(std::move(*constraints),
+                                                          std::move(isExternalLocked));
 }
 
 auto DisplayModeController::selectorPtrFor(PhysicalDisplayId displayId) const
@@ -103,27 +121,38 @@ auto DisplayModeController::setDesiredMode(PhysicalDisplayId displayId,
         std::scoped_lock lock(displayPtr->desiredModeLock);
 
         if (auto& desiredModeOpt = displayPtr->desiredModeOpt) {
-            // A mode transition was already scheduled, so just override the desired mode.
-            const bool emitEvent = desiredModeOpt->emitEvent;
-            const bool force = desiredModeOpt->force;
-            desiredModeOpt = std::move(desiredMode);
-            desiredModeOpt->emitEvent |= emitEvent;
-            desiredModeOpt->force |= force;
-            return DesiredModeAction::None;
+            if (desiredMode.mode.matchesResolution(desiredModeOpt->mode)) {
+                // A mode transition was already scheduled, so just override the desired mode.
+                const bool emitEvent = desiredModeOpt->emitEvent;
+                const bool force = desiredModeOpt->force;
+                const auto displaySynchronizationToken = desiredModeOpt->displaySynchronizationToken
+                        ? desiredModeOpt->displaySynchronizationToken
+                        : desiredMode.displaySynchronizationToken;
+                desiredModeOpt = std::move(desiredMode);
+                desiredModeOpt->emitEvent |= emitEvent;
+                desiredModeOpt->force |= force;
+                desiredModeOpt->displaySynchronizationToken = displaySynchronizationToken;
+                return DesiredModeAction::MergeDisplayModeSwitch;
+            }
         }
 
         // If the desired mode is already active...
         const auto activeMode = displayPtr->selectorPtr->getActiveMode();
         if (const auto& desiredModePtr = desiredMode.mode.modePtr;
             !desiredMode.force && activeMode.modePtr->getId() == desiredModePtr->getId()) {
-            if (activeMode == desiredMode.mode) {
-                return DesiredModeAction::None;
-            }
+            ftl::FakeGuard guard(kMainThreadContext);
 
-            // ...but the render rate changed:
-            setActiveModeLocked(displayId, desiredModePtr->getId(), desiredModePtr->getVsyncRate(),
-                                desiredMode.mode.fps);
-            return DesiredModeAction::InitiateRenderRateSwitch;
+            // ...and there is no pending resolution change...
+            if (!displayPtr->pendingModeOpt && desiredMode.mode.matchesResolution(activeMode)) {
+                if (activeMode == desiredMode.mode) {
+                    return DesiredModeAction::None;
+                }
+
+                // ...but the render rate changed:
+                setActiveModeLocked(displayId, desiredModePtr->getId(),
+                                    desiredModePtr->getVsyncRate(), desiredMode.mode.fps);
+                return DesiredModeAction::InitiateRenderRateSwitch;
+            }
         }
 
         // Restore peak render rate to schedule the next frame as soon as possible.
@@ -150,30 +179,100 @@ auto DisplayModeController::getDesiredMode(PhysicalDisplayId displayId) const
     }
 }
 
+auto DisplayModeController::getDisplayIdForRequest(sp<IBinder> displaySynchronizationToken) const
+        -> std::vector<PhysicalDisplayId> {
+    if (!displaySynchronizationToken) {
+        return {};
+    }
+    std::lock_guard lock(mDisplayLock);
+    std::vector<PhysicalDisplayId> result;
+    for (const auto& [displayId, displayPtr] : mDisplays) {
+        std::scoped_lock lock(displayPtr->desiredModeLock);
+        if (displayPtr->desiredModeOpt &&
+            displayPtr->desiredModeOpt->displaySynchronizationToken ==
+                    displaySynchronizationToken) {
+            result.push_back(displayId);
+        }
+    }
+
+    return result;
+}
+
 auto DisplayModeController::getPendingMode(PhysicalDisplayId displayId) const
         -> DisplayModeRequestOpt {
     std::lock_guard lock(mDisplayLock);
     const auto& displayPtr =
             FTL_EXPECT(mDisplays.get(displayId).ok_or(DisplayModeRequestOpt())).get();
 
-    {
-        std::scoped_lock lock(displayPtr->desiredModeLock);
-        return displayPtr->pendingModeOpt;
-    }
+    return displayPtr->pendingModeOpt;
 }
 
 bool DisplayModeController::isModeSetPending(PhysicalDisplayId displayId) const {
-    std::lock_guard lock(mDisplayLock);
-    const auto& displayPtr = FTL_EXPECT(mDisplays.get(displayId).ok_or(false)).get();
-
-    {
-        std::scoped_lock lock(displayPtr->desiredModeLock);
-        return displayPtr->isModeSetPending;
-    }
+    return getPendingMode(displayId).has_value();
 }
 
-scheduler::FrameRateMode DisplayModeController::getActiveMode(PhysicalDisplayId displayId) const {
-    return selectorPtrFor(displayId)->getActiveMode();
+ftl::Optional<scheduler::FrameRateMode> DisplayModeController::getActiveMode(
+        PhysicalDisplayId displayId) const {
+    std::lock_guard lock(mDisplayLock);
+    return mDisplays.get(displayId).transform(
+            [](const DisplayPtr& displayPtr) { return displayPtr->selectorPtr->getActiveMode(); });
+}
+
+auto DisplayModeController::desiredModeMatches(PhysicalDisplayId displayId,
+                                               ui::Size expectedResolution) -> bool {
+    std::lock_guard lock(mDisplayLock);
+    const auto& displayPtr = FTL_EXPECT(mDisplays.get(displayId).ok_or(false)).get();
+    {
+        std::scoped_lock lock(displayPtr->desiredModeLock);
+        if (const auto desiredModeOpt = displayPtr->desiredModeOpt.transform(
+                    [](const auto& request) { return request.mode; })) {
+            const bool activeResolutionMatch =
+                    displayPtr->selectorPtr->getActiveMode().matchesResolution(*desiredModeOpt);
+            // If the resolution doesn't match but the desired resolution matches the expected
+            // resolution, it should be forced and considered as matching.
+            const bool shouldForceDesiredMode =
+                    expectedResolution == desiredModeOpt->modePtr->getResolution();
+            return activeResolutionMatch || shouldForceDesiredMode;
+        }
+    }
+    // no desired mode;
+    return false;
+}
+
+auto DisplayModeController::takeDesiredModeIfMatches(PhysicalDisplayId displayId,
+                                                     ui::Size expectedResolution,
+                                                     bool shouldSyncResolutionSwitch)
+        -> DisplayModeRequestOpt {
+    std::lock_guard lock(mDisplayLock);
+    const auto& displayPtr =
+            FTL_EXPECT(mDisplays.get(displayId).ok_or(DisplayModeRequestOpt())).get();
+
+    DisplayModeRequestOpt desiredModeOpt;
+    {
+        std::scoped_lock lock(displayPtr->desiredModeLock);
+
+        if (shouldSyncResolutionSwitch) {
+            if (const auto modeOpt = displayPtr->desiredModeOpt.transform(
+                        [](const auto& request) { return request.mode; })) {
+                const bool resolutionMatch =
+                        displayPtr->selectorPtr->getActiveMode().matchesResolution(*modeOpt);
+
+                if (!resolutionMatch) {
+                    if (expectedResolution == modeOpt->modePtr->getResolution()) {
+                        displayPtr->desiredModeOpt->force = true;
+                    } else {
+                        // When initiating a resolution change, wait until the commit that resizes
+                        // the display.
+                        return std::nullopt;
+                    }
+                }
+            }
+        }
+
+        std::swap(displayPtr->desiredModeOpt, desiredModeOpt);
+        displayPtr->hasDesiredModeTrace = false;
+    }
+    return desiredModeOpt;
 }
 
 void DisplayModeController::clearDesiredMode(PhysicalDisplayId displayId) {
@@ -187,33 +286,59 @@ void DisplayModeController::clearDesiredMode(PhysicalDisplayId displayId) {
     }
 }
 
-auto DisplayModeController::initiateModeChange(
-        PhysicalDisplayId displayId, DisplayModeRequest&& desiredMode,
-        const hal::VsyncPeriodChangeConstraints& constraints,
-        hal::VsyncPeriodChangeTimeline& outTimeline) -> ModeChangeResult {
+void DisplayModeController::clearPendingMode(PhysicalDisplayId displayId) {
+    std::lock_guard lock(mDisplayLock);
+    const auto& displayPtr = FTL_TRY(mDisplays.get(displayId).ok_or(ftl::Unit())).get();
+    displayPtr->pendingModeOpt.reset();
+}
+
+auto DisplayModeController::initiateModeChange(PhysicalDisplayId displayId,
+                                               DisplayModeRequest&& desiredMode,
+                                               const hal::VsyncPeriodChangeConstraints& constraints,
+                                               hal::VsyncPeriodChangeTimeline& outTimeline)
+        -> ModeChangeResult {
     std::lock_guard lock(mDisplayLock);
     const auto& displayPtr =
             FTL_EXPECT(mDisplays.get(displayId).ok_or(ModeChangeResult::Aborted)).get();
 
-    // TODO: b/255635711 - Flow the DisplayModeRequest through the desired/pending/active states.
-    // For now, `desiredMode` and `desiredModeOpt` are one and the same, but the latter is not
-    // cleared until the next `SF::initiateDisplayModeChanges`. However, the desired mode has been
-    // consumed at this point, so clear the `force` flag to prevent an endless loop of
-    // `initiateModeChange`.
-    {
-        std::scoped_lock lock(displayPtr->desiredModeLock);
-        if (displayPtr->desiredModeOpt) {
-            displayPtr->desiredModeOpt->force = false;
+    ALOGD("%s %s", displayPtr->concatId(__func__).c_str(), to_string(desiredMode).c_str());
+    displayPtr->pendingModeOpt = std::move(desiredMode);
+
+    const auto& mode = *displayPtr->pendingModeOpt->mode.modePtr;
+    status_t error;
+
+    if (CC_UNLIKELY(mDebugModeConstraintVerifier)) {
+        auto [width, height] = mode.getResolution();
+        std::vector<std::pair<PhysicalDisplayId, DisplayModePtr>> currentModes;
+        for (const auto& [id, disp] : mDisplays) {
+            currentModes.push_back({id, disp->selectorPtr->getActiveMode().modePtr.get()});
+        }
+
+        std::vector<std::pair<PhysicalDisplayId, DisplayModePtr>> proposedModes;
+        proposedModes.push_back({displayId, displayPtr->pendingModeOpt->mode.modePtr.get()});
+
+        if (!mDebugModeConstraintVerifier->shouldAccept(currentModes, proposedModes)) {
+            ALOGW("Proposed mode %dx%d @ %.2fHz on display %s rejected by debug constraints.",
+                  width, height, mode.getVsyncRate().getValue(), to_string(displayId).c_str());
+            return ModeChangeResult::Rejected;
         }
     }
 
-    displayPtr->pendingModeOpt = std::move(desiredMode);
-    displayPtr->isModeSetPending = true;
+    if (!mComposerPtr->getComposer()->isDisplayCommandModesetSupported()) {
+        error = mComposerPtr->setActiveModeWithConstraints(displayId, mode.getHwcId(), constraints,
+                                                           &outTimeline);
+    } else {
+        error = mComposerPtr->setDisplayMode(displayId, mode.getHwcId(),
+                                             constraints.seamlessRequired);
+        // DisplayCommand modeset, when successful, is immediate and doesn't need a refresh.
+        outTimeline.refreshRequired = false;
+        outTimeline.newVsyncAppliedTimeNanos = systemTime();
+    }
 
-    const auto& mode = *displayPtr->pendingModeOpt->mode.modePtr;
+    if (error != OK) {
+        displayPtr->pendingModeOpt.reset();
+    }
 
-    const auto error = mComposerPtr->setActiveModeWithConstraints(displayId, mode.getHwcId(),
-                                                                  constraints, &outTimeline);
     switch (error) {
         case FAILED_TRANSACTION:
             return ModeChangeResult::Rejected;
@@ -225,13 +350,73 @@ auto DisplayModeController::initiateModeChange(
     }
 }
 
-void DisplayModeController::finalizeModeChange(PhysicalDisplayId displayId, DisplayModeId modeId,
-                                               Fps vsyncRate, Fps renderFps) {
+auto DisplayModeController::initiateModeChange(
+        ui::PhysicalDisplayMap<PhysicalDisplayId, DisplayModeRequest>&& modeRequestMap)
+        -> ModeChangeResult {
     std::lock_guard lock(mDisplayLock);
-    setActiveModeLocked(displayId, modeId, vsyncRate, renderFps);
+    std::vector<std::pair<PhysicalDisplayId, hal::HWConfigId>> displayModes;
+    ui::PhysicalDisplayVector<Display*> displayPtrs;
+    bool seamlessRequired = true;
+    for (auto& [displayId, desiredMode] : modeRequestMap) {
+        const auto& displayPtr =
+                FTL_EXPECT(mDisplays.get(displayId).ok_or(ModeChangeResult::Aborted)).get();
+        displayPtrs.push_back(displayPtr.get());
 
-    const auto& displayPtr = FTL_TRY(mDisplays.get(displayId).ok_or(ftl::Unit())).get();
-    displayPtr->isModeSetPending = false;
+        ALOGD("%s %s", displayPtr->concatId(__func__).c_str(), to_string(desiredMode).c_str());
+        displayPtr->pendingModeOpt = std::move(desiredMode);
+
+        const auto& mode = *displayPtr->pendingModeOpt->mode.modePtr;
+        // Either all display(s) are seamless or none of them are.
+        seamlessRequired &= displayPtr->pendingModeOpt->seamless;
+        displayModes.push_back({displayId, mode.getHwcId()});
+    }
+
+    const auto error = mComposerPtr->setDisplayModes(displayModes, seamlessRequired);
+
+    for (auto displayPtr : displayPtrs) {
+        if (error != OK) {
+            displayPtr->pendingModeOpt.reset();
+        } else {
+            const auto& mode = *displayPtr->pendingModeOpt->mode.modePtr;
+            SFTRACE_INT(displayPtr->pendingModeFpsTrace.c_str(), mode.getVsyncRate().getIntValue());
+        }
+    }
+
+    switch (error) {
+        case FAILED_TRANSACTION:
+            return ModeChangeResult::Rejected;
+        case OK:
+            return ModeChangeResult::Changed;
+        default:
+            return ModeChangeResult::Aborted;
+    }
+}
+
+auto DisplayModeController::finalizeModeChange(PhysicalDisplayId displayId) -> ModeChange {
+    std::lock_guard lock(mDisplayLock);
+
+    const auto& displayPtr =
+            FTL_EXPECT(mDisplays.get(displayId).ok_or(NoModeChange{"Unknown display"})).get();
+    if (!displayPtr->pendingModeOpt) return NoModeChange{"No pending mode"};
+
+    auto pendingMode = *std::exchange(displayPtr->pendingModeOpt, std::nullopt);
+    auto& pendingModePtr = pendingMode.mode.modePtr;
+
+    if (!displayPtr->selectorPtr->displayModes().contains(pendingModePtr->getId())) {
+        return NoModeChange{"Unknown pending mode"};
+    }
+
+    const bool resolutionMatch =
+            displayPtr->selectorPtr->getActiveMode().matchesResolution(pendingMode.mode);
+
+    setActiveModeLocked(displayId, pendingModePtr->getId(), pendingModePtr->getVsyncRate(),
+                        pendingMode.mode.fps);
+
+    if (resolutionMatch) {
+        return RefreshRateChange{std::move(pendingMode)};
+    } else {
+        return ResolutionChange{std::move(pendingMode)};
+    }
 }
 
 void DisplayModeController::setActiveMode(PhysicalDisplayId displayId, DisplayModeId modeId,
@@ -313,11 +498,6 @@ auto DisplayModeController::getKernelIdleTimerState(PhysicalDisplayId displayId)
                     });
 
     return {desiredModeIdOpt, displayPtr->isKernelIdleTimerEnabled};
-}
-
-bool DisplayModeController::supportsHdcp() const {
-    return mSupportsHdcp && FlagManager::getInstance().hdcp_level_hal() &&
-            FlagManager::getInstance().hdcp_negotiation();
 }
 
 void DisplayModeController::startHdcpNegotiation(PhysicalDisplayId displayId) {

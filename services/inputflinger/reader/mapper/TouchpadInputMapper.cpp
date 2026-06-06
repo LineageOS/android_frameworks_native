@@ -23,6 +23,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <vector>
 
 #include <android-base/logging.h>
 #include <android-base/stringprintf.h>
@@ -31,6 +32,7 @@
 #include <com_android_input_flags.h>
 #include <ftl/enum.h>
 #include <input/AccelerationCurve.h>
+#include <input/Input.h>
 #include <input/PrintTools.h>
 #include <linux/input-event-codes.h>
 #include <log/log_main.h>
@@ -43,18 +45,37 @@
 #include "gestures/TimerProvider.h"
 #include "ui/Rotation.h"
 
-namespace input_flags = com::android::input::flags;
-
 namespace android {
 
 namespace {
 
-std::vector<double> createAccelerationCurveForSensitivity(int32_t sensitivity,
-                                                          bool accelerationEnabled,
-                                                          size_t propertySize) {
-    std::vector<AccelerationCurveSegment> segments = accelerationEnabled
-            ? createAccelerationCurveForPointerSensitivity(sensitivity)
-            : createFlatAccelerationCurve(sensitivity);
+/**
+ * The amount of movement to report from a 1mm finger movement when in RELATIVE capture mode.
+ *
+ * When in RELATIVE capture mode, we want to send MOVE events with relative X and Y values that are
+ * in a similar range to those that an app might expect from a captured mouse, so we scale them up
+ * using this factor.
+ *
+ * For context, mice typically report movements of between 32–630 counts per mm (800–16,000 counts
+ * per inch).
+ */
+constexpr double RELATIVE_MODE_POINTER_MOVEMENT_PER_MM = 50;
+
+/**
+ * The amount of scrolling to report from a 1mm two-finger swipe when in RELATIVE capture mode, in
+ * "wheel ticks".
+ *
+ * When in RELATIVE capture mode, we want to send SCROLL events with relative X and Y values that
+ * are in a similar range to those that an app might expect from a captured mouse, so we scale them
+ * up using this factor.
+ *
+ * For context, mice typically report 1 wheel tick per 20–40° of rotation of a 15–20mm diameter
+ * wheel, which works out to roughly 0.1–0.4 ticks per mm of horizontal finger movement.
+ */
+constexpr double RELATIVE_MODE_SCROLL_TICKS_PER_MM = 0.15;
+
+std::vector<double> convertCurveToGesturePropValues(
+        const std::vector<AccelerationCurveSegment>& segments, size_t propertySize) {
     LOG_ALWAYS_FATAL_IF(propertySize < 4 * segments.size());
     std::vector<double> output(propertySize, 0);
 
@@ -117,6 +138,8 @@ int32_t linuxBusToInputDeviceBusEnum(int32_t linuxBus, bool isUsiStylus) {
             return inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__DEVICE_BUS__USB;
         case BUS_BLUETOOTH:
             return inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__DEVICE_BUS__BLUETOOTH;
+        case BUS_VIRTUAL:
+            return inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__DEVICE_BUS__VIRTUAL;
         default:
             return inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__DEVICE_BUS__OTHER;
     }
@@ -251,7 +274,9 @@ TouchpadInputMapper::TouchpadInputMapper(InputDeviceContext& deviceContext,
         mTimerProvider(*getContext()),
         mStateConverter(deviceContext, mMotionAccumulator),
         mGestureConverter(*getContext(), deviceContext, getDeviceId()),
-        mCapturedEventConverter(*getContext(), deviceContext, mMotionAccumulator, getDeviceId()),
+        mAbsoluteModeEventConverter(*getContext(), deviceContext, mMotionAccumulator,
+                                    getDeviceId()),
+        mRelativeModeGestureConverter(*getContext(), getDeviceId()),
         mMetricsId(metricsIdFromInputDeviceIdentifier(deviceContext.getDeviceIdentifier())) {
     if (std::optional<RawAbsoluteAxisInfo> slotAxis =
                 deviceContext.getAbsoluteAxisInfo(ABS_MT_SLOT);
@@ -295,10 +320,18 @@ uint32_t TouchpadInputMapper::getSources() const {
 
 void TouchpadInputMapper::populateDeviceInfo(InputDeviceInfo& info) {
     InputMapper::populateDeviceInfo(info);
-    if (mPointerCaptured) {
-        mCapturedEventConverter.populateMotionRanges(info);
-    } else {
-        mGestureConverter.populateMotionRanges(info);
+    switch (mCaptureMode) {
+        case PointerCaptureMode::UNCAPTURED:
+            mGestureConverter.populateMotionRanges(info);
+            break;
+        case PointerCaptureMode::ABSOLUTE:
+            mAbsoluteModeEventConverter.populateMotionRanges(info);
+            break;
+        case PointerCaptureMode::RELATIVE:
+            mRelativeModeGestureConverter
+                    .populateMotionRanges(info, RELATIVE_MODE_POINTER_MOVEMENT_PER_MM,
+                                          RELATIVE_MODE_SCROLL_TICKS_PER_MM);
+            break;
     }
 }
 
@@ -307,7 +340,7 @@ void TouchpadInputMapper::dump(std::string& dump) {
     if (mResettingInterpreter) {
         dump += INDENT3 "Currently resetting gesture interpreter\n";
     }
-    dump += StringPrintf(INDENT3 "Pointer captured: %s\n", toString(mPointerCaptured));
+    dump += INDENT3 "Pointer capture mode: " + ftl::enum_string(mCaptureMode) + "\n";
     dump += INDENT3 "Gesture converter:\n";
     dump += addLinePrefix(mGestureConverter.dump(), INDENT4);
     dump += INDENT3 "Gesture properties:\n";
@@ -315,7 +348,9 @@ void TouchpadInputMapper::dump(std::string& dump) {
     dump += INDENT3 "Timer provider:\n";
     dump += addLinePrefix(mTimerProvider.dump(), INDENT4);
     dump += INDENT3 "Captured event converter:\n";
-    dump += addLinePrefix(mCapturedEventConverter.dump(), INDENT4);
+    dump += addLinePrefix(mAbsoluteModeEventConverter.dump(), INDENT4);
+    dump += INDENT3 "Relative mode gesture converter:\n";
+    dump += addLinePrefix(mRelativeModeGestureConverter.dump(), INDENT4);
     dump += StringPrintf(INDENT3 "DisplayId: %s\n",
                          toString(mDisplayId, streamableToString).c_str());
 }
@@ -365,20 +400,9 @@ std::list<NotifyArgs> TouchpadInputMapper::reconfigure(nsecs_t when,
     }
     std::list<NotifyArgs> out;
     if (!changes.any() || changes.test(InputReaderConfiguration::Change::TOUCHPAD_SETTINGS)) {
-        mPropertyProvider.getProperty("Use Custom Touchpad Pointer Accel Curve")
-                .setBoolValues({true});
-        GesturesProp accelCurveProp = mPropertyProvider.getProperty("Pointer Accel Curve");
-        accelCurveProp.setRealValues(
-                createAccelerationCurveForSensitivity(config.touchpadPointerSpeed,
-                                                      config.touchpadAccelerationEnabled,
-                                                      accelCurveProp.getCount()));
-        mPropertyProvider.getProperty("Use Custom Touchpad Scroll Accel Curve")
-                .setBoolValues({true});
-        GesturesProp scrollCurveProp = mPropertyProvider.getProperty("Scroll Accel Curve");
-        scrollCurveProp.setRealValues(
-                createAccelerationCurveForSensitivity(config.touchpadPointerSpeed,
-                                                      config.touchpadAccelerationEnabled,
-                                                      scrollCurveProp.getCount()));
+        mPointerSpeed = config.touchpadPointerSpeed;
+        mAccelerationEnabled = config.touchpadAccelerationEnabled;
+        configureAccelerationCurves();
         mPropertyProvider.getProperty("Scroll X Out Scale").setRealValues({1.0});
         mPropertyProvider.getProperty("Scroll Y Out Scale").setRealValues({1.0});
         mPropertyProvider.getProperty("Invert Scrolling")
@@ -397,17 +421,44 @@ std::list<NotifyArgs> TouchpadInputMapper::reconfigure(nsecs_t when,
     }
     if ((!changes.any() && config.pointerCaptureRequest.isEnable()) ||
         changes.test(InputReaderConfiguration::Change::POINTER_CAPTURE)) {
-        mPointerCaptured = config.pointerCaptureRequest.isEnable();
+        LOG(INFO) << "Changing pointer capture mode from " << ftl::enum_string(mCaptureMode)
+                  << " to " << ftl::enum_string(config.pointerCaptureRequest.mode);
+        resetGestureInterpreter(when);
+        // Clear up as we exit the current capture mode.
+        switch (mCaptureMode) {
+            case PointerCaptureMode::UNCAPTURED:
+                out += mGestureConverter.reset(when);
+                break;
+            case PointerCaptureMode::ABSOLUTE:
+                out += mAbsoluteModeEventConverter.reset(when);
+                // We've just had a period during which events weren't being sent to the
+                // HardwareStateConverter, so we need to reset it.
+                mStateConverter.reset();
+                break;
+            case PointerCaptureMode::RELATIVE:
+                // mRelativeModeGestureConverter is stateless, and so doesn't need resetting, but we
+                // do need to re-enable three-finger swipes.
+                mPropertyProvider.getProperty("Three Finger Swipe Enable").setBoolValues({true});
+                break;
+            default:
+                break;
+        }
+        mCaptureMode = config.pointerCaptureRequest.mode;
+        // Set up for the new capture mode.
+        switch (mCaptureMode) {
+            case PointerCaptureMode::ABSOLUTE:
+                break;
+            case PointerCaptureMode::RELATIVE:
+                // We don't use three-finger swipes in relative capture mode, so stop the Gestures
+                // library from reporting them.
+                mPropertyProvider.getProperty("Three Finger Swipe Enable").setBoolValues({false});
+                break;
+            default:
+                break;
+        }
+        configureAccelerationCurves();
         // The motion ranges are going to change, so bump the generation to clear the cached ones.
         bumpGeneration();
-        if (mPointerCaptured) {
-            // The touchpad is being captured, so we need to tidy up any fake fingers etc. that are
-            // still being reported for a gesture in progress.
-            out += reset(when);
-        } else {
-            // We're transitioning from captured to uncaptured.
-            mCapturedEventConverter.reset();
-        }
         if (changes.any()) {
             out.push_back(NotifyDeviceResetArgs(getContext()->getNextId(), when, getDeviceId()));
         }
@@ -415,10 +466,56 @@ std::list<NotifyArgs> TouchpadInputMapper::reconfigure(nsecs_t when,
     return out;
 }
 
+void TouchpadInputMapper::configureAccelerationCurves() {
+    std::vector<AccelerationCurveSegment> pointerCurve;
+    std::vector<AccelerationCurveSegment> scrollCurve;
+    if (mCaptureMode == PointerCaptureMode::RELATIVE) {
+        // The gestures library applies a hardcoded scaling factor of 133/25.4 to all touchpad
+        // motion. In relative mode we don't want this scaling, so we cancel it out so that output
+        // values are the distances moved by the finger(s) in mm.
+        pointerCurve = {AccelerationCurveSegment{.maxPointerSpeedMmPerS =
+                                                         std::numeric_limits<double>::infinity(),
+                                                 .baseGain = RELATIVE_MODE_POINTER_MOVEMENT_PER_MM *
+                                                         25.4 / 133,
+                                                 .reciprocal = 0}};
+        scrollCurve = {
+                AccelerationCurveSegment{.maxPointerSpeedMmPerS =
+                                                 std::numeric_limits<double>::infinity(),
+                                         .baseGain = RELATIVE_MODE_SCROLL_TICKS_PER_MM * 25.4 / 133,
+                                         .reciprocal = 0}};
+    } else if (mAccelerationEnabled) {
+        pointerCurve = createAccelerationCurveForPointerSensitivity(mPointerSpeed);
+        scrollCurve = pointerCurve;
+    } else {
+        pointerCurve = createFlatAccelerationCurve(mPointerSpeed);
+        scrollCurve = pointerCurve;
+    }
+    mPropertyProvider.getProperty("Use Custom Touchpad Pointer Accel Curve").setBoolValues({true});
+    GesturesProp accelCurveProp = mPropertyProvider.getProperty("Pointer Accel Curve");
+    accelCurveProp.setRealValues(
+            convertCurveToGesturePropValues(pointerCurve, accelCurveProp.getCount()));
+
+    mPropertyProvider.getProperty("Use Custom Touchpad Scroll Accel Curve").setBoolValues({true});
+    GesturesProp scrollCurveProp = mPropertyProvider.getProperty("Scroll Accel Curve");
+    scrollCurveProp.setRealValues(
+            convertCurveToGesturePropValues(scrollCurve, scrollCurveProp.getCount()));
+}
+
 std::list<NotifyArgs> TouchpadInputMapper::reset(nsecs_t when) {
     mStateConverter.reset();
     resetGestureInterpreter(when);
-    std::list<NotifyArgs> out = mGestureConverter.reset(when);
+    std::list<NotifyArgs> out;
+    switch (mCaptureMode) {
+        case PointerCaptureMode::UNCAPTURED:
+            out += mGestureConverter.reset(when);
+            break;
+        case PointerCaptureMode::ABSOLUTE:
+            out += mAbsoluteModeEventConverter.reset(when);
+            break;
+        case PointerCaptureMode::RELATIVE:
+            out += mRelativeModeGestureConverter.reset(when);
+            break;
+    }
     out += InputMapper::reset(when);
     return out;
 }
@@ -434,8 +531,8 @@ void TouchpadInputMapper::resetGestureInterpreter(nsecs_t when) {
 }
 
 std::list<NotifyArgs> TouchpadInputMapper::process(const RawEvent& rawEvent) {
-    if (mPointerCaptured) {
-        return mCapturedEventConverter.process(rawEvent);
+    if (mCaptureMode == PointerCaptureMode::ABSOLUTE) {
+        return mAbsoluteModeEventConverter.process(rawEvent);
     }
     if (mMotionAccumulator.getActiveSlotsCount() == 0) {
         mGestureStartTime = rawEvent.when;
@@ -508,7 +605,12 @@ std::list<NotifyArgs> TouchpadInputMapper::processGestures(nsecs_t when, nsecs_t
     if (mDisplayId) {
         MetricsAccumulator& metricsAccumulator = MetricsAccumulator::getInstance();
         for (Gesture& gesture : mGesturesToProcess) {
-            out += mGestureConverter.handleGesture(when, readTime, mGestureStartTime, gesture);
+            if (mCaptureMode == PointerCaptureMode::UNCAPTURED) {
+                out += mGestureConverter.handleGesture(when, readTime, mGestureStartTime, gesture);
+            } else {
+                out += mRelativeModeGestureConverter.handleGesture(when, readTime,
+                                                                   mGestureStartTime, gesture);
+            }
             metricsAccumulator.processGesture(mMetricsId, gesture);
         }
     }

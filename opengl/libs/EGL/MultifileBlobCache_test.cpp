@@ -73,6 +73,9 @@ void MultifileBlobCacheTest::clearProperties() {
 
     base::SetProperty("debug.egl.blobcache.build_id", "");
     base::WaitForProperty("debug.egl.blobcache.build_id", "");
+
+    base::SetProperty("debug.egl.blobcache.multifile_dir_suffix", "");
+    base::WaitForProperty("debug.egl.blobcache.multifile_dir_suffix", "");
 }
 
 TEST_F(MultifileBlobCacheTest, CacheSingleValueSucceeds) {
@@ -514,10 +517,6 @@ TEST_F(MultifileBlobCacheTest, MismatchedBuildIdClears) {
 
 // Ensure cache is correct when a key is reused
 TEST_F(MultifileBlobCacheTest, SameKeyDifferentValues) {
-    if (!flags::multifile_blobcache_advanced_usage()) {
-        GTEST_SKIP() << "Skipping test that requires multifile_blobcache_advanced_usage flag";
-    }
-
     unsigned char buf[4] = {0xee, 0xee, 0xee, 0xee};
 
     size_t startingSize = mMBC->getTotalSize();
@@ -567,10 +566,6 @@ TEST_F(MultifileBlobCacheTest, SameKeyDifferentValues) {
 
 // Ensure cache is correct when a key is reused with large value size
 TEST_F(MultifileBlobCacheTest, SameKeyLargeValues) {
-    if (!flags::multifile_blobcache_advanced_usage()) {
-        GTEST_SKIP() << "Skipping test that requires multifile_blobcache_advanced_usage flag";
-    }
-
     // Create the cache with larger limits to stress test reuse
     constexpr uint32_t kLocalMaxKeySize = 1 * 1024 * 1024;
     constexpr uint32_t kLocalMaxValueSize = 4 * 1024 * 1024;
@@ -612,10 +607,6 @@ TEST_F(MultifileBlobCacheTest, SameKeyLargeValues) {
 
 // Ensure cache eviction is LRU
 TEST_F(MultifileBlobCacheTest, CacheEvictionIsLRU) {
-    if (!flags::multifile_blobcache_advanced_usage()) {
-        GTEST_SKIP() << "Skipping test that requires multifile_blobcache_advanced_usage flag";
-    }
-
     // Fill the cache with exactly how much it can hold
     int entry = 0;
     for (entry = 0; entry < kMaxTotalEntries; entry++) {
@@ -656,10 +647,6 @@ TEST_F(MultifileBlobCacheTest, CacheEvictionIsLRU) {
 
 // Ensure calling GET on an entry updates its access time, even if already in hotcache
 TEST_F(MultifileBlobCacheTest, GetUpdatesAccessTime) {
-    if (!flags::multifile_blobcache_advanced_usage()) {
-        GTEST_SKIP() << "Skipping test that requires multifile_blobcache_advanced_usage flag";
-    }
-
     // Fill the cache with exactly how much it can hold
     int entry = 0;
     int result = 0;
@@ -770,10 +757,6 @@ bool MultifileBlobCacheTest::clearCache() {
 
 // Recover from lost cache in the case of app clearing it
 TEST_F(MultifileBlobCacheTest, RecoverFromLostCache) {
-    if (!flags::multifile_blobcache_advanced_usage()) {
-        GTEST_SKIP() << "Skipping test that requires multifile_blobcache_advanced_usage flag";
-    }
-
     int entry = 0;
     int result = 0;
 
@@ -822,10 +805,6 @@ TEST_F(MultifileBlobCacheTest, RecoverFromLostCache) {
 
 // Ensure cache eviction succeeds if the cache is deleted
 TEST_F(MultifileBlobCacheTest, EvictAfterLostCache) {
-    if (!flags::multifile_blobcache_advanced_usage()) {
-        GTEST_SKIP() << "Skipping test that requires multifile_blobcache_advanced_usage flag";
-    }
-
     int entry = 0;
     int result = 0;
 
@@ -858,10 +837,6 @@ TEST_F(MultifileBlobCacheTest, EvictAfterLostCache) {
 
 // Remove from cache when size is zero
 TEST_F(MultifileBlobCacheTest, ZeroSizeRemovesEntry) {
-    if (!flags::multifile_blobcache_advanced_usage()) {
-        GTEST_SKIP() << "Skipping test that requires multifile_blobcache_advanced_usage flag";
-    }
-
     // Put some entries in
     int entry = 0;
     int result = 0;
@@ -910,6 +885,38 @@ TEST_F(MultifileBlobCacheTest, ZeroSizeRemovesEntry) {
             ASSERT_EQ(result, entry);
         }
     }
+}
+
+TEST_F(MultifileBlobCacheTest, DebugSuffixOverridesDirectoryName) {
+    std::string testSuffix = "_test_suffix";
+
+    // Remove any existing dir
+    std::string expectedDir = std::string(&mTempFile->path[0]) + ".multifile" + testSuffix;
+    remove(expectedDir.c_str());
+
+    // Set the debug property
+    base::SetProperty("debug.egl.blobcache.multifile_dir_suffix", testSuffix);
+
+    // Instantiate the cache after the property is set
+    mMBC.reset(new MultifileBlobCache(kMaxKeySize, kMaxValueSize, kMaxTotalSize, kMaxTotalEntries,
+                                      &mTempFile->path[0]));
+
+    // Cache a single value
+    unsigned char buf[4] = {0xee, 0xee, 0xee, 0xee};
+    mMBC->set("abcd", 4, "efgh", 4);
+    ASSERT_EQ(size_t(4), mMBC->get("abcd", 4, buf, 4));
+    ASSERT_EQ('e', buf[0]);
+    ASSERT_EQ('f', buf[1]);
+    ASSERT_EQ('g', buf[2]);
+    ASSERT_EQ('h', buf[3]);
+
+    // Ensure the correct directory was used
+    struct stat st;
+    EXPECT_EQ(0, stat(expectedDir.c_str(), &st)) << "Suffixed directory was not created.";
+    EXPECT_TRUE(S_ISDIR(st.st_mode)) << "Suffixed path exists but is not a directory.";
+
+    // Clean up the debug directory
+    remove(expectedDir.c_str());
 }
 
 } // namespace android

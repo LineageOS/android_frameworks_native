@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#define LOG_TAG "BinderRpcTest"
+
 #ifndef __ANDROID_VENDOR__
 // only used on NDK tests outside of vendor
 #include <aidl/IBinderRpcTest.h>
@@ -27,12 +29,12 @@
 
 #include <chrono>
 #include <cstdlib>
-#include <iostream>
 #include <thread>
 #include <type_traits>
 
 #include <dirent.h>
 #include <dlfcn.h>
+#include <log/log.h>
 #include <poll.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
@@ -67,6 +69,9 @@ using testing::AssertionSuccess;
 
 namespace android {
 
+// TODO(b/428744319) - if we have a static version of libbinder_ndk, we should
+// be able to get rid of most of the uses of kEnableSharedLibs as it will use
+// the static libbinder sysmbols and not cause ODR violations
 #ifdef BINDER_TEST_NO_SHARED_LIBS
 constexpr bool kEnableSharedLibs = false;
 #else
@@ -90,7 +95,7 @@ static std::string WaitStatusToString(int wstatus) {
 }
 
 static void debugBacktrace(pid_t pid) {
-    std::cerr << "TAKING BACKTRACE FOR PID " << pid << std::endl;
+    ALOGE("TAKING BACKTRACE FOR PID %d", pid);
     system((std::string("debuggerd -b ") + std::to_string(pid)).c_str());
 }
 
@@ -727,7 +732,7 @@ TEST_P(BinderRpc, OnewayCallExhaustion) {
     for (auto& t : threads) t.join();
 
     Status status = iface->sleepMsAsync(kTooLongMs);
-    EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status;
+    EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status.toString8().c_str();
 
     // now that it has died, wait for the remote session to shutdown
     std::vector<int32_t> remoteCounts;
@@ -765,6 +770,29 @@ TEST_P(BinderRpc, SendTooLargeVector) {
 
     // works after
     EXPECT_EQ(OK, proc.rootBinder->pingBinder());
+}
+
+TEST_P(BinderRpc, PerSessionClientUid_Success) {
+    if (socketType() != SocketType::UNIX_RAW && socketType() != SocketType::UNIX) {
+        GTEST_SKIP() << "UID verification is only supported for UNIX sockets.";
+    }
+
+    auto proc = createRpcTestSocketServerProcess({});
+    uid_t uid = getuid();
+    int32_t remoteUid;
+    EXPECT_OK(proc.rootIface->getClientUid(&remoteUid));
+    EXPECT_EQ(uid, static_cast<uid_t>(remoteUid));
+}
+
+TEST_P(BinderRpc, PerSessionClientUid_Failure) {
+    if (socketType() != SocketType::VSOCK && socketType() != SocketType::INET) {
+        GTEST_SKIP() << "This test is for INET or VSOCK sockets only.";
+    }
+
+    auto proc = createRpcTestSocketServerProcess({});
+    int32_t remoteUid;
+    EXPECT_OK(proc.rootIface->getClientUid(&remoteUid));
+    EXPECT_EQ(-1, remoteUid);
 }
 
 TEST_P(BinderRpc, SessionWithIncomingThreadpoolDoesntLeak) {
@@ -822,7 +850,7 @@ TEST_P(BinderRpc, SingleDeathRecipient) {
     ASSERT_EQ(OK, proc.rootBinder->linkToDeath(dr, (void*)1, 0));
 
     if (auto status = proc.rootIface->scheduleShutdown(); !status.isOk()) {
-        EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status;
+        EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status.toString8().c_str();
     }
 
     std::unique_lock<std::mutex> lock(dr->mMtx);
@@ -1026,7 +1054,7 @@ TEST_P(BinderRpc, FileDescriptorTransportOptionalUnix) {
 
     android::os::ParcelFileDescriptor out;
     auto status = proc.rootIface->echoAsFile("hello", &out);
-    EXPECT_EQ(status.transactionError(), FDS_NOT_ALLOWED) << status;
+    EXPECT_EQ(status.transactionError(), FDS_NOT_ALLOWED) << status.toString8().c_str();
 }
 
 TEST_P(BinderRpc, ReceiveFile) {
@@ -1043,10 +1071,10 @@ TEST_P(BinderRpc, ReceiveFile) {
     android::os::ParcelFileDescriptor out;
     auto status = proc.rootIface->echoAsFile("hello", &out);
     if (!supportsFdTransport()) {
-        EXPECT_EQ(status.transactionError(), BAD_VALUE) << status;
+        EXPECT_EQ(status.transactionError(), BAD_VALUE) << status.toString8().c_str();
         return;
     }
-    ASSERT_TRUE(status.isOk()) << status;
+    ASSERT_TRUE(status.isOk()) << status.toString8().c_str();
 
     std::string result;
     ASSERT_TRUE(ReadFdToString(out.get(), &result));
@@ -1073,10 +1101,10 @@ TEST_P(BinderRpc, SendFiles) {
     android::os::ParcelFileDescriptor out;
     auto status = proc.rootIface->concatFiles(files, &out);
     if (!supportsFdTransport()) {
-        EXPECT_EQ(status.transactionError(), BAD_VALUE) << status;
+        EXPECT_EQ(status.transactionError(), BAD_VALUE) << status.toString8().c_str();
         return;
     }
-    ASSERT_TRUE(status.isOk()) << status;
+    ASSERT_TRUE(status.isOk()) << status.toString8().c_str();
 
     std::string result;
     EXPECT_TRUE(ReadFdToString(out.get(), &result));
@@ -1102,7 +1130,7 @@ TEST_P(BinderRpc, SendMaxFiles) {
 
     android::os::ParcelFileDescriptor out;
     auto status = proc.rootIface->concatFiles(files, &out);
-    ASSERT_TRUE(status.isOk()) << status;
+    ASSERT_TRUE(status.isOk()) << status.toString8().c_str();
 
     std::string result;
     EXPECT_TRUE(ReadFdToString(out.get(), &result));
@@ -1128,7 +1156,7 @@ TEST_P(BinderRpc, SendTooManyFiles) {
 
     android::os::ParcelFileDescriptor out;
     auto status = proc.rootIface->concatFiles(files, &out);
-    EXPECT_EQ(status.transactionError(), BAD_VALUE) << status;
+    EXPECT_EQ(status.transactionError(), BAD_VALUE) << status.toString8().c_str();
 }
 
 TEST_P(BinderRpc, AppendInvalidFd) {
@@ -1319,8 +1347,6 @@ TEST_P(BinderRpcAccessor, InjectAndGetServiceHappyPath) {
 TEST_P(BinderRpcAccessor, InjectNoAccessorProvided) {
     const String16 kInstanceName("doesnt_matter_nothing_checks");
 
-    bool isProviderDeleted = false;
-
     auto receipt = addAccessorProvider({String8(kInstanceName).c_str()},
                                        [&](const String16&) -> sp<IBinder> { return nullptr; });
     EXPECT_FALSE(receipt.expired());
@@ -1364,9 +1390,6 @@ TEST_P(BinderRpcAccessor, InjectNoSockaddrProvided) {
 
     auto proc = createRpcTestSocketServerProcess({.numMaxThreads = kNumThreads});
     EXPECT_EQ(OK, proc.rootBinder->pingBinder());
-
-    bool isProviderDeleted = false;
-    bool isAccessorDeleted = false;
 
     auto receipt = addAccessorProvider({String8(kInstanceName).c_str()},
                                        [&](const String16& name) -> sp<IBinder> {
@@ -1522,12 +1545,18 @@ void infoProviderDataOnDelete(void* data) {
 }
 
 ABinderRpc_ConnectionInfo* infoProvider(const char* instance, void* cookie) {
+    if constexpr (!kEnableSharedLibs) {
+        return nullptr;
+    }
     if (instance == nullptr || cookie == nullptr) return nullptr;
     ConnectionInfoData* data = reinterpret_cast<ConnectionInfoData*>(cookie);
     return ABinderRpc_ConnectionInfo_new(reinterpret_cast<const sockaddr*>(&data->addr), data->len);
 }
 
 ABinderRpc_Accessor* getAccessor(const char* instance, void* cookie) {
+    if constexpr (!kEnableSharedLibs) {
+        return nullptr;
+    }
     if (instance == nullptr || cookie == nullptr) return nullptr;
     if (0 != strcmp(instance, kARpcInstance)) return nullptr;
 
@@ -1545,6 +1574,9 @@ ABinderRpc_Accessor* getAccessor(const char* instance, void* cookie) {
 class BinderARpcNdk : public ::testing::Test {};
 
 TEST_F(BinderARpcNdk, ARpcProviderNewDelete) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     bool isDeleted = false;
 
     AccessorProviderData* data = new AccessorProviderData{{}, 0, &isDeleted};
@@ -1563,6 +1595,9 @@ TEST_F(BinderARpcNdk, ARpcProviderNewDelete) {
 }
 
 TEST_F(BinderARpcNdk, ARpcProviderDeleteOnError) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     bool isDeleted = false;
     AccessorProviderData* data = new AccessorProviderData{{}, 0, &isDeleted};
 
@@ -1575,6 +1610,9 @@ TEST_F(BinderARpcNdk, ARpcProviderDeleteOnError) {
 }
 
 TEST_F(BinderARpcNdk, ARpcProvideOnErrorNoDeleteCbNoCrash) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     ABinderRpc_AccessorProvider* provider =
             ABinderRpc_registerAccessorProvider(getAccessor, kARpcSupportedServices, 0, nullptr,
                                                 nullptr);
@@ -1583,6 +1621,9 @@ TEST_F(BinderARpcNdk, ARpcProvideOnErrorNoDeleteCbNoCrash) {
 }
 
 TEST_F(BinderARpcNdk, ARpcProviderDuplicateInstance) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     const char* instance = "some.instance.name.IFoo/default";
     const uint32_t numInstances = 2;
     const char* instances[numInstances] = {
@@ -1622,6 +1663,9 @@ TEST_F(BinderARpcNdk, ARpcProviderDuplicateInstance) {
 }
 
 TEST_F(BinderARpcNdk, ARpcProviderRegisterNoInstance) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     const uint32_t numInstances = 0;
     const char* instances[numInstances] = {};
 
@@ -1635,6 +1679,9 @@ TEST_F(BinderARpcNdk, ARpcProviderRegisterNoInstance) {
 }
 
 TEST_F(BinderARpcNdk, ARpcAccessorNewDelete) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     bool isDeleted = false;
 
     ConnectionInfoData* data = new ConnectionInfoData{{}, 0, &isDeleted};
@@ -1649,6 +1696,9 @@ TEST_F(BinderARpcNdk, ARpcAccessorNewDelete) {
 }
 
 TEST_F(BinderARpcNdk, ARpcConnectionInfoNewDelete) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     sockaddr_vm addr{
             .svm_family = AF_VSOCK,
             .svm_port = VMADDR_PORT_ANY,
@@ -1663,6 +1713,9 @@ TEST_F(BinderARpcNdk, ARpcConnectionInfoNewDelete) {
 }
 
 TEST_F(BinderARpcNdk, ARpcAsFromBinderAsBinder) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     bool isDeleted = false;
 
     ConnectionInfoData* data = new ConnectionInfoData{{}, 0, &isDeleted};
@@ -1701,6 +1754,9 @@ TEST_F(BinderARpcNdk, ARpcAsFromBinderAsBinder) {
 }
 
 TEST_F(BinderARpcNdk, ARpcRequireProviderOnDeleteCallback) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     EXPECT_EQ(nullptr,
               ABinderRpc_registerAccessorProvider(getAccessor, kARpcSupportedServices,
                                                   kARpcNumSupportedServices,
@@ -1708,12 +1764,18 @@ TEST_F(BinderARpcNdk, ARpcRequireProviderOnDeleteCallback) {
 }
 
 TEST_F(BinderARpcNdk, ARpcRequireInfoOnDeleteCallback) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     EXPECT_EQ(nullptr,
               ABinderRpc_Accessor_new("the_best_service_name", infoProvider,
                                       reinterpret_cast<void*>(1), nullptr));
 }
 
 TEST_F(BinderARpcNdk, ARpcNoDataNoProviderOnDeleteCallback) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     ABinderRpc_AccessorProvider* provider =
             ABinderRpc_registerAccessorProvider(getAccessor, kARpcSupportedServices,
                                                 kARpcNumSupportedServices, nullptr, nullptr);
@@ -1722,6 +1784,9 @@ TEST_F(BinderARpcNdk, ARpcNoDataNoProviderOnDeleteCallback) {
 }
 
 TEST_F(BinderARpcNdk, ARpcNoDataNoInfoOnDeleteCallback) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     ABinderRpc_Accessor* accessor =
             ABinderRpc_Accessor_new("the_best_service_name", infoProvider, nullptr, nullptr);
     ASSERT_NE(nullptr, accessor);
@@ -1729,11 +1794,18 @@ TEST_F(BinderARpcNdk, ARpcNoDataNoInfoOnDeleteCallback) {
 }
 
 TEST_F(BinderARpcNdk, ARpcNullArgs_ConnectionInfo_new) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
     sockaddr_storage addr;
     EXPECT_EQ(nullptr, ABinderRpc_ConnectionInfo_new(reinterpret_cast<const sockaddr*>(&addr), 0));
 }
 
 TEST_F(BinderARpcNdk, ARpcDelegateAccessorWrongInstance) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
+
     AccessorProviderData* data = new AccessorProviderData();
     ABinderRpc_Accessor* accessor = getAccessor(kARpcInstance, data);
     ASSERT_NE(accessor, nullptr);
@@ -1772,7 +1844,10 @@ TEST_F(BinderARpcNdk, ARpcDelegateNonAccessor) {
 
 inline void getServiceTest(BinderRpcTestProcessSession& proc,
                            ABinderRpc_AccessorProvider_getAccessorCallback getAccessor) {
-    constexpr size_t kNumThreads = 10;
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
+
     bool isDeleted = false;
 
     AccessorProviderData* data =
@@ -1798,6 +1873,10 @@ inline void getServiceTest(BinderRpcTestProcessSession& proc,
 }
 
 TEST_P(BinderRpcAccessor, ARpcGetService) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
+
     constexpr size_t kNumThreads = 10;
     auto proc = createRpcTestSocketServerProcess({.numMaxThreads = kNumThreads});
     EXPECT_EQ(OK, proc.rootBinder->pingBinder());
@@ -1807,6 +1886,10 @@ TEST_P(BinderRpcAccessor, ARpcGetService) {
 
 // Create accessors and wrap each of the accessors in a delegator
 ABinderRpc_Accessor* getDelegatedAccessor(const char* instance, void* cookie) {
+    if constexpr (!kEnableSharedLibs) {
+        return nullptr;
+    }
+
     ABinderRpc_Accessor* accessor = getAccessor(instance, cookie);
     AIBinder* accessorBinder = ABinderRpc_Accessor_asBinder(accessor);
     // Once we have a handle to the AIBinder which holds a reference to the
@@ -1829,6 +1912,10 @@ ABinderRpc_Accessor* getDelegatedAccessor(const char* instance, void* cookie) {
 }
 
 TEST_P(BinderRpcAccessor, ARpcGetServiceWithDelegator) {
+    if constexpr (!kEnableSharedLibs) {
+        GTEST_SKIP() << "Test disabled because Binder was built as a static library";
+    }
+
     constexpr size_t kNumThreads = 10;
     auto proc = createRpcTestSocketServerProcess({.numMaxThreads = kNumThreads});
     EXPECT_EQ(OK, proc.rootBinder->pingBinder());
@@ -2187,6 +2274,16 @@ TEST_P(BinderRpc, MinThreadsPerBinderSaturation) {
 
     // force the decref
     saturateThreadPool(kMinThreadsPerBinder, proc.rootIface);
+}
+
+TEST_P(BinderRpc, Extensions) {
+    auto proc = createRpcTestSocketServerProcess({});
+
+    sp<IBinder> retrieved;
+    EXPECT_EQ(OK, proc.rootBinder->getExtension(&retrieved));
+    ASSERT_NE(retrieved, nullptr);
+    EXPECT_NE(proc.rootBinder, retrieved);
+    EXPECT_EQ(IBinderRpcTest::descriptor, retrieved->getInterfaceDescriptor());
 }
 
 class BinderRpcServerOnly : public ::testing::TestWithParam<std::tuple<RpcSecurity, uint32_t>> {

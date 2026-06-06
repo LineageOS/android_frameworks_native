@@ -21,7 +21,7 @@
 #include "tracing/GpuMemTracer.h"
 
 #include <gpumem/GpuMem.h>
-#include <perfetto/trace/android/gpu_mem_event.pbzero.h>
+#include <perfetto/trace/gpu/gpu_mem_event.pbzero.h>
 #include <unistd.h>
 
 #include <thread>

@@ -53,7 +53,7 @@ constexpr int MOVE = AMOTION_EVENT_ACTION_MOVE;
 constexpr int UP = AMOTION_EVENT_ACTION_UP;
 constexpr int CANCEL = AMOTION_EVENT_ACTION_CANCEL;
 
-constexpr int32_t FLAG_CANCELED = AMOTION_EVENT_FLAG_CANCELED;
+constexpr ftl::Flags<MotionFlag> FLAG_CANCELED = MotionFlag::CANCELED;
 
 static nsecs_t toNs(std::chrono::nanoseconds duration) {
     return duration.count();
@@ -88,9 +88,9 @@ static NotifyMotionArgs generateMotionArgs(nsecs_t downTime, nsecs_t eventTime, 
 
     // Define a valid motion event.
     NotifyMotionArgs args(/*id=*/0, eventTime, /*readTime=*/0, DEVICE_ID, AINPUT_SOURCE_TOUCHSCREEN,
-                          ui::LogicalDisplayId::DEFAULT, POLICY_FLAG_PASS_TO_USER, action,
+                          ui::LogicalDisplayId::DEFAULT, PolicyFlag::PASS_TO_USER, action,
                           /*actionButton=*/0,
-                          /*flags=*/0, AMETA_NONE, /*buttonState=*/0, MotionClassification::NONE,
+                          /*flags=*/{}, AMETA_NONE, /*buttonState=*/0, MotionClassification::NONE,
                           pointerCount, pointerProperties, pointerCoords, /*xPrecision=*/0,
                           /*yPrecision=*/0, AMOTION_EVENT_INVALID_CURSOR_POSITION,
                           AMOTION_EVENT_INVALID_CURSOR_POSITION, downTime, /*videoFrames=*/{});
@@ -356,7 +356,7 @@ TEST(CancelSuppressedPointersTest, NewPointerDownBecomesDown) {
                                      /*newSuppressedPointerIds=*/{0, 1});
     ASSERT_EQ(1u, result.size());
     assertArgs(result[0], DOWN, {{2, {7, 8, 9}}});
-    ASSERT_EQ(0, result[0].flags);
+    ASSERT_EQ(ftl::Flags<MotionFlag>{}, result[0].flags);
 }
 
 /**
@@ -420,7 +420,7 @@ protected:
 TEST_F(UnwantedInteractionBlockerTest, KeyIsPassedToNextListener) {
     // Create a basic key event and send to blocker
     NotifyKeyArgs args(/*sequenceNum=*/1, /*eventTime=*/2, /*readTime=*/21, /*deviceId=*/3,
-                       AINPUT_SOURCE_KEYBOARD, ui::LogicalDisplayId::DEFAULT, /*policyFlags=*/0,
+                       AINPUT_SOURCE_KEYBOARD, ui::LogicalDisplayId::DEFAULT, /*policyFlags=*/{},
                        AKEY_EVENT_ACTION_DOWN, /*flags=*/4, AKEYCODE_HOME, /*scanCode=*/5,
                        AMETA_NONE, /*downTime=*/6);
 
@@ -445,13 +445,12 @@ TEST_F(UnwantedInteractionBlockerTest, DownEventIsPassedToNextListener) {
  * Expect that the event is received by the next input stage, unmodified.
  */
 TEST_F(UnwantedInteractionBlockerTest, SwitchIsPassedToNextListener) {
-    NotifySwitchArgs args(/*sequenceNum=*/1, /*eventTime=*/2, /*policyFlags=*/3,
+    NotifySwitchArgs args(/*sequenceNum=*/1, /*eventTime=*/2,
+                          /*policyFlags=*/ftl::Flags<PolicyFlag>(3),
                           /*switchValues=*/4, /*switchMask=*/5);
 
     mBlocker->notifySwitch(args);
-    NotifySwitchArgs outArgs;
-    ASSERT_NO_FATAL_FAILURE(mTestListener.assertNotifySwitchWasCalled(&outArgs));
-    ASSERT_EQ(args, outArgs);
+    ASSERT_NO_FATAL_FAILURE(mTestListener.assertNotifySwitchWasCalled(testing::Eq(args)));
 }
 
 /**
@@ -462,9 +461,7 @@ TEST_F(UnwantedInteractionBlockerTest, DeviceResetIsPassedToNextListener) {
     NotifyDeviceResetArgs args(/*sequenceNum=*/1, /*eventTime=*/2, DEVICE_ID);
 
     mBlocker->notifyDeviceReset(args);
-    NotifyDeviceResetArgs outArgs;
-    ASSERT_NO_FATAL_FAILURE(mTestListener.assertNotifyDeviceResetWasCalled(&outArgs));
-    ASSERT_EQ(args, outArgs);
+    ASSERT_NO_FATAL_FAILURE(mTestListener.assertNotifyDeviceResetWasCalled(testing::Eq(args)));
 }
 
 /**
@@ -555,6 +552,7 @@ TEST_F(UnwantedInteractionBlockerTest, DumpCanBeAccessedOnAnotherThread) {
  */
 TEST_F(UnwantedInteractionBlockerTest, HeuristicFilterWorks) {
     mBlocker->notifyInputDevicesChanged({/*id=*/0, {generateTestDeviceInfo()}});
+    mTestListener.assertNotifyInputDevicesChangedWasCalled();
     // Small touch down
     mBlocker->notifyMotion(generateMotionArgs(/*downTime=*/0, /*eventTime=*/0, DOWN, {{1, 2, 3}}));
     mTestListener.assertNotifyMotionWasCalled(WithMotionAction(DOWN));
@@ -580,6 +578,7 @@ TEST_F(UnwantedInteractionBlockerTest, StylusIsNotBlocked) {
     NotifyInputDevicesChangedArgs deviceChangedArgs = {/*id=*/0, {generateTestDeviceInfo()}};
     deviceChangedArgs.inputDeviceInfos[0].addSource(AINPUT_SOURCE_STYLUS);
     mBlocker->notifyInputDevicesChanged(deviceChangedArgs);
+    mTestListener.assertNotifyInputDevicesChangedWasCalled();
     NotifyMotionArgs args1 = generateMotionArgs(/*downTime=*/0, /*eventTime=*/0, DOWN, {{1, 2, 3}});
     args1.pointerProperties[0].toolType = ToolType::STYLUS;
     mBlocker->notifyMotion(args1);
@@ -610,6 +609,7 @@ TEST_F(UnwantedInteractionBlockerTest, TouchIsBlockedWhenMixedWithStylus) {
     NotifyInputDevicesChangedArgs deviceChangedArgs = {/*id=*/0, {generateTestDeviceInfo()}};
     deviceChangedArgs.inputDeviceInfos[0].addSource(AINPUT_SOURCE_STYLUS);
     mBlocker->notifyInputDevicesChanged(deviceChangedArgs);
+    mTestListener.assertNotifyInputDevicesChangedWasCalled();
 
     // Touch down
     NotifyMotionArgs args1 = generateMotionArgs(/*downTime=*/0, /*eventTime=*/0, DOWN, {{1, 2, 3}});
@@ -749,7 +749,7 @@ TEST_F(PalmRejectorTest, TwoPointersAreCanceled) {
             generateMotionArgs(downTime, toNs(80ms), MOVE,
                                {{1432.0, 750.0, 44.0}, {1069.0, 772.0, 13.0}}));
     ASSERT_EQ(1u, argsList.size());
-    ASSERT_EQ(0 /* No FLAG_CANCELED */, argsList[0].flags);
+    ASSERT_EQ(ftl::Flags<MotionFlag>{/* No FLAG_CANCELED*/}, argsList[0].flags);
     argsList = mPalmRejector->processMotion(
             generateMotionArgs(downTime, toNs(88ms), MOVE,
                                {{1433.0, 751.0, 44.0}, {1070.0, 771.0, 13.0}}));
@@ -758,7 +758,7 @@ TEST_F(PalmRejectorTest, TwoPointersAreCanceled) {
     ASSERT_EQ(FLAG_CANCELED, argsList[0].flags);
     ASSERT_EQ(MOVE, argsList[1].action);
     ASSERT_EQ(1u, argsList[1].getPointerCount());
-    ASSERT_EQ(0, argsList[1].flags);
+    ASSERT_EQ(ftl::Flags<MotionFlag>{}, argsList[1].flags);
 
     mPalmRejector->processMotion(
             generateMotionArgs(downTime, toNs(96ms), MOVE,
@@ -935,7 +935,7 @@ TEST_F(PalmRejectorFakeFilterTest, OneOfTwoPointersIsCanceled) {
     ASSERT_EQ(FLAG_CANCELED, argsList[0].flags);
     // Second event - send MOVE for the remaining pointer
     ASSERT_EQ(MOVE, argsList[1].action);
-    ASSERT_EQ(0, argsList[1].flags);
+    ASSERT_EQ(ftl::Flags<MotionFlag>{}, argsList[1].flags);
 
     // Future move events only contain 1 pointer, because the second pointer will continue
     // to be suppressed
@@ -1056,7 +1056,7 @@ TEST_F(PalmRejectorFakeFilterTest, CancelTwoPointers) {
     ASSERT_EQ(FLAG_CANCELED, argsList[0].flags);
 
     ASSERT_EQ(MOVE, argsList[1].action) << MotionEvent::actionToString(argsList[1].action);
-    ASSERT_EQ(0, argsList[1].flags);
+    ASSERT_EQ(ftl::Flags<MotionFlag>{}, argsList[1].flags);
 
     // A new pointer goes down and gets suppressed right away. It should just be dropped
     suppressPointerAtPosition(1001, 601);

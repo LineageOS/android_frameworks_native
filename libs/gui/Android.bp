@@ -99,12 +99,38 @@ cc_library_headers {
     ],
 }
 
+filegroup {
+    name: "box_shadow_aidl",
+    srcs: [
+        "android/gui/BoxShadowSettings.aidl",
+        "android/gui/BorderSettings.aidl",
+    ],
+}
+
+aidl_interface {
+    name: "android.gui.boxshadow",
+    unstable: true,
+    vendor_available: true,
+    srcs: [":box_shadow_aidl"],
+    local_include_dir: ".",
+    backend: {
+        java: {
+            enabled: true,
+            sdk_version: "current",
+            apex_available: [
+                "//apex_available:platform",
+            ],
+        },
+    },
+}
+
 // AIDL files that should be exposed to java
 filegroup {
     name: "guiconstants_aidl",
     srcs: [
         "android/gui/BorderSettings.aidl",
         "android/gui/BoxShadowSettings.aidl",
+        "android/gui/CompositionFilterFlag.aidl",
         "android/gui/CornerRadiiData.aidl",
         "android/gui/DropInputMode.aidl",
         "android/gui/EarlyWakeupInfo.aidl",
@@ -130,21 +156,31 @@ filegroup {
     ],
 }
 
+filegroup {
+    name: "libgui_aidl_exports",
+    path: "aidl/",
+    srcs: [
+        "aidl/android/gui/BLASTBufferQueueState.aidl",
+        "aidl/android/gui/IBLASTBufferQueue.aidl",
+        "aidl/android/gui/ITransactionHangCallback.aidl",
+        "aidl/android/gui/ITransactionReadyCallback.aidl",
+        "aidl/android/gui/Size.aidl",
+    ],
+}
+
+aidl_library {
+    name: "libgui_aidl_library",
+    hdrs: [":libgui_aidl_exports"],
+}
+
 cc_library_static {
     name: "libgui_window_info_static",
     vendor_available: true,
     host_supported: true,
     srcs: [
+        ":android_gui_aidl",
         ":guiconstants_aidl",
         ":inputconstants_aidl",
-        "android/gui/DisplayInfo.aidl",
-        "android/gui/FocusRequest.aidl",
-        "android/gui/InputApplicationInfo.aidl",
-        "android/gui/IWindowInfosListener.aidl",
-        "android/gui/IWindowInfosPublisher.aidl",
-        "android/gui/IWindowInfosReportedListener.aidl",
-        "android/gui/WindowInfosUpdate.aidl",
-        "android/gui/WindowInfo.aidl",
         "DisplayInfo.cpp",
         "WindowInfo.cpp",
         "WindowInfosUpdate.cpp",
@@ -168,6 +204,7 @@ cc_library_static {
 
     aidl: {
         export_aidl_headers: true,
+        libs: ["libgui_aidl_library"],
     },
 
     include_dirs: [
@@ -203,6 +240,7 @@ filegroup {
         "android/gui/InputApplicationInfo.aidl",
         "android/gui/WindowInfo.aidl",
         "android/gui/WindowInfosUpdate.aidl",
+        "aidl/android/gui/GraphicBuffersRegisterInfo.aidl",
     ],
 }
 
@@ -217,11 +255,18 @@ aidl_library {
 }
 
 aidl_library {
+    name: "libgui_aidl_private",
+    hdrs: ["aidl_private/**/*.aidl"],
+    strip_import_prefix: "aidl_private",
+}
+
+aidl_library {
     name: "libgui_aidl",
     srcs: ["aidl/**/*.aidl"],
     strip_import_prefix: "aidl",
     deps: [
         "libgui_aidl_hdrs",
+        "libgui_aidl_private",
         "libgui_extra_unstructured_aidl_hdrs",
     ],
 }
@@ -237,6 +282,9 @@ cc_library_static {
     vendor_available: true,
 
     shared_libs: [
+        "android.hidl.token@1.0-utils",
+        "android.hardware.graphics.bufferqueue@1.0",
+        "android.hardware.graphics.bufferqueue@2.0",
         "libbinder",
         "libui",
     ],
@@ -247,6 +295,7 @@ cc_library_static {
 
     include_dirs: [
         "frameworks/native/include",
+        "frameworks/native/opengl/include",
     ],
 
     export_shared_lib_headers: [
@@ -256,6 +305,7 @@ cc_library_static {
     static_libs: [
         "libui-types",
         "libgui_window_info_static",
+        "libguiflags",
     ],
 
     aidl: {
@@ -271,7 +321,7 @@ filegroup {
         ":framework_native_aidl_gui",
         ":inputconstants_aidl",
         ":libgui_bufferqueue_sources",
-
+        "AsyncWorker.cpp",
         "BitTube.cpp",
         "BLASTBufferQueue.cpp",
         "BufferItemConsumer.cpp",
@@ -279,6 +329,7 @@ filegroup {
         "Choreographer.cpp",
         "CompositorTiming.cpp",
         "ConsumerBase.cpp",
+        "ConsumerListener.cpp",
         "CpuConsumer.cpp",
         "DebugEGLImageTracker.cpp",
         "DisplayEventDispatcher.cpp",
@@ -286,6 +337,7 @@ filegroup {
         "FenceMonitor.cpp",
         "Flags.cpp",
         "GLConsumer.cpp",
+        "GraphicBuffersRegisterInfo.cpp",
         "IGraphicBufferProducer.cpp",
         "IProducerListener.cpp",
         "ISurfaceComposer.cpp",
@@ -304,11 +356,15 @@ filegroup {
         "TransactionState.cpp",
         "VsyncEventData.cpp",
         "view/Surface.cpp",
+        "view/SurfaceControl.cpp",
         "WindowInfosListenerReporter.cpp",
+        "OoprQueue.cpp",
         "bufferqueue/1.0/B2HProducerListener.cpp",
         "bufferqueue/1.0/H2BGraphicBufferProducer.cpp",
         "bufferqueue/2.0/B2HProducerListener.cpp",
         "bufferqueue/2.0/H2BGraphicBufferProducer.cpp",
+        "bufferqueue/2.0/Surface2HGraphicBufferProducer.cpp",
+        "bufferqueue/1.0/Surface2HGraphicBufferProducer.cpp",
     ],
 }
 
@@ -320,6 +376,46 @@ cc_defaults {
         // Only check our headers
         "--header-filter=^.*frameworks/native/libs/gui/.*.h$",
     ],
+    tidy_checks: [
+        "-android-cloexec-dup",
+        "-bugprone-argument-comment",
+        "-bugprone-branch-clone",
+        "-bugprone-forward-declaration-namespace",
+        "-bugprone-macro-parentheses",
+        "-bugprone-nondeterministic-pointer-iteration-order",
+        "-bugprone-switch-missing-default-case",
+        "-cert-dcl50-cpp",
+        "-cert-int09-c",
+        "-cert-oop54-cpp",
+        "-clang-analyzer-cplusplus.Move",
+        "-clang-analyzer-cplusplus.NewDeleteLeaks",
+        "-clang-analyzer-deadcode.DeadStores",
+        "-clang-analyzer-optin.cplusplus.VirtualCall",
+        "-clang-analyzer-optin.performance.Padding",
+        "-clang-analyzer-security.ArrayBound",
+        "-clang-analyzer-unix.StdCLibraryFunctions",
+        "-clang-diagnostic-deprecated-declarations",
+        "-misc-header-include-cycle",
+        "-misc-include-cleaner",
+        "-misc-unconventional-assign-operator",
+        "-misc-unused-using-decls",
+        "-misc-use-internal-linkage",
+        "-performance-enum-size", // triggered by AIDL-generated files
+        "-performance-unnecessary-value-param", // false positives for small structs.
+        "-portability-template-virtual-member-function",
+    ],
+    tidy_checks_as_errors: [
+        "abseil-*",
+        "android-*",
+        "bugprone-*",
+        "cert-*",
+        "clang-*",
+        "google-*",
+        "misc-*",
+        "performance*",
+        "portability*",
+    ],
+
     static_libs: [
         "libgui_aidl_static",
         "libgui_window_info_static",
@@ -386,6 +482,7 @@ cc_library_shared {
 
     cflags: [
         "-DANDROID_UTILS_REF_BASE_DISABLE_IMPLICIT_CONSTRUCTION",
+        "-DFMT_CPP_LIB_FILESYSTEM=0", // b/455625875
         "-Wthread-safety",
     ],
 }
@@ -429,10 +526,12 @@ filegroup {
         "BufferQueue.cpp",
         "BufferQueueConsumer.cpp",
         "BufferQueueCore.cpp",
+        "BufferQueueHelpers.cpp",
         "BufferQueueProducer.cpp",
         "BufferQueueThreadState.cpp",
         "BufferSlot.cpp",
         "ConsumerBase.cpp",
+        "ConsumerListener.cpp",
         "FenceMonitor.cpp",
         "FrameRateUtils.cpp",
         "FrameTimestamps.cpp",
@@ -538,6 +637,8 @@ cc_library_static {
         "libgtest",
         "libgmock",
         "libguiflags",
+        "libgui_aidl_static",
+        "libgui_window_info_static",
     ],
 
     srcs: [
@@ -545,6 +646,19 @@ cc_library_static {
         "mock/GraphicBufferConsumer.cpp",
         "mock/GraphicBufferProducer.cpp",
     ],
+
+    header_libs: [
+        "libgui_aidl_headers",
+    ],
+    export_header_lib_headers: [
+        "libgui_aidl_headers",
+    ],
 }
 
 subdirs = ["tests"]
+
+cc_library_headers {
+    name: "liblocklessqueue_headers",
+    host_supported: true,
+    export_include_dirs: ["include"],
+}

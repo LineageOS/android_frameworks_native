@@ -20,9 +20,9 @@
 // TODO(b/129481165): remove the #pragma below and fix conversion issues
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wconversion"
-#pragma clang diagnostic ignored "-Wextra"
 
 #include <com_android_graphics_surfaceflinger_flags.h>
+#include <common/FlagManager.h>
 #include <cutils/properties.h>
 #include <gtest/gtest.h>
 #include <renderengine/ExternalTexture.h>
@@ -272,9 +272,9 @@ public:
                                        mBuffer->getBuffer()->getHeight() * 3);
         auto outPtr = reinterpret_cast<uint8_t*>(outBuffer.data());
 
-        for (int32_t j = 0; j < mBuffer->getBuffer()->getHeight(); j++) {
+        for (uint32_t j = 0; j < mBuffer->getBuffer()->getHeight(); j++) {
             const uint8_t* src = pixels + (mBuffer->getBuffer()->getStride() * j) * 4;
-            for (int32_t i = 0; i < mBuffer->getBuffer()->getWidth(); i++) {
+            for (uint32_t i = 0; i < mBuffer->getBuffer()->getWidth(); i++) {
                 // Only copy R, G and B components
                 outPtr[0] = src[0];
                 outPtr[1] = src[1];
@@ -591,6 +591,9 @@ public:
 
     void fillBufferWithoutPremultiplyAlpha();
 
+    template <typename SourceVariant>
+    void fillBufferWithColorTransformAndVerifyAlpha();
+
     void fillGreenColorBufferThenClearRegion();
 
     template <typename SourceVariant>
@@ -652,9 +655,9 @@ struct BufferSourceVariant {
         buf->getBuffer()->lock(GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN,
                                reinterpret_cast<void**>(&pixels));
 
-        for (int32_t j = 0; j < buf->getBuffer()->getHeight(); j++) {
+        for (uint32_t j = 0; j < buf->getBuffer()->getHeight(); j++) {
             uint8_t* iter = pixels + (buf->getBuffer()->getStride() * j) * 4;
-            for (int32_t i = 0; i < buf->getBuffer()->getWidth(); i++) {
+            for (uint32_t i = 0; i < buf->getBuffer()->getWidth(); i++) {
                 iter[0] = uint8_t(r * 255);
                 iter[1] = uint8_t(g * 255);
                 iter[2] = uint8_t(b * 255);
@@ -954,8 +957,8 @@ template <typename SourceVariant>
 void RenderEngineTest::fillBufferColorTransformAndSourceDataspace() {
     unordered_map<ui::Dataspace, ubyte4> dataspaceToColorMap;
     dataspaceToColorMap[ui::Dataspace::V0_BT709] = {77, 0, 0, 255};
-    dataspaceToColorMap[ui::Dataspace::BT2020] = {101, 0, 0, 255};
-    dataspaceToColorMap[ui::Dataspace::ADOBE_RGB] = {75, 0, 0, 255};
+    dataspaceToColorMap[ui::Dataspace::BT2020] = {117, 0, 0, 255};
+    dataspaceToColorMap[ui::Dataspace::ADOBE_RGB] = {80, 0, 0, 255};
     ui::Dataspace customizedDataspace = static_cast<ui::Dataspace>(
             ui::Dataspace::STANDARD_BT709 | ui::Dataspace::TRANSFER_GAMMA2_2 |
             ui::Dataspace::RANGE_FULL);
@@ -1000,8 +1003,8 @@ template <typename SourceVariant>
 void RenderEngineTest::fillBufferColorTransformAndOutputDataspace() {
     unordered_map<ui::Dataspace, ubyte4> dataspaceToColorMap;
     dataspaceToColorMap[ui::Dataspace::V0_BT709] = {198, 0, 0, 255};
-    dataspaceToColorMap[ui::Dataspace::BT2020] = {187, 0, 0, 255};
-    dataspaceToColorMap[ui::Dataspace::ADOBE_RGB] = {192, 0, 0, 255};
+    dataspaceToColorMap[ui::Dataspace::BT2020] = {171, 0, 0, 255};
+    dataspaceToColorMap[ui::Dataspace::ADOBE_RGB] = {182, 0, 0, 255};
     ui::Dataspace customizedDataspace = static_cast<ui::Dataspace>(
             ui::Dataspace::STANDARD_BT709 | ui::Dataspace::TRANSFER_GAMMA2_6 |
             ui::Dataspace::RANGE_FULL);
@@ -1325,6 +1328,43 @@ void RenderEngineTest::fillBufferWithoutPremultiplyAlpha() {
 }
 
 template <typename SourceVariant>
+void RenderEngineTest::fillBufferWithColorTransformAndVerifyAlpha() {
+    renderengine::DisplaySettings settings;
+    settings.physicalDisplay = fullscreenRect();
+    settings.clip = Rect(1, 1);
+    settings.outputDataspace = ui::Dataspace::V0_SRGB_LINEAR;
+
+    std::vector<renderengine::LayerSettings> layers;
+
+    renderengine::LayerSettings backLayer;
+    backLayer.sourceDataspace = ui::Dataspace::V0_SRGB_LINEAR;
+    backLayer.geometry.boundaries = Rect(1, 1).toFloatRect();
+    SourceVariant::fillColor(backLayer, 0.0f, 0.0f, 0.0f, this);
+    backLayer.alpha = 1.0f;
+    layers.push_back(backLayer);
+
+    renderengine::LayerSettings layer;
+    layer.sourceDataspace = ui::Dataspace::V0_SRGB_LINEAR;
+    layer.geometry.boundaries = Rect(1, 1).toFloatRect();
+    SourceVariant::fillColor(layer, 1.0f, 0.0f, 0.0f, this);
+    layer.alpha = 0.5f;
+
+    layers.push_back(layer);
+
+    // Add 0.5 to the red channel.
+    // clang-format off
+    settings.colorTransform = mat4(1,    0, 0, 0,
+                                   0,    1, 0, 0,
+                                   0,    0, 1, 0,
+                                   0.5f, 0, 0, 1);
+    // clang-format on
+
+    invokeDraw(settings, layers);
+
+    expectBufferColor(fullscreenRect(), 255, 0, 0, 255, 1);
+}
+
+template <typename SourceVariant>
 void RenderEngineTest::drawShadow(const renderengine::LayerSettings& castingLayer,
                                   const ShadowSettings& shadow, const ubyte4& casterColor,
                                   const ubyte4& backgroundColor) {
@@ -1398,6 +1438,33 @@ INSTANTIATE_TEST_SUITE_P(PerRenderEngineType, RenderEngineTest,
                          testing::Values(std::make_shared<SkiaGLESRenderEngineFactory>(),
                                          std::make_shared<GaneshVkRenderEngineFactory>(),
                                          std::make_shared<GraphiteVkRenderEngineFactory>()));
+
+TEST_P(RenderEngineTest, drawLayers_extenededSrgbWithGammaOetfDoesNotCrush) {
+    if (!GetParam()->apiSupported()) {
+        GTEST_SKIP();
+    }
+    initializeRenderEngine();
+
+    renderengine::DisplaySettings settings;
+    settings.physicalDisplay = fullscreenRect();
+    settings.clip = fullscreenRect();
+    settings.outputDataspace = ui::Dataspace::V0_SRGB;
+    settings.dimmingStage = aidl::android::hardware::graphics::composer3::DimmingStage::GAMMA_OETF;
+
+    renderengine::LayerSettings layer;
+    layer.geometry.boundaries = fullscreenRect().toFloatRect();
+    layer.source.solidColor = half3(0.01f, 0.0f, 0.0f);
+    layer.sourceDataspace = ui::Dataspace::V0_SCRGB_LINEAR;
+    layer.alpha = 1.0f;
+
+    std::vector<renderengine::LayerSettings> layers;
+    layers.push_back(layer);
+
+    invokeDraw(settings, layers);
+
+    // An sRGB OETF instead would be ~25
+    expectBufferColor(fullscreenRect(), 31, 0, 0, 255, 1);
+}
 
 TEST_P(RenderEngineTest, drawLayers_noLayersToDraw) {
     if (!GetParam()->apiSupported()) {
@@ -1615,6 +1682,18 @@ TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransformZeroLayerAlpha_color
     fillBufferColorTransformZeroLayerAlpha<ColorSourceVariant>();
 }
 
+TEST_P(RenderEngineTest, drawLayers_colorTransformAlphaPreservation_colorSource) {
+    if (!GetParam()->apiSupported()) {
+        GTEST_SKIP();
+    }
+
+    if (!FlagManager::getInstance().color_transform_translation()) {
+        GTEST_SKIP();
+    }
+    initializeRenderEngine();
+    fillBufferWithColorTransformAndVerifyAlpha<ColorSourceVariant>();
+}
+
 TEST_P(RenderEngineTest, drawLayers_fillBufferAndBlurBackground_colorSource) {
     if (!GetParam()->apiSupported()) {
         GTEST_SKIP();
@@ -1765,6 +1844,18 @@ TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransformZeroLayerAlpha_opaqu
     fillBufferColorTransformZeroLayerAlpha<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
+TEST_P(RenderEngineTest, drawLayers_colorTransformAlphaPreservation_opaqueBufferSource) {
+    if (!GetParam()->apiSupported()) {
+        GTEST_SKIP();
+    }
+
+    if (!FlagManager::getInstance().color_transform_translation()) {
+        GTEST_SKIP() << "color_transform_translation not enabled";
+    }
+    initializeRenderEngine();
+    fillBufferWithColorTransformAndVerifyAlpha<BufferSourceVariant<ForceOpaqueBufferVariant>>();
+}
+
 TEST_P(RenderEngineTest, drawLayers_fillBufferAndBlurBackground_opaqueBufferSource) {
     if (!GetParam()->apiSupported()) {
         GTEST_SKIP();
@@ -1913,6 +2004,19 @@ TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransformZeroLayerAlpha_buffe
     }
     initializeRenderEngine();
     fillBufferColorTransformZeroLayerAlpha<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
+}
+
+TEST_P(RenderEngineTest, drawLayers_colorTransformAlphaPreservation_bufferSource) {
+    if (!GetParam()->apiSupported()) {
+        GTEST_SKIP();
+    }
+
+    if (!FlagManager::getInstance().color_transform_translation()) {
+        GTEST_SKIP() << "color_transform_translation not enabled";
+    }
+
+    initializeRenderEngine();
+    fillBufferWithColorTransformAndVerifyAlpha<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferAndBlurBackground_bufferSource) {
@@ -3209,33 +3313,8 @@ TEST_P(RenderEngineTest, localTonemap_tonemapsNearbySdrRegions) {
     // HDR regions are not dimmed.
     expectBufferColor(Rect(blockWidth, 0, blockWidth * 2, 1), 255, 255, 255, 255);
 }
-
-// TODO: Figure out how to make this play nice with graphite & ShaderCache
-// Or remove it if it's no longer useful.
-TEST_P(RenderEngineTest, DISABLED_primeShaderCache) {
-    // TODO: b/331447071 - Fix in Graphite and re-enable.
-    if (GetParam()->skiaBackend() == renderengine::RenderEngine::SkiaBackend::Graphite) {
-        GTEST_SKIP();
-    }
-
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
-    PrimeCacheConfig config;
-    config.cacheUltraHDR = false;
-    auto fut = mRE->primeCache(config);
-    if (fut.valid()) {
-        fut.wait();
-    }
-
-    static constexpr int kMinimumExpectedShadersCompiled = 60;
-    ASSERT_GT(static_cast<skia::SkiaGLRenderEngine*>(mRE.get())->reportShadersCompiled(),
-              kMinimumExpectedShadersCompiled);
-}
 } // namespace renderengine
 } // namespace android
 
 // TODO(b/129481165): remove the #pragma below and fix conversion issues
-#pragma clang diagnostic pop // ignored "-Wconversion -Wextra"
+#pragma clang diagnostic pop // ignored "-Wconversion"

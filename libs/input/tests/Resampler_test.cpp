@@ -23,20 +23,15 @@
 #include <vector>
 
 #include <com_android_input_flags.h>
-#include <flag_macros.h>
 #include <input/Input.h>
 #include <input/InputEventBuilders.h>
 #include <input/InputTransport.h>
+#include <input/ScopedFlagOverride.h>
 #include <utils/Timers.h>
 
 namespace android {
 
 namespace {
-
-namespace input_flags = com::android::input::flags;
-
-const auto CLEAR_RELATIVE_AXES_IN_RESAMPLED_COORDS =
-        ACONFIG_FLAG(input_flags, clear_relative_axes_in_resampled_coords);
 
 using namespace std::literals::chrono_literals;
 
@@ -180,7 +175,7 @@ InputStream::operator MotionEvent() const {
  */
 class ResamplerTest : public testing::Test {
 protected:
-    ResamplerTest() : mResampler(std::make_unique<LegacyResampler>()) {}
+    ResamplerTest() : mResampler(std::make_unique<LegacyResampler>(InputSample{0ms, {}})) {}
 
     ~ResamplerTest() override {}
 
@@ -315,8 +310,7 @@ TEST_F(ResamplerTest, NonResampledAxesArePreserved) {
                                                        .isResampled = true}});
 }
 
-TEST_F_WITH_FLAGS(ResamplerTest, RelativeAxesAreCleared,
-                  REQUIRES_FLAGS_ENABLED(CLEAR_RELATIVE_AXES_IN_RESAMPLED_COORDS)) {
+TEST_F(ResamplerTest, RelativeAxesAreCleared) {
     MotionEvent motionEvent =
             InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 1.0f, .isResampled = false}}},
                          InputSample{10ms,
@@ -355,6 +349,45 @@ TEST_F_WITH_FLAGS(ResamplerTest, RelativeAxesAreCleared,
                                                        {AMOTION_EVENT_AXIS_RELATIVE_Y, 1}}}});
 }
 
+TEST_F(ResamplerTest, PinchScaleFactorIsReset) {
+    MotionEvent motionEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 1.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0,
+                                       .x = 2.0f,
+                                       .y = 2.0f,
+                                       .isResampled = false,
+                                       .axisValues =
+                                               {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR,
+                                                 1.5f}}}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const InputMessage futureSample =
+            InputSample{15ms,
+                        {{.id = 0,
+                          .x = 3.0f,
+                          .y = 4.0f,
+                          .isResampled = false,
+                          .axisValues = {{AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 1.2f}}}}};
+
+    const MotionEvent originalMotionEvent = motionEvent;
+
+    mResampler->resampleMotionEvent(16ms, motionEvent, &futureSample);
+
+    // Resampled event should have the scale factor reset to 1.0f.
+    EXPECT_EQ(motionEvent.getAxisValue(AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR, 0), 1.0f);
+
+    // Historical values are preserved.
+    assertMotionEventHistoricalCoords(motionEvent, 1,
+                                      {{.id = 0,
+                                        .x = 2.0f,
+                                        .y = 2.0f,
+                                        .isResampled = false,
+                                        .axisValues = {
+                                                {AMOTION_EVENT_AXIS_GESTURE_PINCH_SCALE_FACTOR,
+                                                 1.5f}}}});
+}
+
 TEST_F(ResamplerTest, SinglePointerNotEnoughDataToResample) {
     MotionEvent motionEvent =
             InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 1.0f, .isResampled = false}}}},
@@ -365,6 +398,79 @@ TEST_F(ResamplerTest, SinglePointerNotEnoughDataToResample) {
     mResampler->resampleMotionEvent(16ms, motionEvent, /*futureSample=*/nullptr);
 
     assertMotionEventIsNotResampled(originalMotionEvent, motionEvent);
+}
+
+TEST_F(ResamplerTest, NulloptFrameTimeDoesNotResample) {
+    MotionEvent motionEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 1.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0, .x = 2.0f, .y = 2.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const InputMessage futureSample =
+            InputSample{15ms, {{.id = 0, .x = 3.0f, .y = 3.0f, .isResampled = false}}};
+
+    const MotionEvent originalMotionEvent = motionEvent;
+
+    mResampler->resampleMotionEvent(std::nullopt, motionEvent, &futureSample);
+
+    assertMotionEventIsNotResampled(originalMotionEvent, motionEvent);
+}
+
+TEST_F(ResamplerTest, NulloptFrameTimeUpdatesStateForFutureExtrapolation) {
+    MotionEvent firstMotionEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 2.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(std::nullopt, firstMotionEvent, nullptr);
+    assertMotionEventIsNotResampled(firstMotionEvent, firstMotionEvent);
+
+    MotionEvent secondMotionEvent =
+            InputStream{{InputSample{10ms,
+                                     {{.id = 0, .x = 2.0f, .y = 4.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const MotionEvent originalMotionEvent = secondMotionEvent;
+
+    mResampler->resampleMotionEvent(16ms, secondMotionEvent, nullptr);
+
+    assertMotionEventIsResampledAndCoordsNear(originalMotionEvent, secondMotionEvent,
+                                              {Pointer{.id = 0,
+                                                       .x = 2.2f,
+                                                       .y = 4.4f,
+                                                       .isResampled = true}});
+}
+
+TEST_F(ResamplerTest, ActionUpRewrittenToMatchLastPrediction) {
+    SCOPED_FLAG_OVERRIDE(fix_action_up_resampling, true);
+
+    MotionEvent moveEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 2.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0, .x = 2.0f, .y = 3.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const InputMessage futureSample =
+            InputSample{15ms, {{.id = 0, .x = 3.0f, .y = 5.0f, .isResampled = false}}};
+
+    const MotionEvent originalMoveEvent = moveEvent;
+    mResampler->resampleMotionEvent(16ms, moveEvent, &futureSample);
+
+    assertMotionEventIsResampledAndCoordsNear(originalMoveEvent, moveEvent,
+                                              {Pointer{.id = 0,
+                                                       .x = 2.2f,
+                                                       .y = 3.4f,
+                                                       .isResampled = true}});
+
+    MotionEvent upEvent =
+            InputStream{{InputSample{12ms,
+                                     {{.id = 0, .x = 5.0f, .y = 5.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_UP};
+
+    mResampler->resampleMotionEvent(std::nullopt, upEvent, nullptr);
+
+    EXPECT_NEAR(upEvent.getX(0), moveEvent.getX(0), EPSILON);
+    EXPECT_NEAR(upEvent.getY(0), moveEvent.getY(0), EPSILON);
 }
 
 TEST_F(ResamplerTest, SinglePointerSingleSampleInterpolation) {
@@ -892,18 +998,6 @@ TEST_F(ResamplerTest, MultiplePointerShouldNotResampleToolTypeInterpolation) {
                                                          .isResampled = false}}}},
                                           AMOTION_EVENT_ACTION_MOVE};
 
-    const InputMessage futureSample = InputSample{15ms,
-                                                  {{.id = 0,
-                                                    .toolType = ToolType::PALM,
-                                                    .x = 3.0,
-                                                    .y = 3.0,
-                                                    .isResampled = false},
-                                                   {.id = 1,
-                                                    .toolType = ToolType::PALM,
-                                                    .x = 4.0,
-                                                    .y = 4.0,
-                                                    .isResampled = false}}};
-
     const MotionEvent originalMotionEvent = motionEvent;
 
     mResampler->resampleMotionEvent(16ms, motionEvent, /*futureSample=*/nullptr);
@@ -943,8 +1037,7 @@ TEST_F(ResamplerTest, MultiplePointerShouldNotResampleToolTypeExtrapolation) {
     assertMotionEventIsNotResampled(originalMotionEvent, motionEvent);
 }
 
-TEST_F_WITH_FLAGS(ResamplerTest, OverwriteStillMotionEventKeepsRelativeAxes,
-                  REQUIRES_FLAGS_ENABLED(CLEAR_RELATIVE_AXES_IN_RESAMPLED_COORDS)) {
+TEST_F(ResamplerTest, OverwriteStillMotionEventKeepsRelativeAxes) {
     MotionEvent motionEvent =
             InputStream{{InputSample{10ms,
                                      {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}},
@@ -993,8 +1086,7 @@ TEST_F_WITH_FLAGS(ResamplerTest, OverwriteStillMotionEventKeepsRelativeAxes,
                                                        {AMOTION_EVENT_AXIS_RELATIVE_Y, 10}}}});
 }
 
-TEST_F_WITH_FLAGS(ResamplerTest, OverwriteOldPointersKeepsRelativeAxes,
-                  REQUIRES_FLAGS_ENABLED(CLEAR_RELATIVE_AXES_IN_RESAMPLED_COORDS)) {
+TEST_F(ResamplerTest, OverwriteOldPointersKeepsRelativeAxes) {
     MotionEvent motionEvent =
             InputStream{{InputSample{10ms,
                                      {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}},
@@ -1042,6 +1134,125 @@ TEST_F_WITH_FLAGS(ResamplerTest, OverwriteOldPointersKeepsRelativeAxes,
                                         .isResampled = true,
                                         .axisValues = {{AMOTION_EVENT_AXIS_RELATIVE_X, 4},
                                                        {AMOTION_EVENT_AXIS_RELATIVE_Y, 4}}}});
+}
+
+TEST_F(ResamplerTest, StationaryPointerReusesPreviousPrediction) {
+    // Establish previous prediction by extrapolating a moving pointer.
+    MotionEvent firstMotionEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 0.0f, .y = 0.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const MotionEvent originalFirstMotionEvent = firstMotionEvent;
+    // Extrapolate for 11ms (frameTime = 16ms).
+    // alpha = (11 - 5)/(10 - 5) = 1.2
+    // Expected resampled coord: 0.0 + 1.2 * (10.0 - 0.0) = 12.0
+    mResampler->resampleMotionEvent(16ms, firstMotionEvent, nullptr);
+
+    // Verify first event is resampled to (12.0, 12.0)
+    assertMotionEventIsResampledAndCoordsNear(originalFirstMotionEvent, firstMotionEvent,
+                                              {Pointer{.id = 0,
+                                                       .x = 12.0f,
+                                                       .y = 12.0f,
+                                                       .isResampled = true}});
+
+    // Send a second motion event where the pointer is stationary between two samples.
+    MotionEvent secondMotionEvent =
+            InputStream{{InputSample{15ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}},
+                         InputSample{20ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const MotionEvent originalSecondMotionEvent = secondMotionEvent;
+    // Extrapolate for 21ms (frameTime = 26ms).
+    // Since the pointer was stationary between 15ms and 20ms,
+    // it should reuse the previous prediction of (12.0, 12.0) instead of staying at (10.0, 10.0).
+    mResampler->resampleMotionEvent(26ms, secondMotionEvent, nullptr);
+
+    // Verify second event is resampled to (12.0, 12.0)
+    assertMotionEventIsResampledAndCoordsNear(originalSecondMotionEvent, secondMotionEvent,
+                                              {Pointer{.id = 0,
+                                                       .x = 12.0f,
+                                                       .y = 12.0f,
+                                                       .isResampled = true}});
+}
+
+/**
+ * Verifies that interpolation updates the previous prediction, which is then
+ * used for history smoothing in a subsequent call.
+ */
+TEST_F(ResamplerTest, InterpolationUpdatesPredictionUsedForSmoothing) {
+    MotionEvent firstEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 2.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0, .x = 2.0f, .y = 3.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const InputMessage futureSample =
+            InputSample{15ms, {{.id = 0, .x = 3.0f, .y = 5.0f, .isResampled = false}}};
+
+    mResampler->resampleMotionEvent(17ms, firstEvent, &futureSample);
+
+    EXPECT_NEAR(firstEvent.getX(/*pointerIndex=*/0), 2.4f, EPSILON);
+    EXPECT_NEAR(firstEvent.getY(/*pointerIndex=*/0), 3.8f, EPSILON);
+
+    MotionEvent secondEvent =
+            InputStream{{InputSample{20ms,
+                                     {{.id = 0, .x = 2.0f, .y = 3.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(25ms, secondEvent, nullptr);
+
+    EXPECT_NEAR(secondEvent.getX(/*pointerIndex=*/0), 2.4f, EPSILON);
+    EXPECT_NEAR(secondEvent.getY(/*pointerIndex=*/0), 3.8f, EPSILON);
+}
+
+/**
+ * Verifies that predictions are invalidated when the pointer moves again,
+ * preventing stale predictions from being reused.
+ */
+TEST_F(ResamplerTest, PredictionInvalidatedWhenPointerMoves) {
+    MotionEvent firstEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 0.0f, .y = 0.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(16ms, firstEvent, nullptr);
+
+    MotionEvent secondEvent =
+            InputStream{{InputSample{15ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}},
+                         InputSample{20ms,
+                                     {{.id = 0, .x = 10.0f, .y = 10.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(26ms, secondEvent, nullptr);
+    EXPECT_NEAR(secondEvent.getX(0), 12.0f, EPSILON);
+
+    MotionEvent thirdEvent =
+            InputStream{{InputSample{25ms,
+                                     {{.id = 0, .x = 20.0f, .y = 20.0f, .isResampled = false}}},
+                         InputSample{30ms,
+                                     {{.id = 0, .x = 30.0f, .y = 30.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(36ms, thirdEvent, nullptr);
+    EXPECT_NEAR(thirdEvent.getX(/*pointerIndex=*/0), 32.0f, EPSILON);
+    EXPECT_NEAR(thirdEvent.getY(/*pointerIndex=*/0), 32.0f, EPSILON);
+
+    MotionEvent fourthEvent =
+            InputStream{{InputSample{35ms,
+                                     {{.id = 0, .x = 30.0f, .y = 30.0f, .isResampled = false}}},
+                         InputSample{40ms,
+                                     {{.id = 0, .x = 30.0f, .y = 30.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    mResampler->resampleMotionEvent(46ms, fourthEvent, nullptr);
+
+    EXPECT_NE(fourthEvent.getX(0), 12.0f);
 }
 
 } // namespace android

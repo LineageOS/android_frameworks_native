@@ -18,6 +18,9 @@ interface IBinderRpcTest {
     oneway void sendString(@utf8InCpp String str);
     @utf8InCpp String doubleString(@utf8InCpp String str);
 
+    // get the UID of the client. -1 if the transport doesn't provide client UID
+    int getClientUid();
+
     // get the port that a client used to connect to this object
     int getClientPort();
 
@@ -35,6 +38,8 @@ interface IBinderRpcTest {
     @nullable IBinder getHeldBinder();
 
     byte[] repeatBytes(in byte[] bytes);
+
+    @utf8InCpp String[] repeatStrings(in @utf8InCpp String[] strings);
 
     // Idea is client creates its own instance of IBinderRpcTest and calls this,
     // and the server calls 'binder' with (calls - 1) passing itself as 'binder',

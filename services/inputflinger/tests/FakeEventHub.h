@@ -26,6 +26,7 @@
 #include <EventHub.h>
 #include <InputDevice.h>
 #include <ftl/flags.h>
+#include <input/Input.h>
 #include <input/PropertyMap.h>
 #include <input/VirtualKeyMap.h>
 #include <utils/Errors.h>
@@ -38,7 +39,7 @@ namespace android {
 class FakeEventHub : public EventHubInterface {
     struct KeyInfo {
         int32_t keyCode;
-        uint32_t flags;
+        ftl::Flags<PolicyFlag> flags;
     };
 
     struct SensorInfo {
@@ -58,7 +59,7 @@ class FakeEventHub : public EventHubInterface {
         KeyedVector<int32_t, int32_t> absoluteAxisValue;
         KeyedVector<int32_t, KeyInfo> keysByScanCode;
         KeyedVector<int32_t, KeyInfo> keysByUsageCode;
-        std::map<int32_t, int32_t> keyRemapping;
+        std::unordered_map<int32_t, int32_t> keyRemapping;
         KeyedVector<int32_t, bool> leds;
         // fake mapping which would normally come from keyCharacterMap
         std::unordered_map<int32_t, int32_t> keyCodeMapping;
@@ -69,6 +70,7 @@ class FakeEventHub : public EventHubInterface {
         std::optional<RawLayoutInfo> layoutInfo;
         std::string sysfsRootPath;
         std::unordered_map<int32_t, std::vector<int32_t>> mtSlotValues;
+        std::optional<int64_t> fakeKernelWakeupEventCount;
 
         status_t enable() {
             enabled = true;
@@ -86,10 +88,10 @@ class FakeEventHub : public EventHubInterface {
     std::mutex mLock;
     std::condition_variable mEventsCondition;
 
-    KeyedVector<int32_t, Device*> mDevices;
+    KeyedVector<RawDeviceId, Device*> mDevices;
     std::vector<std::string> mExcludedDevices;
     std::vector<RawEvent> mEvents GUARDED_BY(mLock);
-    std::unordered_map<int32_t /*deviceId*/, std::vector<TouchVideoFrame>> mVideoFrames;
+    std::unordered_map<RawDeviceId, std::vector<TouchVideoFrame>> mVideoFrames;
     std::vector<int32_t> mVibrators = {0, 1};
     std::unordered_map<int32_t, RawLightInfo> mRawLightInfos;
     // Simulates a device light brightness, from light id to light brightness.
@@ -98,7 +100,7 @@ class FakeEventHub : public EventHubInterface {
     std::unordered_map<int32_t /* lightId */, std::unordered_map<LightColor, int32_t>>
             mLightIntensities;
     // fake sysfs node path and value.
-    std::unordered_map<int32_t /*deviceId*/, bool /* wakeupNode*/> mKernelWakeup;
+    std::unordered_map<RawDeviceId, bool /* wakeupNode*/> mKernelWakeup;
 
 public:
     static constexpr int32_t DEFAULT_BATTERY = 1;
@@ -111,126 +113,132 @@ public:
 
     void setTracer(std::shared_ptr<InputReaderTracer> tracer) {}
 
-    void addDevice(int32_t deviceId, const std::string& name, ftl::Flags<InputDeviceClass> classes,
-                   int bus = 0);
-    void removeDevice(int32_t deviceId);
+    void addDevice(RawDeviceId deviceId, const std::string& name,
+                   ftl::Flags<InputDeviceClass> classes, int bus = 0);
+    void removeDevice(RawDeviceId deviceId);
 
-    bool isDeviceEnabled(int32_t deviceId) const override;
-    status_t enableDevice(int32_t deviceId) override;
-    status_t disableDevice(int32_t deviceId) override;
+    bool isDeviceEnabled(RawDeviceId deviceId) const override;
+    status_t enableDevice(RawDeviceId deviceId) override;
+    status_t disableDevice(RawDeviceId deviceId) override;
 
-    void addConfigurationProperty(int32_t deviceId, const char* key, const char* value);
+    void addConfigurationProperty(RawDeviceId deviceId, const char* key, const char* value);
 
-    void addAbsoluteAxis(int32_t deviceId, int axis, int32_t minValue, int32_t maxValue, int flat,
-                         int fuzz, int resolution = 0);
-    void addRelativeAxis(int32_t deviceId, int32_t axis);
-    void setAbsoluteAxisValue(int32_t deviceId, int32_t axis, int32_t value);
+    void addAbsoluteAxis(RawDeviceId deviceId, int axis, int32_t minValue, int32_t maxValue,
+                         int flat, int fuzz, int resolution = 0);
+    void addRelativeAxis(RawDeviceId deviceId, int32_t axis);
+    void setAbsoluteAxisValue(RawDeviceId deviceId, int32_t axis, int32_t value);
 
-    void setRawLayoutInfo(int32_t deviceId, RawLayoutInfo info);
+    void setRawLayoutInfo(RawDeviceId deviceId, RawLayoutInfo info);
 
-    void setKeyCodeState(int32_t deviceId, int32_t keyCode, int32_t state);
-    void setScanCodeState(int32_t deviceId, int32_t scanCode, int32_t state);
-    void setSwitchState(int32_t deviceId, int32_t switchCode, int32_t state);
+    void setKeyCodeState(RawDeviceId deviceId, int32_t keyCode, int32_t state);
+    void setScanCodeState(RawDeviceId deviceId, int32_t scanCode, int32_t state);
+    void setSwitchState(RawDeviceId deviceId, int32_t switchCode, int32_t state);
 
-    void addKey(int32_t deviceId, int32_t scanCode, int32_t usageCode, int32_t keyCode,
-                uint32_t flags);
-    void addKeyCodeMapping(int32_t deviceId, int32_t fromKeyCode, int32_t toKeyCode);
-    void setKeyRemapping(int32_t deviceId, const std::map<int32_t, int32_t>& keyRemapping) const;
-    void addVirtualKeyDefinition(int32_t deviceId, const VirtualKeyDefinition& definition);
+    void addKey(RawDeviceId deviceId, int32_t scanCode, int32_t usageCode, int32_t keyCode,
+                ftl::Flags<PolicyFlag> flags);
+    void addKeyCodeMapping(RawDeviceId deviceId, int32_t fromKeyCode, int32_t toKeyCode);
+    void setKeyRemapping(RawDeviceId deviceId,
+                         const std::unordered_map<int32_t, int32_t>& keyRemapping);
+    void addVirtualKeyDefinition(RawDeviceId deviceId, const VirtualKeyDefinition& definition);
 
-    void addSensorAxis(int32_t deviceId, int32_t absCode, InputDeviceSensorType sensorType,
+    void addSensorAxis(RawDeviceId deviceId, int32_t absCode, InputDeviceSensorType sensorType,
                        int32_t sensorDataIndex);
 
-    void setMscEvent(int32_t deviceId, int32_t mscEvent);
+    void setMscEvent(RawDeviceId deviceId, int32_t mscEvent);
 
-    void addLed(int32_t deviceId, int32_t led, bool initialState);
+    void addLed(RawDeviceId deviceId, int32_t led, bool initialState);
     void addRawLightInfo(int32_t rawId, RawLightInfo&& info);
     void fakeLightBrightness(int32_t rawId, int32_t brightness);
     void fakeLightIntensities(int32_t rawId,
                               const std::unordered_map<LightColor, int32_t> intensities);
-    bool getLedState(int32_t deviceId, int32_t led);
+    bool getLedState(RawDeviceId deviceId, int32_t led);
 
     std::vector<std::string>& getExcludedDevices();
 
-    void setVideoFrames(
-            std::unordered_map<int32_t /*deviceId*/, std::vector<TouchVideoFrame>> videoFrames);
+    void setVideoFrames(std::unordered_map<RawDeviceId, std::vector<TouchVideoFrame>> videoFrames);
 
-    void enqueueEvent(nsecs_t when, nsecs_t readTime, int32_t deviceId, int32_t type, int32_t code,
-                      int32_t value);
+    void enqueueEvent(nsecs_t when, nsecs_t readTime, RawDeviceId deviceId, int32_t type,
+                      int32_t code, int32_t value);
     void assertQueueIsEmpty();
-    void setSysfsRootPath(int32_t deviceId, std::string sysfsRootPath) const;
+    void setSysfsRootPath(RawDeviceId deviceId, std::string sysfsRootPath) const;
     // Populate fake slot values to be returned by the getter, size of the values should be equal to
     // the slot count
-    void setMtSlotValues(int32_t deviceId, int32_t axis, const std::vector<int32_t>& values);
-    base::Result<std::vector<int32_t>> getMtSlotValues(int32_t deviceId, int32_t axis,
+    void setMtSlotValues(RawDeviceId deviceId, int32_t axis, const std::vector<int32_t>& values);
+    base::Result<std::vector<int32_t>> getMtSlotValues(RawDeviceId deviceId, int32_t axis,
                                                        size_t slotCount) const override;
-    bool setKernelWakeEnabled(int32_t deviceId, bool enabled) override;
-    bool fakeReadKernelWakeup(int32_t deviceId) const;
+    bool setKernelWakeEnabled(RawDeviceId deviceId, bool enabled) override;
+    bool fakeReadKernelWakeup(RawDeviceId deviceId) const;
+
+    // Populate the fake wakeup event_count.
+    void setFakeKernelWakeupEventCount(RawDeviceId deviceId, int64_t count);
+    std::optional<int64_t> getKernelWakeupEventCount(RawDeviceId deviceId) const override;
 
 private:
-    Device* getDevice(int32_t deviceId) const;
+    Device* getDevice(RawDeviceId deviceId) const;
 
-    ftl::Flags<InputDeviceClass> getDeviceClasses(int32_t deviceId) const override;
-    InputDeviceIdentifier getDeviceIdentifier(int32_t deviceId) const override;
-    int32_t getDeviceControllerNumber(int32_t) const override;
-    std::optional<PropertyMap> getConfiguration(int32_t deviceId) const override;
-    std::optional<RawAbsoluteAxisInfo> getAbsoluteAxisInfo(int32_t deviceId,
+    ftl::Flags<InputDeviceClass> getDeviceClasses(RawDeviceId deviceId) const override;
+    InputDeviceIdentifier getDeviceIdentifier(RawDeviceId deviceId) const override;
+    int32_t getDeviceControllerNumber(RawDeviceId) const override;
+    std::optional<PropertyMap> getConfiguration(RawDeviceId deviceId) const override;
+    std::optional<RawAbsoluteAxisInfo> getAbsoluteAxisInfo(RawDeviceId deviceId,
                                                            int axis) const override;
-    bool hasRelativeAxis(int32_t deviceId, int axis) const override;
-    bool hasInputProperty(int32_t, int) const override;
-    bool hasMscEvent(int32_t deviceId, int mscEvent) const override final;
-    status_t mapKey(int32_t deviceId, int32_t scanCode, int32_t usageCode, int32_t metaState,
-                    int32_t* outKeycode, int32_t* outMetaState, uint32_t* outFlags) const override;
+    bool hasRelativeAxis(RawDeviceId deviceId, int axis) const override;
+    bool hasInputProperty(RawDeviceId, int) const override;
+    bool hasMscEvent(RawDeviceId deviceId, int mscEvent) const override final;
+    std::optional<MappedKey> mapKey(RawDeviceId deviceId, int32_t scanCode, int32_t usageCode,
+                                    int32_t metaState) const override;
     const KeyInfo* getKey(Device* device, int32_t scanCode, int32_t usageCode) const;
 
-    status_t mapAxis(int32_t, int32_t, AxisInfo*) const override;
+    status_t mapAxis(RawDeviceId, int32_t, AxisInfo*) const override;
     base::Result<std::pair<InputDeviceSensorType, int32_t>> mapSensor(
-            int32_t deviceId, int32_t absCode) const override;
+            RawDeviceId deviceId, int32_t absCode) const override;
     void setExcludedDevices(const std::vector<std::string>& devices) override;
     std::vector<RawEvent> getEvents(int) override;
-    std::vector<TouchVideoFrame> getVideoFrames(int32_t deviceId) override;
-    int32_t getScanCodeState(int32_t deviceId, int32_t scanCode) const override;
-    std::optional<RawLayoutInfo> getRawLayoutInfo(int32_t deviceId) const override;
-    int32_t getKeyCodeState(int32_t deviceId, int32_t keyCode) const override;
-    int32_t getSwitchState(int32_t deviceId, int32_t sw) const override;
-    std::optional<int32_t> getAbsoluteAxisValue(int32_t deviceId, int32_t axis) const override;
-    int32_t getKeyCodeForKeyLocation(int32_t deviceId, int32_t locationKeyCode) const override;
+    std::vector<TouchVideoFrame> getVideoFrames(RawDeviceId deviceId) override;
+    int32_t getScanCodeState(RawDeviceId deviceId, int32_t scanCode) const override;
+    std::optional<RawLayoutInfo> getRawLayoutInfo(RawDeviceId deviceId) const override;
+    int32_t getKeyCodeState(RawDeviceId deviceId, int32_t keyCode) const override;
+    int32_t getSwitchState(RawDeviceId deviceId, int32_t sw) const override;
+    std::optional<int32_t> getAbsoluteAxisValue(RawDeviceId deviceId, int32_t axis) const override;
+    int32_t getKeyCodeForKeyLocation(RawDeviceId deviceId, int32_t locationKeyCode) const override;
 
     // Return true if the device has non-empty key layout.
-    bool markSupportedKeyCodes(int32_t deviceId, const std::vector<int32_t>& keyCodes,
+    bool markSupportedKeyCodes(RawDeviceId deviceId, const std::vector<int32_t>& keyCodes,
                                uint8_t* outFlags) const override;
-    bool hasScanCode(int32_t deviceId, int32_t scanCode) const override;
-    bool hasKeyCode(int32_t deviceId, int32_t keyCode) const override;
-    bool hasLed(int32_t deviceId, int32_t led) const override;
-    void setLedState(int32_t deviceId, int32_t led, bool on) override;
-    void getVirtualKeyDefinitions(int32_t deviceId,
+    bool hasScanCode(RawDeviceId deviceId, int32_t scanCode) const override;
+    bool hasKeyCode(RawDeviceId deviceId, int32_t keyCode) const override;
+    bool hasLed(RawDeviceId deviceId, int32_t led) const override;
+    void setLedState(RawDeviceId deviceId, int32_t led, bool on) override;
+    void getVirtualKeyDefinitions(RawDeviceId deviceId,
                                   std::vector<VirtualKeyDefinition>& outVirtualKeys) const override;
-    const std::shared_ptr<KeyCharacterMap> getKeyCharacterMap(int32_t) const override;
-    bool setKeyboardLayoutOverlay(int32_t, std::shared_ptr<KeyCharacterMap>) override;
+    const std::shared_ptr<KeyCharacterMap> getKeyCharacterMap(RawDeviceId) const override;
+    bool setKeyboardLayoutOverlay(RawDeviceId, std::shared_ptr<KeyCharacterMap>) override;
 
-    void vibrate(int32_t, const VibrationElement&) override {}
-    void cancelVibrate(int32_t) override {}
-    std::vector<int32_t> getVibratorIds(int32_t deviceId) const override;
+    void vibrate(RawDeviceId, const VibrationElement&) override {}
+    void cancelVibrate(RawDeviceId) override {}
+    std::vector<int32_t> getVibratorIds(RawDeviceId deviceId) const override;
 
-    std::optional<int32_t> getBatteryCapacity(int32_t, int32_t) const override;
-    std::optional<int32_t> getBatteryStatus(int32_t, int32_t) const override;
-    std::vector<int32_t> getRawBatteryIds(int32_t deviceId) const override;
-    std::optional<RawBatteryInfo> getRawBatteryInfo(int32_t deviceId,
+    std::optional<int32_t> getBatteryCapacity(RawDeviceId, int32_t) const override;
+    std::optional<int32_t> getBatteryStatus(RawDeviceId, int32_t) const override;
+    std::vector<int32_t> getRawBatteryIds(RawDeviceId deviceId) const override;
+    std::optional<RawBatteryInfo> getRawBatteryInfo(RawDeviceId deviceId,
                                                     int32_t batteryId) const override;
 
-    std::vector<int32_t> getRawLightIds(int32_t deviceId) const override;
-    std::optional<RawLightInfo> getRawLightInfo(int32_t deviceId, int32_t lightId) const override;
-    void setLightBrightness(int32_t deviceId, int32_t lightId, int32_t brightness) override;
-    void setLightIntensities(int32_t deviceId, int32_t lightId,
+    std::vector<int32_t> getRawLightIds(RawDeviceId deviceId) const override;
+    std::optional<RawLightInfo> getRawLightInfo(RawDeviceId deviceId,
+                                                int32_t lightId) const override;
+    void setLightBrightness(RawDeviceId deviceId, int32_t lightId, int32_t brightness) override;
+    void setLightIntensities(RawDeviceId deviceId, int32_t lightId,
                              std::unordered_map<LightColor, int32_t> intensities) override;
-    std::optional<int32_t> getLightBrightness(int32_t deviceId, int32_t lightId) const override;
+    std::optional<int32_t> getLightBrightness(RawDeviceId deviceId, int32_t lightId) const override;
     std::optional<std::unordered_map<LightColor, int32_t>> getLightIntensities(
-            int32_t deviceId, int32_t lightId) const override;
-    std::filesystem::path getSysfsRootPath(int32_t deviceId) const override;
+            RawDeviceId deviceId, int32_t lightId) const override;
+    std::filesystem::path getSysfsRootPath(RawDeviceId deviceId) const override;
     void sysfsNodeChanged(const std::string& sysfsNodePath) override;
+    void setAxisRemapping(RawDeviceId deviceId,
+                          const std::unordered_map<int32_t, int32_t>& axisRemapping) override {}
     void dump(std::string&) const override {}
     void monitor() const override {}
-    void requestReopenDevices() override {}
     void wake() override {}
 };
 

@@ -38,10 +38,17 @@ public:
         DestroySemaphoreInfo& operator=(const DestroySemaphoreInfo&) = delete;
         DestroySemaphoreInfo& operator=(DestroySemaphoreInfo&&) = delete;
 
-        DestroySemaphoreInfo(VulkanInterface& vulkanInterface, std::vector<VkSemaphore> semaphores)
-              : mVulkanInterface(vulkanInterface), mSemaphores(std::move(semaphores)) {}
-        DestroySemaphoreInfo(VulkanInterface& vulkanInterface, VkSemaphore semaphore)
-              : DestroySemaphoreInfo(vulkanInterface, std::vector<VkSemaphore>(1, semaphore)) {}
+        DestroySemaphoreInfo(VulkanInterface& vulkanInterface, std::vector<VkSemaphore> semaphores,
+                             const std::string& outputName)
+              : mVulkanInterface(vulkanInterface),
+                mSemaphores(std::move(semaphores)),
+                mOutputName(outputName) {}
+        DestroySemaphoreInfo(VulkanInterface& vulkanInterface, VkSemaphore semaphore,
+                             const std::string& outputName)
+              : DestroySemaphoreInfo(vulkanInterface, std::vector<VkSemaphore>(1, semaphore),
+                                     outputName) {}
+
+        const std::string& getOutputName() const { return mOutputName; }
 
         void unref() {
             --mRefs;
@@ -58,6 +65,7 @@ public:
 
         VulkanInterface& mVulkanInterface;
         std::vector<VkSemaphore> mSemaphores;
+        std::string mOutputName;
         // We need to make sure we don't delete the VkSemaphore until it is done being used by both
         // Skia (including by the GPU) and inside SkiaVkRenderEngine. So we always start with two
         // refs, one owned by Skia and one owned by the SkiaVkRenderEngine. The refs are decremented
@@ -70,9 +78,11 @@ public:
 protected:
     virtual std::unique_ptr<SkiaGpuContext> createContext(VulkanInterface& vulkanInterface) = 0;
     // Redeclare parent functions that Ganesh vs. Graphite subclasses must implement.
-    virtual void waitFence(SkiaGpuContext* context, base::borrowed_fd fenceFd) override = 0;
-    virtual base::unique_fd flushAndSubmit(SkiaGpuContext* context,
-                                           sk_sp<SkSurface> dstSurface) override = 0;
+    virtual void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                               const ftl::Flags<DrawingOptions> options) override = 0;
+    virtual base::expected<base::unique_fd, status_t> flushAndSubmit(
+            SkiaGpuContext* context, const std::string& outputName,
+            const ftl::Flags<DrawingOptions> options) override = 0;
 
     SkiaVkRenderEngine(const RenderEngineCreationArgs& args);
 
@@ -81,7 +91,11 @@ protected:
     SkiaRenderEngine::Contexts createContexts() override;
     bool supportsProtectedContentImpl() const override;
     bool useProtectedContextImpl(GrProtected isProtected) override;
-    virtual void appendBackendSpecificInfoToDump(std::string& result) override;
+    bool isProtectedContextInTeardownImpl() const override;
+    void teardownProtectedContext() override;
+    void recoverProtectedContext() override;
+    virtual void appendBackendSpecificInfoToDump(std::string& result,
+                                                 ftl::Flags<DumpOptions> /*options*/) override;
 
     // TODO: b/300533018 - refactor this to be non-static
     static VulkanInterface& getVulkanInterface(bool protectedContext);

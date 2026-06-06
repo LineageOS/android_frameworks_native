@@ -20,7 +20,20 @@
 
 #include <binder/Binder.h>
 #include <binder/BpBinder.h>
+#include <binder/ProcessState.h>
 #include <binder/TextOutput.h>
+
+#if defined(__ANDROID__) && !defined(__TRUSTY__)
+#define PCC_LOGGING
+#endif
+#if defined(PCC_LOGGING)
+#include <android/app/privatecompute/IPccSandboxManagerNative.h>
+#include <binder/IServiceManager.h>
+#include <binder/PersistableBundle.h>
+#include <private/android_filesystem_config.h>
+#include <utils/String8.h>
+#include <chrono>
+#endif // PCC_LOGGING
 
 #include <utils/CallStack.h>
 #include <utils/SystemClock.h>
@@ -36,9 +49,12 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
-#include "BinderObserver.h"
+#include "Debug.h"
 #include "Utils.h"
 #include "binder_module.h"
+#include "observer/BinderObserver.h"
+
+#include "android_os_binder_flags.h"
 
 #if (defined(__ANDROID__) || defined(__Fuchsia__)) && !defined(BINDER_WITH_KERNEL_IPC)
 #error Android and Fuchsia are expected to have BINDER_WITH_KERNEL_IPC
@@ -79,16 +95,8 @@ namespace {
 #endif
     }
 
-    bool fixRecursiveDoubleDerefs() {
-#if defined(LIBBINDER_FIX_RECURSIVE_DOUBLE_DEREFS)
-        return true;
-#else
-        return false;
-#endif
-    }
-
-    bool freezeUseFlushIfNeeded() {
-#if defined(LIBBINDER_FREEZE_USE_FLUSH_IF_NEEDED)
+    bool freezeUseFlushEagerly() {
+#if defined(LIBBINDER_FREEZE_USE_FLUSH_EAGERLY)
         return true;
 #else
         return false;
@@ -160,62 +168,66 @@ static const char* getReturnString(uint32_t cmd)
         return "(BR_* unknown)";
 }
 
-static const void* printBinderTransactionData(std::ostream& out, const void* data) {
+static const void* printBinderTransactionData(String8* out, const void* data) {
     const binder_transaction_data* btd =
         (const binder_transaction_data*)data;
     if (btd->target.handle < 1024) {
         /* want to print descriptors in decimal; guess based on value */
-        out << "\ttarget.desc=" << btd->target.handle;
+        out->appendFormat("\ttarget.desc=%u", btd->target.handle);
     } else {
-        out << "\ttarget.ptr=" << btd->target.ptr;
+        out->appendFormat("\ttarget.ptr=%" PRIu64, (uint64_t)btd->target.ptr);
     }
-    out << "\t (cookie " << btd->cookie << ")\n"
-        << "\tcode=" << TypeCode(btd->code) << ", flags=" << (void*)(uint64_t)btd->flags << "\n"
-        << "\tdata=" << btd->data.ptr.buffer << " (" << (void*)btd->data_size << " bytes)\n"
-        << "\toffsets=" << btd->data.ptr.offsets << " (" << (void*)btd->offsets_size << " bytes)\n";
+    out->appendFormat("\t (cookie %" PRIu64 ")\n"
+                      "\tcode=%s, flags=%p\n"
+                      "\tdata=%" PRIu64 " (%p bytes)\n"
+                      "\toffsets=%" PRIu64 " (%p bytes)\n",
+                      (uint64_t)btd->cookie, TypeCode(btd->code).toString().c_str(),
+                      (void*)(uint64_t)btd->flags, (uint64_t)btd->data.ptr.buffer,
+                      (void*)(uintptr_t)btd->data_size, (uint64_t)btd->data.ptr.offsets,
+                      (void*)(uintptr_t)btd->offsets_size);
     return btd + 1;
 }
 
-static const void* printBinderTransactionDataSecCtx(std::ostream& out, const void* data) {
+static const void* printBinderTransactionDataSecCtx(String8* out, const void* data) {
     const binder_transaction_data_secctx* btd = (const binder_transaction_data_secctx*)data;
 
     printBinderTransactionData(out, &btd->transaction_data);
 
     char* secctx = (char*)btd->secctx;
-    out << "\tsecctx=" << secctx << "\n";
+    out->appendFormat("\tsecctx=%s\n", secctx);
 
     return btd+1;
 }
 
-static const void* printReturnCommand(std::ostream& out, const void* _cmd) {
+static const void* printReturnCommand(String8* out, const void* _cmd) {
     static const size_t N = sizeof(kReturnStrings)/sizeof(kReturnStrings[0]);
     const int32_t* cmd = (const int32_t*)_cmd;
     uint32_t code = (uint32_t)*cmd++;
     size_t cmdIndex = code & 0xff;
     if (code == BR_ERROR) {
-        out << "\tBR_ERROR: " << (void*)(uint64_t)(*cmd++) << "\n";
+        out->appendFormat("\tBR_ERROR: %p\n", (void*)(uint64_t)(*cmd++));
         return cmd;
     } else if (cmdIndex >= N) {
-        out << "\tUnknown reply: " << code << "\n";
+        out->appendFormat("\tUnknown reply: %u\n", code);
         return cmd;
     }
-    out << "\t" << kReturnStrings[cmdIndex];
+    out->appendFormat("\t%s", kReturnStrings[cmdIndex]);
 
     switch (code) {
         case BR_TRANSACTION_SEC_CTX: {
-            out << ": ";
+            out->append(": ");
             cmd = (const int32_t*)printBinderTransactionDataSecCtx(out, cmd);
         } break;
 
         case BR_TRANSACTION:
         case BR_REPLY: {
-            out << ": ";
+            out->append(": ");
             cmd = (const int32_t*)printBinderTransactionData(out, cmd);
         } break;
 
         case BR_ACQUIRE_RESULT: {
             const int32_t res = *cmd++;
-            out << ": " << res << (res ? " (SUCCESS)" : " (FAILURE)");
+            out->appendFormat(": %d%s", res, res ? " (SUCCESS)" : " (FAILURE)");
         } break;
 
         case BR_INCREFS:
@@ -224,33 +236,33 @@ static const void* printReturnCommand(std::ostream& out, const void* _cmd) {
         case BR_DECREFS: {
             const int32_t b = *cmd++;
             const int32_t c = *cmd++;
-            out << ": target=" << (void*)(uint64_t)b << " (cookie " << (void*)(uint64_t)c << ")";
+            out->appendFormat(": target=%p (cookie %p)", (void*)(uint64_t)b, (void*)(uint64_t)c);
         } break;
 
         case BR_ATTEMPT_ACQUIRE: {
             const int32_t p = *cmd++;
             const int32_t b = *cmd++;
             const int32_t c = *cmd++;
-            out << ": target=" << (void*)(uint64_t)b << " (cookie " << (void*)(uint64_t)c
-                << "), pri=" << p;
+            out->appendFormat(": target=%p (cookie %p), pri=%d", (void*)(uint64_t)b,
+                              (void*)(uint64_t)c, p);
         } break;
 
         case BR_DEAD_BINDER:
         case BR_CLEAR_DEATH_NOTIFICATION_DONE: {
             const int32_t c = *cmd++;
-            out << ": death cookie " << (void*)(uint64_t)c;
+            out->appendFormat(": death cookie %p", (void*)(uint64_t)c);
         } break;
 
         case BR_FROZEN_BINDER: {
             const int32_t c = *cmd++;
             const int32_t h = *cmd++;
             const int32_t isFrozen = *cmd++;
-            out << ": freeze cookie " << (void*)(uint64_t)c << " isFrozen: " << isFrozen;
+            out->appendFormat(": freeze cookie %p isFrozen: %d", (void*)(uint64_t)c, isFrozen);
         } break;
 
         case BR_CLEAR_FREEZE_NOTIFICATION_DONE: {
             const int32_t c = *cmd++;
-            out << ": freeze cookie " << (void*)(uint64_t)c;
+            out->appendFormat(": freeze cookie %p", (void*)(uint64_t)c);
         } break;
 
         default:
@@ -259,46 +271,46 @@ static const void* printReturnCommand(std::ostream& out, const void* _cmd) {
             break;
     }
 
-    out << "\n";
+    out->append("\n");
     return cmd;
 }
 
-static void printReturnCommandParcel(std::ostream& out, const Parcel& parcel) {
+static void printReturnCommandParcel(String8* out, const Parcel& parcel) {
     const void* cmds = parcel.data();
-    out << "\t" << HexDump(cmds, parcel.dataSize()) << "\n";
+    out->appendFormat("\t%s\n", HexDump(cmds, parcel.dataSize()).toString().c_str());
     IF_LOG_COMMANDS() {
         const void* end = parcel.data() + parcel.dataSize();
         while (cmds < end) cmds = printReturnCommand(out, cmds);
     }
 }
 
-static const void* printCommand(std::ostream& out, const void* _cmd) {
+static const void* printCommand(String8* out, const void* _cmd) {
     static const size_t N = sizeof(kCommandStrings)/sizeof(kCommandStrings[0]);
     const int32_t* cmd = (const int32_t*)_cmd;
     uint32_t code = (uint32_t)*cmd++;
     size_t cmdIndex = code & 0xff;
 
     if (cmdIndex >= N) {
-        out << "Unknown command: " << code << "\n";
+        out->appendFormat("Unknown command: %u\n", code);
         return cmd;
     }
-    out << kCommandStrings[cmdIndex];
+    out->append(kCommandStrings[cmdIndex]);
 
     switch (code) {
         case BC_TRANSACTION:
         case BC_REPLY: {
-            out << ": ";
+            out->append(": ");
             cmd = (const int32_t*)printBinderTransactionData(out, cmd);
         } break;
 
         case BC_ACQUIRE_RESULT: {
             const int32_t res = *cmd++;
-            out << ": " << res << (res ? " (SUCCESS)" : " (FAILURE)");
+            out->appendFormat(": %d%s", res, res ? " (SUCCESS)" : " (FAILURE)");
         } break;
 
         case BC_FREE_BUFFER: {
             const int32_t buf = *cmd++;
-            out << ": buffer=" << (void*)(uint64_t)buf;
+            out->appendFormat(": buffer=%p", (void*)(uint64_t)buf);
         } break;
 
         case BC_INCREFS:
@@ -306,44 +318,44 @@ static const void* printCommand(std::ostream& out, const void* _cmd) {
         case BC_RELEASE:
         case BC_DECREFS: {
             const int32_t d = *cmd++;
-            out << ": desc=" << d;
+            out->appendFormat(": desc=%d", d);
         } break;
 
         case BC_INCREFS_DONE:
         case BC_ACQUIRE_DONE: {
             const int32_t b = *cmd++;
             const int32_t c = *cmd++;
-            out << ": target=" << (void*)(uint64_t)b << " (cookie " << (void*)(uint64_t)c << ")";
+            out->appendFormat(": target=%p (cookie %p)", (void*)(uint64_t)b, (void*)(uint64_t)c);
         } break;
 
         case BC_ATTEMPT_ACQUIRE: {
             const int32_t p = *cmd++;
             const int32_t d = *cmd++;
-            out << ": desc=" << d << ", pri=" << p;
+            out->appendFormat(": desc=%d, pri=%d", d, p);
         } break;
 
         case BC_REQUEST_DEATH_NOTIFICATION:
         case BC_CLEAR_DEATH_NOTIFICATION: {
             const int32_t h = *cmd++;
             const int32_t c = *cmd++;
-            out << ": handle=" << h << " (death cookie " << (void*)(uint64_t)c << ")";
+            out->appendFormat(": handle=%d (death cookie %p)", h, (void*)(uint64_t)c);
         } break;
 
         case BC_REQUEST_FREEZE_NOTIFICATION:
         case BC_CLEAR_FREEZE_NOTIFICATION: {
             const int32_t h = *cmd++;
             const int32_t c = *cmd++;
-            out << ": handle=" << h << " (freeze cookie " << (void*)(uint64_t)c << ")";
+            out->appendFormat(": handle=%d (freeze cookie %p)", h, (void*)(uint64_t)c);
         } break;
 
         case BC_DEAD_BINDER_DONE: {
             const int32_t c = *cmd++;
-            out << ": death cookie " << (void*)(uint64_t)c;
+            out->appendFormat(": death cookie %p", (void*)(uint64_t)c);
         } break;
 
         case BC_FREEZE_NOTIFICATION_DONE: {
             const int32_t c = *cmd++;
-            out << ": freeze cookie " << (void*)(uint64_t)c;
+            out->appendFormat(": freeze cookie %p", (void*)(uint64_t)c);
         } break;
 
         default:
@@ -352,7 +364,7 @@ static const void* printCommand(std::ostream& out, const void* _cmd) {
             break;
     }
 
-    out << "\n";
+    out->append("\n");
     return cmd;
 }
 
@@ -449,7 +461,7 @@ const char* IPCThreadState::getCallingSid() const
 uid_t IPCThreadState::getCallingUid() const
 {
     checkContextIsBinderForUse(__func__);
-    return mCallingUid;
+    return mCallingUid.has_value() ? mCallingUid.value() : getuid();
 }
 
 const IPCThreadState::SpGuard* IPCThreadState::pushGetCallingSpGuard(const SpGuard* guard) {
@@ -554,7 +566,8 @@ static_assert(unpackCallingPid(packCallingIdentity(false, 1000, -1)) == -1,
 int64_t IPCThreadState::clearCallingIdentity()
 {
     // ignore mCallingSid for legacy reasons
-    int64_t token = packCallingIdentity(mHasExplicitIdentity, mCallingUid, mCallingPid);
+    uid_t callingUid = mCallingUid.has_value() ? mCallingUid.value() : getuid();
+    int64_t token = packCallingIdentity(mHasExplicitIdentity, callingUid, mCallingPid);
     clearCaller();
     mHasExplicitIdentity = true;
     return token;
@@ -646,7 +659,7 @@ void IPCThreadState::clearCaller()
 {
     mCallingPid = getpid();
     mCallingSid = nullptr;  // expensive to lookup
-    mCallingUid = getuid();
+    mCallingUid.reset();
 }
 
 status_t IPCThreadState::flushCommands() {
@@ -678,9 +691,15 @@ status_t IPCThreadState::flushCommands() {
     return NO_ERROR;
 }
 
-bool IPCThreadState::flushIfNeeded()
-{
+bool IPCThreadState::flushIfNeeded() {
+    return flushIfNeeded(nullptr);
+}
+
+bool IPCThreadState::flushIfNeeded(status_t* outRes) {
     if (mIsLooper || mServingStackPointer != nullptr || mIsFlushing) {
+        if (outRes != nullptr) {
+            *outRes = OK;
+        }
         return false;
     }
     mIsFlushing = true;
@@ -688,7 +707,10 @@ bool IPCThreadState::flushIfNeeded()
     // there's no guarantee that this thread will call back into the kernel driver any time
     // soon. Therefore, flush pending commands such as BC_FREE_BUFFER, to prevent them from getting
     // stuck in this thread's out buffer.
-    flushCommands();
+    status_t res = flushCommands();
+    if (outRes != nullptr) {
+        *outRes = res;
+    }
     mIsFlushing = false;
     return true;
 }
@@ -721,10 +743,7 @@ status_t IPCThreadState::getAndExecuteCommand()
         if (IN < sizeof(int32_t)) return result;
         cmd = mIn.readInt32();
         IF_LOG_COMMANDS() {
-            std::ostringstream logStream;
-            logStream << "Processing top-level Command: " << getReturnString(cmd) << "\n";
-            std::string message = logStream.str();
-            ALOGI("%s", message.c_str());
+            ALOGI("Processing top-level Command: %s", getReturnString(cmd));
         }
 
         size_t newThreadsCount = mProcess->mExecutingThreadsCount.fetch_add(1) + 1;
@@ -798,11 +817,9 @@ void IPCThreadState::processPendingDerefs()
 
 void IPCThreadState::processPostWriteDerefs()
 {
-    if (fixRecursiveDoubleDerefs()) {
-        LOG_ALWAYS_FATAL_IF(mIsProcessingPostWriteDerefs,
-                    "processPostWriteDerefs is called recursively.");
-        mIsProcessingPostWriteDerefs = true;
-    }
+    LOG_ALWAYS_FATAL_IF(mIsProcessingPostWriteDerefs,
+                        "processPostWriteDerefs is called recursively.");
+    mIsProcessingPostWriteDerefs = true;
 
     for (size_t i = 0; i < mPostWriteWeakDerefs.size(); i++) {
         RefBase::weakref_type* refs = mPostWriteWeakDerefs[i];
@@ -816,15 +833,13 @@ void IPCThreadState::processPostWriteDerefs()
     }
     mPostWriteStrongDerefs.clear();
 
-    if (fixRecursiveDoubleDerefs()) {
-        mIsProcessingPostWriteDerefs = false;
-    }
+    mIsProcessingPostWriteDerefs = false;
 }
 
 void IPCThreadState::joinThreadPool(bool isMain)
 {
     LOG_THREADPOOL("**** THREAD %p (PID %d) IS JOINING THE THREAD POOL\n", (void*)pthread_self(),
-                   getpid());
+        getpid());
     mProcess->checkExpectingThreadPoolStart();
     mProcess->mCurrentThreads++;
     mOut.writeInt32(isMain ? BC_ENTER_LOOPER : BC_REGISTER_LOOPER);
@@ -912,11 +927,11 @@ status_t IPCThreadState::transact(int32_t handle,
     flags |= TF_ACCEPT_FDS;
 
     IF_LOG_TRANSACTIONS() {
-        std::ostringstream logStream;
-        logStream << "BC_TRANSACTION thr " << (void*)pthread_self() << " / hand " << handle
-                  << " / code " << TypeCode(code) << ": \t" << data << "\n";
-        std::string message = logStream.str();
-        ALOGI("%s", message.c_str());
+        String8 logStream;
+        logStream.appendFormat("BC_TRANSACTION thr %p / hand %d / code %s: \t%s\n",
+                               (void*)pthread_self(), handle, TypeCode(code).toString().c_str(),
+                               data.toString().c_str());
+        ALOGI("%s", logStream.c_str());
     }
 
     LOG_ONEWAY(">>>> SEND from pid %d uid %d %s", getpid(), getuid(),
@@ -961,15 +976,14 @@ status_t IPCThreadState::transact(int32_t handle,
         #endif
 
         IF_LOG_TRANSACTIONS() {
-            std::ostringstream logStream;
-            logStream << "BR_REPLY thr " << (void*)pthread_self() << " / hand " << handle << ": ";
-            if (reply)
-                logStream << "\t" << *reply << "\n";
-            else
-                logStream << "(none requested)"
-                          << "\n";
-            std::string message = logStream.str();
-            ALOGI("%s", message.c_str());
+            String8 logStream;
+            logStream.appendFormat("BR_REPLY thr %p / hand %d: ", (void*)pthread_self(), handle);
+            if (reply) {
+                logStream.appendFormat("\t%s\n", reply->toString().c_str());
+            } else {
+                logStream.append("(none requested)\n");
+            }
+            ALOGI("%s", logStream.c_str());
         }
     } else {
         err = waitForResponse(nullptr, nullptr);
@@ -1059,8 +1073,13 @@ status_t IPCThreadState::addFrozenStateChangeCallback(int32_t handle, BpBinder* 
     mOut.writeInt32((int32_t)handle);
     mOut.writePointer((uintptr_t)proxy);
 
-    if (freezeUseFlushIfNeeded()) {
-        flushIfNeeded();
+    if (freezeUseFlushEagerly()) {
+        if (!mIsProcessingPostWriteDerefs) {
+            if (status_t res = flushCommands(); res != OK) {
+                LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
+            }
+        }
+        return NO_ERROR;
     } else if (status_t res = flushCommands(); res != OK) {
         LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
     }
@@ -1068,8 +1087,7 @@ status_t IPCThreadState::addFrozenStateChangeCallback(int32_t handle, BpBinder* 
     return NO_ERROR;
 }
 
-status_t IPCThreadState::removeFrozenStateChangeCallback(int32_t handle, BpBinder* proxy,
-                                                         bool flush) {
+status_t IPCThreadState::removeFrozenStateChangeCallback(int32_t handle, BpBinder* proxy) {
     static bool isSupported =
             ProcessState::isDriverFeatureEnabled(ProcessState::DriverFeature::FREEZE_NOTIFICATION);
     if (!isSupported) {
@@ -1079,12 +1097,15 @@ status_t IPCThreadState::removeFrozenStateChangeCallback(int32_t handle, BpBinde
     mOut.writeInt32((int32_t)handle);
     mOut.writePointer((uintptr_t)proxy);
 
-    if (freezeUseFlushIfNeeded()) {
-        flushIfNeeded();
-    } else if (flush) {
-        if (status_t res = flushCommands(); res != OK) {
-            LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
+    if (freezeUseFlushEagerly()) {
+        if (!mIsProcessingPostWriteDerefs) {
+            if (status_t res = flushCommands(); res != OK) {
+                LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
+            }
         }
+        return NO_ERROR;
+    } else if (status_t res = flushCommands(); res != OK) {
+        LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
     }
 
     return NO_ERROR;
@@ -1101,7 +1122,8 @@ IPCThreadState::IPCThreadState()
         mIsProcessingPostWriteDerefs(false),
         mStrictModePolicy(0),
         mLastTransactionBinderFlags(0),
-        mCallRestriction(mProcess->mCallRestriction) {
+        mCallRestriction(mProcess->mCallRestriction),
+        mClientStrictModePolicy(0) {
     pthread_setspecific(gTLS, this);
     clearCaller();
     mHasExplicitIdentity = false;
@@ -1140,10 +1162,7 @@ status_t IPCThreadState::waitForResponse(Parcel *reply, status_t *acquireResult)
         cmd = (uint32_t)mIn.readInt32();
 
         IF_LOG_COMMANDS() {
-            std::ostringstream logStream;
-            logStream << "Processing waitForResponse Command: " << getReturnString(cmd) << "\n";
-            std::string message = logStream.str();
-            ALOGI("%s", message.c_str());
+            ALOGI("Processing waitForResponse Command: %s", getReturnString(cmd));
         }
 
         switch (cmd) {
@@ -1169,8 +1188,7 @@ status_t IPCThreadState::waitForResponse(Parcel *reply, status_t *acquireResult)
             goto finish;
 
         case BR_FROZEN_REPLY:
-            ALOGW("Transaction failed because process frozen.");
-            err = FAILED_TRANSACTION;
+            err = FROZEN_OBJECT;
             goto finish;
 
         case BR_ACQUIRE_RESULT:
@@ -1183,33 +1201,22 @@ status_t IPCThreadState::waitForResponse(Parcel *reply, status_t *acquireResult)
             goto finish;
 
         case BR_REPLY:
-            {
-                binder_transaction_data tr;
-                err = mIn.read(&tr, sizeof(tr));
-                ALOG_ASSERT(err == NO_ERROR, "Not enough command data for brREPLY");
-                if (err != NO_ERROR) goto finish;
-
-                if (reply) {
-                    if ((tr.flags & TF_STATUS_CODE) == 0) {
-                        reply->ipcSetDataReference(
-                            reinterpret_cast<const uint8_t*>(tr.data.ptr.buffer),
-                            tr.data_size,
-                            reinterpret_cast<const binder_size_t*>(tr.data.ptr.offsets),
-                            tr.offsets_size/sizeof(binder_size_t),
-                            freeBuffer);
-                    } else {
-                        err = *reinterpret_cast<const status_t*>(tr.data.ptr.buffer);
-                        freeBuffer(reinterpret_cast<const uint8_t*>(tr.data.ptr.buffer),
-                                   tr.data_size,
-                                   reinterpret_cast<const binder_size_t*>(tr.data.ptr.offsets),
-                                   tr.offsets_size / sizeof(binder_size_t));
-                    }
-                } else {
-                    freeBuffer(reinterpret_cast<const uint8_t*>(tr.data.ptr.buffer), tr.data_size,
-                               reinterpret_cast<const binder_size_t*>(tr.data.ptr.offsets),
-                               tr.offsets_size / sizeof(binder_size_t));
-                    continue;
-                }
+            LOG_ALWAYS_FATAL_IF(reply == NULL, "Unexpected BR_REPLY");
+            binder_transaction_data tr;
+            err = mIn.read(&tr, sizeof(tr));
+            ALOG_ASSERT(err == NO_ERROR, "Not enough command data for brREPLY");
+            if (err != NO_ERROR) goto finish;
+            if ((tr.flags & TF_STATUS_CODE) == 0) {
+                reply->ipcSetDataReference(reinterpret_cast<const uint8_t*>(tr.data.ptr.buffer),
+                                           tr.data_size,
+                                           reinterpret_cast<const binder_size_t*>(
+                                                   tr.data.ptr.offsets),
+                                           tr.offsets_size / sizeof(binder_size_t), freeBuffer);
+            } else {
+                err = *reinterpret_cast<const status_t*>(tr.data.ptr.buffer);
+                freeBuffer(reinterpret_cast<const uint8_t*>(tr.data.ptr.buffer), tr.data_size,
+                           reinterpret_cast<const binder_size_t*>(tr.data.ptr.offsets),
+                           tr.offsets_size / sizeof(binder_size_t));
             }
             goto finish;
 
@@ -1260,19 +1267,17 @@ status_t IPCThreadState::talkWithDriver(bool doReceive)
     }
 
     IF_LOG_COMMANDS() {
-        std::ostringstream logStream;
+        String8 logStream;
         if (outAvail != 0) {
-            logStream << "Sending commands to driver: ";
+            logStream.append("Sending commands to driver: ");
             const void* cmds = (const void*)bwr.write_buffer;
             const void* end = ((const uint8_t*)cmds) + bwr.write_size;
-            logStream << "\t" << HexDump(cmds, bwr.write_size) << "\n";
-            while (cmds < end) cmds = printCommand(logStream, cmds);
+            logStream.appendFormat("\t%s\n", HexDump(cmds, bwr.write_size).toString().c_str());
+            while (cmds < end) cmds = printCommand(&logStream, cmds);
         }
-        logStream << "Size of receive buffer: " << bwr.read_size << ", needRead: " << needRead
-                  << ", doReceive: " << doReceive << "\n";
-
-        std::string message = logStream.str();
-        ALOGI("%s", message.c_str());
+        logStream.appendFormat("Size of receive buffer: %zu, needRead: %d, doReceive: %d\n",
+                               (size_t)bwr.read_size, needRead, doReceive);
+        ALOGI("%s", logStream.c_str());
     }
 
     // Return immediately if there is nothing to do.
@@ -1283,10 +1288,7 @@ status_t IPCThreadState::talkWithDriver(bool doReceive)
     status_t err;
     do {
         IF_LOG_COMMANDS() {
-            std::ostringstream logStream;
-            logStream << "About to read/write, write size = " << mOut.dataSize() << "\n";
-            std::string message = logStream.str();
-            ALOGI("%s", message.c_str());
+            ALOGI("About to read/write, write size = %zu", mOut.dataSize());
         }
 #if defined(BINDER_WITH_KERNEL_IPC)
         if (ioctl(mProcess->mDriverFD, BINDER_WRITE_READ, &bwr) >= 0)
@@ -1300,32 +1302,26 @@ status_t IPCThreadState::talkWithDriver(bool doReceive)
             err = -EBADF;
         }
         IF_LOG_COMMANDS() {
-            std::ostringstream logStream;
-            logStream << "Finished read/write, write size = " << mOut.dataSize() << "\n";
-            std::string message = logStream.str();
-            ALOGI("%s", message.c_str());
+            ALOGI("Finished read/write, write size = %zu", mOut.dataSize());
         }
     } while (err == -EINTR);
 
     IF_LOG_COMMANDS() {
-        std::ostringstream logStream;
-        logStream << "Our err: " << (void*)(intptr_t)err
-                  << ", write consumed: " << bwr.write_consumed << " (of " << mOut.dataSize()
-                  << "), read consumed: " << bwr.read_consumed << "\n";
-        std::string message = logStream.str();
-        ALOGI("%s", message.c_str());
+        ALOGI("Our err: %p, write consumed: %" PRIu64 " (of %zu), read consumed: %" PRIu64,
+              (void*)(intptr_t)err, (uint64_t)bwr.write_consumed, mOut.dataSize(),
+              (uint64_t)bwr.read_consumed);
     }
 
     if (err >= NO_ERROR) {
         if (bwr.write_consumed > 0) {
             if (bwr.write_consumed < mOut.dataSize()) {
-                std::ostringstream logStream;
-                printReturnCommandParcel(logStream, mIn);
+                String8 logStream;
+                printReturnCommandParcel(&logStream, mIn);
                 LOG_ALWAYS_FATAL("Driver did not consume write buffer. "
                                  "err: %s consumed: %zu of %zu.\n"
                                  "Return command: %s",
                                  statusToString(err).c_str(), (size_t)bwr.write_consumed,
-                                 mOut.dataSize(), logStream.str().c_str());
+                                 mOut.dataSize(), logStream.c_str());
             } else {
                 mOut.setDataSize(0);
                 processPostWriteDerefs();
@@ -1336,9 +1332,9 @@ status_t IPCThreadState::talkWithDriver(bool doReceive)
             mIn.setDataPosition(0);
         }
         IF_LOG_COMMANDS() {
-            std::ostringstream logStream;
-            printReturnCommandParcel(logStream, mIn);
-            ALOGI("%s", logStream.str().c_str());
+            String8 logStream;
+            printReturnCommandParcel(&logStream, mIn);
+            ALOGI("%s", logStream.c_str());
         }
         return NO_ERROR;
     }
@@ -1502,9 +1498,15 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
 
             const pid_t origPid = mCallingPid;
             const char* origSid = mCallingSid;
-            const uid_t origUid = mCallingUid;
+            const auto origUid = mCallingUid;
             const bool origHasExplicitIdentity = mHasExplicitIdentity;
             const int32_t origStrictModePolicy = mStrictModePolicy;
+            const int32_t origClientStrictModePolicy = mClientStrictModePolicy;
+            // Client Strict mode policy will be set by Parcel::enforceInterface. Since that is
+            // only guaranteed to be called for AIDL-generated stubs, we set this to 0 to
+            // prevent false positives in binder stats from the previous transaction handled by
+            // this thread.
+            mClientStrictModePolicy = 0;
             const int32_t origTransactionBinderFlags = mLastTransactionBinderFlags;
             const int32_t origWorkSource = mWorkSource;
             const bool origPropagateWorkSet = mPropagateWorkSource;
@@ -1526,15 +1528,15 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
             Parcel reply;
             status_t error;
             IF_LOG_TRANSACTIONS() {
-                std::ostringstream logStream;
-                logStream << "BR_TRANSACTION thr " << (void*)pthread_self() << " / obj "
-                          << tr.target.ptr << " / code " << TypeCode(tr.code) << ": \t" << buffer
-                          << "\n"
-                          << "Data addr = " << reinterpret_cast<const uint8_t*>(tr.data.ptr.buffer)
-                          << ", offsets addr="
-                          << reinterpret_cast<const size_t*>(tr.data.ptr.offsets) << "\n";
-                std::string message = logStream.str();
-                ALOGI("%s", message.c_str());
+                String8 logStream;
+                logStream.appendFormat("BR_TRANSACTION thr %p / obj %" PRIu64 " / code %s: \t%s\n",
+                                       (void*)pthread_self(), (uint64_t)tr.target.ptr,
+                                       TypeCode(tr.code).toString().c_str(),
+                                       buffer.toString().c_str());
+                logStream.appendFormat("Data addr = %p, offsets addr=%p\n",
+                                       reinterpret_cast<const uint8_t*>(tr.data.ptr.buffer),
+                                       reinterpret_cast<const size_t*>(tr.data.ptr.offsets));
+                ALOGI("%s", logStream.c_str());
             }
             if (tr.target.ptr) {
                 // We only have a weak reference on the target object, so we must first try to
@@ -1545,7 +1547,7 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
                     error = doTransactBinder(binder, tr.code, buffer, &reply, tr.flags);
                     binder->decStrong(this);
                 } else {
-                    error = doTransactBinder(nullptr, tr.code, buffer, &reply, tr.flags);
+                    error = UNKNOWN_TRANSACTION;
                 }
             } else {
                 BBinder* binder = the_context_object.get();
@@ -1577,21 +1579,20 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
                 }
             } else {
                 if (error != OK) {
-                    std::ostringstream logStream;
-                    logStream << "oneway function results for code " << tr.code << " on binder at "
-                              << reinterpret_cast<void*>(tr.target.ptr)
-                              << " will be dropped but finished with status "
-                              << statusToString(error);
+                    String8 logStream;
+                    logStream.appendFormat("oneway function results for code %u on binder at %p "
+                                           "will be dropped but finished with status %s",
+                                           tr.code, reinterpret_cast<void*>(tr.target.ptr),
+                                           statusToString(error).c_str());
 
                     // ideally we could log this even when error == OK, but it
                     // causes too much logspam because some manually-written
                     // interfaces have clients that call methods which always
                     // write results, sometimes as oneway methods.
                     if (reply.dataSize() != 0) {
-                        logStream << " and reply parcel size " << reply.dataSize();
+                        logStream.appendFormat(" and reply parcel size %zu", reply.dataSize());
                     }
-                    std::string message = logStream.str();
-                    ALOGI("%s", message.c_str());
+                    ALOGI("%s", logStream.c_str());
                 }
                 LOG_ONEWAY("NOT sending reply to %d!", mCallingPid);
             }
@@ -1601,16 +1602,16 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
             mCallingUid = origUid;
             mHasExplicitIdentity = origHasExplicitIdentity;
             mStrictModePolicy = origStrictModePolicy;
+            mClientStrictModePolicy = origClientStrictModePolicy;
             mLastTransactionBinderFlags = origTransactionBinderFlags;
             mWorkSource = origWorkSource;
             mPropagateWorkSource = origPropagateWorkSet;
 
             IF_LOG_TRANSACTIONS() {
-                std::ostringstream logStream;
-                logStream << "BC_REPLY thr " << (void*)pthread_self() << " / obj " << tr.target.ptr
-                          << ": \t" << reply << "\n";
-                std::string message = logStream.str();
-                ALOGI("%s", message.c_str());
+                String8 logStream;
+                logStream.appendFormat("BC_REPLY thr %p / obj %p: \t%s\n", (void*)pthread_self(),
+                                       (void*)tr.target.ptr, reply.toString().c_str());
+                ALOGI("%s", logStream.c_str());
             }
 
         }
@@ -1634,17 +1635,16 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
 
     case BR_FROZEN_BINDER:
         {
-            const struct binder_frozen_state_info* data =
-                    reinterpret_cast<const struct binder_frozen_state_info*>(
-                            mIn.readInplace(sizeof(struct binder_frozen_state_info)));
-            if (data == nullptr) {
+            struct binder_frozen_state_info info;
+            if (mIn.read(&info, sizeof(struct binder_frozen_state_info)) != NO_ERROR) {
                 result = UNKNOWN_ERROR;
                 break;
             }
-            BpBinder* proxy = (BpBinder*)data->cookie;
-            proxy->getPrivateAccessor().onFrozenStateChanged(data->is_frozen);
+            BpBinder* proxy = (BpBinder*)info.cookie;
+            proxy->getPrivateAccessor().onFrozenStateChanged(info.is_frozen);
+
             mOut.writeInt32(BC_FREEZE_NOTIFICATION_DONE);
-            mOut.writePointer(data->cookie);
+            mOut.writePointer(info.cookie);
         }
         break;
 
@@ -1682,14 +1682,73 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
     return result;
 }
 
+// Flag gated: isOutgoingTransactionsAuditable is only set if
+// android.app.privatecompute.flags.Flags.enablePccFrameworkSupport is true.
+bool IPCThreadState::logPccTransaction(BBinder* binder, uint32_t code, uid_t callingUid) {
+#if !defined(PCC_LOGGING)
+    (void)binder;
+    (void)code;
+    (void)callingUid;
+    return false;
+#else
+    // Only log if this process is PCC/PCS.
+    if (!ProcessState::self()->isOutgoingTransactionsAuditable()) {
+        return false;
+    }
+    // Do not log PCC -> PCC transactions.
+    if (callingUid >= AID_PCC_COMPONENT_PROCESS_START
+        && callingUid <= AID_PCC_COMPONENT_PROCESS_END) {
+        return false;
+    }
+
+    sp<android::app::privatecompute::IPccSandboxManagerNative> service =
+            interface_cast<app::privatecompute::IPccSandboxManagerNative>(
+                    defaultServiceManager()->checkService(String16("pcc_sandbox_native")));
+
+    if (service == nullptr) {
+        // Rate-limit the logging, as this could be spammy.
+        [[clang::no_destroy]] static std::atomic<std::chrono::steady_clock::time_point>
+                lastLogTime(std::chrono::steady_clock::time_point::min());
+        auto now = std::chrono::steady_clock::now();
+        auto last = lastLogTime.load(std::memory_order_relaxed);
+        // The first and second conditions are to prevent undefined behaviors; the first when last
+        // is a large negative number, the second in case the clock is not monotonic.
+        // The third is the rate-limit we want to enforce.
+        if ((last == std::chrono::steady_clock::time_point::min() || last > now || now - last > 1s)
+            && lastLogTime.compare_exchange_strong(last, now, std::memory_order_relaxed)) {
+            ALOGW("Failed to get IPccSandboxManager service.");
+        }
+        return false;
+    }
+
+    android::os::PersistableBundle bundle;
+    bundle.putString(String16("interface_name"), String16(binder->getInterfaceDescriptor()));
+    bundle.putString(String16("method_name"), String16(binder->getFunctionName(code).c_str()));
+    ::android::binder::Status status = service->writeToAuditLog(bundle);
+    if (!status.isOk()) {
+        ALOGW("Failed to write to audit log: %s", status.toString8().c_str());
+        return false;
+    }
+    return true;
+#endif // PCC_LOGGING
+}
+
+
 status_t IPCThreadState::doTransactBinder(BBinder* binder, uint32_t code, const Parcel& data,
                                           Parcel* reply, uint32_t flags) {
+    LOG_ALWAYS_FATAL_IF(binder == nullptr, "Calling transact on null Binder.");
 #ifdef BINDER_WITH_OBSERVERS
     BinderObserver::CallInfo callInfo =
-            mProcess->mBinderObserver->onBeginTransaction(binder, code, mCallingUid);
+            mProcess->mBinderObserver->onBeginTransaction(binder, code, getCallingUid(), data);
 #endif
-    status_t error =
-            binder != nullptr ? binder->transact(code, data, reply, flags) : UNKNOWN_TRANSACTION;
+    status_t error = binder->transact(code, data, reply, flags);
+#if defined(PCC_LOGGING)
+    // PCC Next: Audit Mode. For PCC components and gateway apps, send binder transaction data to
+    // the audit log.
+    if (error == NO_ERROR) {
+        logPccTransaction(binder, code, getCallingUid());
+    }
+#endif // PCC_LOGGING
 #ifdef BINDER_WITH_OBSERVERS
     mProcess->mBinderObserver->onEndTransaction(mBinderStatsQueue, callInfo);
 #endif
@@ -1765,19 +1824,36 @@ void IPCThreadState::logExtendedError() {
     }
 #endif
 
-    ALOGE_IF(ee.command != BR_OK,
-             "Binder transaction failure. id: %d, cmd: %s (%d), error: %d (%s)", ee.id,
-             getReturnString(ee.command), ee.command, ee.param, strerror(-ee.param));
+    const int bErrno = -ee.param;
+    const char* extraErrorString = "";
+
+    switch (bErrno) {
+        case ENOSPC:
+            extraErrorString = " - Binder buffer full. Too many or too large transactions.";
+            break;
+    }
+
+    if (ee.command != BR_OK) {
+        ALOGE("Binder transaction failure. id: %d, cmd: %s (%d), error: %d (%s%s)", ee.id,
+              getReturnString(ee.command), ee.command, ee.param, strerror(bErrno),
+              extraErrorString);
+
+        // -EINVAL is treated as serious misuse of the binder APIs
+        // Some versions of the kernel driver may return -EINVAL with BR_DEAD_REPLY
+        // which is not a violation.
+        LOG_ALWAYS_FATAL_IF(ee.param == -EINVAL && ee.command != BR_DEAD_REPLY,
+                            "BAD: Incorrect usage of binder APIs. id: %d, cmd: %s (%d), error: %d "
+                            "(%s%s)",
+                            ee.id, getReturnString(ee.command), ee.command, ee.param,
+                            strerror(bErrno), extraErrorString);
+    }
 }
 
 void IPCThreadState::freeBuffer(const uint8_t* data, size_t /*dataSize*/,
                                 const binder_size_t* /*objects*/, size_t /*objectsSize*/) {
     //ALOGI("Freeing parcel %p", &parcel);
     IF_LOG_COMMANDS() {
-        std::ostringstream logStream;
-        logStream << "Writing BC_FREE_BUFFER for " << data << "\n";
-        std::string message = logStream.str();
-        ALOGI("%s", message.c_str());
+        ALOGI("Writing BC_FREE_BUFFER for %p", data);
     }
     ALOG_ASSERT(data != NULL, "Called with NULL data");
     IPCThreadState* state = self();

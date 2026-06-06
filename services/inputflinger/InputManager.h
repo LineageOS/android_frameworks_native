@@ -24,7 +24,9 @@
 #include "InputFilter.h"
 #include "InputProcessor.h"
 #include "InputReaderBase.h"
+#include "InteractionReporterInterface.h"
 #include "PointerChoreographer.h"
+#include "MotionButtonInterceptor.h"
 #include "include/UnwantedInteractionBlockerInterface.h"
 
 #include <InputDispatcherInterface.h>
@@ -36,6 +38,7 @@
 
 #include <aidl/com/android/server/inputflinger/IInputFlingerRust.h>
 #include <android/os/BnInputFlinger.h>
+#include <jni.h>
 #include <utils/Errors.h>
 #include <utils/RefBase.h>
 #include <utils/Timers.h>
@@ -106,6 +109,16 @@ public:
     /* Gets the input filter */
     virtual InputFilterInterface& getInputFilter() = 0;
 
+    /* Gets the interaction reporter */
+    virtual InteractionReporterInterface& getInteractionReporter() = 0;
+
+    /**
+     * Sets the customized button interception bitmask for the specified device.
+     * The buttonMask parameter is a bitmask of mouse buttons to be intercepted by policy.
+     * Calling this overrides any existing remapped buttons for the device.
+     */
+    virtual void requestPolicyInterceptionForButtons(DeviceId deviceId, int32_t buttonMask) = 0;
+
     /* Check that the input stages have not deadlocked. */
     virtual void monitor() = 0;
 
@@ -121,7 +134,9 @@ public:
     InputManager(const sp<InputReaderPolicyInterface>& readerPolicy,
                  InputDispatcherPolicyInterface& dispatcherPolicy,
                  PointerChoreographerPolicyInterface& choreographerPolicy,
-                 InputFilterPolicyInterface& inputFilterPolicy, JNIEnv* env);
+                 InputFilterPolicyInterface& inputFilterPolicy,
+                 MotionButtonInterceptorPolicyInterface& motionButtonInterceptorPolicy,
+                 JavaVM* vm, bool createInteractionReporter);
 
     status_t start() override;
     status_t stop() override;
@@ -132,6 +147,8 @@ public:
     InputDeviceMetricsCollectorInterface& getMetricsCollector() override;
     InputDispatcherInterface& getDispatcher() override;
     InputFilterInterface& getInputFilter() override;
+    InteractionReporterInterface& getInteractionReporter() override;
+    void requestPolicyInterceptionForButtons(DeviceId deviceId, int32_t buttonMask) override;
     void monitor() override;
     void dump(std::string& dump) override;
 
@@ -153,6 +170,10 @@ private:
     std::unique_ptr<InputProcessorInterface> mProcessor;
 
     std::unique_ptr<InputDeviceMetricsCollectorInterface> mCollector;
+
+    std::unique_ptr<InteractionReporterInterface> mInteractionReporter;
+
+    std::unique_ptr<MotionButtonInterceptor> mMotionButtonInterceptor;
 
     std::unique_ptr<InputDispatcherInterface> mDispatcher;
 

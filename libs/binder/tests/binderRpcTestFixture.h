@@ -17,13 +17,14 @@
 #pragma once
 
 #include <gtest/gtest.h>
+#include <chrono>
 
 #include "binderRpcTestCommon.h"
 
-#define EXPECT_OK(status)                        \
-    do {                                         \
-        android::binder::Status stat = (status); \
-        EXPECT_TRUE(stat.isOk()) << stat;        \
+#define EXPECT_OK(status)                                     \
+    do {                                                      \
+        android::binder::Status stat = (status);              \
+        EXPECT_TRUE(stat.isOk()) << stat.toString8().c_str(); \
     } while (false)
 
 namespace android {
@@ -79,7 +80,7 @@ struct BinderRpcTestProcessSession {
     // intelligently wait for sessions to shutdown now that they will do this)
     void forceShutdown() {
         if (auto status = rootIface->scheduleShutdown(); !status.isOk()) {
-            EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status;
+            EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status.toString8().c_str();
         }
         EXPECT_TRUE(proc->sessions.at(0).session->shutdownAndWait(true));
         expectAlreadyShutdown = true;
@@ -92,18 +93,35 @@ struct BinderRpcTestProcessSession {
             EXPECT_NE(nullptr, rootIface);
             if (rootIface == nullptr) return;
 
-            std::vector<int32_t> remoteCounts;
-            // calling over any sessions counts across all sessions
-            EXPECT_OK(rootIface->countBinders(&remoteCounts));
-            EXPECT_EQ(remoteCounts.size(), proc->sessions.size());
-            for (auto remoteCount : remoteCounts) {
-                EXPECT_EQ(remoteCount, 1);
+            // Validate the server doesn't have any extra binder refs.
+            //
+            // The client sends dec refs from a background thread and does so
+            // without waiting for an ACK, so, even though the test case code
+            // drops all of its strong refs, the dec refs might not have been
+            // processed yet. As a workaround, keep retrying for a short while.
+            auto start = std::chrono::steady_clock::now();
+            for (;;) {
+                std::vector<int32_t> remoteCounts;
+                EXPECT_OK(rootIface->countBinders(&remoteCounts));
+                EXPECT_EQ(remoteCounts.size(), proc->sessions.size());
+                bool success = true;
+                for (auto remoteCount : remoteCounts) {
+                    success &= remoteCount == 1;
+                }
+                if (success) {
+                    break;
+                }
+
+                if (std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(50)) {
+                    ADD_FAILURE() << "unexpected remote binder refs present after test case";
+                    break;
+                }
             }
 
             // even though it is on another thread, shutdown races with
             // the transaction reply being written
             if (auto status = rootIface->scheduleShutdown(); !status.isOk()) {
-                EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status;
+                EXPECT_EQ(DEAD_OBJECT, status.transactionError()) << status.toString8().c_str();
             }
         }
 

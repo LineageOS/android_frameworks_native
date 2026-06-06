@@ -18,15 +18,22 @@
 #define SF_SKIARENDERENGINE_H_
 
 #include <renderengine/RenderEngine.h>
+#include <ui/HdrRenderTypeUtils.h>
 
+#include <android-base/expected.h>
 #include <android-base/thread_annotations.h>
+#include <android/ipcrenderbuffer/RenderBufferOps.h>
+#include <gui/OoprQueue.h>
 #include <include/core/SkImageInfo.h>
 #include <include/core/SkSurface.h>
 #include <include/gpu/ganesh/GrBackendSemaphore.h>
 #include <include/gpu/ganesh/GrContextOptions.h>
+#include <include/private/SkHdrMetadata.h>
+#include <math/HashCombine.h>
 #include <renderengine/ExternalTexture.h>
 #include <renderengine/RenderEngine.h>
 #include <sys/types.h>
+#include <utils/Errors.h>
 
 #include <memory>
 #include <mutex>
@@ -34,6 +41,7 @@
 
 #include "AutoBackendTexture.h"
 #include "BoxShadowUtils.h"
+#include "RenderDocUtils.h"
 #include "android-base/macros.h"
 #include "compat/SkiaGpuContext.h"
 #include "debug/SkiaCapture.h"
@@ -44,6 +52,7 @@
 #include "filters/MouriMap.h"
 #include "filters/RuntimeEffectManager.h"
 #include "filters/StretchShaderFactory.h"
+#include "ui/BlurRegion.h"
 
 class SkData;
 
@@ -59,6 +68,26 @@ class Texture;
 namespace skia {
 
 class BlurFilter;
+
+struct BlurCacheKey {
+    std::string displayId;
+    uint32_t uniqueLayerId;
+    uint32_t blurRadius;
+
+    bool operator==(const BlurCacheKey&) const = default;
+
+    struct Hash {
+        std::size_t operator()(const BlurCacheKey& key) const {
+            return android::hashCombine(key.displayId, key.uniqueLayerId, key.blurRadius);
+        }
+    };
+};
+
+struct CachedBlurData {
+    nsecs_t lastUpdateTimestamp;
+    sk_sp<SkImage> image;
+    SkRect blurRect;
+};
 
 class SkiaRenderEngine : public RenderEngine {
 public:
@@ -80,12 +109,30 @@ public:
     bool supportsProtectedContent() const override {
         return supportsProtectedContentImpl();
     }
+    bool isProtectedContextInTeardown() const override {
+        return isProtectedContextInTeardownImpl();
+    }
     void ensureContextsCreated();
 
 protected:
+    enum class DumpOptions : uint32_t {
+        // If no options are provided, then all information that would be expected in dumpsys should
+        // be dumped.
+        None = 0,
+
+        // High-level request that overly verbose info (e.g. available pipelines) should be omitted.
+        // If more specific options are enabled in addition to Succinct, then those more specific
+        // options should generally win (e.g. if detailed memory dumps are requested).
+        Succinct = 1 << 1,
+
+        ftl_last = Succinct
+    };
+
     // This is so backends can stop the generic rendering state first before cleaning up
     // backend-specific state. SkiaGpuContexts are invalid after invocation.
     void finishRenderingAndAbandonContexts();
+    void abandonProtectedContext();
+    void setRecoveredProtectedContext(std::unique_ptr<SkiaGpuContext> protectedContext);
 
     // Functions that a given backend (GLES, Vulkan) must implement
     using Contexts = std::pair<unique_ptr<SkiaGpuContext>, unique_ptr<SkiaGpuContext>>;
@@ -94,17 +141,30 @@ protected:
     virtual bool supportsForwardPixelKill() const { return false; }
     virtual bool supportsFastRotatedClipRRectAA() const { return true; }
     virtual bool useProtectedContextImpl(GrProtected isProtected) = 0;
-    virtual void waitFence(SkiaGpuContext* context, base::borrowed_fd fenceFd) = 0;
-    virtual base::unique_fd flushAndSubmit(SkiaGpuContext* context,
-                                           sk_sp<SkSurface> dstSurface) = 0;
-    virtual void appendBackendSpecificInfoToDump(std::string& result) = 0;
+    virtual void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                               const ftl::Flags<DrawingOptions> options) = 0;
+    virtual base::expected<base::unique_fd, status_t> flushAndSubmit(
+            SkiaGpuContext* context, const std::string& outputName,
+            const ftl::Flags<DrawingOptions> options) = 0;
+    virtual void appendBackendSpecificInfoToDump(std::string& result,
+                                                 ftl::Flags<DumpOptions> options) = 0;
 
     size_t getMaxTextureSize() const override final;
     size_t getMaxViewportDims() const override final;
+    void logStateForCrash() override;
     // TODO: b/293371537 - Return reference instead of pointer? (Cleanup)
     SkiaGpuContext* getActiveContext();
 
     bool isProtected() const { return mInProtectedContext; }
+    bool supportsProtectedContextRecovery() const override {
+        return mSupportsProtectedContextRecovery;
+    }
+    virtual bool isProtectedContextInTeardownImpl() const { return false; }
+    virtual void teardownProtectedContext() {};
+    virtual void recoverProtectedContext() {};
+    nsecs_t getProtectedContextLostTime() const;
+
+    void rdocCaptureNextFrame() override { mRenderDocCaptureNextFrame = true; }
 
     // Implements PersistentCache as a way to monitor what SkSL shaders Skia has
     // cached.
@@ -132,19 +192,45 @@ protected:
 
     RuntimeEffectManager mRuntimeEffectManager;
 
-    // Graphics context used for creating surfaces and submitting commands.
-    // Unlike mProtectedContext, mContext cannot be marked private because it
+    // Graphics contexts used for creating surfaces and submitting commands.
+    // These are both protected, rather than private, because they
     // occasionally needs to be referenced by subclasses (e.g. for Graphite's
     // precompilation).
     unique_ptr<SkiaGpuContext> mContext;
+    unique_ptr<SkiaGpuContext> mProtectedContext;
 
     BoxShadowUtils mBoxShadowUtils;
 
-    GrContextOptions::PersistentCache& persistentCache(const void* identity, ssize_t size);
+    GrContextOptions::PersistentCache& ganeshPersistentCache(const void* identity, ssize_t size);
+
+    // Define the options each context type has for managing its resource cache. By default, this
+    // is assigned to be the original behavior (kUponContextSwitch).
+    //
+    // Originally, purging at that point helped keep cache size in check. However, since then,
+    // RenderEngine has updated to alternate between contexts much more frequently (e.g. between
+    // frames). This means resources are often purged prematurely when they are still likely to be
+    // reused and that these resources must be recreated, which can be quite costly to performance.
+    //
+    // TODO(b/471228757): Eventually, have all backends agree on the cache management policy for
+    // both the protected and unprotected context. Remove any relevant intermediary structures that
+    // were necessary to initially enable GraphiteVkRenderEngine to define its own policies.
+    enum CacheManagementPolicy : uint8_t {
+        kUponContextSwitch = 0,
+        kClearStaleResourcesPostRender,
+        kOnlyWhenOverBudget // No RenderEngine action needed; handled by Skia
+    };
+    CacheManagementPolicy mUnprotectedCachePolicy = CacheManagementPolicy::kUponContextSwitch;
+    CacheManagementPolicy mProtectedCachePolicy = CacheManagementPolicy::kUponContextSwitch;
+
+    bool mSupportsProtectedContextRecovery = false;
+    std::atomic<nsecs_t> mProtectedContextLostTime = 0;
 
 private:
+    virtual SkiaBackend backend() const = 0;
+
     void mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer,
                                   bool isRenderable) override final;
+    void unmapExternalTextureBufferLocked(sp<GraphicBuffer>&& buffer) REQUIRES(mRenderingMutex);
     void unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) override final;
     bool canSkipPostRenderCleanup() const override final;
 
@@ -153,19 +239,29 @@ private:
     void initCanvas(SkCanvas* canvas, const DisplaySettings& display);
     void drawShadow(SkCanvas* canvas, const SkRRect& casterRRect,
                     const ShadowSettings& shadowSettings);
+    void drainOOPRBuffers(const std::vector<OoprLayer>& layers) override;
     void drawLayersInternal(const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
                             const DisplaySettings& display,
                             const std::vector<LayerSettings>& layers,
                             const std::shared_ptr<ExternalTexture>& buffer,
-                            base::unique_fd&& bufferFence) override final;
+                            base::unique_fd&& bufferFence,
+                            const ftl::Flags<DrawingOptions> options) override final;
     void tonemapAndDrawGainmapInternal(
             const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
             const std::shared_ptr<ExternalTexture>& hdr, base::borrowed_fd&& hdrFence,
             float hdrSdrRatio, ui::Dataspace dataspace, const std::shared_ptr<ExternalTexture>& sdr,
-            const std::shared_ptr<ExternalTexture>& gainmap) override final;
+            const std::shared_ptr<ExternalTexture>& gainmap,
+            const ftl::Flags<DrawingOptions> options) override final;
+
+    void waitFence(SkiaGpuContext* context, base::borrowed_fd fenceFd,
+                   const ftl::Flags<DrawingOptions> options);
 
     void dump(std::string& result) override final;
 
+    CacheManagementPolicy activeContextCachePolicy() const;
+
+    bool isBlurCacheValid(const BlurCacheKey& key, const SkRect& blurRect,
+                          const nsecs_t currentTime, const nsecs_t targetIntervalNs) const;
     // If requiresLinearEffect is true or the layer has a stretchEffect a new shader is returned.
     // Otherwise it returns the input shader.
     struct RuntimeEffectShaderParameters {
@@ -178,6 +274,8 @@ private:
         const ui::Dataspace outputDataSpace;
         const ui::Dataspace fakeOutputDataspace;
         const SkRect& imageBounds;
+        std::optional<skhdr::AdaptiveGlobalToneMap> agtm;
+        ftl::Flags<ColorSpaceOptions> colorSpaceOptions;
     };
     sk_sp<SkShader> createRuntimeEffectShader(const RuntimeEffectShaderParameters&);
 
@@ -215,12 +313,19 @@ private:
     // rendering that is potentially modified by multiple threads is guaranteed thread-safe.
     mutable std::mutex mRenderingMutex;
 
-    // Same as mContext, but for protected content (eg. DRM)
-    unique_ptr<SkiaGpuContext> mProtectedContext;
     bool mInProtectedContext = false;
+    std::chrono::milliseconds mProtectedContextRecoveryDuration = 0ms;
 
-    bool mInitializedDiskCache = false;
+    bool mInitializedGaneshDiskCache = false;
     SkSLCacheMonitor mSkSLCacheMonitor;
+
+    std::atomic<bool> mRenderDocCaptureNextFrame;
+    RenderDocUtils mRenderDoc;
+
+    // Persistent blur cache, which can be used to avoid generating blurs on every frame.
+    std::unordered_map<BlurCacheKey, CachedBlurData, BlurCacheKey::Hash> mPersistentBlurCache;
+
+    OoprRenderFuncs mOoprFuncs;
 };
 
 } // namespace skia

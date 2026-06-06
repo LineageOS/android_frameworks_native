@@ -1,0 +1,26 @@
+{
+  "extensions": [
+    {
+      "scope": "perfetto.protos.TrackEvent",
+      "ranges": [[2000, 2003], [2007, 2007], [2100, 2199]],
+      "allocations": [
+        {
+          "name": "unallocated",
+          "comment": ["Historical unused field inside main delegation block."],
+          "range": [2000, 2000]
+        },
+        {
+          "name": "frameworks_native",
+          "comment": ["Existing fw/native TrackEvent extensions"],
+          "ranges": [[2001, 2003], [2007, 2007]],
+          "proto": "frameworks/native/tracing/frameworks_native_track_event.proto"
+        },
+        {
+          "name": "unallocated",
+          "comment": ["Future fw/native extensions take from here."],
+          "range": [2100, 2199]
+        }
+      ]
+    }
+  ]
+}

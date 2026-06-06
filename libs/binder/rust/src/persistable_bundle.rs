@@ -16,13 +16,14 @@
 
 use crate::{
     binder::AsNative,
-    error::{status_result, StatusCode},
+    error::{StatusCode, status_result},
     impl_deserialize_for_unstructured_parcelable, impl_serialize_for_unstructured_parcelable,
     parcel::{BorrowedParcel, UnstructuredParcelable},
 };
 use binder_ndk_sys::{
-    APersistableBundle, APersistableBundle_delete, APersistableBundle_dup,
-    APersistableBundle_erase, APersistableBundle_getBoolean, APersistableBundle_getBooleanKeys,
+    APERSISTABLEBUNDLE_ALLOCATOR_FAILED, APERSISTABLEBUNDLE_KEY_NOT_FOUND, APersistableBundle,
+    APersistableBundle_delete, APersistableBundle_dup, APersistableBundle_erase,
+    APersistableBundle_getBoolean, APersistableBundle_getBooleanKeys,
     APersistableBundle_getBooleanVector, APersistableBundle_getBooleanVectorKeys,
     APersistableBundle_getDouble, APersistableBundle_getDoubleKeys,
     APersistableBundle_getDoubleVector, APersistableBundle_getDoubleVectorKeys,
@@ -38,11 +39,16 @@ use binder_ndk_sys::{
     APersistableBundle_putIntVector, APersistableBundle_putLong, APersistableBundle_putLongVector,
     APersistableBundle_putPersistableBundle, APersistableBundle_putString,
     APersistableBundle_putStringVector, APersistableBundle_readFromParcel, APersistableBundle_size,
-    APersistableBundle_writeToParcel, APERSISTABLEBUNDLE_ALLOCATOR_FAILED,
-    APERSISTABLEBUNDLE_KEY_NOT_FOUND,
+    APersistableBundle_writeToParcel,
 };
-use std::ffi::{c_char, c_void, CStr, CString, NulError};
-use std::ptr::{null_mut, slice_from_raw_parts_mut, NonNull};
+
+use alloc::boxed::Box;
+use alloc::ffi::{CString, NulError};
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::ffi::{CStr, c_char, c_void};
+use core::mem::size_of;
+use core::ptr::{NonNull, null_mut, slice_from_raw_parts_mut};
 use zerocopy::FromZeros;
 
 /// A mapping from string keys to values of various types.
@@ -484,7 +490,9 @@ impl PersistableBundle {
                     )
                 } {
                     APERSISTABLEBUNDLE_KEY_NOT_FOUND => {
-                        panic!("APersistableBundle_get*Vector failed to find key after first finding it");
+                        panic!(
+                            "APersistableBundle_get*Vector failed to find key after first finding it"
+                        );
                     }
                     APERSISTABLEBUNDLE_ALLOCATOR_FAILED => {
                         panic!("APersistableBundle_getStringVector failed to allocate string");

@@ -24,12 +24,13 @@
 #include <log/log.h>
 #include <renderengine/RenderEngine.h>
 
+#include <sys/stat.h>
+#include "../compat/SkiaGpuContext.h"
 #include "CommonPool.h"
 #include "SkCanvas.h"
 #include "SkRect.h"
 #include "SkTypeface.h"
 #include "include/docs/SkMultiPictureDocument.h"
-#include <sys/stat.h>
 
 namespace android {
 namespace renderengine {
@@ -45,7 +46,8 @@ SkiaCapture::~SkiaCapture() {
     mTimer.stop();
 }
 
-SkCanvas* SkiaCapture::tryCapture(SkSurface* surface) NO_THREAD_SAFETY_ANALYSIS {
+SkCanvas* SkiaCapture::tryCapture(SkSurface* surface,
+                                  SkiaGpuContext* context) NO_THREAD_SAFETY_ANALYSIS {
     SFTRACE_CALL();
 
     // If we are not running yet, set up.
@@ -54,7 +56,7 @@ SkCanvas* SkiaCapture::tryCapture(SkSurface* surface) NO_THREAD_SAFETY_ANALYSIS 
                 base::GetIntProperty(PROPERTY_DEBUG_RENDERENGINE_CAPTURE_SKIA_MS, 0));
         // Set up the multi-frame capture. If we fail to set it up, then just return canvas.
         // If interval is 0, return surface.
-        if (CC_LIKELY(mTimerInterval == 0ms || !setupMultiFrameCapture())) {
+        if (CC_LIKELY(mTimerInterval == 0ms || !setupMultiFrameCapture(context))) {
             return surface->getCanvas();
         }
         // Start the new timer. When timer expires, write to file.
@@ -166,7 +168,7 @@ void SkiaCapture::writeToFile() {
     mCaptureRunning = false;
 }
 
-bool SkiaCapture::setupMultiFrameCapture() {
+bool SkiaCapture::setupMultiFrameCapture(SkiaGpuContext* context) {
     SFTRACE_CALL();
     ALOGD("Set up multi-frame capture, ms = %llu", mTimerInterval.count());
     base::SetProperty(PROPERTY_DEBUG_RENDERENGINE_CAPTURE_FILENAME, "");
@@ -182,10 +184,13 @@ bool SkiaCapture::setupMultiFrameCapture() {
     if (stream->isValid()) {
         mOpenMultiPicStream = std::move(stream);
         mSerialContext.reset(new SkSharingSerialContext());
+        if (context) {
+            context->setupForCapture(*mSerialContext);
+        }
         SkSerialProcs procs;
-        procs.fImageProc = SkSharingSerialContext::serializeImage;
+        procs.fImageProc = SkSharingContext::serializeImage;
         procs.fImageCtx = mSerialContext.get();
-        procs.fTypefaceProc = [](SkTypeface* tf, void* ctx) {
+        procs.fTypefaceProc = [](SkTypeface* tf, void* ctx) -> SkSerialReturnType {
             return tf->serialize(SkTypeface::SerializeBehavior::kDoIncludeData);
         };
         // SkDocuments don't take ownership of the streams they write.

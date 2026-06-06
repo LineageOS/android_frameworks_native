@@ -23,9 +23,10 @@
 #include <math/half.h>
 #include <sys/mman.h>
 #include <ui/ColorSpace.h>
+#include <ui/HdrRenderTypeUtils.h>
 
+#include <renderengine/ColorSpaces.h>
 #include "RuntimeEffectManager.h"
-#include "skia/ColorSpaces.h"
 
 using aidl::android::hardware::graphics::composer3::LutProperties;
 
@@ -65,7 +66,7 @@ const SkString kEffectSource_LutEffect(R"(
                 linear = linear * gain;
             // CIE_Y
             } else if (key == 2) {
-                float y = dot(linear, luminanceCoefficients) / 3.0;
+                float y = dot(linear, luminanceCoefficients);
                 float index = y * float(size - 1);
                 float gain = lut.eval(vec2(index, 0.0) + 0.5).r;
                 linear = linear * gain;
@@ -161,27 +162,6 @@ static ColorSpace toColorSpace(ui::Dataspace dataspace) {
     }
 }
 
-static float computeHlgScale() {
-    static constexpr auto input = 0.7498773651;
-    static constexpr auto a = 0.17883277;
-    static constexpr auto b = 1 - 4 * a;
-    const static auto c = 0.5 - a * std::log(4 * a);
-    // Returns about 265 nits -- After the typical HLG OOTF this would map to 203 nits under ideal
-    // conditions.
-    return (exp((input - c) / a) + b) / 12;
-}
-
-static float computePqScale() {
-    static constexpr auto input = 0.58068888104;
-    static constexpr auto m1 = 0.1593017578125;
-    static constexpr auto m2 = 78.84375;
-    static constexpr auto c1 = 0.8359375;
-    static constexpr auto c2 = 18.8515625;
-    static constexpr auto c3 = 18.6875;
-    // This should essetially return 203 nits
-    return pow((pow(input, 1 / m2) - c1) / (c2 - c3 * pow(input, 1 / m2)), 1 / m1);
-}
-
 LutShader::LutShader(RuntimeEffectManager& effectManager) {
     mEffect = effectManager.mKnownEffects[kLutEffect];
 }
@@ -250,17 +230,7 @@ sk_sp<SkShader> LutShader::generateLutShader(sk_sp<SkShader> input,
                                             ? SkSamplingOptions(SkFilterMode::kLinear)
                                             : SkSamplingOptions());
 
-    float normalizeScalar = 1.0;
-    switch (srcDataspace & HAL_DATASPACE_TRANSFER_MASK) {
-        case HAL_DATASPACE_TRANSFER_HLG:
-            normalizeScalar = computeHlgScale();
-            break;
-        case HAL_DATASPACE_TRANSFER_ST2084:
-            normalizeScalar = computePqScale();
-            break;
-        default:
-            normalizeScalar = 1.0;
-    }
+    float normalizeScalar = getSdrRelativeScaleFactor(srcDataspace);
     const int uSize = static_cast<int>(size); // the size per dimension
     const int uKey = static_cast<int>(samplingKey);
     const int uDimension = static_cast<int>(dimension);
@@ -272,7 +242,7 @@ sk_sp<SkShader> LutShader::generateLutShader(sk_sp<SkShader> input,
         mBuilder->uniform("luminanceCoefficients") =
                 SkV3{toXYZMatrix[0][1], toXYZMatrix[1][1], toXYZMatrix[2][1]};
     } else {
-        mBuilder->uniform("luminanceCoefficients") = SkV3{1.f, 1.f, 1.f};
+        mBuilder->uniform("luminanceCoefficients") = SkV3{1.f / 3.f, 1.f / 3.f, 1.f / 3.f};
     }
     mBuilder->uniform("size") = uSize;
     mBuilder->uniform("key") = uKey;
@@ -281,7 +251,8 @@ sk_sp<SkShader> LutShader::generateLutShader(sk_sp<SkShader> input,
 
     // de-gamma the image without changing the primaries
     return mBuilder->makeShader()->makeWithWorkingColorSpace(
-            toSkColorSpace(srcDataspace)->makeLinearGamma());
+            renderengine::toSkColorSpace(srcDataspace, renderengine::ColorSpaceOptions::None)
+                    ->makeLinearGamma());
 }
 
 sk_sp<SkShader> LutShader::lutShader(sk_sp<SkShader>& input,
