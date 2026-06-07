@@ -511,6 +511,10 @@ std::ostream& operator<<(std::ostream& out, const RequestedLayerState& obj) {
 
     if (obj.dropInputMode != gui::DropInputMode::NONE)
         out << " dropInputMode=" << static_cast<uint32_t>(obj.dropInputMode);
+
+    out << " alpha=" << static_cast<float>(obj.color.a);
+    out << " opaque=" << ((obj.flags & layer_state_t::eLayerOpaque) ? 1 : 0);
+
     return out;
 }
 
