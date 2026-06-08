@@ -2057,9 +2057,12 @@ void SkiaRenderEngine::dump(std::string& result) {
     StringAppendF(&result, "\n");
 }
 
-void SkiaRenderEngine::drainOOPRBuffers(const std::vector<OoprLayer>& layers) {
+std::future<void> SkiaRenderEngine::drainOOPRBuffers(const std::vector<OoprLayer>& layers) {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
     drainOoprLayers(layers, mOoprFuncs);
+    std::promise<void> promise;
+    promise.set_value();
+    return promise.get_future();
 }
 
 } // namespace skia

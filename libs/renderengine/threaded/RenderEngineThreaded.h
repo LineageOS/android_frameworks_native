@@ -53,7 +53,7 @@ public:
     bool isProtectedContextInTeardown() const override;
     void cleanupPostRender() override;
 
-    void drainOOPRBuffers(const std::vector<OoprLayer>& layers) override;
+    std::future<void> drainOOPRBuffers(const std::vector<OoprLayer>& layers) override;
 
     ftl::Future<FenceResult> drawLayers(
             const DisplaySettings& display, const std::vector<LayerSettings>& layers,
