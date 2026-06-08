@@ -24,7 +24,7 @@ use android_hardware_usb_auth::aidl::android::hardware::usb::UsbAuthorizationSys
 use log::{debug, error};
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tokio::sync::mpsc::Sender;
 
 /// Handles all authorization activity for the system.
@@ -51,29 +51,33 @@ impl Authorizer {
     }
 
     /// Queues authorizing/deauthorizing a device by writing to its 'authorized' sysfs node.
-    pub fn authorize_device_via_sysfs(&self, syspath: &str, authorize: bool) {
-        let path = Path::new(syspath).join("authorized");
-
+    pub fn authorize_device_via_sysfs(
+        &self,
+        device: UsbAuthDeviceInfo,
+        action: Action,
+        state: UsbAuthorizationSystemState,
+    ) {
         if self.flag_async_io {
-            debug!("Queue AuthorizeDeviceViaSysfs for device {} with level {}", syspath, authorize);
+            debug!(
+                "Queue AuthorizeDeviceViaSysfs for device {} with {:?} at {:?}",
+                device.syspath, &action, &state
+            );
             let tx = self.tx.clone();
             tokio::spawn(async move {
-                let _ = tx.send(IoAction::AuthorizeViaSysfs(path, authorize)).await;
+                let _ = tx.send(IoAction::AuthorizeViaSysfs(device, action, state)).await;
             });
         } else {
-            Self::do_authorize_device_io(path, authorize);
+            Self::do_authorize_device_io(device, action);
         }
     }
 
     /// Authorizes or deauthorizes a device by writing to its 'authorized' sysfs node.
     ///
     /// This needs to be done in a separate IO handler to avoid locking up all processing.
-    pub fn do_authorize_device_io(syspath: PathBuf, authorize: bool) {
-        debug!(
-            "AuthorizeDeviceViaSysfs called for device {} with level {}",
-            syspath.display(),
-            authorize
-        );
+    pub fn do_authorize_device_io(device: UsbAuthDeviceInfo, action: Action) {
+        let syspath = Path::new(&device.syspath).join("authorized");
+        let authorize = action == Action::Allow;
+        debug!("do_authorize_device_io called for device {} with {}", syspath.display(), authorize);
 
         if !syspath.exists() {
             error!("Authorization path does not exist: {}", syspath.display());
@@ -109,11 +113,10 @@ impl Authorizer {
                         // In the case of Defer, we will keep denying it until it is approved (as
                         // devices should be DENIED_AND_DEFERRED).
                         Action::Allow | Action::Defer | Action::Deny | Action::Remove => {
-                            let authorize = rule.action == Action::Allow;
-
                             self.authorize_device_via_sysfs(
-                                &device_with_state.info.syspath,
-                                authorize,
+                                device_with_state.info.clone(),
+                                rule.action.clone(),
+                                state,
                             );
                         }
 
@@ -134,8 +137,11 @@ impl Authorizer {
             Action::Deny
         };
 
-        let authorize = default_action == Action::Allow;
-        self.authorize_device_via_sysfs(&device_with_state.info.syspath, authorize);
+        self.authorize_device_via_sysfs(
+            device_with_state.info.clone(),
+            default_action.clone(),
+            state,
+        );
 
         default_action
     }

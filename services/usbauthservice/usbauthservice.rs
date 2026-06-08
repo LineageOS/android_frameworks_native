@@ -285,6 +285,7 @@ mod tests {
         let device = Device::with_root_and_syspath(mock_sys.path(), &device_path).unwrap();
 
         handle_add_device(&device, manager.clone(), true, &tx).await;
+        tokio::task::yield_now().await;
 
         let locked_manager = manager.lock().unwrap();
         assert_eq!(locked_manager.processed_devices().len(), 1);
@@ -312,6 +313,7 @@ mod tests {
         let device = Device::with_root_and_syspath(mock_sys.path(), &device_path).unwrap();
 
         handle_add_device(&device, manager.clone(), true, &tx).await;
+        tokio::task::yield_now().await;
 
         let locked_manager = manager.lock().unwrap();
         assert_eq!(locked_manager.processed_devices().len(), 1);
@@ -339,6 +341,7 @@ mod tests {
         let device = Device::with_root_and_syspath(mock_sys.path(), &device_path).unwrap();
 
         handle_add_device(&device, manager.clone(), true, &tx).await;
+        tokio::task::yield_now().await;
 
         let locked_manager = manager.lock().unwrap();
         assert_eq!(locked_manager.processed_devices().len(), 0);
@@ -366,6 +369,7 @@ mod tests {
         let device = Device::with_root_and_syspath(mock_sys.path(), &device_path).unwrap();
 
         handle_add_device(&device, manager.clone(), true, &tx).await;
+        tokio::task::yield_now().await;
 
         let locked_manager = manager.lock().unwrap();
         assert_eq!(locked_manager.processed_devices().len(), 0);
@@ -393,6 +397,7 @@ mod tests {
 
         // Add the device
         handle_add_device(&device, manager.clone(), true, &tx).await;
+        tokio::task::yield_now().await;
         {
             let locked_manager = manager.lock().unwrap();
             assert_eq!(locked_manager.processed_devices().len(), 1);
