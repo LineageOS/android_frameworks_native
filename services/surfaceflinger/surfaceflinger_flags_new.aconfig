@@ -284,7 +284,7 @@ flag {
   name: "graphite_renderengine_preview2_rollout"
   namespace: "core_graphics"
   description: "Second wave R/W flag to enable Skia's Graphite Vulkan backend in RenderEngine, if the device-specific debug.renderengine.graphite_preview2_optin sysprop also is set to true."
-  bug: "293371537"
+  bug: "520020956"
 } # graphite_renderengine_preview2_rollout
 
 flag {
