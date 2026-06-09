@@ -132,6 +132,21 @@ void PointerChoreographer::notifyWindowInfos(const NotifyWindowInfosArgs& args) 
 }
 
 void PointerChoreographer::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
+    PointerDisplayChange pointerDisplayChange;
+    { // acquire lock
+        std::scoped_lock _l(mLock);
+        mTopology = args.topologyGraph;
+
+        // make primary display default mouse display, if it was not set or
+        // the existing display was removed
+        if (mCurrentMouseDisplayId == ui::LogicalDisplayId::INVALID ||
+            mTopology.graph.find(mCurrentMouseDisplayId) == mTopology.graph.end()) {
+            mCurrentMouseDisplayId = mTopology.primaryDisplayId;
+            pointerDisplayChange = updatePointerControllersLocked();
+        }
+    } // release lock
+
+    notifyPointerDisplayChange(pointerDisplayChange, mPolicy);
     mNextListener.notify(std::move(args));
 }
 
@@ -577,24 +592,6 @@ void PointerChoreographer::notifyPointerCaptureChanged(
         }
     }
     mNextListener.notify(args);
-}
-
-void PointerChoreographer::setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph) {
-    PointerDisplayChange pointerDisplayChange;
-    { // acquire lock
-        std::scoped_lock _l(mLock);
-        mTopology = displayTopologyGraph;
-
-        // make primary display default mouse display, if it was not set or
-        // the existing display was removed
-        if (mCurrentMouseDisplayId == ui::LogicalDisplayId::INVALID ||
-            mTopology.graph.find(mCurrentMouseDisplayId) == mTopology.graph.end()) {
-            mCurrentMouseDisplayId = mTopology.primaryDisplayId;
-            pointerDisplayChange = updatePointerControllersLocked();
-        }
-    } // release lock
-
-    notifyPointerDisplayChange(pointerDisplayChange, mPolicy);
 }
 
 void PointerChoreographer::dump(std::string& dump) {

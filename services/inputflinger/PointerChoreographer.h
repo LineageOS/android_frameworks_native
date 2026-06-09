@@ -109,11 +109,6 @@ public:
      */
     virtual void setFocusedDisplay(ui::LogicalDisplayId displayId) = 0;
 
-    /*
-     * Used by InputManager to notify changes in the DisplayTopology
-     */
-    virtual void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph) = 0;
-
     /**
      * This method may be called on any thread (usually by the input manager on a binder thread).
      */
@@ -143,7 +138,6 @@ public:
                         ui::LogicalDisplayId displayId, DeviceId deviceId) override;
     void setPointerIconVisibility(ui::LogicalDisplayId displayId, bool visible) override;
     void setFocusedDisplay(ui::LogicalDisplayId displayId) override;
-    void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph);
     void setAccessibilityPointerMotionFilterEnabled(bool enabled) override;
 
     void notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs& args) override;
@@ -203,7 +197,7 @@ private:
                                                    const vec2& delta) REQUIRES(mLock);
 
     /* Topology is initialized with default-constructed value, which is an empty topology. Till we
-     * receive setDisplayTopology call.
+     * receive notifyDisplayTopology call.
      * Meanwhile Choreographer will treat every display as independent disconnected display.
      */
     DisplayTopologyGraph mTopology GUARDED_BY(mLock);

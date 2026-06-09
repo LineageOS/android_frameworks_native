@@ -4763,7 +4763,21 @@ void InputDispatcher::notifyWindowInfos(const NotifyWindowInfosArgs& args) {
 }
 
 void InputDispatcher::notifyDisplayTopology(NotifyDisplayTopologyArgs&& args) {
-    // TODO(b/512872501): Replace setDisplayTopology with this.
+    std::scoped_lock _l(mLock);
+
+    if (input_flags::cancel_touches_on_topology_change()) {
+        std::vector<ui::LogicalDisplayId> displaysToCancel = mWindowInfos.getDisplaysInTopology();
+        ScopedSyntheticEventTracer traceContext(mTracer);
+        for (ui::LogicalDisplayId displayId : displaysToCancel) {
+            CancellationOptions options(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
+                                        "display topology changed", traceContext.getTracker());
+            options.displayId = displayId;
+            synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
+        }
+        cancelDragOnDisplaysLocked(displaysToCancel);
+    }
+
+    mWindowInfos.setDisplayTopology(std::move(args.topologyGraph));
 }
 
 void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
@@ -7790,25 +7804,6 @@ void InputDispatcher::setInputMethodConnectionIsActive(bool isActive) {
     if (mTracer) {
         mTracer->setInputMethodConnectionIsActive(isActive);
     }
-}
-
-void InputDispatcher::setDisplayTopology(
-        const android::DisplayTopologyGraph& displayTopologyGraph) {
-    std::scoped_lock _l(mLock);
-
-    if (input_flags::cancel_touches_on_topology_change()) {
-        std::vector<ui::LogicalDisplayId> displaysToCancel = mWindowInfos.getDisplaysInTopology();
-        ScopedSyntheticEventTracer traceContext(mTracer);
-        for (ui::LogicalDisplayId displayId : displaysToCancel) {
-            CancellationOptions options(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
-                                        "display topology changed", traceContext.getTracker());
-            options.displayId = displayId;
-            synthesizeCancellationEventsForAllConnectionsLocked(std::move(options));
-        }
-        cancelDragOnDisplaysLocked(displaysToCancel);
-    }
-
-    mWindowInfos.setDisplayTopology(displayTopologyGraph);
 }
 
 InputDispatcher::ConnectionManager::ConnectionManager(const sp<android::Looper>& looper)

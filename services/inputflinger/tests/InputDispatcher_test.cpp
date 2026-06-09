@@ -89,6 +89,9 @@ static constexpr DeviceId SECOND_DEVICE_ID = 2;
 constexpr ui::LogicalDisplayId DISPLAY_ID = ui::LogicalDisplayId::DEFAULT;
 constexpr ui::LogicalDisplayId SECOND_DISPLAY_ID = ui::LogicalDisplayId{1};
 
+// An arbitrary display-topology id.
+static constexpr int32_t ARBITRARY_DISPLAY_TOPOLOGY_ID = 1;
+
 // Ensure common actions are interchangeable between keys and motions for convenience.
 static_assert(AMOTION_EVENT_ACTION_DOWN == AKEY_EVENT_ACTION_DOWN);
 static_assert(AMOTION_EVENT_ACTION_UP == AKEY_EVENT_ACTION_UP);
@@ -16525,7 +16528,8 @@ protected:
 
         InputDispatcherDragTests::SetUp();
 
-        mDispatcher->setDisplayTopology(mTopology);
+        mDispatcher->notifyDisplayTopology(
+                NotifyDisplayTopologyArgs{0, systemTime(SYSTEM_TIME_MONOTONIC), mTopology});
     }
 
     void setSingleDisplayTopology(ui::LogicalDisplayId displayId) {
@@ -16537,7 +16541,8 @@ protected:
                                                 .density = ACONFIGURATION_DENSITY_MEDIUM,
                                                 .boundsInGlobalDp = FloatRect(0, 0, 500, 500)}}})
                         .value();
-        mDispatcher->setDisplayTopology(newTopology);
+        mDispatcher->notifyDisplayTopology(
+                NotifyDisplayTopologyArgs{0, systemTime(SYSTEM_TIME_MONOTONIC), newTopology});
     }
 };
 
@@ -16945,7 +16950,8 @@ TEST_P(InputDispatcherCrossDisplayGestureTestFixture, InputDispatcherCrossDispla
             pxToDp(isDestinationDisplayRotated ? DISPLAY_WIDTH : DISPLAY_HEIGHT,
                    destinationDisplayDensity);
 
-    mDispatcher->setDisplayTopology(
+    mDispatcher->notifyDisplayTopology(NotifyDisplayTopologyArgs{
+            0, systemTime(SYSTEM_TIME_MONOTONIC),
             DisplayTopologyGraph::create(
                     /*primaryDisplayId=*/DISPLAY_ID,
                     /*graph=*/
@@ -16964,7 +16970,7 @@ TEST_P(InputDispatcherCrossDisplayGestureTestFixture, InputDispatcherCrossDispla
                        .density = destinationDisplayDensity,
                        .boundsInGlobalDp = FloatRect(0, 0, destinationDisplayLogicalWidthDp,
                                                      destinationDisplayLogicalHeightDp)}}})
-                    .value());
+                    .value()});
 
     // pointer-down
     mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_MOUSE)

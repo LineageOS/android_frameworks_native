@@ -44,6 +44,9 @@ struct Visitor : V... {
 template <typename... V>
 Visitor(V...) -> Visitor<V...>;
 
+// An arbitrary display-topology id.
+static constexpr int32_t ARBITRARY_DISPLAY_TOPOLOGY_ID = 1;
+
 constexpr int32_t DEVICE_ID = 3;
 constexpr int32_t SECOND_DEVICE_ID = DEVICE_ID + 1;
 constexpr int32_t THIRD_DEVICE_ID = SECOND_DEVICE_ID + 1;
@@ -126,14 +129,17 @@ protected:
     }
 
     void setTopologyWithSingleDisplay(ui::LogicalDisplayId displayId) {
-        mChoreographer.setDisplayTopology(
-                DisplayTopologyGraph::create(/*primaryDisplayId=*/displayId,
-                    /*topologyGraph=*/
-                    {{displayId,
-                    {{},
-                    DENSITY_MEDIUM,
-                    FloatRect(0, 0, 500, 500)}}})
-                .value());
+        mChoreographer.notifyDisplayTopology(
+                NotifyDisplayTopologyArgs{ARBITRARY_DISPLAY_TOPOLOGY_ID,
+                                          systemTime(SYSTEM_TIME_MONOTONIC),
+                                          DisplayTopologyGraph::
+                                                  create(/*primaryDisplayId=*/displayId,
+                                                         /*topologyGraph=*/
+                                                         {{displayId,
+                                                           {{},
+                                                            DENSITY_MEDIUM,
+                                                            FloatRect(0, 0, 500, 500)}}})
+                                                          .value()});
     }
 
     std::shared_ptr<FakePointerController> assertPointerControllerCreated(
@@ -2990,7 +2996,9 @@ TEST_P(PointerChoreographerDisplayTopologyCursorTestFixture,
                  destinationDisplay, destinationPosition] = GetParam();
 
     mChoreographer.setDisplayViewports(mViewports);
-    mChoreographer.setDisplayTopology(mTopology);
+    mChoreographer.notifyDisplayTopology(
+            NotifyDisplayTopologyArgs{ARBITRARY_DISPLAY_TOPOLOGY_ID,
+                                      systemTime(SYSTEM_TIME_MONOTONIC), mTopology});
 
     mChoreographer.notifyInputDevicesChanged(
             {/*id=*/0, {generateTestDeviceInfo(DEVICE_ID, device, ui::LogicalDisplayId::INVALID)}});
@@ -3165,8 +3173,12 @@ protected:
             previousDisplay = adjacentDisplayId;
         }
 
-        mChoreographer.setDisplayTopology(
-                DisplayTopologyGraph::create(primaryDisplayId, std::move(topologyGraph)).value());
+        mChoreographer.notifyDisplayTopology(
+                NotifyDisplayTopologyArgs{ARBITRARY_DISPLAY_TOPOLOGY_ID,
+                                          systemTime(SYSTEM_TIME_MONOTONIC),
+                                          DisplayTopologyGraph::create(primaryDisplayId,
+                                                                       std::move(topologyGraph))
+                                                  .value()});
     }
 };
 

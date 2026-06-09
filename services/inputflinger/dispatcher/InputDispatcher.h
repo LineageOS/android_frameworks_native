@@ -171,8 +171,6 @@ public:
 
     void setInputMethodConnectionIsActive(bool isActive) override;
 
-    void setDisplayTopology(const DisplayTopologyGraph& displayTopologyGraph) override;
-
     void setNonInteractiveDisplays(const std::flat_set<ui::LogicalDisplayId>& displayIds) override;
 
 private:
