@@ -53,6 +53,7 @@ public:
         int64_t cpuUsageStartTimeNanos;
         String16 interfaceDescriptor;
         String16 aidlMethodName;
+        size_t parcelSize;
         uint32_t code;
         uid_t callingUid;
         BinderObserverConfig::TrackingInfo trackingInfo;
@@ -66,8 +67,8 @@ public:
     __attribute__((noinline))
     CallInfo onBeginTransaction(BBinder* binder, uint32_t code, uid_t callingUid,
                                 const Parcel& data);
-    __attribute__((noinline))
-    void onEndTransaction(std::shared_ptr<BinderStatsSpscQueue>& queue, const CallInfo& callInfo);
+    __attribute__((noinline)) void onEndTransaction(std::shared_ptr<BinderStatsSpscQueue>& queue,
+                                                    const CallInfo& callInfo);
 
 private:
     // Add stats to the local queue, flush if queue is full.

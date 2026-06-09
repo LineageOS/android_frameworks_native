@@ -111,6 +111,7 @@ struct BinderCallData {
     int64_t cpuTimeNanos;
     String16 interfaceDescriptor;
     String16 aidlMethodName;
+    size_t parcelSize;
     uint32_t transactionCode;
     uint32_t senderUid;
     uint8_t processState;
