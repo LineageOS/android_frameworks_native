@@ -206,3 +206,9 @@ flag {
   bug: "483131211"
 } # use_remote_blast_buffer_queue
 
+flag {
+  name: "bigger_imagereader"
+  namespace: "core_graphics"
+  description: "Allows ImageReaders to acquire more than 64 buffers"
+  bug: "427793752"
+} # bigger_imagereader
