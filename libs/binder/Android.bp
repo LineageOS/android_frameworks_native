@@ -268,7 +268,6 @@ cc_defaults {
     host_supported: true,
 
     defaults: [
-        "libbinder_bpbinder_decstrong_last_flag_default",
         "libbinder_defer_bc_request_freeze_notification_flag_default",
     ],
 
@@ -536,14 +535,6 @@ cc_library_shared {
         "trusty/TrustyStatus.cpp",
         "trusty/socket.cpp",
     ],
-}
-
-cc_defaults {
-    name: "libbinder_bpbinder_decstrong_last_flag_default",
-    cflags: select(release_flag("RELEASE_LIBBINDER_BPBINDER_DECSTRONG_LAST"), {
-        true: ["-DLIBBINDER_BPBINDER_DECSTRONG_LAST"],
-        default: [],
-    }),
 }
 
 cc_defaults {
