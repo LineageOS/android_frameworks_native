@@ -85,8 +85,8 @@ public:
      *
      * If this is called, 'shutdown' on this session must also be called.
      * Otherwise, a threadpool will leak.
-     *
-     * TODO(b/189955605): start these lazily - currently all are started
+     * Currently, all incoming threads are started eagerly rather than lazily.
+     * See b/189955605 for context.
      */
     LIBBINDER_EXPORTED void setMaxIncomingThreads(size_t threads);
     LIBBINDER_EXPORTED size_t getMaxIncomingThreads();
