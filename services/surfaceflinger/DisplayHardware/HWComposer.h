@@ -187,7 +187,7 @@ public:
     virtual sp<Fence> getPresentFence(HalDisplayId) const = 0;
     virtual nsecs_t getPresentTimestamp(PhysicalDisplayId) const = 0;
 
-    // Get last release fence for the given layer
+    // Get last release fence for the prior buffer on the given layer
     virtual sp<Fence> getLayerReleaseFence(HalDisplayId, HWC2::Layer*) const = 0;
 
     // Set the output buffer and acquire fence for a virtual display.
