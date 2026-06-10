@@ -478,10 +478,9 @@ void UnwantedInteractionBlocker::dump(std::string& dump) {
     dump += "UnwantedInteractionBlocker:\n";
     dump += "  mPreferStylusOverTouchBlocker:\n";
     dump += addLinePrefix(mPreferStylusOverTouchBlocker.dump(), "    ");
-    dump += StringPrintf("  mEnablePalmRejection: %s\n",
-                         std::to_string(mEnablePalmRejection).c_str());
-    dump += StringPrintf("  isPalmRejectionEnabled (flag value): %s\n",
-                         std::to_string(isPalmRejectionEnabled()).c_str());
+    dump += "  mEnablePalmRejection: " + constToString(mEnablePalmRejection) + "\n";
+    dump += "  isPalmRejectionEnabled (flag value): " + constToString(isPalmRejectionEnabled()) +
+            "\n";
     dump += mPalmRejectors.empty() ? "  mPalmRejectors: None\n" : "  mPalmRejectors:\n";
     for (const auto& [deviceId, palmRejector] : mPalmRejectors) {
         dump += StringPrintf("    deviceId = %" PRId32 ":\n", deviceId);

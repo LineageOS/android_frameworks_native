@@ -15,22 +15,18 @@
  */
 
 #include "DragState.h"
-#include <android-base/stringprintf.h>
-
-using android::base::StringPrintf;
+#include <input/PrintTools.h>
 
 namespace android::inputdispatcher {
 
-void DragState::dump(std::string& dump, const char* prefix) {
-    dump += prefix + StringPrintf("Drag Window: %s\n", dragWindow->getName().c_str());
+void DragState::dump(std::string& dump, const std::string& prefix) {
+    dump += prefix + "Drag Window: " + dragWindow->getName() + "\n";
     if (dragHoverWindowHandle) {
-        dump += prefix +
-                StringPrintf("Drag Hover Window: %s\n", dragHoverWindowHandle->getName().c_str());
+        dump += prefix + "Drag Hover Window: " + dragHoverWindowHandle->getName() + "\n";
     }
-    dump += prefix + StringPrintf("isStartDrag: %s\n", isStartDrag ? "true" : "false");
-    dump += prefix +
-            StringPrintf("isStylusButtonDownAtStart: %s\n",
-                         isStylusButtonDownAtStart ? "true" : "false");
+    dump += prefix + "isStartDrag: " + constToString(isStartDrag) + "\n";
+    dump += prefix + "isStylusButtonDownAtStart: " + constToString(isStylusButtonDownAtStart) +
+            "\n";
 }
 
 } // namespace android::inputdispatcher

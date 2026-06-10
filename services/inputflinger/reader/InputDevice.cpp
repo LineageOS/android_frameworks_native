@@ -27,6 +27,7 @@
 #include <com_android_input_flags.h>
 #include <ftl/flags.h>
 #include <input/Input.h>
+#include <input/PrintTools.h>
 
 #include "CursorInputMapper.h"
 #include "ExternalStylusInputMapper.h"
@@ -170,34 +171,25 @@ void InputDevice::dump(std::string& dump, const std::string& eventHubDevStr) {
 
     dump += StringPrintf(INDENT "Device %d: %s\n", deviceInfo.getId(),
                          deviceInfo.getDisplayName().c_str());
-    dump += StringPrintf(INDENT "%s", eventHubDevStr.c_str());
+    dump += INDENT + eventHubDevStr;
     dump += StringPrintf(INDENT2 "Generation: %d\n", mGeneration);
-    dump += StringPrintf(INDENT2 "IsExternal: %s\n", toString(mIsExternal));
-    dump += StringPrintf(INDENT2 "IsVirtualDevice: %s\n", toString(mIsVirtualDevice));
-    dump += StringPrintf(INDENT2 "IsWaking: %s\n", toString(mIsWaking));
-    dump += StringPrintf(INDENT2 "AssociatedDisplayPort: ");
+    dump += INDENT2 "IsExternal: " + constToString(mIsExternal) + "\n";
+    dump += INDENT2 "IsVirtualDevice: " + constToString(mIsVirtualDevice) + "\n";
+    dump += INDENT2 "IsWaking: " + constToString(mIsWaking) + "\n";
+    dump += INDENT2 "AssociatedDisplayPort: ";
     if (mAssociatedDisplayPort) {
         dump += StringPrintf("%" PRIu8 "\n", *mAssociatedDisplayPort);
     } else {
         dump += "<none>\n";
     }
-    dump += StringPrintf(INDENT2 "AssociatedDisplayUniqueIdByPort: ");
-    if (mAssociatedDisplayUniqueIdByPort) {
-        dump += StringPrintf("%s\n", mAssociatedDisplayUniqueIdByPort->c_str());
-    } else {
-        dump += "<none>\n";
-    }
-    dump += StringPrintf(INDENT2 "AssociatedDisplayUniqueIdByDescriptor: ");
-    if (mAssociatedDisplayUniqueIdByDescriptor) {
-        dump += StringPrintf("%s\n", mAssociatedDisplayUniqueIdByDescriptor->c_str());
-    } else {
-        dump += "<none>\n";
-    }
-    dump += StringPrintf(INDENT2 "SysfsRootPath:     %s\n",
-                         mSysfsRootPath.empty() ? "<none>" : mSysfsRootPath.c_str());
-    dump += StringPrintf(INDENT2 "HasMic:     %s\n", toString(mHasMic));
-    dump += StringPrintf(INDENT2 "Sources: %s\n",
-                         inputEventSourceToString(deviceInfo.getSources()).c_str());
+    dump += INDENT2 "AssociatedDisplayUniqueIdByPort: " +
+            mAssociatedDisplayUniqueIdByPort.value_or("<none>") + "\n";
+    dump += INDENT2 "AssociatedDisplayUniqueIdByDescriptor: " +
+            mAssociatedDisplayUniqueIdByDescriptor.value_or("<none>") + "\n";
+    dump += INDENT2 "SysfsRootPath:     " +
+            (mSysfsRootPath.empty() ? "<none>" : mSysfsRootPath.string()) + "\n";
+    dump += INDENT2 "HasMic:     " + constToString(mHasMic) + "\n";
+    dump += INDENT2 "Sources: " + inputEventSourceToString(deviceInfo.getSources()) + "\n";
     dump += StringPrintf(INDENT2 "KeyboardType: %d\n", deviceInfo.getKeyboardType());
     dump += StringPrintf(INDENT2 "ControllerNum: %d\n", deviceInfo.getControllerNumber());
 

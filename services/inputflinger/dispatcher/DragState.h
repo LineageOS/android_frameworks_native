@@ -29,7 +29,7 @@ struct DragState {
     DragState(const sp<android::gui::WindowInfoHandle>& windowHandle, DeviceId deviceId,
               int32_t pointerId)
           : dragWindow(windowHandle), deviceId(deviceId), pointerId(pointerId) {}
-    void dump(std::string& dump, const char* prefix = "");
+    void dump(std::string& dump, const std::string& prefix = "");
 
     // The window being dragged.
     const sp<android::gui::WindowInfoHandle> dragWindow;

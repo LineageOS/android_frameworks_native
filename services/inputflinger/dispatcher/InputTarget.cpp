@@ -17,14 +17,11 @@
 #include "InputTarget.h"
 
 #include <android-base/logging.h>
-#include <android-base/stringprintf.h>
 #include <input/PrintTools.h>
-#include <inttypes.h>
 #include <string>
 
 using android::base::Error;
 using android::base::Result;
-using android::base::StringPrintf;
 
 namespace android::inputdispatcher {
 
