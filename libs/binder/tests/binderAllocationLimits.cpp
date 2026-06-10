@@ -470,11 +470,11 @@ TEST(BinderAllocation, BinderStatsPusher_aggregateStatsLocked) {
     data.clear();
 #if defined(LIBBINDER_BINDER_OBSERVER_V2)
     if (kBinderStatsLatencyHistogram) {
-        EXPECT_EQ(mallocs, 29u);
-        EXPECT_EQ(totalBytes, 3732u);
+        EXPECT_EQ(mallocs, 28u);
+        EXPECT_EQ(totalBytes, 3432u);
     } else {
         EXPECT_EQ(mallocs, 10u);
-        EXPECT_EQ(totalBytes, 1660u);
+        EXPECT_EQ(totalBytes, 1726u);
     }
 #else // !defined(LIBBINDER_BINDER_OBSERVER_V2)
     EXPECT_EQ(mallocs, 22u);
@@ -505,11 +505,11 @@ TEST(BinderAllocation, BinderStatsPusher_aggregateStatsLocked) {
     runAggregateWithOnMalloc();
 #if defined(LIBBINDER_BINDER_OBSERVER_V2)
     if (kBinderStatsLatencyHistogram) {
-        EXPECT_EQ(mallocs, 2769u);
-        EXPECT_EQ(totalBytes, 423894u);
+        EXPECT_EQ(mallocs, 2772u);
+        EXPECT_EQ(totalBytes, 538306u);
     } else {
-        EXPECT_EQ(mallocs, 63u);
-        EXPECT_EQ(totalBytes, 128676u);
+        EXPECT_EQ(mallocs, 64u);
+        EXPECT_EQ(totalBytes, 143200u);
     }
 #else // !defined(LIBBINDER_BINDER_OBSERVER_V2)
     EXPECT_EQ(mallocs, 1024u);

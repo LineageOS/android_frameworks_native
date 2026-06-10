@@ -71,8 +71,10 @@ BinderObserver::CallInfo BinderObserver::onBeginTransaction(BBinder* binder, uin
         }
     }
 
+    size_t parcelSize = data.dataSize();
+
     if (atrace_is_tag_enabled(ATRACE_TAG_AIDL)) {
-        std::string traceMsg = "Parcel size: " + std::to_string(data.dataSize());
+        std::string traceMsg = "Parcel size: " + std::to_string(parcelSize);
         atrace_instant(ATRACE_TAG_AIDL, traceMsg.c_str());
     }
 
@@ -82,6 +84,7 @@ BinderObserver::CallInfo BinderObserver::onBeginTransaction(BBinder* binder, uin
             .interfaceDescriptor = interfaceDescriptor,
             // TODO(b/299356196): Reduce std::string and String16 allocations.
             .aidlMethodName = aidlMethodName,
+            .parcelSize = parcelSize,
             .code = code,
             .callingUid = callingUid,
             .trackingInfo = trackingInfo,
@@ -120,6 +123,7 @@ void BinderObserver::onEndTransaction(std::shared_ptr<BinderStatsSpscQueue>& que
                     : 0,
             .interfaceDescriptor = callInfo.interfaceDescriptor,
             .aidlMethodName = callInfo.aidlMethodName,
+            .parcelSize = callInfo.parcelSize,
             .transactionCode = callInfo.code,
             .senderUid = callInfo.callingUid,
             .processState = processState,

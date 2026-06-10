@@ -1694,7 +1694,7 @@ void renderOps(const RList<IPCRenderBufferOp>* opList, OoprServerCache* cache, S
                 return;
             }
 
-            boundNode->images[kOoprNodeImageIndex_Raw] = boundNode->surface->makeImageSnapshot();
+            boundNode->images[kOoprNodeImageIndex_Raw] = boundNode->surface->makeTemporaryImage();
             boundNode = nullptr;
         } else {
             SkMatrix initialMatrix = rootMatrix;

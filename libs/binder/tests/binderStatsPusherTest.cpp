@@ -879,9 +879,9 @@ TEST_F(BinderStatsPusherTest, DataNotDroppedWhenPushIsSkippedThenSucceeds) {
 
 TEST_F(BinderStatsPusherTest, sizeOfStruct) {
 #ifdef __LP64__
-    EXPECT_EQ(sizeof(android::BinderCallData), 56);
+    EXPECT_EQ(sizeof(android::BinderCallData), 64);
 #else
-    EXPECT_EQ(sizeof(android::BinderCallData), 40);
+    EXPECT_EQ(sizeof(android::BinderCallData), 48);
 #endif
 }
 
