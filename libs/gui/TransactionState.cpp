@@ -156,6 +156,9 @@ status_t TransactionState::readFromParcel(const Parcel* parcel) {
 
 void TransactionState::merge(TransactionState&& other,
                              const std::function<void(const layer_state_t&)>& onBufferOverwrite) {
+    if (this == &other) {
+        return;
+    }
     // TODO(b/385156191) Consider merging desired present time.
     mFlags |= other.mFlags;
     while (mMergedTransactionIds.size() + other.mMergedTransactionIds.size() >
