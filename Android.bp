@@ -110,6 +110,12 @@ aidl_library {
     strip_import_prefix: "aidl/binder",
 }
 
+aidl_library {
+    name: "framework_native_aidl_gui_aidl",
+    hdrs: [":framework_native_aidl_gui"],
+    strip_import_prefix: "aidl/gui",
+}
+
 cc_library_headers {
     name: "libandroid_headers_private",
     host_supported: true,

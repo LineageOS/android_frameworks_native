@@ -28,6 +28,7 @@
 #include <gui/IGraphicBufferConsumer.h>
 #include <gui/IGraphicBufferProducer.h>
 #include <gui/SurfaceComposerClient.h>
+#include <gui/view/Surface.h>
 
 #include <android/gui/BLASTBufferQueueState.h>
 #include <android/gui/BnBLASTBufferQueue.h>
@@ -103,9 +104,9 @@ public:
     sp<IGraphicBufferProducer> getIGraphicBufferProducer() const {
         return mProducer;
     }
-    sp<Surface> getSurface(
-            bool includeSurfaceControlHandle,
-            std::optional<IGraphicBufferProducer::SurfaceConfig>&& surfaceConfig = std::nullopt);
+    sp<Surface> getSurface(bool includeSurfaceControlHandle,
+                           std::optional<IGraphicBufferProducer::SurfaceConfig>&& surfaceConfig =
+                                   std::nullopt) EXCLUDES(mMutex);
     bool isSameSurfaceControl(const sp<SurfaceControl>& surfaceControl) const;
 
     void onFrameReplaced(const BufferItem& item) override;
@@ -177,6 +178,7 @@ public:
     binder::Status setRemote(const sp<gui::IBLASTBufferQueue>& remoteBBQ,
                              gui::BLASTBufferQueueState* outState) override;
     binder::Status clearRemote(const gui::BLASTBufferQueueState& state) override;
+    binder::Status getSurfaceForPixelCopy(android::view::Surface* outSurface) override;
 
     // Sets this BBQ as the remote BBQ for the given host BBQ. This method is responsible for
     // ensuring that the state handoff is performed correctly.
@@ -243,6 +245,10 @@ private:
     // Helpers for AIDL methods
     binder::Status updateLocked(const view::SurfaceControl& surfaceControl, int32_t width,
                                 int32_t height, int32_t format) REQUIRES(mMutex);
+    sp<Surface> getSurfaceLocked(
+            bool includeSurfaceControlHandle,
+            std::optional<IGraphicBufferProducer::SurfaceConfig>&& surfaceConfig = std::nullopt)
+            REQUIRES(mMutex);
     bool syncNextTransactionLocked(sp<gui::ITransactionReadyCallback> callback,
                                    bool acquireSingleBuffer) REQUIRES(mMutex);
     void mergeWithNextTransactionLocked(SurfaceComposerClient::Transaction* t, uint64_t frameNumber)

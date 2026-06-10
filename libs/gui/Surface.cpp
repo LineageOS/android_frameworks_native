@@ -222,7 +222,7 @@ sp<Surface> Surface::create(const sp<IGraphicBufferProducer>& bufferProducer, bo
         sp<IInterface> localInterface =
                 bbqBinder->queryLocalInterface(gui::IBLASTBufferQueue::descriptor);
         // A null localInterface means that the BBQ is in another process, so it will be our host
-        if (localInterface == nullptr) {
+        if (sForceRemoteBBQForTest || localInterface == nullptr) {
             std::optional<IGraphicBufferProducer::SurfaceConfig> surfaceConfig =
                     IGraphicBufferProducer::SurfaceConfig();
             status_t status = bufferProducer->getConfigForSurface(&*surfaceConfig);
