@@ -343,7 +343,7 @@ void PeripheralController::dump(std::string& dump) {
             dump += StringPrintf(INDENT4 "Id: %d", batteryId);
             dump += INDENT4 "Name: " + battery->name;
             dump += getBatteryCapacity(batteryId).has_value()
-                    ? StringPrintf(INDENT3 "Capacity: %d\n", getBatteryCapacity(batteryId).value())
+                    ? StringPrintf(INDENT3 "Capacity: %d", getBatteryCapacity(batteryId).value())
                     : INDENT3 "Capacity: Unknown";
 
             std::string status;
