@@ -5790,4 +5790,197 @@ TEST_F(FrameTimelineTest, animationTimePositive_updatesExpectedPresentDeltaAndSc
     EXPECT_NEAR(*surfaceFrame2->getJankSeverityScore(), 0.001054f, 0.0001f);
 }
 
+TEST_F(FrameTimelineTest, animationCounterZeroMatch_notClassifiedAsFirstFrame) {
+    SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
+    Fps refreshRate = RR_11;
+
+    EXPECT_CALL(*mTimeStats, incrementJankyFrames(_)).Times(AtLeast(0));
+
+    // Frame 1: animationCounter = 0
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceToken1 = mTokenManager->generateTokenForPredictions({10, 20, 30});
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions({22, 26, 30});
+
+    FrameTimelineInfo ftInfo1;
+    ftInfo1.vsyncId = surfaceToken1;
+    ftInfo1.animationCounter = 0;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+
+    mFrameTimeline->setSfWakeUp(sfToken1, 22, refreshRate, refreshRate);
+    surfaceFrame1->setAcquireFenceTime(20);
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(30);
+    mFrameTimeline->setSfPresent(26, presentFence1);
+
+    // Frame 2: animationCounter = 0 (still 0, matches previous, should NOT be first frame)
+    auto presentFence2 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceToken2 = mTokenManager->generateTokenForPredictions({40, 50, 60});
+    int64_t sfToken2 = mTokenManager->generateTokenForPredictions({52, 56, 60});
+
+    FrameTimelineInfo ftInfo2;
+    ftInfo2.vsyncId = surfaceToken2;
+    ftInfo2.animationCounter = 0;
+
+    auto surfaceFrame2 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+
+    mFrameTimeline->setSfWakeUp(sfToken2, 52, refreshRate, refreshRate);
+    surfaceFrame2->setAcquireFenceTime(50);
+    surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame2);
+
+    // Delay the present by 20ns (expected 60, actual 80)
+    presentFence2->signalForTest(80);
+    mFrameTimeline->setSfPresent(56, presentFence2);
+
+    addEmptyDisplayFrame();
+
+    auto jankData = getLayerOneJankData();
+    // We expect 2 frames of jank data
+    ASSERT_EQ(jankData.size(), 2u);
+
+    // Frame 2 should have actualPresentDeltaNs == expectedPresentDeltaNs + presentDelay (30 + 20 =
+    // 50) because it is NOT considered first frame of animation.
+    EXPECT_EQ(jankData[1].actualPresentDeltaNs, 50);
+}
+
+TEST_F(FrameTimelineTest, animationCounterMismatch_classifiedAsFirstFrame) {
+    SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
+    Fps refreshRate = RR_11;
+
+    EXPECT_CALL(*mTimeStats, incrementJankyFrames(_)).Times(AtLeast(0));
+
+    // Frame 1: animationCounter = 1
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceToken1 = mTokenManager->generateTokenForPredictions({10, 20, 30});
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions({22, 26, 30});
+
+    FrameTimelineInfo ftInfo1;
+    ftInfo1.vsyncId = surfaceToken1;
+    ftInfo1.animationCounter = 1;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+
+    mFrameTimeline->setSfWakeUp(sfToken1, 22, refreshRate, refreshRate);
+    surfaceFrame1->setAcquireFenceTime(20);
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(30);
+    mFrameTimeline->setSfPresent(26, presentFence1);
+
+    // Frame 2: animationCounter = 2 (mismatch!)
+    auto presentFence2 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceToken2 = mTokenManager->generateTokenForPredictions({40, 50, 60});
+    int64_t sfToken2 = mTokenManager->generateTokenForPredictions({52, 56, 60});
+
+    FrameTimelineInfo ftInfo2;
+    ftInfo2.vsyncId = surfaceToken2;
+    ftInfo2.animationCounter = 2;
+
+    auto surfaceFrame2 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+
+    mFrameTimeline->setSfWakeUp(sfToken2, 52, refreshRate, refreshRate);
+    surfaceFrame2->setAcquireFenceTime(50);
+    surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame2);
+
+    // Delay the present by 20ns (expected 60, actual 80)
+    presentFence2->signalForTest(80);
+    mFrameTimeline->setSfPresent(56, presentFence2);
+
+    addEmptyDisplayFrame();
+
+    auto jankData = getLayerOneJankData();
+    ASSERT_EQ(jankData.size(), 2u);
+
+    // Frame 2 should have actualPresentDeltaNs == expectedPresentDeltaNs
+    // (refreshRate.getPeriodNsecs()) because it is considered first frame of animation.
+    EXPECT_EQ(jankData[1].actualPresentDeltaNs, refreshRate.getPeriodNsecs());
+}
+
+TEST_F(FrameTimelineTest, animationCounterMatch_notClassifiedAsFirstFrame) {
+    SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
+    Fps refreshRate = RR_11;
+
+    EXPECT_CALL(*mTimeStats, incrementJankyFrames(_)).Times(AtLeast(0));
+
+    // Frame 1: animationCounter = 1
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceToken1 = mTokenManager->generateTokenForPredictions({10, 20, 30});
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions({22, 26, 30});
+
+    FrameTimelineInfo ftInfo1;
+    ftInfo1.vsyncId = surfaceToken1;
+    ftInfo1.animationCounter = 1;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+
+    mFrameTimeline->setSfWakeUp(sfToken1, 22, refreshRate, refreshRate);
+    surfaceFrame1->setAcquireFenceTime(20);
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(30);
+    mFrameTimeline->setSfPresent(26, presentFence1);
+
+    // Frame 2: animationCounter = 1 (match!)
+    auto presentFence2 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceToken2 = mTokenManager->generateTokenForPredictions({40, 50, 60});
+    int64_t sfToken2 = mTokenManager->generateTokenForPredictions({52, 56, 60});
+
+    FrameTimelineInfo ftInfo2;
+    ftInfo2.vsyncId = surfaceToken2;
+    ftInfo2.animationCounter = 1;
+
+    auto surfaceFrame2 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo2, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+
+    mFrameTimeline->setSfWakeUp(sfToken2, 52, refreshRate, refreshRate);
+    surfaceFrame2->setAcquireFenceTime(50);
+    surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame2);
+
+    // Delay the present by 20ns (expected 60, actual 80)
+    presentFence2->signalForTest(80);
+    mFrameTimeline->setSfPresent(56, presentFence2);
+
+    addEmptyDisplayFrame();
+
+    auto jankData = getLayerOneJankData();
+    ASSERT_EQ(jankData.size(), 2u);
+
+    // Frame 2 should have actualPresentDeltaNs == expectedPresentDeltaNs + presentDelay (30 + 20 =
+    // 50) because it is NOT considered first frame of animation.
+    EXPECT_EQ(jankData[1].actualPresentDeltaNs, 50);
+}
+
 } // namespace android::scheduler

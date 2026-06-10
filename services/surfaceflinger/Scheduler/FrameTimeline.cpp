@@ -484,6 +484,7 @@ SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, gui::Pid 
         mVsyncResyncedJitter(frameTimelineInfo.vsyncResyncedJitterNanos),
         mDequeueBufferDuration(frameTimelineInfo.dequeueBufferDurationNanos),
         mAnimationTime(frameTimelineInfo.animationTime),
+        mAnimationCounter(frameTimelineInfo.animationCounter),
         mOwnerPid(ownerPid),
         mOwnerUid(ownerUid),
         mCallingPid(callingPid),
@@ -579,7 +580,8 @@ SurfaceFrame::PreviousFrameData SurfaceFrame::previousFrameDataLocked() const {
         if (currentPrev->mPresentState == PresentState::Presented) {
             return PreviousFrameData::create(currentPrev->mPredictions, currentPrev->mActuals,
                                              currentPrev->mVsyncResyncedJitter,
-                                             currentPrev->mAnimationTime);
+                                             currentPrev->mAnimationTime,
+                                             currentPrev->mAnimationCounter);
         }
         currentPrev = currentPrev->mPreviousSurfaceFrame.lock();
     }
@@ -931,7 +933,9 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
 
     mExpectedPresentDelta = (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getPeriodNsecs();
     const bool isFirstAnimationFrame = mNoMoreResync &&
-            mAnimationTime == SurfaceFrame::kFirstFrameAnimationTime;
+            (mAnimationTime == SurfaceFrame::kFirstFrameAnimationTime ||
+             (previousFrameData.status == PreviousFrameData::Status::Valid &&
+              mAnimationCounter != previousFrameData.animationCounter));
 
     if (isFirstAnimationFrame) {
         mActualPresentDelta = mExpectedPresentDelta;
@@ -955,7 +959,7 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
 
     if (isFirstAnimationFrame) {
         mFramePresentMetadata.experimental() = FramePresentMetadata::UnknownPresent;
-        mJankDebugMetadata = 0;
+        mJankDebugMetadata = static_cast<float>(mAnimationCounter);
     } else if (std::abs(mPresentDelay) <= presentThreshold && !usesAnimationTime) {
         mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
     } else {
