@@ -643,14 +643,12 @@ std::optional<std::string> verifyTargetedInjection(const sp<WindowInfoHandle>& w
     }
     const auto uid = *entry.injectionState->targetUid;
     if (window == nullptr) {
-        return StringPrintf("No valid window target for injection into uid %s.",
-                            uid.toString().c_str());
+        return "No valid window target for injection into uid " + uid.toString() + ".";
     }
     if (entry.injectionState->targetUid != window->getInfo()->ownerUid) {
-        return StringPrintf("Injected event targeted at uid %s would be dispatched to window '%s' "
-                            "owned by uid %s.",
-                            uid.toString().c_str(), window->getName().c_str(),
-                            window->getInfo()->ownerUid.toString().c_str());
+        return "Injected event targeted at uid " + uid.toString() +
+                " would be dispatched to window '" + window->getName() + "' owned by uid " +
+                window->getInfo()->ownerUid.toString() + ".";
     }
     return {};
 }
@@ -4075,8 +4073,8 @@ status_t InputDispatcher::publishMotionEvent(Connection& connection,
 void InputDispatcher::startDispatchCycleLocked(nsecs_t currentTime,
                                                const std::shared_ptr<Connection>& connection) {
     ATRACE_NAME_IF(ATRACE_ENABLED(),
-                   StringPrintf("startDispatchCycleLocked(inputChannel=%s)",
-                                connection->getInputChannelName().c_str()));
+                   "startDispatchCycleLocked(inputChannel=" + connection->getInputChannelName() +
+                           ")");
     LOG_IF(INFO, DEBUG_DISPATCH_CYCLE)
             << "channel '" << connection->getInputChannelName() << "' ~ startDispatchCycle";
 
@@ -4924,10 +4922,8 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
             resolvedDisplayId = mWindowInfos.getPrimaryDisplayId(args.displayId);
         }
 
-        auto [it, _] =
-                mVerifiersByDisplay.try_emplace(resolvedDisplayId,
-                                                StringPrintf("display %s",
-                                                             resolvedDisplayId.toString().c_str()));
+        auto [it, _] = mVerifiersByDisplay.try_emplace(resolvedDisplayId,
+                                                       "display " + resolvedDisplayId.toString());
         Result<bool> result =
                 it->second.processMovement(args.deviceId, args.eventTime, args.source, args.action,
                                            args.actionButton, args.getPointerCount(),
@@ -5728,7 +5724,7 @@ std::string InputDispatcher::DispatcherWindowInfo::dumpDisplayAndWindowInfo() co
     std::string dump;
     if (!mWindowHandlesByDisplay.empty()) {
         for (const auto& [displayId, windowHandles] : mWindowHandlesByDisplay) {
-            dump += StringPrintf("Display: %s\n", displayId.toString().c_str());
+            dump += "Display: " + displayId.toString() + "\n";
             if (const auto& it = mDisplayInfos.find(displayId); it != mDisplayInfos.end()) {
                 const auto& displayInfo = it->second;
                 dump += StringPrintf(INDENT "logicalSize=%dx%d\n", displayInfo.logicalWidth,
@@ -6537,16 +6533,16 @@ std::string InputDispatcher::dumpPointerCaptureStateLocked() const {
         windowName = captureWindowHandle ? captureWindowHandle->getName().c_str()
                                          : "token has capture without window";
     }
-    dump += StringPrintf(INDENT "Current Window with Pointer Capture: %s\n", windowName.c_str());
+    dump += INDENT "Current Window with Pointer Capture: " + windowName + "\n";
 
     return dump;
 }
 
 void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
-    dump += StringPrintf(INDENT "DispatchEnabled: %s\n", toString(mDispatchEnabled));
-    dump += StringPrintf(INDENT "DispatchFrozen: %s\n", toString(mDispatchFrozen));
-    dump += StringPrintf(INDENT "InputFilterEnabled: %s\n", toString(mInputFilterEnabled));
-    dump += StringPrintf(INDENT "FocusedDisplayId: %s\n", mFocusedDisplayId.toString().c_str());
+    dump += INDENT "DispatchEnabled: " + constToString(mDispatchEnabled) + "\n";
+    dump += INDENT "DispatchFrozen: " + constToString(mDispatchFrozen) + "\n";
+    dump += INDENT "InputFilterEnabled: " + constToString(mInputFilterEnabled) + "\n";
+    dump += INDENT "FocusedDisplayId: " + mFocusedDisplayId.toString() + "\n";
 
     if (!mFocusedApplicationHandlesByDisplay.empty()) {
         dump += StringPrintf(INDENT "FocusedApplications:\n");
@@ -6561,7 +6557,7 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
                                  millis(timeout));
         }
     } else {
-        dump += StringPrintf(INDENT "FocusedApplications: <none>\n");
+        dump += INDENT "FocusedApplications: <none>\n";
     }
 
     dump += mFocusResolver.dump();
@@ -6570,7 +6566,7 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
     dump += addLinePrefix(mTouchStates.dump(), INDENT);
 
     if (mDragState) {
-        dump += StringPrintf(INDENT "DragState:\n");
+        dump += INDENT "DragState:\n";
         mDragState->dump(dump, INDENT2);
     }
 
@@ -6621,8 +6617,8 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
     if (!mTouchModePerDisplay.empty()) {
         dump += INDENT "TouchModePerDisplay:\n";
         for (const auto& [displayId, touchMode] : mTouchModePerDisplay) {
-            dump += StringPrintf(INDENT2 "Display: %s TouchMode: %s\n",
-                                 displayId.toString().c_str(), std::to_string(touchMode).c_str());
+            dump += INDENT2 "Display: " + displayId.toString() +
+                    " TouchMode: " + std::to_string(touchMode) + "\n";
         }
     } else {
         dump += INDENT "TouchModePerDisplay: <none>\n";
@@ -6631,7 +6627,7 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
     if (!mNonInteractiveDisplays.empty()) {
         dump += INDENT "NonInteractiveDisplays:\n";
         for (const auto& displayId : mNonInteractiveDisplays) {
-            dump += StringPrintf(INDENT2 "%s\n", displayId.toString().c_str());
+            dump += INDENT2 + displayId.toString() + "\n";
         }
     } else {
         dump += INDENT "NonInteractiveDisplays: <none>\n";
@@ -7071,8 +7067,7 @@ void InputDispatcher::onAnrLocked(const std::shared_ptr<Connection>& connection)
 }
 
 void InputDispatcher::onAnrLocked(std::shared_ptr<InputApplicationHandle> application) {
-    std::string reason =
-            StringPrintf("%s does not have a focused window", application->getName().c_str());
+    std::string reason = application->getName() + " does not have a focused window";
     updateLastAnrStateLocked(*application, reason);
 
     auto command = [this, app = std::move(application), eventId = mNoFocusedWindowAnrState->eventId,
@@ -7106,9 +7101,9 @@ void InputDispatcher::updateLastAnrStateLocked(const std::string& windowLabel,
     strftime(timestr, sizeof(timestr), "%F %T", &tm);
     mLastAnrState.clear();
     mLastAnrState += INDENT "ANR:\n";
-    mLastAnrState += StringPrintf(INDENT2 "Time: %s\n", timestr);
-    mLastAnrState += StringPrintf(INDENT2 "Reason: %s\n", reason.c_str());
-    mLastAnrState += StringPrintf(INDENT2 "Window: %s\n", windowLabel.c_str());
+    mLastAnrState += INDENT2 "Time: " + std::string(timestr) + "\n";
+    mLastAnrState += INDENT2 "Reason: " + reason + "\n";
+    mLastAnrState += INDENT2 "Window: " + windowLabel + "\n";
     dumpDispatchStateLocked(mLastAnrState);
 }
 
@@ -7890,7 +7885,7 @@ std::string InputDispatcher::ConnectionManager::dump(nsecs_t currentTime) const 
     std::string dump;
     if (!mFocusInputMonitorsByDisplay.empty()) {
         for (const auto& [displayId, monitors] : mFocusInputMonitorsByDisplay) {
-            dump += StringPrintf("Focus monitors on display %s:\n", displayId.toString().c_str());
+            dump += "Focus monitors on display " + displayId.toString() + ":\n";
             const size_t numMonitors = monitors.size();
             for (size_t i = 0; i < numMonitors; i++) {
                 const Monitor& monitor = monitors[i];

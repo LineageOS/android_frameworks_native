@@ -19,13 +19,11 @@
 
 #include "InputDeviceMetricsSource.h"
 
-#include <android-base/stringprintf.h>
 #include <input/Input.h>
 #include <input/PrintTools.h>
 
 namespace android {
 
-using android::base::StringPrintf;
 using std::chrono::nanoseconds;
 using std::chrono_literals::operator""ns;
 

@@ -29,6 +29,7 @@
 #include <input/DisplayTopologyGraph.h>
 #include <input/Input.h>
 #include <input/Keyboard.h>
+#include <input/PrintTools.h>
 #include <input/VirtualKeyMap.h>
 #include <inttypes.h>
 #include <jni.h>
@@ -1091,8 +1092,8 @@ void InputReader::dumpLocked(std::string& dump) {
                          mConfig.wheelVelocityControlParameters.highThreshold,
                          mConfig.wheelVelocityControlParameters.acceleration);
 
-    dump += StringPrintf(INDENT2 "PointerGesture:\n");
-    dump += StringPrintf(INDENT3 "Enabled: %s\n", toString(mConfig.pointerGesturesEnabled));
+    dump += INDENT2 "PointerGesture:\n";
+    dump += INDENT3 "Enabled: " + constToString(mConfig.pointerGesturesEnabled) + "\n";
 
     dump += INDENT3 "Viewports:\n";
     mConfig.dump(dump);

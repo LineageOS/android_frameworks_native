@@ -3245,56 +3245,52 @@ void EventHub::dump(std::string& dump) const {
                 dump += StringPrintf(INDENT2 "%d: %s\n", device->id,
                                      device->identifier.name.c_str());
             }
-            dump += StringPrintf(INDENT3 "Classes: %s\n", device->classes.string().c_str());
-            dump += StringPrintf(INDENT3 "Path: %s\n", device->path.c_str());
-            dump += StringPrintf(INDENT3 "Enabled: %s\n", toString(device->enabled));
-            dump += StringPrintf(INDENT3 "Descriptor: %s\n", device->identifier.descriptor.c_str());
-            dump += StringPrintf(INDENT3 "Location: %s\n", device->identifier.location.c_str());
+            dump += INDENT3 "Classes: " + device->classes.string() + "\n";
+            dump += INDENT3 "Path: " + device->path + "\n";
+            dump += INDENT3 "Enabled: " + constToString(device->enabled) + "\n";
+            dump += INDENT3 "Descriptor: " + device->identifier.descriptor + "\n";
+            dump += INDENT3 "Location: " + device->identifier.location + "\n";
             dump += StringPrintf(INDENT3 "ControllerNumber: %d\n", device->controllerNumber);
-            dump += StringPrintf(INDENT3 "UniqueId: %s\n", device->identifier.uniqueId.c_str());
+            dump += INDENT3 "UniqueId: " + device->identifier.uniqueId + "\n";
             dump += StringPrintf(INDENT3 "Identifier: bus=0x%04x, vendor=0x%04x, "
                                          "product=0x%04x, version=0x%04x, bluetoothAddress=%s\n",
                                  device->identifier.bus, device->identifier.vendor,
                                  device->identifier.product, device->identifier.version,
                                  toString(device->identifier.bluetoothAddress).c_str());
-            dump += StringPrintf(INDENT3 "KeyLayoutFile: %s\n",
-                                 device->keyMap.keyLayoutFile.c_str());
-            dump += StringPrintf(INDENT3 "KeyCharacterMapFile: %s\n",
-                                 device->keyMap.keyCharacterMapFile.c_str());
+            dump += INDENT3 "KeyLayoutFile: " + device->keyMap.keyLayoutFile + "\n";
+            dump += INDENT3 "KeyCharacterMapFile: " + device->keyMap.keyCharacterMapFile + "\n";
             if (device->associatedDevice && device->associatedDevice->layoutInfo) {
-                dump += StringPrintf(INDENT3 "LanguageTag: %s\n",
-                                     device->associatedDevice->layoutInfo->languageTag.c_str());
-                dump += StringPrintf(INDENT3 "LayoutType: %s\n",
-                                     device->associatedDevice->layoutInfo->layoutType.c_str());
+                dump += INDENT3 "LanguageTag: " +
+                        device->associatedDevice->layoutInfo->languageTag + "\n";
+                dump += INDENT3 "LayoutType: " + device->associatedDevice->layoutInfo->layoutType +
+                        "\n";
             }
-            dump += StringPrintf(INDENT3 "ConfigurationFile: %s\n",
-                                 device->configuration
-                                         ? device->configuration->getString("configurationFile")
-                                                   .value_or("<none>")
-                                                   .c_str()
-                                         : "<none>");
-            dump += StringPrintf(INDENT3 "VideoDevice: %s\n",
-                                 device->videoDevice ? device->videoDevice->dump().c_str()
-                                                     : "<none>");
-            dump += StringPrintf(INDENT3 "SysfsDevicePath: %s\n",
-                                 device->associatedDevice
-                                         ? device->associatedDevice->sysfsRootPath.c_str()
-                                         : "<none>");
+            dump += INDENT3 "ConfigurationFile: " +
+                    (device->configuration ? device->configuration->getString("configurationFile")
+                                                     .value_or("<none>")
+                                           : "<none>") +
+                    "\n";
+            dump += INDENT3 "VideoDevice: " +
+                    (device->videoDevice ? device->videoDevice->dump() : "<none>") + "\n";
+            dump += INDENT3 "SysfsDevicePath: " +
+                    (device->associatedDevice ? device->associatedDevice->sysfsRootPath.string()
+                                              : "<none>") +
+                    "\n";
             if (device->associatedDevice && device->associatedDevice->kernelWakeupEventCountPath) {
-                dump += StringPrintf(INDENT3 "KernelWakeupEventCountPath: %s\n",
-                                     device->associatedDevice->kernelWakeupEventCountPath->c_str());
+                dump += INDENT3 "KernelWakeupEventCountPath: " +
+                        device->associatedDevice->kernelWakeupEventCountPath->string() + "\n";
             }
             if (device->keyBitmask.any(0, KEY_MAX + 1)) {
                 const auto pressedKeys = device->keyState.dumpSetIndices(", ", [](int i) {
                     return InputEventLookup::getLinuxEvdevLabel(EV_KEY, i, 1).code;
                 });
-                dump += StringPrintf(INDENT3 "KeyState (pressed): %s\n", pressedKeys.c_str());
+                dump += INDENT3 "KeyState (pressed): " + pressedKeys + "\n";
             }
             if (device->swBitmask.any(0, SW_MAX + 1)) {
                 const auto pressedSwitches = device->swState.dumpSetIndices(", ", [](int i) {
                     return InputEventLookup::getLinuxEvdevLabel(EV_SW, i, 1).code;
                 });
-                dump += StringPrintf(INDENT3 "SwState (pressed): %s\n", pressedSwitches.c_str());
+                dump += INDENT3 "SwState (pressed): " + pressedSwitches + "\n";
             }
             if (!device->absState.empty()) {
                 std::string axisValues;

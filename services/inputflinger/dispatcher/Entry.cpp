@@ -25,6 +25,7 @@
 #include <cutils/atomic.h>
 #include <ftl/enum.h>
 #include <input/Input.h>
+#include <input/PrintTools.h>
 #include <inttypes.h>
 
 using android::base::StringPrintf;
@@ -90,7 +91,7 @@ FocusEntry::FocusEntry(int32_t id, nsecs_t eventTime, sp<IBinder> connectionToke
         reason(reason) {}
 
 std::string FocusEntry::getDescription() const {
-    return StringPrintf("FocusEvent(hasFocus=%s)", hasFocus ? "true" : "false");
+    return "FocusEvent(hasFocus=" + constToString(hasFocus) + ")";
 }
 
 // --- PointerCaptureChangedEntry ---
@@ -103,8 +104,7 @@ PointerCaptureChangedEntry::PointerCaptureChangedEntry(int32_t id, nsecs_t event
         pointerCaptureRequest(request) {}
 
 std::string PointerCaptureChangedEntry::getDescription() const {
-    return StringPrintf("PointerCaptureChangedEvent(mode=%s)",
-                        ftl::enum_string(pointerCaptureRequest.mode).c_str());
+    return "PointerCaptureChangedEvent(mode=" + ftl::enum_string(pointerCaptureRequest.mode) + ")";
 }
 
 // --- DragEntry ---
@@ -176,7 +176,7 @@ TouchModeEntry::TouchModeEntry(int32_t id, nsecs_t eventTime, bool inTouchMode,
         displayId(displayId) {}
 
 std::string TouchModeEntry::getDescription() const {
-    return StringPrintf("TouchModeEvent(inTouchMode=%s)", inTouchMode ? "true" : "false");
+    return "TouchModeEvent(inTouchMode=" + constToString(inTouchMode) + ")";
 }
 
 // --- MotionEntry ---
@@ -233,7 +233,7 @@ std::string MotionEntry::getDescription() const {
         msg += StringPrintf("%d: (%.1f, %.1f)", pointerProperties[i].id, pointerCoords[i].getX(),
                             pointerCoords[i].getY());
     }
-    msg += StringPrintf("]), policyFlags=%s", policyFlags.string().c_str());
+    msg += "]), policyFlags=" + policyFlags.string();
     return msg;
 }
 
@@ -273,7 +273,7 @@ std::string SensorEntry::getDescription() const {
             msg += StringPrintf("(%.3f)", values[i]);
         }
     }
-    msg += StringPrintf(", policyFlags=%s", policyFlags.string().c_str());
+    msg += ", policyFlags=" + policyFlags.string();
     return msg;
 }
 

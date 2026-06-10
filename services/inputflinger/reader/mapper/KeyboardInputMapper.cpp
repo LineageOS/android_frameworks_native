@@ -22,6 +22,7 @@
 
 #include <ftl/enum.h>
 #include <input/KeyboardClassifier.h>
+#include <input/PrintTools.h>
 #include <ui/Rotation.h>
 
 namespace android {
@@ -145,7 +146,7 @@ void KeyboardInputMapper::populateDeviceInfo(InputDeviceInfo& info) {
 void KeyboardInputMapper::dump(std::string& dump) {
     dump += INDENT2 "Keyboard Input Mapper:\n";
     dumpParameters(dump);
-    dump += StringPrintf(INDENT3 "Orientation: %s\n", ftl::enum_string(getOrientation()).c_str());
+    dump += INDENT3 "Orientation: " + ftl::enum_string(getOrientation()) + "\n";
     dump += StringPrintf(INDENT3 "KeyDowns: %zu keys currently down\n", mKeyDowns.size());
     dump += StringPrintf(INDENT3 "MetaState: 0x%0x\n", mMetaState);
     dump += INDENT3 "KeyboardLayoutInfo: ";
@@ -224,8 +225,8 @@ void KeyboardInputMapper::configureParameters() {
 
 void KeyboardInputMapper::dumpParameters(std::string& dump) const {
     dump += INDENT3 "Parameters:\n";
-    dump += StringPrintf(INDENT4 "OrientationAware: %s\n", toString(mParameters.orientationAware));
-    dump += StringPrintf(INDENT4 "HandlesKeyRepeat: %s\n", toString(mParameters.handlesKeyRepeat));
+    dump += INDENT4 "OrientationAware: " + constToString(mParameters.orientationAware) + "\n";
+    dump += INDENT4 "HandlesKeyRepeat: " + constToString(mParameters.handlesKeyRepeat) + "\n";
 }
 
 std::list<NotifyArgs> KeyboardInputMapper::reset(nsecs_t when) {

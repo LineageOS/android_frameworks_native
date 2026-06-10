@@ -251,8 +251,7 @@ std::string FocusResolver::dumpFocusedWindows() const {
     std::string dump;
     dump += INDENT "FocusedWindows:\n";
     for (const auto& [displayId, namedToken] : mFocusedWindowTokenByDisplay) {
-        dump += base::StringPrintf(INDENT2 "displayId=%s, name='%s'\n",
-                                   displayId.toString().c_str(), namedToken.first.c_str());
+        dump += INDENT2 "displayId=" + displayId.toString() + ", name='" + namedToken.first + "'\n";
     }
     return dump;
 }
@@ -268,9 +267,8 @@ std::string FocusResolver::dump() const {
         auto it = mLastFocusResultByDisplay.find(displayId);
         std::string result =
                 it != mLastFocusResultByDisplay.end() ? ftl::enum_string(it->second) : "";
-        dump += base::StringPrintf(INDENT2 "displayId=%s, name='%s' result='%s'\n",
-                                   displayId.toString().c_str(), request.windowName.c_str(),
-                                   result.c_str());
+        dump += INDENT2 "displayId=" + displayId.toString() + ", name='" + request.windowName +
+                "' result='" + result + "'\n";
     }
     return dump;
 }

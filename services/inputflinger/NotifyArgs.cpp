@@ -128,7 +128,7 @@ std::string NotifyMotionArgs::dump() const {
                              pointerCoords[i].getAxisValue(AMOTION_EVENT_AXIS_PRESSURE));
         const ToolType toolType = pointerProperties[i].toolType;
         if (toolType != ToolType::FINGER) {
-            coords += StringPrintf(" toolType=%s", ftl::enum_string(toolType).c_str());
+            coords += " toolType=" + ftl::enum_string(toolType);
         }
         const float major = pointerCoords[i].getAxisValue(AMOTION_EVENT_AXIS_TOUCH_MAJOR);
         const float minor = pointerCoords[i].getAxisValue(AMOTION_EVENT_AXIS_TOUCH_MINOR);

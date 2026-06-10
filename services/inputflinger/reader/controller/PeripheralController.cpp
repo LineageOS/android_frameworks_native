@@ -235,7 +235,7 @@ void PeripheralController::MonoLight::dump(std::string& dump) {
 
 void PeripheralController::PlayerIdLight::dump(std::string& dump) {
     dump += StringPrintf(INDENT4 "PlayerId: %d\n", getLightPlayerId().value_or(-1));
-    dump += StringPrintf(INDENT4 "Raw Player ID LEDs:");
+    dump += INDENT4 "Raw Player ID LEDs:";
     for (const auto& [id, rawId] : rawLightIds) {
         dump += StringPrintf("id %d -> %d ", id, rawId);
     }
@@ -312,10 +312,9 @@ void PeripheralController::dump(std::string& dump) {
         dump += INDENT3 "Lights:\n";
         for (const auto& [lightId, light] : mLights) {
             dump += StringPrintf(INDENT4 "Id: %d", lightId);
-            dump += StringPrintf(INDENT4 "Name: %s", light->name.c_str());
-            dump += StringPrintf(INDENT4 "Type: %s", ftl::enum_string(light->type).c_str());
-            dump += StringPrintf(INDENT4 "Capability flags: %s",
-                                 light->capabilityFlags.string().c_str());
+            dump += INDENT4 "Name: " + light->name;
+            dump += INDENT4 "Type: " + ftl::enum_string(light->type);
+            dump += INDENT4 "Capability flags: " + light->capabilityFlags.string();
             light->dump(dump);
         }
     }
@@ -331,8 +330,8 @@ void PeripheralController::dump(std::string& dump) {
             continue;
         }
         dump += StringPrintf(INDENT4 "%d", rawId);
-        dump += StringPrintf(INDENT4 "%s", rawInfo->name.c_str());
-        dump += StringPrintf(INDENT4 "%s", rawInfo->flags.string().c_str());
+        dump += INDENT4 + rawInfo->name;
+        dump += INDENT4 + rawInfo->flags.string();
         dump += StringPrintf(INDENT4 "%d", rawInfo->maxBrightness.value_or(MAX_BRIGHTNESS));
         dump += StringPrintf(INDENT4 "%d\n",
                              getDeviceContext().getLightBrightness(rawId).value_or(-1));
@@ -342,10 +341,10 @@ void PeripheralController::dump(std::string& dump) {
         dump += INDENT3 "Batteries:\n";
         for (const auto& [batteryId, battery] : mBatteries) {
             dump += StringPrintf(INDENT4 "Id: %d", batteryId);
-            dump += StringPrintf(INDENT4 "Name: %s", battery->name.c_str());
+            dump += INDENT4 "Name: " + battery->name;
             dump += getBatteryCapacity(batteryId).has_value()
                     ? StringPrintf(INDENT3 "Capacity: %d\n", getBatteryCapacity(batteryId).value())
-                    : StringPrintf(INDENT3 "Capacity: Unknown");
+                    : INDENT3 "Capacity: Unknown";
 
             std::string status;
             switch (getBatteryStatus(batteryId).value_or(BATTERY_STATUS_UNKNOWN)) {
@@ -364,7 +363,7 @@ void PeripheralController::dump(std::string& dump) {
                 default:
                     status = "Unknown";
             }
-            dump += StringPrintf(INDENT3 "Status: %s\n", status.c_str());
+            dump += INDENT3 "Status: " + status + "\n";
         }
     }
 }

@@ -356,7 +356,7 @@ std::string LatencyAggregatorWithHistograms::dump(const char* prefix) const {
             for (size_t bin = 1; bin < NUM_BINS; bin++) {
                 histogramsStr += StringPrintf(", %d", binCounts[bin]);
             }
-            histogramsStr += StringPrintf("\n");
+            histogramsStr += "\n";
         }
         statisticsStr += identifierStr + histogramsStr;
     }
