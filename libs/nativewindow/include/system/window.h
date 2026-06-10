@@ -1273,6 +1273,11 @@ struct ANativeWindowFrameTimelineInfo {
     // Time used by animations to compute progress and render frames.
     // 0 is first frame of animation / non-animated frame.
     int64_t animationTime;
+
+    // Animation ID counter that changes for each animation.
+    // -1 should be used by clients to mean unknown/absent, but treated as a
+    // regular ID by consumers.
+    int64_t animationCounter;
 };
 
 static inline int native_window_set_frame_timeline_info(
