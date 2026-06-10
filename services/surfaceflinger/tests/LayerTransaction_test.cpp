@@ -197,6 +197,22 @@ TEST_F(LayerTransactionTest, AddRemoveLayers) {
     }
 }
 
+TEST_F(LayerTransactionTest, SetSurfaceControlsToVerify) {
+    sp<SurfaceControl> layer;
+    ASSERT_NO_FATAL_FAILURE(
+            layer = createLayer("test", 32, 32, ISurfaceComposerClient::eFXSurfaceBufferState));
+
+    std::vector<TransparencyVerificationRequest> requests;
+    TransparencyVerificationRequest request;
+    request.surfaceControl = layer;
+    request.dispatchInput = true;
+    requests.push_back(request);
+
+    SurfaceComposerClient::Transaction t;
+    t.setSurfaceControlsToVerifyTransparency(layer, requests);
+    t.apply();
+}
+
 } // namespace android
 
 // TODO(b/129481165): remove the #pragma below and fix conversion issues

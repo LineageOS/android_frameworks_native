@@ -144,6 +144,8 @@ struct RequestedLayerState : layer_state_t {
     std::atomic<int32_t>* pendingBuffers = 0;
     uintptr_t debugCookie = 0;
 
+    std::vector<ResolvedTransparencyVerificationRequest> layerIdsToVerifyTransparency;
+
     // book keeping states
     bool handleAlive = true;
     bool isRelativeOf = false;

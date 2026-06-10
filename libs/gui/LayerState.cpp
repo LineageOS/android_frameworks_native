@@ -275,6 +275,9 @@ status_t layer_state_t::write(Parcel& output) const
         SAFE_PARCEL(output.writeBool, false);
     }
 
+    if (what & eSurfaceControlsToVerifyTransparencyChanged) {
+        SAFE_PARCEL(output.writeParcelableVector, surfaceControlsToVerifyTransparency);
+    }
     return NO_ERROR;
 }
 
@@ -488,6 +491,10 @@ status_t layer_state_t::read(const Parcel& input)
     if (hasPostProcessUniforms) {
         postProcessUniforms = std::make_shared<std::vector<uint8_t>>();
         SAFE_PARCEL(input.readByteVector, postProcessUniforms.get());
+    }
+
+    if (what & eSurfaceControlsToVerifyTransparencyChanged) {
+        SAFE_PARCEL(input.readParcelableVector, &surfaceControlsToVerifyTransparency);
     }
 
     return NO_ERROR;
@@ -707,6 +714,10 @@ void layer_state_t::merge(const layer_state_t& other) {
     if (other.what & eTransparentRegionChanged) {
         what |= eTransparentRegionChanged;
         mNotDefCmpState.transparentRegion = other.mNotDefCmpState.transparentRegion;
+    }
+    if (other.what & eSurfaceControlsToVerifyTransparencyChanged) {
+        what |= eSurfaceControlsToVerifyTransparencyChanged;
+        surfaceControlsToVerifyTransparency = other.surfaceControlsToVerifyTransparency;
     }
     if (other.what & eFlagsChanged) {
         what |= eFlagsChanged;
@@ -987,6 +998,10 @@ layer_state_t::LayerChangedSet layer_state_t::diff(const layer_state_t& other) c
                 other.mNotDefCmpState.transparentRegion))) {
         diff |= eTransparentRegionChanged;
     }
+    if (other.what & eSurfaceControlsToVerifyTransparencyChanged &&
+        (surfaceControlsToVerifyTransparency != other.surfaceControlsToVerifyTransparency)) {
+        diff |= eSurfaceControlsToVerifyTransparencyChanged;
+    }
     if (other.what & eFlagsChanged) {
         uint64_t changedFlags = (flags & other.mask) ^ (other.flags & other.mask);
         if (changedFlags) diff |= eFlagsChanged;
@@ -1100,6 +1115,12 @@ void layer_state_t::updateTransparentRegion(const Region& transparentRegion) {
     what |= eTransparentRegionChanged;
     mNotDefCmpState.transparentRegion = transparentRegion;
 }
+void layer_state_t::updateSurfaceControlsToVerifyTransparency(
+        const std::vector<TransparencyVerificationRequest>& requests) {
+    what |= eSurfaceControlsToVerifyTransparencyChanged;
+    surfaceControlsToVerifyTransparency = requests;
+}
+
 void layer_state_t::updateSurfaceDamageRegion(const Region& surfaceDamageRegion) {
     what |= eSurfaceDamageRegionChanged;
     mNotDefCmpState.surfaceDamageRegion = surfaceDamageRegion;
@@ -1273,6 +1294,18 @@ status_t TrustedPresentationListener::readFromParcel(const Parcel* parcel) {
         mState.callbackInterface = checked_interface_cast<ITransactionCompletedListener>(tmpBinder);
     }
     SAFE_PARCEL(parcel->readInt32, &mState.callbackId);
+    return NO_ERROR;
+}
+
+status_t TransparencyVerificationRequest::writeToParcel(Parcel* parcel) const {
+    SAFE_PARCEL(SurfaceControl::writeNullableToParcel, *parcel, surfaceControl);
+    SAFE_PARCEL(parcel->writeBool, dispatchInput);
+    return NO_ERROR;
+}
+
+status_t TransparencyVerificationRequest::readFromParcel(const Parcel* parcel) {
+    SAFE_PARCEL(SurfaceControl::readNullableFromParcel, *parcel, &surfaceControl);
+    SAFE_PARCEL(parcel->readBool, &dispatchInput);
     return NO_ERROR;
 }
 

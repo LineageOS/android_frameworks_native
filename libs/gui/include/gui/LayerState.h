@@ -171,11 +171,39 @@ public:
     status_t readFromParcel(const Parcel* parcel) override;
 };
 
+/**
+ * Data structure for an asynchronous transparency verification request.
+ * Contains information about the surface to be verified and whether input should be dispatched
+ * to the resulting verified region.
+ */
+struct TransparencyVerificationRequest : public Parcelable {
+    // The surface whose transparent regions should be verified.
+    sp<SurfaceControl> surfaceControl = nullptr;
+    // Whether to dispatch input to the verified region. This distinguishes between
+    // security-only TPL checks (false) and explicit opt-in for input delivery (true).
+    bool dispatchInput = false;
+
+    TransparencyVerificationRequest() = default;
+    TransparencyVerificationRequest(sp<SurfaceControl> sc, bool di)
+          : surfaceControl(std::move(sc)), dispatchInput(di) {}
+
+    status_t writeToParcel(Parcel* parcel) const override;
+    status_t readFromParcel(const Parcel* parcel) override;
+
+    bool operator==(const TransparencyVerificationRequest& rhs) const {
+        if (dispatchInput != rhs.dispatchInput) return false;
+        if (surfaceControl == rhs.surfaceControl) return true;
+        return SurfaceControl::isSameSurface(surfaceControl, rhs.surfaceControl);
+    }
+
+    bool operator!=(const TransparencyVerificationRequest& rhs) const { return !operator==(rhs); }
+};
+
 /*
  * Used to communicate layer information between SurfaceFlinger and its clients.
  */
 struct layer_state_t {
-    using LayerChangedSet = BitSet<66>;
+    using LayerChangedSet = BitSet<67>;
 
     enum Permission {
         ACCESS_SURFACE_FLINGER = 0x1,
@@ -281,6 +309,7 @@ struct layer_state_t {
     static constexpr auto eCompositionFilterFlagChanged = LayerChangedSet{63};
     static constexpr auto ePostProcessChanged = LayerChangedSet{64};
     static constexpr auto eBlurThrottlingTargetFpsChanged = LayerChangedSet{65};
+    static constexpr auto eSurfaceControlsToVerifyTransparencyChanged = LayerChangedSet{66};
     // When adding a change flag, update LayerChangedSet to reflect new size requirement
 
     layer_state_t();
@@ -356,7 +385,8 @@ struct layer_state_t {
     // Changes affecting data sent to input.
     static constexpr auto INPUT_CHANGES = layer_state_t::eAlphaChanged |
             layer_state_t::eInputInfoChanged | layer_state_t::eDropInputModeChanged |
-            layer_state_t::eTrustedOverlayChanged | layer_state_t::eLayerStackChanged;
+            layer_state_t::eTrustedOverlayChanged | layer_state_t::eLayerStackChanged |
+            layer_state_t::eSurfaceControlsToVerifyTransparencyChanged;
 
     // Changes that affect the visible region on a display.
     static constexpr auto VISIBLE_REGION_CHANGES = layer_state_t::GEOMETRY_CHANGES |
@@ -379,6 +409,9 @@ struct layer_state_t {
 
     void updateTransparentRegion(const Region& transparentRegion);
     const Region& getTransparentRegion() const { return mNotDefCmpState.transparentRegion; }
+    void updateSurfaceControlsToVerifyTransparency(
+            const std::vector<TransparencyVerificationRequest>& requests);
+
     void updateSurfaceDamageRegion(const Region& surfaceDamageRegion);
     const Region& getSurfaceDamageRegion() const { return mNotDefCmpState.surfaceDamageRegion; }
     // Do not update state flags.  Used to set up test state.
@@ -397,6 +430,7 @@ struct layer_state_t {
     const sp<SurfaceControl>& getRelativeLayerSurfaceControl() const {
         return mNotDefCmpState.relativeLayerSurfaceControl;
     }
+
 
     bool operator==(const layer_state_t&) const = default;
     bool operator!=(const layer_state_t&) const = default;
@@ -560,6 +594,8 @@ struct layer_state_t {
         Behind,
     };
     SampleTarget postProcessTarget;
+
+    std::vector<TransparencyVerificationRequest> surfaceControlsToVerifyTransparency;
 
 protected:
     struct NotDefaultComparableState {

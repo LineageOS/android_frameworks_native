@@ -1279,4 +1279,31 @@ TEST(TransactionHandlerTest, CanAddTransactionWithFullMergedIds) {
                            transaction1Id) > 0);
 }
 
+TEST_F(TransactionApplicationTest, setSurfaceControlsToVerifyTransparency) {
+    sp<BBinder> handle = sp<BBinder>::make();
+    layer_state_t state;
+    state.surface = handle;
+    state.what = layer_state_t::eSurfaceControlsToVerifyTransparencyChanged;
+
+    TransparencyVerificationRequest request;
+    request.dispatchInput = true;
+    sp<IBinder> layerHandle = sp<surfaceflinger::LayerHandle>::make(2u);
+    request.surfaceControl =
+            sp<SurfaceControl>::make(sp<SurfaceComposerClient>::make(), layerHandle, 2, "test");
+    state.updateSurfaceControlsToVerifyTransparency({request});
+
+    TransactionState transaction;
+    transaction.mComposerStates.push_back({});
+    transaction.mComposerStates.front().state = state;
+
+    mFlinger.setTransactionState(std::move(transaction), nullptr);
+
+    auto& resolvedTransactions = mFlinger.getTransactionQueue();
+    ASSERT_FALSE(resolvedTransactions.isEmpty());
+    auto queuedTransaction = resolvedTransactions.pop();
+    ASSERT_TRUE(queuedTransaction.has_value());
+    EXPECT_EQ(queuedTransaction->states.front().layerIdsToVerifyTransparency.size(), 1u);
+    EXPECT_EQ(queuedTransaction->states.front().layerIdsToVerifyTransparency[0].layerId, 2u);
+}
+
 } // namespace android

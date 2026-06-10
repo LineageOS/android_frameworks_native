@@ -5940,6 +5940,17 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
             resolvedState.touchCropId =
                     LayerHandle::getLayerId(touchableRegionCropHandle.promote());
         }
+        if (resolvedState.state.what & layer_state_t::eSurfaceControlsToVerifyTransparencyChanged) {
+            for (const auto& request :
+                 resolvedState.state.surfaceControlsToVerifyTransparency) {
+                uint32_t resolvedId = getLayerIdFromSurfaceControl(request.surfaceControl);
+                if (resolvedId != UNASSIGNED_LAYER_ID) {
+                    resolvedState.layerIdsToVerifyTransparency.push_back(
+                            {resolvedId, request.dispatchInput});
+                }
+            }
+            resolvedState.state.surfaceControlsToVerifyTransparency.clear();
+        }
     }
 
     const gui::Pid callingPidForFrameTimeline =

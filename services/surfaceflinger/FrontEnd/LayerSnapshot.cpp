@@ -505,6 +505,10 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
     if (forceUpdate || requested.what & layer_state_t::eDataspaceChanged) {
         dataspace = Layer::translateDataspace(requested.dataspace);
     }
+    if (forceUpdate ||
+        requested.what & layer_state_t::eSurfaceControlsToVerifyTransparencyChanged) {
+        layerIdsToVerifyTransparency = requested.layerIdsToVerifyTransparency;
+    }
     if (forceUpdate || requested.what & layer_state_t::eExtendedRangeBrightnessChanged) {
         currentHdrSdrRatio = requested.currentHdrSdrRatio;
         desiredHdrSdrRatio = requested.desiredHdrSdrRatio;

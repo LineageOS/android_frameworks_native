@@ -44,6 +44,13 @@ enum class LatchedFenceState {
                                // buffer (latched signaled)
 };
 
+struct ResolvedTransparencyVerificationRequest {
+    uint32_t layerId = 0;
+    bool dispatchInput = false;
+
+    bool operator==(const ResolvedTransparencyVerificationRequest& rhs) const = default;
+};
+
 // Extends the client side composer state by resolving buffer.
 class ResolvedComposerState : public ComposerState {
 public:
@@ -55,6 +62,7 @@ public:
     uint32_t relativeParentId = UNASSIGNED_LAYER_ID;
     uint32_t touchCropId = UNASSIGNED_LAYER_ID;
     uint32_t stopLayerId = UNASSIGNED_LAYER_ID;
+    std::vector<ResolvedTransparencyVerificationRequest> layerIdsToVerifyTransparency;
 };
 
 struct QueuedTransactionState {

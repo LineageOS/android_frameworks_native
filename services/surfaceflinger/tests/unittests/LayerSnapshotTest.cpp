@@ -2979,4 +2979,24 @@ TEST_F(LayerSnapshotTest, ProtoVMDirtyTracking) {
     EXPECT_FALSE(mSnapshotBuilder.hasDirtySnapshots());
 }
 
+TEST_F(LayerSnapshotTest, updateLayerSurfaceControlsToVerifyTransparency) {
+    std::vector<QueuedTransactionState> transactions;
+    transactions.emplace_back();
+    transactions.back().states.push_back({});
+    transactions.back().states.front().state.what =
+            layer_state_t::eSurfaceControlsToVerifyTransparencyChanged;
+    transactions.back().states.front().layerId = 1;
+
+    std::vector<ResolvedTransparencyVerificationRequest> requests = {{2, true}};
+    transactions.back().states.front().layerIdsToVerifyTransparency = requests;
+
+    mLifecycleManager.applyTransactions(transactions);
+
+    update(mSnapshotBuilder);
+
+    EXPECT_EQ(getSnapshot(1)->layerIdsToVerifyTransparency.size(), 1u);
+    EXPECT_EQ(getSnapshot(1)->layerIdsToVerifyTransparency[0].layerId, 2u);
+    EXPECT_EQ(getSnapshot(1)->layerIdsToVerifyTransparency[0].dispatchInput, true);
+}
+
 } // namespace android::surfaceflinger::frontend
