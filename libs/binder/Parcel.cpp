@@ -404,27 +404,35 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
         sp<IBinder> binder;
 
         if (isPresent & 1) {
-            if (!std::binary_search(rpcFields->mObjectPositions.begin(),
-                                    rpcFields->mObjectPositions.end(), objectPos)) {
-                ALOGE("Cannot read object from position where there is not an object: %zu",
-                      objectPos);
-                return BAD_VALUE;
-            }
-
+            // In the success case, we'll find the binder in mBinders, then we
+            // just need to consume the address to move the cursor forward. The
+            // presence of an entry in mBinders implies the object position is
+            // valid, so we don't need to check mObjectPositions.
             auto& binders = rpcFields->maybeMakeImpl().mBinders;
             auto it = binders.find(objectPos);
-            if (it != binders.end()) {
-                binder = it->second;
-                LOG_ALWAYS_FATAL_IF(binder == nullptr);
-            }
+            if (it == binders.end()) {
+                // If the binder is missing, then we want to include the
+                // address in the error message, but, we need to make sure it
+                // is safe to read first, so we have to check mObjectPositions.
+                if (!std::binary_search(rpcFields->mObjectPositions.begin(),
+                                        rpcFields->mObjectPositions.end(), objectPos)) {
+                    ALOGE("Cannot read object from position where there is not an object: %zu",
+                          objectPos);
+                    return BAD_VALUE;
+                }
 
-            uint64_t addr = 0;
-            if (status_t status = readRpcBinderAddress(&addr); status != OK) return status;
+                uint64_t addr = 0;
+                if (status_t status = readRpcBinderAddress(&addr); status != OK) return status;
 
-            if (binder == nullptr) {
                 ALOGE("Invalid binder with address %" PRIu64, addr);
                 return BAD_VALUE;
             }
+
+            uint64_t _unused_addr = 0;
+            if (status_t status = readRpcBinderAddress(&_unused_addr); status != OK) return status;
+
+            binder = it->second;
+            LOG_ALWAYS_FATAL_IF(binder == nullptr);
         }
 
         return finishUnflattenBinder(binder, out);
