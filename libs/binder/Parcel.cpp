@@ -3148,8 +3148,6 @@ status_t Parcel::rpcSetDataReference(
                 return status;
             }
 
-            rpcFields->maybeMakeImpl().mAcquiredEnteringBinders[pos] = binder;
-
             if (status_t status =
                         rpcFields->mSession->state()->flushExcessBinderRefs(*rpcFields->mSession,
                                                                             addr, binder);
@@ -3159,6 +3157,8 @@ status_t Parcel::rpcSetDataReference(
                 (void)session.shutdownAndWait(false);
                 return status;
             }
+
+            rpcFields->maybeMakeImpl().mAcquiredEnteringBinders.emplace(pos, std::move(binder));
         } else {
             ALOGE("Unrecognized object type: %" PRId32 ". Terminating.", objectType);
             (void)session.shutdownAndWait(false);
