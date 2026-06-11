@@ -17,7 +17,10 @@
 #include <gmock/gmock.h>
 
 #include <gtest/gtest.h>
+#include <atomic>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 #include "android/gui/FocusRequest.h"
 #include "android/gui/TransactionBarrier.h"
 #include "binder/Binder.h"
@@ -408,6 +411,18 @@ TEST(TransactionStateTest, parcelPostProcessState) {
     ASSERT_TRUE(parcelledState.state.postProcessUniforms);
     EXPECT_EQ(*state.state.postProcessUniforms, *parcelledState.state.postProcessUniforms);
     EXPECT_TRUE(parcelledState.state.what & layer_state_t::ePostProcessChanged);
+}
+
+TEST(TransactionStateTest, SelfMerge) {
+    TransactionState state;
+    state.mId = 1;
+    state.mMergedTransactionIds.push_back(10);
+    state.mMergedTransactionIds.push_back(20);
+
+    state.merge(std::move(state), [](const auto&) {});
+
+    std::vector<uint64_t> expected = {10, 20};
+    EXPECT_EQ(state.mMergedTransactionIds, expected);
 }
 
 } // namespace android
