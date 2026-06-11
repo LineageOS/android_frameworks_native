@@ -460,6 +460,10 @@ status_t RpcState::rpcRec(RpcSession::RpcConnection& connection, RpcSession& ses
 }
 
 bool RpcState::validateProtocolVersion(uint32_t version) {
+    if (version < RPC_WIRE_PROTOCOL_VERSION_MIN) {
+        ALOGE("Protocol version %u is too old (min=%u)", version, RPC_WIRE_PROTOCOL_VERSION_MIN);
+        return false;
+    }
     if (version == RPC_WIRE_PROTOCOL_VERSION_EXPERIMENTAL) {
 #if defined(__ANDROID__)
         char codename[PROPERTY_VALUE_MAX];
