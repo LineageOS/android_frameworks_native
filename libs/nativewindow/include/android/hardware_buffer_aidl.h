@@ -17,13 +17,12 @@
 /**
  * @file hardware_buffer_aidl.h
  * @brief HardwareBuffer NDK AIDL glue code
+ *
+ * Parcelable support for AHardwareBuffer. Can be used with libbinder_ndk.
  */
 
 /**
  * @addtogroup AHardwareBuffer
- *
- * Parcelable support for AHardwareBuffer. Can be used with libbinder_ndk
- *
  * @{
  */
 

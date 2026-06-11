@@ -17,13 +17,12 @@
 /**
  * @file native_window_aidl.h
  * @brief NativeWindow NDK AIDL glue code
+ *
+ * Parcelable support for ANativeWindow. Can be used with libbinder_ndk.
  */
 
 /**
  * @addtogroup ANativeWindow
- *
- * Parcelable support for ANativeWindow. Can be used with libbinder_ndk
- *
  * @{
  */
 
