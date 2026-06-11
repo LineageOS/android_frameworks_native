@@ -36,16 +36,6 @@
 
 namespace android {
 
-namespace {
-    bool waitForFrozenListenerRemovalCompletion() {
-#if defined(LIBBINDER_DEFER_BC_REQUEST_FREEZE_NOTIFICATION)
-        return true;
-#else
-        return false;
-#endif
-    }
-}
-
 using android::binder::unique_fd;
 
 // ---------------------------------------------------------------------------
@@ -590,9 +580,6 @@ void BpBinder::onFrozenStateChangeListenerRemoved() {
     LOG_ALWAYS_FATAL_IF(isRpcBinder(),
                         "onFrozenStateChangeListenerRemoved() is not supported for RPC Binder.");
     LOG_ALWAYS_FATAL_IF(!kEnableKernelIpc, "Binder kernel driver disabled at build time");
-    if (!waitForFrozenListenerRemovalCompletion()) {
-        return;
-    }
     {
         RpcMutexUniqueLock _l(mLock);
         if (mFrozen->callbacks.size() == 0) {
@@ -688,12 +675,8 @@ status_t BpBinder::removeFrozenStateChangeCallback(const wp<FrozenStateChangeCal
                           "%p handle %d\n",
                           statusToString(status).c_str(), this, binderHandle());
                 }
-                if (waitForFrozenListenerRemovalCompletion()) {
-                    mFrozen->isPendingClear = true;
-                    mFrozen->initialStateReceived = false;
-                } else {
-                    mFrozen.reset();
-                }
+                mFrozen->isPendingClear = true;
+                mFrozen->initialStateReceived = false;
             }
             return NO_ERROR;
         }
@@ -875,19 +858,13 @@ void BpBinder::onLastStrongRef(const void* /*id*/) {
         mObituaries = nullptr;
     }
     if (mFrozen != nullptr) {
-        if (waitForFrozenListenerRemovalCompletion()) {
-            if (!mFrozen->isPendingClear) {
-                std::ignore =
-                        IPCThreadState::self()->removeFrozenStateChangeCallback(binderHandle(),
-                                                                                this);
-            }
-            *mFrozen = {};
-            mFrozen->isPendingClear = true;
-        } else {
+        if (!mFrozen->isPendingClear) {
             std::ignore =
-                    IPCThreadState::self()->removeFrozenStateChangeCallback(binderHandle(), this);
-            mFrozen.reset();
+                    IPCThreadState::self()->removeFrozenStateChangeCallback(binderHandle(),
+                                                                            this);
         }
+        *mFrozen = {};
+        mFrozen->isPendingClear = true;
     }
     mLock.unlock();
 

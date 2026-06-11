@@ -87,14 +87,6 @@ namespace android {
 using namespace std::chrono_literals;
 
 namespace {
-    bool waitForFrozenListenerRemovalCompletion() {
-#if defined(LIBBINDER_DEFER_BC_REQUEST_FREEZE_NOTIFICATION)
-        return true;
-#else
-        return false;
-#endif
-    }
-
     bool freezeUseFlushEagerly() {
 #if defined(LIBBINDER_FREEZE_USE_FLUSH_EAGERLY)
         return true;
@@ -1651,9 +1643,7 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
    case BR_CLEAR_FREEZE_NOTIFICATION_DONE:
         {
             BpBinder* proxy = (BpBinder*)mIn.readPointer();
-            if (waitForFrozenListenerRemovalCompletion()) {
-                proxy->getPrivateAccessor().onFrozenStateChangeListenerRemoved();
-            }
+            proxy->getPrivateAccessor().onFrozenStateChangeListenerRemoved();
             proxy->getWeakRefs()->decWeak(proxy);
         }
         break;
