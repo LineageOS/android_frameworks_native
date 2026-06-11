@@ -4119,7 +4119,8 @@ void InputDispatcher::startDispatchCycleLocked(nsecs_t currentTime,
                 status = publishMotionEvent(*connection, *dispatchEntry);
                 if (status == BAD_VALUE) {
                     logDispatchStateLocked();
-                    LOG(FATAL) << "Publisher failed for " << motionEntry;
+                    LOG(FATAL) << "Publishing " << motionEntry << " to "
+                               << connection->getInputChannelName() << " failed with BAD_VALUE";
                 }
                 if (mTracer) {
                     ensureEventTraced(motionEntry);
