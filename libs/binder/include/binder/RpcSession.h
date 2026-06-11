@@ -45,11 +45,6 @@ constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION = 2;
 // Versions before the MIN will be rejected.
 constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_MIN = 2;
 
-// Starting with this version:
-//
-// * RpcWireReply is larger (4 bytes -> 20).
-// * RpcWireTransaction and RpcWireReplyV1 include the parcel data size.
-constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE = 1;
 constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS = 2;
 
 /**
