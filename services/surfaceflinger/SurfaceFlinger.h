@@ -261,6 +261,7 @@ public:
     static bool useContextPriority;
 
     static bool supportsProtectedContextRecovery;
+    static bool allowExternalFormatsInPrecompilation;
 
     // The data space and pixel format that SurfaceFlinger expects hardware composer
     // to composite efficiently. Meaning under most scenarios, hardware composer

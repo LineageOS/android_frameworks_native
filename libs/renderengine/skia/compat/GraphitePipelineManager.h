@@ -56,6 +56,8 @@ public:
             std::unique_ptr<graphite::PrecompileContext> protectedPrecompileContext,
             std::span<const PipelineCallbackHandler::SerializedKeyInfo> protectedKeys);
 
+    static void SetAllowExtFormatsInPrecompilation(bool allowExtFormatsInPrecompilation);
+
     static bool SentinelFileExists();
     static bool RemoveSentinelFile();
 
@@ -72,6 +74,7 @@ private:
     // removing the sentinel file.
     static void SetAbortKeyBasedPrecompile(bool abortKeyBasedPrecompile); // for testing only
 
+    static bool sAllowExtFormatsInPrecompilation;
     static std::string sSentinelFilename;
     static bool sAbortKeyBasedPrecompile; // for testing only
 };

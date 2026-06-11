@@ -60,6 +60,7 @@ GraphiteVkRenderEngine::GraphiteVkRenderEngine(const RenderEngineCreationArgs& a
     mProtectedCachePolicy = CacheManagementPolicy::kClearStaleResourcesPostRender;
 
     mSupportsProtectedContextRecovery = args.enableProtectedContextRecovery;
+    mAllowExternalFormatsInPrecompilation = args.allowExternalFormatsInPrecompilation;
 
     mEnableGpuStats = FlagManager::getInstance().renderengine_gpu_stats() &&
             FlagManager::getInstance().renderengine_gpu_stats_desktop_rollout();
@@ -399,6 +400,9 @@ PipelineCallbackHandler* GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCa
                 /* FlagManager::getInstance().shader_disk_cache(); */ false;
 
         SerializedPipelineKeyCache::SetDriverVersion(driverVersion);
+
+        GraphitePipelineManager::SetAllowExtFormatsInPrecompilation(
+                mAllowExternalFormatsInPrecompilation);
 
         uint32_t unprotectedEpochOfSave = 0, protectedEpochOfSave = 0;
         std::vector<PipelineCallbackHandler::SerializedKeyInfo> unprotectedKeys, protectedKeys;
