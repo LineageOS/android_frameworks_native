@@ -315,7 +315,7 @@ public:
     // only used within a single layer.
     uint64_t getLatchedBufferId() const { return getBuffer() ? getBuffer()->getId() : 0; }
 
-    void writeCompositionStateToProto(perfetto::protos::LayerProto* layerProto,
+    void writeCompositionStateToProto(com::android::internal::LayerProto* layerProto,
                                       ui::LayerStack layerStack);
 
     inline const State& getDrawingState() const { return mDrawingState; }

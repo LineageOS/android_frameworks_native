@@ -24,7 +24,6 @@
 #include <perfetto/tracing.h>
 
 // Protobuf headers for parsing the trace output
-#include "protos/perfetto/trace/android/protolog.pb.h"
 #include "protos/perfetto/trace/interned_data/interned_data.pb.h"
 #include "protos/perfetto/trace/trace.pb.h"
 #include "protos/perfetto/trace/trace_packet.pb.h"

@@ -18,11 +18,13 @@ cc_defaults {
     whole_static_libs: [
         // TODO(b/169779783): move  into "static_libs" when the soong issue is fixed
         "perfetto_trace_protos",
+        "frameworks-native-tracing-winscope-lite-cc-protos",
     ],
 
     export_static_lib_headers: [
         "libperfetto_client_experimental",
         "perfetto_trace_protos",
+        "frameworks-native-tracing-winscope-lite-cc-protos",
     ],
 
     shared_libs: [
@@ -31,6 +33,11 @@ cc_defaults {
 
     header_libs: [
         "libsurfaceflinger_proto_headers",
+        "frameworks-native-tracing-winscope-pbzero-cc-protos",
+    ],
+
+    export_header_lib_headers: [
+        "frameworks-native-tracing-winscope-pbzero-cc-protos",
     ],
 }
 

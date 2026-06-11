@@ -24,7 +24,8 @@
 #include <perfetto/public/producer.h>
 #include "DataSource.h"
 
-#include "protos/trace/android/protolog.pzc.h"
+#include <android/tracing/winscope/frameworks_native_winscope.pzc.h>
+#include <android/tracing/winscope/protolog.pzc.h>
 #include "protos/trace/profiling/profile_common.pzc.h"
 
 #include <time.h>
@@ -68,24 +69,24 @@ static inline uint64_t GetBootTimeNanos() {
     return static_cast<uint64_t>(ts.tv_sec) * 1000000000 + static_cast<uint64_t>(ts.tv_nsec);
 }
 
-static inline perfetto_protos_ProtoLogLevel GetLogLevelProtoValue(ProtoLogLevel level) {
+static inline com_android_internal_ProtoLogLevel GetLogLevelProtoValue(ProtoLogLevel level) {
     switch (level) {
         case ProtoLogLevel::UNDEFINED:
-            return perfetto_protos_PROTOLOG_LEVEL_UNDEFINED;
+            return com_android_internal_PROTOLOG_LEVEL_UNDEFINED;
         case ProtoLogLevel::VERBOSE:
-            return perfetto_protos_PROTOLOG_LEVEL_VERBOSE;
+            return com_android_internal_PROTOLOG_LEVEL_VERBOSE;
         case ProtoLogLevel::DEBUG:
-            return perfetto_protos_PROTOLOG_LEVEL_DEBUG;
+            return com_android_internal_PROTOLOG_LEVEL_DEBUG;
         case ProtoLogLevel::INFO:
-            return perfetto_protos_PROTOLOG_LEVEL_INFO;
+            return com_android_internal_PROTOLOG_LEVEL_INFO;
         case ProtoLogLevel::WARN:
-            return perfetto_protos_PROTOLOG_LEVEL_WARN;
+            return com_android_internal_PROTOLOG_LEVEL_WARN;
         case ProtoLogLevel::ERROR:
-            return perfetto_protos_PROTOLOG_LEVEL_ERROR;
+            return com_android_internal_PROTOLOG_LEVEL_ERROR;
         case ProtoLogLevel::WTF:
-            return perfetto_protos_PROTOLOG_LEVEL_WTF;
+            return com_android_internal_PROTOLOG_LEVEL_WTF;
         case ProtoLogLevel::NONE:
-            return perfetto_protos_PROTOLOG_LEVEL_UNDEFINED;
+            return com_android_internal_PROTOLOG_LEVEL_UNDEFINED;
     }
 }
 
@@ -120,37 +121,40 @@ static inline uint64_t internProtoLogMessage(struct PerfettoDsTracerIterator* ct
         perfetto_protos_TracePacket_set_timestamp(&intern_packet.msg, ts);
         // Add viewer config for new groups/messages
         if (group_res.is_new || msg_res.is_new) {
-            struct perfetto_protos_ProtoLogViewerConfig viewer_config_data;
-            perfetto_protos_TracePacket_begin_protolog_viewer_config(&intern_packet.msg,
-                                                                     &viewer_config_data);
+            struct com_android_internal_ProtoLogViewerConfig viewer_config_data;
+            com_android_internal_FrameworksNativeWinscopeTracePacket_begin_protolog_viewer_config(
+                    &intern_packet.msg, &viewer_config_data);
             if (group_res.is_new) {
-                struct perfetto_protos_ProtoLogViewerConfig_Group group_data;
-                perfetto_protos_ProtoLogViewerConfig_begin_groups(&viewer_config_data, &group_data);
-                perfetto_protos_ProtoLogViewerConfig_Group_set_id(&group_data, group_res.id);
-                perfetto_protos_ProtoLogViewerConfig_Group_set_name(&group_data, group.cbegin(),
-                                                                    group.length());
-                perfetto_protos_ProtoLogViewerConfig_Group_set_tag(&group_data, group.cbegin(),
-                                                                   group.length());
-                perfetto_protos_ProtoLogViewerConfig_end_groups(&viewer_config_data, &group_data);
+                struct com_android_internal_ProtoLogViewerConfig_Group group_data;
+                com_android_internal_ProtoLogViewerConfig_begin_groups(&viewer_config_data,
+                                                                       &group_data);
+                com_android_internal_ProtoLogViewerConfig_Group_set_id(&group_data, group_res.id);
+                com_android_internal_ProtoLogViewerConfig_Group_set_name(&group_data,
+                                                                         group.cbegin(),
+                                                                         group.length());
+                com_android_internal_ProtoLogViewerConfig_Group_set_tag(&group_data, group.cbegin(),
+                                                                        group.length());
+                com_android_internal_ProtoLogViewerConfig_end_groups(&viewer_config_data,
+                                                                     &group_data);
             }
             if (msg_res.is_new) {
-                struct perfetto_protos_ProtoLogViewerConfig_MessageData message_data;
-                perfetto_protos_ProtoLogViewerConfig_begin_messages(&viewer_config_data,
-                                                                    &message_data);
-                perfetto_protos_ProtoLogViewerConfig_MessageData_set_message(&message_data, format,
-                                                                             strlen(format));
-                perfetto_protos_ProtoLogViewerConfig_MessageData_set_message_id(&message_data,
-                                                                                msg_res.id);
-                perfetto_protos_ProtoLogViewerConfig_MessageData_set_level(&message_data,
-                                                                           GetLogLevelProtoValue(
-                                                                                   level));
-                perfetto_protos_ProtoLogViewerConfig_MessageData_set_group_id(&message_data,
-                                                                              group_res.id);
-                perfetto_protos_ProtoLogViewerConfig_end_messages(&viewer_config_data,
-                                                                  &message_data);
+                struct com_android_internal_ProtoLogViewerConfig_MessageData message_data;
+                com_android_internal_ProtoLogViewerConfig_begin_messages(&viewer_config_data,
+                                                                         &message_data);
+                com_android_internal_ProtoLogViewerConfig_MessageData_set_message(&message_data,
+                                                                                  format,
+                                                                                  strlen(format));
+                com_android_internal_ProtoLogViewerConfig_MessageData_set_message_id(&message_data,
+                                                                                     msg_res.id);
+                com_android_internal_ProtoLogViewerConfig_MessageData_set_level(
+                        &message_data, GetLogLevelProtoValue(level));
+                com_android_internal_ProtoLogViewerConfig_MessageData_set_group_id(&message_data,
+                                                                                   group_res.id);
+                com_android_internal_ProtoLogViewerConfig_end_messages(&viewer_config_data,
+                                                                       &message_data);
             }
-            perfetto_protos_TracePacket_end_protolog_viewer_config(&intern_packet.msg,
-                                                                   &viewer_config_data);
+            com_android_internal_FrameworksNativeWinscopeTracePacket_end_protolog_viewer_config(
+                    &intern_packet.msg, &viewer_config_data);
         }
         PerfettoDsTracerPacketEnd(ctx, &intern_packet);
     }
@@ -218,13 +222,15 @@ void LogInternal(ProtoLogLevel level, const std::string_view group,
         struct PerfettoDsRootTracePacket msg_packet;
         PerfettoDsTracerPacketBegin(ctx, &msg_packet);
         perfetto_protos_TracePacket_set_timestamp(&msg_packet.msg, current_boottime_ns);
-        struct perfetto_protos_ProtoLogMessage protolog_msg;
-        perfetto_protos_TracePacket_begin_protolog_message(&msg_packet.msg, &protolog_msg);
-        perfetto_protos_ProtoLogMessage_set_message_id(&protolog_msg, msgId);
+        struct com_android_internal_ProtoLogMessage protolog_msg;
+        com_android_internal_FrameworksNativeWinscopeTracePacket_begin_protolog_message(
+                &msg_packet.msg, &protolog_msg);
+        com_android_internal_ProtoLogMessage_set_message_id(&protolog_msg, msgId);
 
         bool needsIncrementalState = incrementalStateRequired;
         if (stacktrace_res.id != 0) {
-            perfetto_protos_ProtoLogMessage_set_stacktrace_iid(&protolog_msg, stacktrace_res.id);
+            com_android_internal_ProtoLogMessage_set_stacktrace_iid(&protolog_msg,
+                                                                    stacktrace_res.id);
             needsIncrementalState = true;
         }
 
@@ -233,7 +239,8 @@ void LogInternal(ProtoLogLevel level, const std::string_view group,
             needsIncrementalState = true;
         }
 
-        perfetto_protos_TracePacket_end_protolog_message(&msg_packet.msg, &protolog_msg);
+        com_android_internal_FrameworksNativeWinscopeTracePacket_end_protolog_message(
+                &msg_packet.msg, &protolog_msg);
 
         if (needsIncrementalState) {
             perfetto_protos_TracePacket_set_sequence_flags(
@@ -310,7 +317,7 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format,
                 uint64_t ts) {
                 return internProtoLogMessage(&ctx, &incr_state, level, group, format, ts);
             },
-            [&](perfetto_protos_ProtoLogMessage& protolog_msg,
+            [&](com_android_internal_ProtoLogMessage& protolog_msg,
                 datasource::IncrementalState& incr_state) {
                 args_provider.newPass();
                 bool needsIncrementalState = false;
@@ -329,14 +336,13 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format,
                         case 'd':
                         case 'o':
                         case 'x':
-                            perfetto_protos_ProtoLogMessage_set_sint64_params(&protolog_msg,
-                                                                              args_provider
-                                                                                      .nextInt());
+                            com_android_internal_ProtoLogMessage_set_sint64_params(
+                                    &protolog_msg, args_provider.nextInt());
                             break;
                         case 'e':
                         case 'f':
                         case 'g':
-                            perfetto_protos_ProtoLogMessage_set_double_params(
+                            com_android_internal_ProtoLogMessage_set_double_params(
                                     &protolog_msg, args_provider.nextDouble());
                             break;
                         case 's': {
@@ -349,15 +355,14 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format,
                                 new_strings.emplace_back(str, res);
                             }
                             args_provider.releaseString();
-                            perfetto_protos_ProtoLogMessage_set_str_param_iids(&protolog_msg,
-                                                                               res.id);
+                            com_android_internal_ProtoLogMessage_set_str_param_iids(&protolog_msg,
+                                                                                    res.id);
                             needsIncrementalState = true;
                             break;
                         }
                         case 'b':
-                            perfetto_protos_ProtoLogMessage_set_boolean_params(&protolog_msg,
-                                                                               args_provider
-                                                                                       .nextBool());
+                            com_android_internal_ProtoLogMessage_set_boolean_params(
+                                    &protolog_msg, args_provider.nextBool());
                             break;
                         case '%':
                             break; // Skip '%%'
@@ -383,7 +388,7 @@ void Log(ProtoLogLevel level, const std::string_view group, uint64_t messageHash
             [&](struct PerfettoDsTracerIterator&, datasource::IncrementalState&, uint64_t) {
                 return messageHash;
             },
-            [&](perfetto_protos_ProtoLogMessage& protolog_msg,
+            [&](com_android_internal_ProtoLogMessage& protolog_msg,
                 datasource::IncrementalState& incr_state) {
                 args_provider.newPass();
                 bool needsIncrementalState = false;
@@ -399,26 +404,24 @@ void Log(ProtoLogLevel level, const std::string_view group, uint64_t messageHash
                                 new_strings.emplace_back(str, res);
                             }
                             args_provider.releaseString();
-                            perfetto_protos_ProtoLogMessage_set_str_param_iids(&protolog_msg,
-                                                                               res.id);
+                            com_android_internal_ProtoLogMessage_set_str_param_iids(&protolog_msg,
+                                                                                    res.id);
                             needsIncrementalState = true;
                             break;
                         }
                         case 0b01: { // Integer
-                            perfetto_protos_ProtoLogMessage_set_sint64_params(&protolog_msg,
-                                                                              args_provider
-                                                                                      .nextInt());
+                            com_android_internal_ProtoLogMessage_set_sint64_params(
+                                    &protolog_msg, args_provider.nextInt());
                             break;
                         }
                         case 0b10: { // Float
-                            perfetto_protos_ProtoLogMessage_set_double_params(
+                            com_android_internal_ProtoLogMessage_set_double_params(
                                     &protolog_msg, args_provider.nextDouble());
                             break;
                         }
                         case 0b11: { // Boolean
-                            perfetto_protos_ProtoLogMessage_set_boolean_params(&protolog_msg,
-                                                                               args_provider
-                                                                                       .nextBool());
+                            com_android_internal_ProtoLogMessage_set_boolean_params(
+                                    &protolog_msg, args_provider.nextBool());
                             break;
                         }
                     }

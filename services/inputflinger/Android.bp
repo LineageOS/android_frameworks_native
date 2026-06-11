@@ -140,13 +140,13 @@ cc_defaults {
         "libpalmrejection",
         "libperfetto_client_experimental",
         "libui-types",
-        "perfetto_winscope_extensions_zero",
     ],
     generated_headers: [
         "cxx-bridge-header",
         "inputflinger_rs_bootstrap_bridge_header",
     ],
     header_libs: [
+        "frameworks-native-tracing-winscope-pbzero-cc-protos",
         "inputflinger_rs_bootstrap_cxx_headers",
         "libbatteryservice_headers",
         "libinputflinger_headers",

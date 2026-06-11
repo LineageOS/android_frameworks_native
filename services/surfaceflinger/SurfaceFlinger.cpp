@@ -6742,10 +6742,10 @@ status_t SurfaceFlinger::doDump(int fd, const DumpArgs& args, bool asProto) {
     }
 
     if (asProto && args.empty()) {
-        perfetto::protos::LayersTraceFileProto traceFileProto =
+        com::android::internal::LayersTraceFileProto traceFileProto =
                 mLayerTracing.createTraceFileProto();
-        perfetto::protos::LayersSnapshotProto* layersTrace = traceFileProto.add_entry();
-        perfetto::protos::LayersProto layersProto = dumpProtoFromMainThread();
+        com::android::internal::LayersSnapshotProto* layersTrace = traceFileProto.add_entry();
+        com::android::internal::LayersProto layersProto = dumpProtoFromMainThread();
         layersTrace->mutable_layers()->Swap(&layersProto);
         auto displayProtos = dumpDisplayProto();
         layersTrace->mutable_displays()->Swap(&displayProtos);
@@ -7111,7 +7111,8 @@ void SurfaceFlinger::dumpVisibleFrontEnd(std::string& result) {
     dumpHwcLayersMinidump(result);
 }
 
-perfetto::protos::LayersProto SurfaceFlinger::dumpDrawingStateProto(uint32_t traceFlags) const {
+com::android::internal::LayersProto SurfaceFlinger::dumpDrawingStateProto(
+        uint32_t traceFlags) const {
     std::unordered_set<uint64_t> stackIdsToSkip;
 
     // Determine if virtual layers display should be skipped
@@ -7136,12 +7137,12 @@ perfetto::protos::LayersProto SurfaceFlinger::dumpDrawingStateProto(uint32_t tra
     return traceGenerator.generate();
 }
 
-google::protobuf::RepeatedPtrField<perfetto::protos::DisplayProto>
+google::protobuf::RepeatedPtrField<com::android::internal::DisplayProto>
 SurfaceFlinger::dumpDisplayProto() const {
-    google::protobuf::RepeatedPtrField<perfetto::protos::DisplayProto> displayProtos;
+    google::protobuf::RepeatedPtrField<com::android::internal::DisplayProto> displayProtos;
     const auto& displays = FTL_FAKE_GUARD(mStateLock, mDisplays);
     for (const auto& [_, display] : displays) {
-        perfetto::protos::DisplayProto* displayProto = displayProtos.Add();
+        com::android::internal::DisplayProto* displayProto = displayProtos.Add();
         displayProto->set_id(display->getId().value);
         displayProto->set_name(display->getDisplayName());
         displayProto->set_layer_stack(display->getLayerStack().id);
@@ -7168,7 +7169,7 @@ void SurfaceFlinger::dumpHwc(std::string& result) const {
     getHwComposer().dump(result);
 }
 
-perfetto::protos::LayersProto SurfaceFlinger::dumpProtoFromMainThread(uint32_t traceFlags) {
+com::android::internal::LayersProto SurfaceFlinger::dumpProtoFromMainThread(uint32_t traceFlags) {
     return mScheduler
             ->schedule([=, this]() FTL_FAKE_GUARD(kMainThreadContext) {
                 return dumpDrawingStateProto(traceFlags);
@@ -9919,10 +9920,10 @@ void SurfaceFlinger::doActiveLayersTracingIfNeeded(bool isCompositionComputed,
     mLayerTracing.addProtoSnapshotToOstream(std::move(snapshot), LayerTracing::Mode::MODE_ACTIVE);
 }
 
-perfetto::protos::LayersSnapshotProto SurfaceFlinger::takeLayersSnapshotProto(
+com::android::internal::LayersSnapshotProto SurfaceFlinger::takeLayersSnapshotProto(
         uint32_t traceFlags, TimePoint time, VsyncId vsyncId, bool visibleRegionDirty) {
     SFTRACE_CALL();
-    perfetto::protos::LayersSnapshotProto snapshot;
+    com::android::internal::LayersSnapshotProto snapshot;
     snapshot.set_elapsed_realtime_nanos(time.ns());
     snapshot.set_vsync_id(ftl::to_underlying(vsyncId));
     snapshot.set_where(visibleRegionDirty ? "visibleRegionsDirty" : "bufferLatched");
@@ -9943,10 +9944,10 @@ perfetto::protos::LayersSnapshotProto SurfaceFlinger::takeLayersSnapshotProto(
     return snapshot;
 }
 
-perfetto::protos::LayersPatchProto SurfaceFlinger::takeInitialLayersPatchProto(
+com::android::internal::LayersPatchProto SurfaceFlinger::takeInitialLayersPatchProto(
         uint32_t traceFlags, TimePoint time, VsyncId vsyncId, bool visibleRegionDirty) {
     SFTRACE_CALL();
-    perfetto::protos::LayersPatchProto patch;
+    com::android::internal::LayersPatchProto patch;
     patch.set_elapsed_realtime_nanos(time.ns());
     patch.set_vsync_id(ftl::to_underlying(vsyncId));
     patch.set_where(visibleRegionDirty ? "visibleRegionsDirty" : "bufferLatched");

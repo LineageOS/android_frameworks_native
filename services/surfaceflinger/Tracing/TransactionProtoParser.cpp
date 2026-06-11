@@ -51,9 +51,9 @@ public:
     ~FakeExternalTexture() = default;
 };
 
-perfetto::protos::TransactionState TransactionProtoParser::toProto(
+com::android::internal::TransactionState TransactionProtoParser::toProto(
         const QueuedTransactionState& t) {
-    perfetto::protos::TransactionState proto;
+    com::android::internal::TransactionState proto;
     proto.set_pid(t.originPid);
     proto.set_uid(t.originUid);
     proto.set_vsync_id(t.frameTimelineInfo.vsyncId);
@@ -87,21 +87,21 @@ perfetto::protos::TransactionState TransactionProtoParser::toProto(
     return proto;
 }
 
-perfetto::protos::TransactionState TransactionProtoParser::toProto(
+com::android::internal::TransactionState TransactionProtoParser::toProto(
         const std::map<uint32_t /* layerId */, TracingLayerState>& states) {
-    perfetto::protos::TransactionState proto;
+    com::android::internal::TransactionState proto;
     proto.mutable_layer_changes()->Reserve(static_cast<int32_t>(states.size()));
     for (auto& [layerId, state] : states) {
-        perfetto::protos::LayerState layerProto = toProto(state);
+        com::android::internal::LayerState layerProto = toProto(state);
         layerProto.set_has_sideband_stream(state.hasSidebandStream);
         proto.mutable_layer_changes()->Add(std::move(layerProto));
     }
     return proto;
 }
 
-perfetto::protos::LayerState TransactionProtoParser::toProto(
+com::android::internal::LayerState TransactionProtoParser::toProto(
         const ResolvedComposerState& resolvedComposerState) {
-    perfetto::protos::LayerState proto;
+    com::android::internal::LayerState proto;
     auto& layer = resolvedComposerState.state;
     proto.set_layer_id(resolvedComposerState.layerId);
     // TODO: Fix the proto maybe eventually someday
@@ -123,22 +123,22 @@ perfetto::protos::LayerState TransactionProtoParser::toProto(
         proto.set_mask(layer.mask);
     }
     if (layer.what & layer_state_t::eMatrixChanged) {
-        perfetto::protos::LayerState_Matrix22* matrixProto = proto.mutable_matrix();
+        com::android::internal::LayerState_Matrix22* matrixProto = proto.mutable_matrix();
         matrixProto->set_dsdx(layer.matrix.dsdx);
         matrixProto->set_dsdy(layer.matrix.dsdy);
         matrixProto->set_dtdx(layer.matrix.dtdx);
         matrixProto->set_dtdy(layer.matrix.dtdy);
     }
     if (layer.what & layer_state_t::eCornerRadiusChanged) {
-        perfetto::protos::LayerState_CornerRadii* radiiProto = proto.mutable_corner_radii();
+        com::android::internal::LayerState_CornerRadii* radiiProto = proto.mutable_corner_radii();
         radiiProto->set_tl(layer.cornerRadii.topLeft.x);
         radiiProto->set_tr(layer.cornerRadii.topRight.x);
         radiiProto->set_bl(layer.cornerRadii.bottomLeft.x);
         radiiProto->set_br(layer.cornerRadii.bottomRight.x);
     }
     if (layer.what & layer_state_t::eClientDrawnCornerRadiusChanged) {
-        perfetto::protos::LayerState_CornerRadii* radiiProto
-                        = proto.mutable_client_drawn_corner_radii();
+        com::android::internal::LayerState_CornerRadii* radiiProto =
+                proto.mutable_client_drawn_corner_radii();
         radiiProto->set_tl(layer.clientDrawnCornerRadii.topLeft.x);
         radiiProto->set_tr(layer.clientDrawnCornerRadii.topRight.x);
         radiiProto->set_bl(layer.clientDrawnCornerRadii.bottomLeft.x);
@@ -156,7 +156,7 @@ perfetto::protos::LayerState TransactionProtoParser::toProto(
     }
 
     if (layer.what & layer_state_t::eColorChanged) {
-        perfetto::protos::LayerState_Color3* colorProto = proto.mutable_color();
+        com::android::internal::LayerState_Color3* colorProto = proto.mutable_color();
         colorProto->set_r(layer.color.r);
         colorProto->set_g(layer.color.g);
         colorProto->set_b(layer.color.b);
@@ -175,13 +175,13 @@ perfetto::protos::LayerState TransactionProtoParser::toProto(
         LayerProtoHelper::writeToProto(Rect(layer.crop), proto.mutable_crop());
     }
     if (layer.what & layer_state_t::eBufferChanged) {
-        perfetto::protos::LayerState_BufferData* bufferProto = proto.mutable_buffer_data();
+        com::android::internal::LayerState_BufferData* bufferProto = proto.mutable_buffer_data();
         if (resolvedComposerState.externalTexture) {
             bufferProto->set_buffer_id(resolvedComposerState.externalTexture->getId());
             bufferProto->set_width(resolvedComposerState.externalTexture->getWidth());
             bufferProto->set_height(resolvedComposerState.externalTexture->getHeight());
             bufferProto->set_pixel_format(
-                    static_cast<perfetto::protos::LayerState_BufferData_PixelFormat>(
+                    static_cast<com::android::internal::LayerState_BufferData_PixelFormat>(
                             resolvedComposerState.externalTexture->getPixelFormat()));
             bufferProto->set_usage(resolvedComposerState.externalTexture->getUsage());
         }
@@ -216,7 +216,7 @@ perfetto::protos::LayerState TransactionProtoParser::toProto(
 
     if (layer.what & layer_state_t::eInputInfoChanged) {
         const gui::WindowInfo* inputInfo = &layer.getWindowInfo();
-        perfetto::protos::LayerState_WindowInfo* windowInfoProto =
+        com::android::internal::LayerState_WindowInfo* windowInfoProto =
                 proto.mutable_window_info_handle();
         windowInfoProto->set_layout_params_flags(inputInfo->layoutParamsFlags.get());
         windowInfoProto->set_layout_params_type(static_cast<int32_t>(inputInfo->layoutParamsType));
@@ -229,7 +229,7 @@ perfetto::protos::LayerState TransactionProtoParser::toProto(
         windowInfoProto->set_has_wallpaper(inputInfo->inputConfig.test(
                 gui::WindowInfo::InputConfig::DUPLICATE_TOUCH_TO_WALLPAPER));
         windowInfoProto->set_global_scale_factor(inputInfo->globalScaleFactor);
-        perfetto::protos::Transform* transformProto = windowInfoProto->mutable_transform();
+        com::android::internal::Transform* transformProto = windowInfoProto->mutable_transform();
         transformProto->set_dsdx(inputInfo->transform.dsdx());
         transformProto->set_dtdx(inputInfo->transform.dtdx());
         transformProto->set_dtdy(inputInfo->transform.dtdy());
@@ -243,7 +243,7 @@ perfetto::protos::LayerState TransactionProtoParser::toProto(
     if (layer.what & layer_state_t::eBackgroundColorChanged) {
         proto.set_bg_color_alpha(layer.bgColor.a);
         proto.set_bg_color_dataspace(static_cast<int32_t>(layer.bgColorDataspace));
-        perfetto::protos::LayerState_Color3* colorProto = proto.mutable_color();
+        com::android::internal::LayerState_Color3* colorProto = proto.mutable_color();
         colorProto->set_r(layer.bgColor.r);
         colorProto->set_g(layer.bgColor.g);
         colorProto->set_b(layer.bgColor.b);
@@ -280,15 +280,16 @@ perfetto::protos::LayerState TransactionProtoParser::toProto(
     }
     if (layer.what & layer_state_t::eDropInputModeChanged) {
         proto.set_drop_input_mode(
-                static_cast<perfetto::protos::LayerState_DropInputMode>(layer.dropInputMode));
+                static_cast<com::android::internal::LayerState_DropInputMode>(layer.dropInputMode));
     }
     if (layer.what & layer_state_t::eSystemContentPriorityChanged) {
         proto.set_system_content_priority(layer.systemContentPriority);
     }
     if (layer.what & layer_state_t::eBoxShadowSettingsChanged) {
-        perfetto::protos::BoxShadowSettings* protoSettings = proto.mutable_box_shadow_settings();
+        com::android::internal::BoxShadowSettings* protoSettings =
+                proto.mutable_box_shadow_settings();
         for (const auto& boxShadow : layer.boxShadowSettings.boxShadows) {
-            perfetto::protos::BoxShadowSettings_BoxShadowParams* protoParams =
+            com::android::internal::BoxShadowSettings_BoxShadowParams* protoParams =
                     protoSettings->add_box_shadows();
             protoParams->set_blur_radius(boxShadow.blurRadius);
             protoParams->set_spread_radius(boxShadow.spreadRadius);
@@ -298,16 +299,16 @@ perfetto::protos::LayerState TransactionProtoParser::toProto(
         }
     }
     if (layer.what & layer_state_t::eBorderSettingsChanged) {
-        perfetto::protos::BorderSettings* protoSettings = proto.mutable_border_settings();
+        com::android::internal::BorderSettings* protoSettings = proto.mutable_border_settings();
         protoSettings->set_stroke_width(layer.borderSettings.strokeWidth);
         protoSettings->set_color(layer.borderSettings.color);
     }
     return proto;
 }
 
-perfetto::protos::TransactionBarrier TransactionProtoParser::toProto(
+com::android::internal::TransactionBarrier TransactionProtoParser::toProto(
         const gui::TransactionBarrier& transactionBarrier) {
-    perfetto::protos::TransactionBarrier proto;
+    com::android::internal::TransactionBarrier proto;
     proto.set_kind(static_cast<uint32_t>(transactionBarrier.kind));
     android::String8 barrierToken(transactionBarrier.barrierToken);
     proto.mutable_barrier_token()->assign(barrierToken.c_str(), barrierToken.size());
@@ -315,7 +316,7 @@ perfetto::protos::TransactionBarrier TransactionProtoParser::toProto(
 }
 
 gui::TransactionBarrier TransactionProtoParser::fromProto(
-        const perfetto::protos::TransactionBarrier& proto) {
+        const com::android::internal::TransactionBarrier& proto) {
     gui::TransactionBarrier barrier;
     auto kind = static_cast<gui::TransactionBarrier::BarrierKind>(proto.kind());
     switch (kind) {
@@ -335,8 +336,8 @@ gui::TransactionBarrier TransactionProtoParser::fromProto(
     return barrier;
 }
 
-perfetto::protos::DisplayState TransactionProtoParser::toProto(const DisplayState& display) {
-    perfetto::protos::DisplayState proto;
+com::android::internal::DisplayState TransactionProtoParser::toProto(const DisplayState& display) {
+    com::android::internal::DisplayState proto;
     proto.set_what(display.what);
     proto.set_id(mMapper->getDisplayId(display.token));
 
@@ -360,8 +361,9 @@ perfetto::protos::DisplayState TransactionProtoParser::toProto(const DisplayStat
     return proto;
 }
 
-perfetto::protos::LayerCreationArgs TransactionProtoParser::toProto(const LayerCreationArgs& args) {
-    perfetto::protos::LayerCreationArgs proto;
+com::android::internal::LayerCreationArgs TransactionProtoParser::toProto(
+        const LayerCreationArgs& args) {
+    com::android::internal::LayerCreationArgs proto;
     proto.set_layer_id(args.sequence);
     proto.set_name(args.name);
     proto.set_flags(args.flags);
@@ -373,7 +375,7 @@ perfetto::protos::LayerCreationArgs TransactionProtoParser::toProto(const LayerC
 }
 
 QueuedTransactionState TransactionProtoParser::fromProto(
-        const perfetto::protos::TransactionState& proto) {
+        const com::android::internal::TransactionState& proto) {
     QueuedTransactionState t;
     t.originPid = proto.pid();
     t.originUid = proto.uid();
@@ -406,7 +408,7 @@ QueuedTransactionState TransactionProtoParser::fromProto(
     return t;
 }
 
-void TransactionProtoParser::fromProto(const perfetto::protos::LayerCreationArgs& proto,
+void TransactionProtoParser::fromProto(const com::android::internal::LayerCreationArgs& proto,
                                        LayerCreationArgs& outArgs) {
     outArgs.sequence = proto.layer_id();
 
@@ -418,7 +420,7 @@ void TransactionProtoParser::fromProto(const perfetto::protos::LayerCreationArgs
     outArgs.layerStackToMirror.id = proto.layer_stack_to_mirror();
 }
 
-void TransactionProtoParser::mergeFromProto(const perfetto::protos::LayerState& proto,
+void TransactionProtoParser::mergeFromProto(const com::android::internal::LayerState& proto,
                                             TracingLayerState& outState) {
     ResolvedComposerState resolvedComposerState;
     fromProto(proto, resolvedComposerState);
@@ -443,7 +445,7 @@ void TransactionProtoParser::mergeFromProto(const perfetto::protos::LayerState& 
     }
 }
 
-void TransactionProtoParser::fromProto(const perfetto::protos::LayerState& proto,
+void TransactionProtoParser::fromProto(const com::android::internal::LayerState& proto,
                                        ResolvedComposerState& resolvedComposerState) {
     auto& layer = resolvedComposerState.state;
     resolvedComposerState.layerId = proto.layer_id();
@@ -467,14 +469,14 @@ void TransactionProtoParser::fromProto(const perfetto::protos::LayerState& proto
         layer.mask = proto.mask();
     }
     if (protoWhat & layer_state_t::eMatrixChanged) {
-        const perfetto::protos::LayerState_Matrix22& matrixProto = proto.matrix();
+        const com::android::internal::LayerState_Matrix22& matrixProto = proto.matrix();
         layer.matrix.dsdx = matrixProto.dsdx();
         layer.matrix.dsdy = matrixProto.dsdy();
         layer.matrix.dtdx = matrixProto.dtdx();
         layer.matrix.dtdy = matrixProto.dtdy();
     }
     if (protoWhat & layer_state_t::eCornerRadiusChanged) {
-        const perfetto::protos::LayerState_CornerRadii& radiiProto = proto.corner_radii();
+        const com::android::internal::LayerState_CornerRadii& radiiProto = proto.corner_radii();
         layer.cornerRadii.topLeft.x = radiiProto.tl();
         layer.cornerRadii.topLeft.y = radiiProto.tl();
         layer.cornerRadii.topRight.x = radiiProto.tr();
@@ -485,7 +487,7 @@ void TransactionProtoParser::fromProto(const perfetto::protos::LayerState& proto
         layer.cornerRadii.bottomRight.y = radiiProto.br();
     }
     if (protoWhat & layer_state_t::eClientDrawnCornerRadiusChanged) {
-        const perfetto::protos::LayerState_CornerRadii& radiiProto =
+        const com::android::internal::LayerState_CornerRadii& radiiProto =
                 proto.client_drawn_corner_radii();
         layer.clientDrawnCornerRadii.topLeft.x = radiiProto.tl();
         layer.clientDrawnCornerRadii.topLeft.y = radiiProto.tl();
@@ -508,7 +510,7 @@ void TransactionProtoParser::fromProto(const perfetto::protos::LayerState& proto
     }
 
     if (protoWhat & layer_state_t::eColorChanged) {
-        const perfetto::protos::LayerState_Color3& colorProto = proto.color();
+        const com::android::internal::LayerState_Color3& colorProto = proto.color();
         layer.color.r = colorProto.r();
         layer.color.g = colorProto.g();
         layer.color.b = colorProto.b();
@@ -528,7 +530,7 @@ void TransactionProtoParser::fromProto(const perfetto::protos::LayerState& proto
         LayerProtoHelper::readFromProto(proto.crop(), layer.crop);
     }
     if (protoWhat & layer_state_t::eBufferChanged) {
-        const perfetto::protos::LayerState_BufferData& bufferProto = proto.buffer_data();
+        const com::android::internal::LayerState_BufferData& bufferProto = proto.buffer_data();
         layer.bufferData =
                 std::make_shared<fake::BufferData>(bufferProto.buffer_id(), bufferProto.width(),
                                                    bufferProto.height(), bufferProto.pixel_format(),
@@ -572,7 +574,8 @@ void TransactionProtoParser::fromProto(const perfetto::protos::LayerState& proto
 
     if ((protoWhat & layer_state_t::eInputInfoChanged) && proto.has_window_info_handle()) {
         gui::WindowInfo inputInfo;
-        const perfetto::protos::LayerState_WindowInfo& windowInfoProto = proto.window_info_handle();
+        const com::android::internal::LayerState_WindowInfo& windowInfoProto =
+                proto.window_info_handle();
 
         inputInfo.layoutParamsFlags =
                 static_cast<gui::WindowInfo::Flag>(windowInfoProto.layout_params_flags());
@@ -584,7 +587,7 @@ void TransactionProtoParser::fromProto(const perfetto::protos::LayerState& proto
                 ftl::Flags<gui::WindowInfo::InputConfig>(windowInfoProto.input_config());
         inputInfo.surfaceInset = windowInfoProto.surface_inset();
         inputInfo.globalScaleFactor = windowInfoProto.global_scale_factor();
-        const perfetto::protos::Transform& transformProto = windowInfoProto.transform();
+        const com::android::internal::Transform& transformProto = windowInfoProto.transform();
         inputInfo.transform.set(transformProto.dsdx(), transformProto.dtdx(), transformProto.dtdy(),
                                 transformProto.dsdy());
         inputInfo.transform.set(transformProto.tx(), transformProto.ty());
@@ -597,7 +600,7 @@ void TransactionProtoParser::fromProto(const perfetto::protos::LayerState& proto
     if (protoWhat & layer_state_t::eBackgroundColorChanged) {
         layer.bgColor.a = proto.bg_color_alpha();
         layer.bgColorDataspace = static_cast<ui::Dataspace>(proto.bg_color_dataspace());
-        const perfetto::protos::LayerState_Color3& colorProto = proto.color();
+        const com::android::internal::LayerState_Color3& colorProto = proto.color();
         layer.bgColor.r = colorProto.r();
         layer.bgColor.g = colorProto.g();
         layer.bgColor.b = colorProto.b();
@@ -659,7 +662,7 @@ void TransactionProtoParser::fromProto(const perfetto::protos::LayerState& proto
     }
 }
 
-DisplayState TransactionProtoParser::fromProto(const perfetto::protos::DisplayState& proto) {
+DisplayState TransactionProtoParser::fromProto(const com::android::internal::DisplayState& proto) {
     DisplayState display;
     display.what = proto.what();
     display.token = mMapper->getDisplayHandle(proto.id());
@@ -684,7 +687,7 @@ DisplayState TransactionProtoParser::fromProto(const perfetto::protos::DisplaySt
     return display;
 }
 
-void asProto(perfetto::protos::Transform* proto, const ui::Transform& transform) {
+void asProto(com::android::internal::Transform* proto, const ui::Transform& transform) {
     proto->set_dsdx(transform.dsdx());
     proto->set_dtdx(transform.dtdx());
     proto->set_dtdy(transform.dtdy());
@@ -693,9 +696,9 @@ void asProto(perfetto::protos::Transform* proto, const ui::Transform& transform)
     proto->set_ty(transform.ty());
 }
 
-perfetto::protos::DisplayInfo TransactionProtoParser::toProto(
+com::android::internal::DisplayInfo TransactionProtoParser::toProto(
         const frontend::DisplayInfo& displayInfo, uint32_t layerStack) {
-    perfetto::protos::DisplayInfo proto;
+    com::android::internal::DisplayInfo proto;
     proto.set_layer_stack(layerStack);
     proto.set_display_id(displayInfo.info.displayId.val());
     proto.set_logical_width(displayInfo.info.logicalWidth);
@@ -711,13 +714,13 @@ perfetto::protos::DisplayInfo TransactionProtoParser::toProto(
     return proto;
 }
 
-void fromProto2(ui::Transform& outTransform, const perfetto::protos::Transform& proto) {
+void fromProto2(ui::Transform& outTransform, const com::android::internal::Transform& proto) {
     outTransform.set(proto.dsdx(), proto.dtdx(), proto.dtdy(), proto.dsdy());
     outTransform.set(proto.tx(), proto.ty());
 }
 
 frontend::DisplayInfo TransactionProtoParser::fromProto(
-        const perfetto::protos::DisplayInfo& proto) {
+        const com::android::internal::DisplayInfo& proto) {
     frontend::DisplayInfo displayInfo;
     displayInfo.info.displayId = ui::LogicalDisplayId{proto.display_id()};
     displayInfo.info.logicalWidth = proto.logical_width();
@@ -734,10 +737,10 @@ frontend::DisplayInfo TransactionProtoParser::fromProto(
 }
 
 void TransactionProtoParser::fromProto(
-        const google::protobuf::RepeatedPtrField<perfetto::protos::DisplayInfo>& proto,
+        const google::protobuf::RepeatedPtrField<com::android::internal::DisplayInfo>& proto,
         frontend::DisplayInfos& outDisplayInfos) {
     outDisplayInfos.clear();
-    for (const perfetto::protos::DisplayInfo& displayInfo : proto) {
+    for (const com::android::internal::DisplayInfo& displayInfo : proto) {
         outDisplayInfos.emplace_or_replace(ui::LayerStack::fromValue(displayInfo.layer_stack()),
                                            fromProto(displayInfo));
     }

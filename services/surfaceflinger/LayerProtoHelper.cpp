@@ -31,8 +31,8 @@ namespace surfaceflinger {
 
 void LayerProtoHelper::writeCornerRadiiToProto(
         float tl, float tr, float bl, float br,
-        const std::function<perfetto::protos::CornerRadiiProto*()>& getCornerRadiiProto) {
-    perfetto::protos::CornerRadiiProto* radii_proto = getCornerRadiiProto();
+        const std::function<com::android::internal::CornerRadiiProto*()>& getCornerRadiiProto) {
+    com::android::internal::CornerRadiiProto* radii_proto = getCornerRadiiProto();
     radii_proto->set_tl(tl);
     radii_proto->set_tr(tr);
     radii_proto->set_bl(bl);
@@ -41,10 +41,10 @@ void LayerProtoHelper::writeCornerRadiiToProto(
 
 void LayerProtoHelper::writePositionToProto(
         const float x, const float y,
-        std::function<perfetto::protos::PositionProto*()> getPositionProto) {
+        std::function<com::android::internal::PositionProto*()> getPositionProto) {
     if (x != 0 || y != 0) {
         // Use a lambda do avoid writing the object header when the object is empty
-        perfetto::protos::PositionProto* position = getPositionProto();
+        com::android::internal::PositionProto* position = getPositionProto();
         position->set_x(x);
         position->set_y(y);
     }
@@ -52,17 +52,18 @@ void LayerProtoHelper::writePositionToProto(
 
 void LayerProtoHelper::writeSizeToProto(
         const uint32_t w, const uint32_t h,
-        std::function<perfetto::protos::SizeProto*()> getSizeProto) {
+        std::function<com::android::internal::SizeProto*()> getSizeProto) {
     if (w != 0 || h != 0) {
         // Use a lambda do avoid writing the object header when the object is empty
-        perfetto::protos::SizeProto* size = getSizeProto();
+        com::android::internal::SizeProto* size = getSizeProto();
         size->set_w(w);
         size->set_h(h);
     }
 }
 
 void LayerProtoHelper::writeToProto(
-        const Region& region, std::function<perfetto::protos::RegionProto*()> getRegionProto) {
+        const Region& region,
+        std::function<com::android::internal::RegionProto*()> getRegionProto) {
     if (region.isEmpty()) {
         return;
     }
@@ -71,7 +72,7 @@ void LayerProtoHelper::writeToProto(
 }
 
 void LayerProtoHelper::writeToProto(const Region& region,
-                                    perfetto::protos::RegionProto* regionProto) {
+                                    com::android::internal::RegionProto* regionProto) {
     if (region.isEmpty()) {
         return;
     }
@@ -85,7 +86,7 @@ void LayerProtoHelper::writeToProto(const Region& region,
     }
 }
 
-void LayerProtoHelper::readFromProto(const perfetto::protos::RegionProto& regionProto,
+void LayerProtoHelper::readFromProto(const com::android::internal::RegionProto& regionProto,
                                      Region& outRegion) {
     for (int i = 0; i < regionProto.rect_size(); i++) {
         Rect rect;
@@ -94,29 +95,32 @@ void LayerProtoHelper::readFromProto(const perfetto::protos::RegionProto& region
     }
 }
 
-void LayerProtoHelper::writeToProto(const Rect& rect,
-                                    std::function<perfetto::protos::RectProto*()> getRectProto) {
+void LayerProtoHelper::writeToProto(
+        const Rect& rect, std::function<com::android::internal::RectProto*()> getRectProto) {
     if (rect.left != 0 || rect.right != 0 || rect.top != 0 || rect.bottom != 0) {
         // Use a lambda do avoid writing the object header when the object is empty
         writeToProto(rect, getRectProto());
     }
 }
 
-void LayerProtoHelper::writeToProto(const Rect& rect, perfetto::protos::RectProto* rectProto) {
+void LayerProtoHelper::writeToProto(const Rect& rect,
+                                    com::android::internal::RectProto* rectProto) {
     rectProto->set_left(rect.left);
     rectProto->set_top(rect.top);
     rectProto->set_bottom(rect.bottom);
     rectProto->set_right(rect.right);
 }
 
-void LayerProtoHelper::readFromProto(const perfetto::protos::RectProto& proto, Rect& outRect) {
+void LayerProtoHelper::readFromProto(const com::android::internal::RectProto& proto,
+                                     Rect& outRect) {
     outRect.left = proto.left();
     outRect.top = proto.top();
     outRect.bottom = proto.bottom();
     outRect.right = proto.right();
 }
 
-void LayerProtoHelper::readFromProto(const perfetto::protos::RectProto& proto, FloatRect& outRect) {
+void LayerProtoHelper::readFromProto(const com::android::internal::RectProto& proto,
+                                     FloatRect& outRect) {
     outRect.left = proto.left();
     outRect.top = proto.top();
     outRect.bottom = proto.bottom();
@@ -125,10 +129,10 @@ void LayerProtoHelper::readFromProto(const perfetto::protos::RectProto& proto, F
 
 void LayerProtoHelper::writeToProto(
         const FloatRect& rect,
-        std::function<perfetto::protos::FloatRectProto*()> getFloatRectProto) {
+        std::function<com::android::internal::FloatRectProto*()> getFloatRectProto) {
     if (rect.left != 0 || rect.right != 0 || rect.top != 0 || rect.bottom != 0) {
         // Use a lambda do avoid writing the object header when the object is empty
-        perfetto::protos::FloatRectProto* rectProto = getFloatRectProto();
+        com::android::internal::FloatRectProto* rectProto = getFloatRectProto();
         rectProto->set_left(rect.left);
         rectProto->set_top(rect.top);
         rectProto->set_bottom(rect.bottom);
@@ -136,11 +140,11 @@ void LayerProtoHelper::writeToProto(
     }
 }
 
-void LayerProtoHelper::writeToProto(const half4 color,
-                                    std::function<perfetto::protos::ColorProto*()> getColorProto) {
+void LayerProtoHelper::writeToProto(
+        const half4 color, std::function<com::android::internal::ColorProto*()> getColorProto) {
     if (color.r != 0 || color.g != 0 || color.b != 0 || color.a != 0) {
         // Use a lambda do avoid writing the object header when the object is empty
-        perfetto::protos::ColorProto* colorProto = getColorProto();
+        com::android::internal::ColorProto* colorProto = getColorProto();
         colorProto->set_r(color.r);
         colorProto->set_g(color.g);
         colorProto->set_b(color.b);
@@ -148,8 +152,8 @@ void LayerProtoHelper::writeToProto(const half4 color,
     }
 }
 
-void LayerProtoHelper::writeToProtoDeprecated(const ui::Transform& transform,
-                                              perfetto::protos::TransformProto* transformProto) {
+void LayerProtoHelper::writeToProtoDeprecated(
+        const ui::Transform& transform, com::android::internal::TransformProto* transformProto) {
     const uint32_t type = transform.getType() | (transform.getOrientation() << 8);
     transformProto->set_type(type);
 
@@ -164,8 +168,8 @@ void LayerProtoHelper::writeToProtoDeprecated(const ui::Transform& transform,
     }
 }
 
-void LayerProtoHelper::writeTransformToProto(const ui::Transform& transform,
-                                             perfetto::protos::TransformProto* transformProto) {
+void LayerProtoHelper::writeTransformToProto(
+        const ui::Transform& transform, com::android::internal::TransformProto* transformProto) {
     const uint32_t type = transform.getType() | (transform.getOrientation() << 8);
     transformProto->set_type(type);
 
@@ -182,7 +186,7 @@ void LayerProtoHelper::writeTransformToProto(const ui::Transform& transform,
 
 void LayerProtoHelper::writeToProto(
         const renderengine::ExternalTexture& buffer,
-        std::function<perfetto::protos::ActiveBufferProto*()> getActiveBufferProto) {
+        std::function<com::android::internal::ActiveBufferProto*()> getActiveBufferProto) {
     if (buffer.getWidth() != 0 || buffer.getHeight() != 0 || buffer.getUsage() != 0 ||
         buffer.getPixelFormat() != 0) {
         // Use a lambda do avoid writing the object header when the object is empty
@@ -196,8 +200,8 @@ void LayerProtoHelper::writeToProto(
 
 void LayerProtoHelper::writeToProto(
         const WindowInfo& inputInfo,
-        std::function<perfetto::protos::InputWindowInfoProto*()> getInputWindowInfoProto) {
-    perfetto::protos::InputWindowInfoProto* proto = getInputWindowInfoProto();
+        std::function<com::android::internal::InputWindowInfoProto*()> getInputWindowInfoProto) {
+    com::android::internal::InputWindowInfoProto* proto = getInputWindowInfoProto();
     proto->set_layout_params_flags(inputInfo.layoutParamsFlags.get());
     proto->set_input_config(inputInfo.inputConfig.get());
     using U = std::underlying_type_t<WindowInfo::Type>;
@@ -223,8 +227,8 @@ void LayerProtoHelper::writeToProto(
     proto->set_replace_touchable_region_with_crop(inputInfo.replaceTouchableRegionWithCrop);
 }
 
-void LayerProtoHelper::writeToProto(const mat4 matrix,
-                                    perfetto::protos::ColorTransformProto* colorTransformProto) {
+void LayerProtoHelper::writeToProto(
+        const mat4 matrix, com::android::internal::ColorTransformProto* colorTransformProto) {
     for (int i = 0; i < mat4::ROW_SIZE; i++) {
         for (int j = 0; j < mat4::COL_SIZE; j++) {
             colorTransformProto->add_val(matrix[i][j]);
@@ -233,7 +237,7 @@ void LayerProtoHelper::writeToProto(const mat4 matrix,
 }
 
 void LayerProtoHelper::readFromProto(
-        const perfetto::protos::ColorTransformProto& colorTransformProto, mat4& matrix) {
+        const com::android::internal::ColorTransformProto& colorTransformProto, mat4& matrix) {
     for (int i = 0; i < mat4::ROW_SIZE; i++) {
         for (int j = 0; j < mat4::COL_SIZE; j++) {
             matrix[i][j] = colorTransformProto.val(i * mat4::COL_SIZE + j);
@@ -242,7 +246,7 @@ void LayerProtoHelper::readFromProto(
 }
 
 void LayerProtoHelper::writeToProto(const android::BlurRegion region,
-                                    perfetto::protos::BlurRegion* proto) {
+                                    com::android::internal::BlurRegion* proto) {
     proto->set_blur_radius(region.blurRadius);
     proto->set_corner_radius_tlx(region.cornerRadiusTLX);
     proto->set_corner_radius_tly(region.cornerRadiusTLY);
@@ -259,7 +263,7 @@ void LayerProtoHelper::writeToProto(const android::BlurRegion region,
     proto->set_bottom(region.bottom);
 }
 
-void LayerProtoHelper::readFromProto(const perfetto::protos::BlurRegion& proto,
+void LayerProtoHelper::readFromProto(const com::android::internal::BlurRegion& proto,
                                      android::BlurRegion& outRegion) {
     outRegion.blurRadius = proto.blur_radius();
     outRegion.cornerRadiusTLX = proto.corner_radius_tlx();
@@ -325,20 +329,21 @@ LayerProtoFromSnapshotGenerator& LayerProtoFromSnapshotGenerator::withOffscreenL
         const frontend::LayerHierarchy& offscreenRoot) {
     // Add a fake invisible root layer to the proto output and parent all the offscreen layers to
     // it.
-    perfetto::protos::LayerProto* rootProto = mLayersProto.add_layers();
+    com::android::internal::LayerProto* rootProto = mLayersProto.add_layers();
     const int32_t offscreenRootLayerId = INT32_MAX - 2;
     rootProto->set_id(offscreenRootLayerId);
     rootProto->set_name("Offscreen Root");
     rootProto->set_parent(-1);
 
-    perfetto::protos::LayersProto offscreenLayers =
+    com::android::internal::LayersProto offscreenLayers =
             LayerProtoFromSnapshotGenerator(mSnapshotBuilder, mDisplayInfos, mLegacyLayers,
                                             mTraceFlags)
                     .with(offscreenRoot)
                     .generate();
 
     for (int i = 0; i < offscreenLayers.layers_size(); i++) {
-        perfetto::protos::LayerProto* layerProto = offscreenLayers.mutable_layers()->Mutable(i);
+        com::android::internal::LayerProto* layerProto =
+                offscreenLayers.mutable_layers()->Mutable(i);
         if (layerProto->parent() == -1) {
             layerProto->set_parent(offscreenRootLayerId);
             // Add layer as child of the fake root
@@ -375,7 +380,7 @@ void LayerProtoFromSnapshotGenerator::writeHierarchyToProto(
         TransactionTraceWriter::getInstance().invoke("DuplicateLayer", /* overwrite= */ false);
         return;
     }
-    perfetto::protos::LayerProto* layerProto = mLayersProto.add_layers();
+    com::android::internal::LayerProto* layerProto = mLayersProto.add_layers();
     mVisitedLayers.insert(snapshot->uniqueSequence);
     LayerProtoHelper::writeSnapshotToProto(layerProto, layer, *snapshot, mTraceFlags);
 
@@ -408,7 +413,7 @@ void LayerProtoFromSnapshotGenerator::writeHierarchyToProto(
     }
 }
 
-void LayerProtoHelper::writeSnapshotToProto(perfetto::protos::LayerProto* layerInfo,
+void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* layerInfo,
                                             const frontend::RequestedLayerState& requestedState,
                                             const frontend::LayerSnapshot& snapshot,
                                             uint32_t traceFlags) {
@@ -528,9 +533,9 @@ void LayerProtoHelper::writeSnapshotToProto(perfetto::protos::LayerProto* layerI
     layerInfo->set_system_content_priority(requestedState.systemContentPriority);
 }
 
-google::protobuf::RepeatedPtrField<perfetto::protos::DisplayProto>
+google::protobuf::RepeatedPtrField<com::android::internal::DisplayProto>
 LayerProtoHelper::writeDisplayInfoToProto(const frontend::DisplayInfos& displayInfos) {
-    google::protobuf::RepeatedPtrField<perfetto::protos::DisplayProto> displays;
+    google::protobuf::RepeatedPtrField<com::android::internal::DisplayProto> displays;
     displays.Reserve(displayInfos.size());
     for (const auto& [layerStack, displayInfo] : displayInfos) {
         auto displayProto = displays.Add();

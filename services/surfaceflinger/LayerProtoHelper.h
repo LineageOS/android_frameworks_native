@@ -37,48 +37,51 @@ class LayerProtoHelper {
 public:
     static void writeCornerRadiiToProto(
             float tl, float tr, float bl, float br,
-            const std::function<perfetto::protos::CornerRadiiProto*()>& getCornerRadiiProto);
+            const std::function<com::android::internal::CornerRadiiProto*()>& getCornerRadiiProto);
     static void writePositionToProto(
             const float x, const float y,
-            std::function<perfetto::protos::PositionProto*()> getPositionProto);
+            std::function<com::android::internal::PositionProto*()> getPositionProto);
     static void writeSizeToProto(const uint32_t w, const uint32_t h,
-                                 std::function<perfetto::protos::SizeProto*()> getSizeProto);
+                                 std::function<com::android::internal::SizeProto*()> getSizeProto);
     static void writeToProto(const Rect& rect,
-                             std::function<perfetto::protos::RectProto*()> getRectProto);
-    static void writeToProto(const Rect& rect, perfetto::protos::RectProto* rectProto);
-    static void readFromProto(const perfetto::protos::RectProto& proto, Rect& outRect);
-    static void readFromProto(const perfetto::protos::RectProto& proto, FloatRect& outRect);
-    static void writeToProto(const FloatRect& rect,
-                             std::function<perfetto::protos::FloatRectProto*()> getFloatRectProto);
+                             std::function<com::android::internal::RectProto*()> getRectProto);
+    static void writeToProto(const Rect& rect, com::android::internal::RectProto* rectProto);
+    static void readFromProto(const com::android::internal::RectProto& proto, Rect& outRect);
+    static void readFromProto(const com::android::internal::RectProto& proto, FloatRect& outRect);
+    static void writeToProto(
+            const FloatRect& rect,
+            std::function<com::android::internal::FloatRectProto*()> getFloatRectProto);
     static void writeToProto(const Region& region,
-                             std::function<perfetto::protos::RegionProto*()> getRegionProto);
-    static void writeToProto(const Region& region, perfetto::protos::RegionProto* regionProto);
-    static void readFromProto(const perfetto::protos::RegionProto& regionProto, Region& outRegion);
+                             std::function<com::android::internal::RegionProto*()> getRegionProto);
+    static void writeToProto(const Region& region,
+                             com::android::internal::RegionProto* regionProto);
+    static void readFromProto(const com::android::internal::RegionProto& regionProto,
+                              Region& outRegion);
     static void writeToProto(const half4 color,
-                             std::function<perfetto::protos::ColorProto*()> getColorProto);
+                             std::function<com::android::internal::ColorProto*()> getColorProto);
     // This writeToProto for transform is incorrect, but due to backwards compatibility, we can't
     // update Layers to use it. Use writeTransformToProto for any new transform proto data.
     static void writeToProtoDeprecated(const ui::Transform& transform,
-                                       perfetto::protos::TransformProto* transformProto);
+                                       com::android::internal::TransformProto* transformProto);
     static void writeTransformToProto(const ui::Transform& transform,
-                                      perfetto::protos::TransformProto* transformProto);
+                                      com::android::internal::TransformProto* transformProto);
     static void writeToProto(
             const renderengine::ExternalTexture& buffer,
-            std::function<perfetto::protos::ActiveBufferProto*()> getActiveBufferProto);
+            std::function<com::android::internal::ActiveBufferProto*()> getActiveBufferProto);
     static void writeToProto(
             const gui::WindowInfo& inputInfo,
-            std::function<perfetto::protos::InputWindowInfoProto*()> getInputWindowInfoProto);
+            std::function<com::android::internal::InputWindowInfoProto*()> getInputWindowInfoProto);
     static void writeToProto(const mat4 matrix,
-                             perfetto::protos::ColorTransformProto* colorTransformProto);
-    static void readFromProto(const perfetto::protos::ColorTransformProto& colorTransformProto,
-                              mat4& matrix);
-    static void writeToProto(const android::BlurRegion region, perfetto::protos::BlurRegion*);
-    static void readFromProto(const perfetto::protos::BlurRegion& proto,
+                             com::android::internal::ColorTransformProto* colorTransformProto);
+    static void readFromProto(
+            const com::android::internal::ColorTransformProto& colorTransformProto, mat4& matrix);
+    static void writeToProto(const android::BlurRegion region, com::android::internal::BlurRegion*);
+    static void readFromProto(const com::android::internal::BlurRegion& proto,
                               android::BlurRegion& outRegion);
-    static void writeSnapshotToProto(perfetto::protos::LayerProto* outProto,
+    static void writeSnapshotToProto(com::android::internal::LayerProto* outProto,
                                      const frontend::RequestedLayerState& requestedState,
                                      const frontend::LayerSnapshot& snapshot, uint32_t traceFlags);
-    static google::protobuf::RepeatedPtrField<perfetto::protos::DisplayProto>
+    static google::protobuf::RepeatedPtrField<com::android::internal::DisplayProto>
     writeDisplayInfoToProto(const frontend::DisplayInfos&);
 };
 
@@ -97,7 +100,7 @@ public:
     // root
     LayerProtoFromSnapshotGenerator& withOffscreenLayers(
             const frontend::LayerHierarchy& offscreenRoot);
-    perfetto::protos::LayersProto generate() { return mLayersProto; };
+    com::android::internal::LayersProto generate() { return mLayersProto; };
 
 private:
     void writeHierarchyToProto(const frontend::LayerHierarchy& root,
@@ -109,7 +112,7 @@ private:
     const std::unordered_map<uint32_t, sp<Layer>>& mLegacyLayers;
     const frontend::DisplayInfos& mDisplayInfos;
     uint32_t mTraceFlags;
-    perfetto::protos::LayersProto mLayersProto;
+    com::android::internal::LayersProto mLayersProto;
     std::unordered_set<uint32_t> mVisitedLayers;
 
     // winscope expects all the layers, so provide a snapshot even if it not currently drawing

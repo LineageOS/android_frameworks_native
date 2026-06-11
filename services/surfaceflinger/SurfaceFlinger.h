@@ -1353,21 +1353,24 @@ private:
     void dumpVisibleFrontEnd(std::string& result) REQUIRES(mStateLock, kMainThreadContext);
     void dumpRenderCommandBuffers(std::string& result) REQUIRES(kMainThreadContext);
 
-    perfetto::protos::LayersProto dumpDrawingStateProto(uint32_t traceFlags) const
+    com::android::internal::LayersProto dumpDrawingStateProto(uint32_t traceFlags) const
             REQUIRES(kMainThreadContext);
-    google::protobuf::RepeatedPtrField<perfetto::protos::DisplayProto> dumpDisplayProto() const;
+    google::protobuf::RepeatedPtrField<com::android::internal::DisplayProto> dumpDisplayProto()
+            const;
     void doActiveLayersTracingIfNeeded(bool isCompositionComputed, bool visibleRegionDirty,
                                        TimePoint, VsyncId) REQUIRES(kMainThreadContext);
-    perfetto::protos::LayersSnapshotProto takeLayersSnapshotProto(uint32_t flags, TimePoint,
-                                                                  VsyncId, bool visibleRegionDirty)
+    com::android::internal::LayersSnapshotProto takeLayersSnapshotProto(uint32_t flags, TimePoint,
+                                                                        VsyncId,
+                                                                        bool visibleRegionDirty)
             REQUIRES(kMainThreadContext);
-    perfetto::protos::LayersPatchProto takeInitialLayersPatchProto(uint32_t flags, TimePoint,
-                                                                   VsyncId, bool visibleRegionDirty)
+    com::android::internal::LayersPatchProto takeInitialLayersPatchProto(uint32_t flags, TimePoint,
+                                                                         VsyncId,
+                                                                         bool visibleRegionDirty)
             REQUIRES(kMainThreadContext);
 
     // Dumps state from HW Composer
     void dumpHwc(std::string& result) const;
-    perfetto::protos::LayersProto dumpProtoFromMainThread(
+    com::android::internal::LayersProto dumpProtoFromMainThread(
             uint32_t traceFlags = LayerTracing::TRACE_ALL) EXCLUDES(mStateLock);
     void dumpPlannerInfo(const DumpArgs& args, std::string& result) const REQUIRES(mStateLock);
 

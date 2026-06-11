@@ -30,11 +30,11 @@ namespace android {
 class LayerTraceGenerator {
 public:
     bool generateLayersFromTransactionProto(
-            const perfetto::protos::TransactionTraceFile&, std::uint32_t traceFlags,
-            std::function<void(perfetto::protos::LayersSnapshotProto&&)> callback,
+            const com::android::internal::TransactionTraceFile&, std::uint32_t traceFlags,
+            std::function<void(com::android::internal::LayersSnapshotProto&&)> callback,
             bool onlyLastEntry = false);
     bool parseTransactionTraceFromFile(std::string_view tracePath,
-                                       perfetto::protos::TransactionTraceFile& outTraceFile);
+                                       com::android::internal::TransactionTraceFile& outTraceFile);
     bool generateFromFile(std::string_view tracePath, std::uint32_t traceFlags, bool onlyLastEntry,
                           std::ostream& outStream);
 };
