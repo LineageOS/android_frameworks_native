@@ -534,18 +534,7 @@ cc_library_shared {
 }
 
 cc_defaults {
-    name: "libbinder_freeze_use_flush_eagerly_flag_default",
-    cflags: select(release_flag("RELEASE_LIBBINDER_FREEZE_USE_FLUSH_EAGERLY"), {
-        true: ["-DLIBBINDER_FREEZE_USE_FLUSH_EAGERLY"],
-        default: [],
-    }),
-}
-
-cc_defaults {
     name: "libbinder_kernel_defaults",
-    defaults: [
-        "libbinder_freeze_use_flush_eagerly_flag_default",
-    ],
     srcs: [
         "BufferedTextOutput.cpp",
         "BackendUnifiedServiceManager.cpp",
