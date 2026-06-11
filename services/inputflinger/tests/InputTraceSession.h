@@ -22,9 +22,9 @@
 #include <gtest/gtest.h>
 #include <input/Input.h>
 #include <perfetto/config/android/android_input_event_config.pbzero.h>
-#include <perfetto/trace/evdev.pbzero.h>
-#include <perfetto/trace/trace.pbzero.h>
 #include <perfetto/tracing.h>
+#include <protos/perfetto/trace/evdev.pb.h>
+#include <protos/perfetto/trace/trace.pb.h>
 #include <variant>
 #include <vector>
 
@@ -83,8 +83,7 @@ private:
     std::vector<RawEvent> mExpectedRawEvents;
 
     void verifyExpectations(const std::string& rawTrace);
-    void verifyRawEvents(
-            const std::vector<perfetto::protos::pbzero::EvdevEvent::Decoder>& tracedRawEvents);
+    void verifyRawEvents(const std::vector<perfetto::protos::EvdevEvent>& tracedRawEvents);
 };
 
 } // namespace android

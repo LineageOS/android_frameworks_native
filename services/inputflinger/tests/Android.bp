@@ -121,6 +121,9 @@ cc_test {
         "libflagtest",
         "libgmock",
         "libkernelconfigs",
+        "frameworks-native-tracing-winscope-lite-cc-protos",
+        "frameworks-native-tracing-winscope-lite-for-tests-cc-protos",
+        "perfetto_trace_protos",
     ],
     require_root: true,
     test_options: {
