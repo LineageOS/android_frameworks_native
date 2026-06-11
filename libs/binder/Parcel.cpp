@@ -422,29 +422,10 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
             if (status_t status = readRpcBinderAddress(&addr); status != OK) return status;
 
             if (binder == nullptr) {
-                if (rpcFields->mSendState == RpcFields::RpcSendState::RECEIVED) {
-                    if (status_t status =
-                                rpcFields->mSession->state()->onBinderEntering(*rpcFields->mSession,
-                                                                               addr, &binder);
-                        status != OK)
-                        return status;
-
-                    acquiredEnteringBinders[objectPos] = binder;
-
-                    if (status_t status =
-                                rpcFields->mSession->state()
-                                        ->flushExcessBinderRefs(*rpcFields->mSession, addr, binder);
-                        status != OK) {
-                        return status;
-                    }
-                } else {
-                    binder = rpcFields->mSession->state()->lookupAddress(addr);
-                    if (binder == nullptr) {
-                        ALOGE("Failed to lookup binder with address %" PRIu64
-                              " while not in the RECEIVED send state",
-                              addr);
-                        return BAD_VALUE;
-                    }
+                binder = rpcFields->mSession->state()->lookupAddress(addr);
+                if (binder == nullptr) {
+                    ALOGE("Failed to lookup binder with address %" PRIu64, addr);
+                    return BAD_VALUE;
                 }
             }
         }
@@ -3149,10 +3130,32 @@ status_t Parcel::rpcSetDataReference(
         if (objectType == RpcFields::TYPE_NATIVE_FILE_DESCRIPTOR) {
             numFds++;
         } else if (objectType == RpcFields::TYPE_BINDER) {
-            mDataPos = pos;
-            sp<IBinder> binder; // also held by mAcquiredEnteringBinders
-            if (status_t status = readStrongBinder(&binder); status != OK) {
-                ALOGE("Failed to acquire binder: %s. Terminating.", statusToString(status).c_str());
+            uint64_t addr = 0;
+            if (status_t status = readRpcBinderAddress(&addr); status != OK) {
+                ALOGE("Failed to read binder: %s. Terminating.", statusToString(status).c_str());
+                (void)session.shutdownAndWait(false);
+                return status;
+            }
+
+            sp<IBinder> binder;
+            if (status_t status =
+                        rpcFields->mSession->state()->onBinderEntering(*rpcFields->mSession, addr,
+                                                                       &binder);
+                status != OK) {
+                ALOGE("Failed to register incoming binder: %s. Terminating.",
+                      statusToString(status).c_str());
+                (void)session.shutdownAndWait(false);
+                return status;
+            }
+
+            rpcFields->maybeMakeImpl().mAcquiredEnteringBinders[pos] = binder;
+
+            if (status_t status =
+                        rpcFields->mSession->state()->flushExcessBinderRefs(*rpcFields->mSession,
+                                                                            addr, binder);
+                status != OK) {
+                ALOGE("Failed to flushExcessBinderRefs: %s. Terminating.",
+                      statusToString(status).c_str());
                 (void)session.shutdownAndWait(false);
                 return status;
             }
