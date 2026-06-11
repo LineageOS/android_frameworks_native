@@ -1696,6 +1696,8 @@ private:
     void incRefreshableDisplays() REQUIRES(kMainThreadContext);
     void decRefreshableDisplays() REQUIRES(kMainThreadContext);
 
+    bool wasDisplayRemoved() const REQUIRES(kMainThreadContext) EXCLUDES(mStateLock);
+
     frontend::LayerLifecycleManager mLayerLifecycleManager GUARDED_BY(kMainThreadContext);
     frontend::LayerHierarchyBuilder mLayerHierarchyBuilder GUARDED_BY(kMainThreadContext);
     frontend::LayerSnapshotBuilder mLayerSnapshotBuilder GUARDED_BY(kMainThreadContext);

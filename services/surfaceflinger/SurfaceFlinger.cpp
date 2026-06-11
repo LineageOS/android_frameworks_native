@@ -3075,17 +3075,11 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
     // Scheduler and CompositionEngine, but instead requires a call to processDisplayChangesLocked()
     // to process the rest in the next commit. We should retry the commit with the new set of
     // displays after display transactions have been propagated.
-    {
-        for (const auto [displayId, _] : frameTargets) {
-            const bool hasDisplay =
-                    FTL_FAKE_GUARD(mStateLock, mPhysicalDisplays.contains(displayId));
-            if (!hasDisplay) {
-                MODE_TRANSITION_LOCK();
-                processDisplayChangesLocked();
-                mScheduler->scheduleFrame();
-                return false;
-            }
-        }
+    if (wasDisplayRemoved()) {
+        MODE_TRANSITION_LOCK();
+        processDisplayChangesLocked();
+        mScheduler->scheduleFrame();
+        return false;
     }
 
     // If a mode set is pending and the fence hasn't fired yet, wait for the next commit.
@@ -4472,6 +4466,19 @@ void SurfaceFlinger::decRefreshableDisplays() {
             mScheduler->omitVsyncDispatching(true);
         }
     }
+}
+
+bool SurfaceFlinger::wasDisplayRemoved() const {
+    Mutex::Autolock lock(mStateLock);
+
+    const auto& currentDisplays = mCurrentState.displays;
+    const auto& drawingDisplays = mDrawingState.displays;
+    for (const auto& [displayToken, _] : drawingDisplays) {
+        if (!currentDisplays.contains(displayToken)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
