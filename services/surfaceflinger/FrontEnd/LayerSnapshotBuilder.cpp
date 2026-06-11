@@ -229,7 +229,8 @@ void handleDropInputMode(LayerSnapshot& snapshot, const LayerSnapshot& parentSna
     }
 
     // Check if we need to check if the window is obscured by parent
-    if (dropInputMode != gui::DropInputMode::OBSCURED) {
+    if (dropInputMode != gui::DropInputMode::OBSCURED &&
+        dropInputMode != gui::DropInputMode::OBSCURED_ALLOW_PARENT_CROP) {
         return;
     }
 
@@ -238,6 +239,11 @@ void handleDropInputMode(LayerSnapshot& snapshot, const LayerSnapshot& parentSna
         snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT;
         ALOGV("Dropping input for %s as requested by policy because alpha=%f",
               snapshot.name.c_str(), static_cast<float>(parentSnapshot.color.a));
+    }
+
+    if (dropInputMode == gui::DropInputMode::OBSCURED_ALLOW_PARENT_CROP) {
+        snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT_IF_OBSCURED;
+        return;
     }
 
     // Check if the parent has cropped the buffer
@@ -1493,6 +1499,9 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     } else if (requested.dropInputMode == gui::DropInputMode::OBSCURED ||
                parentSnapshot.dropInputMode == gui::DropInputMode::OBSCURED) {
         snapshot.dropInputMode = gui::DropInputMode::OBSCURED;
+    } else if (requested.dropInputMode == gui::DropInputMode::OBSCURED_ALLOW_PARENT_CROP ||
+               parentSnapshot.dropInputMode == gui::DropInputMode::OBSCURED_ALLOW_PARENT_CROP) {
+        snapshot.dropInputMode = gui::DropInputMode::OBSCURED_ALLOW_PARENT_CROP;
     } else {
         snapshot.dropInputMode = gui::DropInputMode::NONE;
     }
