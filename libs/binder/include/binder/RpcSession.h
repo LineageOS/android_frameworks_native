@@ -45,8 +45,6 @@ constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION = 2;
 // Versions before the MIN will be rejected.
 constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_MIN = 2;
 
-constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS = 2;
-
 /**
  * This represents a session (group of connections) between a client
  * and a server. Multiple connections are needed for multiple parallel "binder"
