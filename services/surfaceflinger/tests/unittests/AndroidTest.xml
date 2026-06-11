@@ -18,6 +18,10 @@
         <option name="cleanup" value="true" />
         <option name="push" value="libsurfaceflinger_unittest->/data/local/tests/libsurfaceflinger_unittest" />
     </target_preparer>
+    <target_preparer class="com.android.tradefed.targetprep.RunCommandTargetPreparer">
+        <option name="run-command" value="setprop debug.sf.stable_edid_ids_for_external_displays_optin true" />
+        <option name="teardown-command" value="setprop debug.sf.stable_edid_ids_for_external_displays_optin false" />
+    </target_preparer>
     <option name="test-suite-tag" value="apct" />
     <test class="com.android.tradefed.testtype.GTest" >
         <option name="native-test-device-path" value="/data/local/tests" />
