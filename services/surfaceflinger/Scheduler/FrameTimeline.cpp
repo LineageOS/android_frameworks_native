@@ -18,8 +18,8 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include "FrameTimeline.h"
-
 #include <android-base/stringprintf.h>
+#include <android/tracing/frameworks_native_trace_packet.pbzero.h>
 #include <common/FlagManager.h>
 #include <common/trace.h>
 #include <utils/Log.h>
@@ -34,10 +34,16 @@
 namespace android::scheduler {
 
 using base::StringAppendF;
-using FrameTimelineEvent = perfetto::protos::pbzero::FrameTimelineEvent;
+using FrameTimelineEvent = com::android::internal::pbzero::FrameTimelineEvent;
 using FrameTimelineDataSource = impl::FrameTimeline::FrameTimelineDataSource;
 
 namespace {
+
+FrameTimelineEvent* getFrameTimelineEvent(perfetto::protos::pbzero::TracePacket* packet) {
+    return packet->BeginNestedMessage<FrameTimelineEvent>(
+            com::android::internal::pbzero::FrameworksNativeTracePacket::
+                    kFrameTimelineEventFieldNumber);
+}
 
 template <typename Period>
 void dumpTable(std::string& result, TimelineItem predictions, TimelineItem actuals,
@@ -1292,7 +1298,7 @@ void SurfaceFrame::tracePredictions(gui::Pid pid, int64_t displayFrameToken, boo
                 : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
-        auto* event = packet->set_frame_timeline_event();
+        FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
         auto* expectedSurfaceFrameStartEvent = event->set_expected_surface_frame_start();
 
         expectedSurfaceFrameStartEvent->set_cookie(expectedTimelineCookie);
@@ -1315,7 +1321,7 @@ void SurfaceFrame::tracePredictions(gui::Pid pid, int64_t displayFrameToken, boo
                     : 0;
             packet->set_timestamp(static_cast<uint64_t>(mPredictions.endTime + monoBootOffset));
 
-            auto* event = packet->set_frame_timeline_event();
+            FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
             auto* expectedSurfaceFrameEndEvent = event->set_frame_end();
 
             expectedSurfaceFrameEndEvent->set_cookie(expectedTimelineCookie);
@@ -1368,7 +1374,7 @@ void SurfaceFrame::traceActuals(gui::Pid pid, int64_t displayFrameToken, bool us
                 : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
-        auto* event = packet->set_frame_timeline_event();
+        FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
         auto* actualSurfaceFrameStartEvent = event->set_actual_surface_frame_start();
 
         actualSurfaceFrameStartEvent->set_cookie(actualTimelineCookie);
@@ -1424,7 +1430,7 @@ void SurfaceFrame::traceActuals(gui::Pid pid, int64_t displayFrameToken, bool us
                 packet->set_timestamp(static_cast<uint64_t>(mActuals.endTime + monoBootOffset));
             }
 
-            auto* event = packet->set_frame_timeline_event();
+            FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
             auto* actualSurfaceFrameEndEvent = event->set_frame_end();
 
             actualSurfaceFrameEndEvent->set_cookie(actualTimelineCookie);
@@ -1961,7 +1967,7 @@ void FrameTimeline::DisplayFrame::tracePredictions(gui::Pid surfaceFlingerPid,
                 : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
-        auto* event = packet->set_frame_timeline_event();
+        FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
         auto* expectedDisplayFrameStartEvent = event->set_expected_display_frame_start();
 
         expectedDisplayFrameStartEvent->set_cookie(expectedTimelineCookie);
@@ -1981,7 +1987,7 @@ void FrameTimeline::DisplayFrame::tracePredictions(gui::Pid surfaceFlingerPid,
             packet->set_timestamp(
                     static_cast<uint64_t>(mSurfaceFlingerPredictions.endTime + monoBootOffset));
 
-            auto* event = packet->set_frame_timeline_event();
+            FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
             auto* expectedDisplayFrameEndEvent = event->set_frame_end();
 
             expectedDisplayFrameEndEvent->set_cookie(expectedTimelineCookie);
@@ -2036,7 +2042,7 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(gui::Pid surfaceFlingerPid, bo
                     : 0;
             packet->set_timestamp(static_cast<uint64_t>(skippedFrameStartTime + monoBootOffset));
 
-            auto* event = packet->set_frame_timeline_event();
+            FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
             auto* actualDisplayFrameStartEvent = event->set_actual_display_frame_start();
 
             actualDisplayFrameStartEvent->set_cookie(actualTimelineCookie);
@@ -2069,7 +2075,7 @@ void FrameTimeline::DisplayFrame::addSkippedFrame(gui::Pid surfaceFlingerPid, bo
                 packet->set_timestamp(
                         static_cast<uint64_t>(skippedFramePresentTime + monoBootOffset));
 
-                auto* event = packet->set_frame_timeline_event();
+                FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
                 auto* actualDisplayFrameEndEvent = event->set_frame_end();
 
                 actualDisplayFrameEndEvent->set_cookie(actualTimelineCookie);
@@ -2099,7 +2105,7 @@ void FrameTimeline::DisplayFrame::traceActuals(gui::Pid surfaceFlingerPid, bool 
                 : 0;
         packet->set_timestamp(static_cast<uint64_t>(timestamp + monoBootOffset));
 
-        auto* event = packet->set_frame_timeline_event();
+        FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
         auto* actualDisplayFrameStartEvent = event->set_actual_display_frame_start();
 
         actualDisplayFrameStartEvent->set_cookie(actualTimelineCookie);
@@ -2140,7 +2146,7 @@ void FrameTimeline::DisplayFrame::traceActuals(gui::Pid surfaceFlingerPid, bool 
                     : 0;
             packet->set_timestamp(static_cast<uint64_t>(presentTime + monoBootOffset));
 
-            auto* event = packet->set_frame_timeline_event();
+            FrameTimelineEvent* event = getFrameTimelineEvent(packet.get());
             auto* actualDisplayFrameEndEvent = event->set_frame_end();
 
             actualDisplayFrameEndEvent->set_cookie(actualTimelineCookie);

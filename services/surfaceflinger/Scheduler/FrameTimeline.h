@@ -26,13 +26,13 @@
 
 #include <android-base/stringprintf.h>
 #include <android/gui/ISystemContentPriorityConstants.h>
+#include <android/tracing/frameworks_native_trace_packet.pbzero.h>
 #include <common/FlagManager.h>
 #include <ftl/static_vector.h>
 #include <gui/ISurfaceComposer.h>
 #include <gui/JankInfo.h>
 #include <gui/LayerMetadata.h>
 #include <gui/PidUid.h>
-#include <perfetto/trace/android/frame_timeline_event.pbzero.h>
 #include <perfetto/tracing.h>
 #include <ui/FenceTime.h>
 #include <utils/RefBase.h>
