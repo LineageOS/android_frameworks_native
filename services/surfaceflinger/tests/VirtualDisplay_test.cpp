@@ -24,6 +24,7 @@
 #include <gui/IConsumerListener.h>
 #include <gui/Surface.h>
 #include <gui/SurfaceComposerClient.h>
+#include <private/gui/ComposerServiceAIDL.h>
 #include <system/window.h>
 #include <ui/GraphicBuffer.h>
 #include <ui/LayerStack.h>
@@ -47,6 +48,26 @@ using namespace std::chrono_literals;
 
 constexpr int32_t kWidth = 100;
 constexpr int32_t kHeight = 400;
+
+class FakeSurfaceComposerAIDL : public gui::ISurfaceComposerDefault {
+public:
+    ~FakeSurfaceComposerAIDL() override {}
+
+    bool mCreateVirtualDisplayCalled = false;
+    gui::ISurfaceComposer::ContentAccessPolicy mContentAccessPolicy;
+
+    binder::Status createVirtualDisplay(
+            const std::string& /*displayName*/, bool /*isSecure*/,
+            gui::ISurfaceComposer::OptimizationPolicy /*optimizationPolicy*/,
+            gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy,
+            const std::string& /*uniqueId*/, int32_t /*ownerUid*/, float /*requestedRefreshRate*/,
+            sp<IBinder>* outDisplay) override {
+        mCreateVirtualDisplayCalled = true;
+        mContentAccessPolicy = contentAccessPolicy;
+        *outDisplay = nullptr;
+        return binder::Status::ok();
+    }
+};
 
 class VirtualDisplayTest : public ::testing::Test {
 protected:
@@ -196,6 +217,25 @@ TEST_F(VirtualDisplayTest, VirtualDisplayModesetFail) {
                                                                 &result),
               INVALID_OPERATION);
     EXPECT_EQ(result, gui::ISurfaceComposer::ModeSpecsUpdateResult::failure);
+}
+
+TEST_F(VirtualDisplayTest, CreateVirtualDisplayDefaultIncludeContentFromAllUids) {
+    // Inject mock and verify argument access logic.
+    sp<FakeSurfaceComposerAIDL> fakeComposer = sp<FakeSurfaceComposerAIDL>::make();
+    ComposerServiceAIDL::setComposerServiceForTesting(fakeComposer);
+
+    sp<IBinder> virtualDisplayToken =
+            SurfaceComposerClient::createVirtualDisplay(std::string("test_virtual_display"),
+                                                        false /* isSecure */);
+
+    // Verify mock was called
+    EXPECT_TRUE(fakeComposer->mCreateVirtualDisplayCalled);
+
+    // Verify contentAccessPolicy defaults to AllUids
+    EXPECT_EQ(fakeComposer->mContentAccessPolicy,
+              gui::ISurfaceComposer::ContentAccessPolicy::AllUids);
+
+    ComposerServiceAIDL::setComposerServiceForTesting(nullptr);
 }
 
 } // namespace
