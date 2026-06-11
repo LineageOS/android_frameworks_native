@@ -80,13 +80,6 @@ static bool enableAncillaryFds(RpcSession::FileDescriptorTransportMode mode) {
 RpcState::RpcState() {}
 RpcState::~RpcState() {}
 
-sp<IBinder> RpcState::lookupAddress(uint64_t address) {
-    for (auto& [addr, node] : mNodeForAddress) {
-        if (addr == address) return node.sentRef;
-    }
-    return nullptr;
-}
-
 status_t RpcState::onBinderLeaving(RpcSession& session, const sp<IBinder>& binder,
                                    uint64_t* outAddress) {
     bool isRemote = binder->remoteBinder();

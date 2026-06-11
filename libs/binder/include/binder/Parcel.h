@@ -1409,12 +1409,8 @@ private:
             // same order as `mObjectPositions`.
             std::vector<std::variant<binder::unique_fd, binder::borrowed_fd>> mFds;
 
-            // For Parcels received over the wire, we hold strong refs to all
-            // of the contained binders here. Eagerly initialized in
-            // rpcSetDataReference.
-            //
-            // object position -> binder
-            mutable std::map<uint32_t, sp<IBinder>> mAcquiredEnteringBinders;
+            // All the binders in the Parcel. Indexed by object position.
+            mutable std::map<uint32_t, sp<IBinder>> mBinders;
         };
         const Impl& maybeMakeImpl() const {
             if (mImpl == nullptr) {
