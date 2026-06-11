@@ -185,7 +185,7 @@ enum AHardwareBuffer_Format {
     /**
      * Corresponding formats:
      *   Vulkan: VK_FORMAT_R8_UNORM
-     *   OpenGL ES: GR_GL_R8
+     *   OpenGL ES: GL_R8
      */
     AHARDWAREBUFFER_FORMAT_R8_UNORM                 = 0x38,
 
@@ -425,7 +425,7 @@ typedef struct AHardwareBuffer_Desc {
     /**
      * Number of images in an image array. AHardwareBuffers with one
      * layer correspond to regular 2D textures. AHardwareBuffers with
-     * more than layer correspond to texture arrays. If the layer count
+     * more than one layer correspond to texture arrays. If the layer count
      * is a multiple of 6 and the usage flag
      * AHARDWAREBUFFER_USAGE_GPU_CUBE_MAP is present, the buffer is
      * a cube map or a cube map array.
@@ -473,7 +473,7 @@ typedef struct AHardwareBuffer AHardwareBuffer;
  *
  * Available since API level 26.
  *
- * \return 0 on success, or an error number of the allocation fails for
+ * \return 0 on success, or an error number if the allocation fails for
  * any reason. The returned buffer has a reference count of 1.
  */
 int AHardwareBuffer_allocate(const AHardwareBuffer_Desc* _Nonnull desc,
@@ -545,7 +545,7 @@ void AHardwareBuffer_describe(const AHardwareBuffer* _Nonnull buffer,
  * AHardwareBuffer_lock may return an error or leave the buffer's
  * content in an indeterminate state.
  *
- * If the buffer has AHARDWAREBUFFER_FORMAT_BLOB, it is legal lock it
+ * If the buffer has AHARDWAREBUFFER_FORMAT_BLOB, it is legal to lock it
  * for reading and writing in multiple threads and/or processes
  * simultaneously, and the contents of the buffer behave like shared
  * memory.
@@ -609,7 +609,7 @@ int AHardwareBuffer_recvHandleFromUnixSocket(int socketFd,
  * Lock a potentially multi-planar AHardwareBuffer for direct CPU access.
  *
  * This function is similar to AHardwareBuffer_lock, but can lock multi-planar
- * formats. The locked planes are returned in the \a outPlanes argument. Note,
+ * formats. The locked planes are returned in the \a outPlanes argument. Note
  * that multi-planar should not be confused with multi-layer images, which this
  * locking function does not support.
  *
@@ -658,7 +658,7 @@ int AHardwareBuffer_lockPlanes(AHardwareBuffer* _Nonnull buffer, uint64_t usage,
 int AHardwareBuffer_isSupported(const AHardwareBuffer_Desc* _Nonnull desc) __INTRODUCED_IN(29);
 
 /**
- * Lock an AHardwareBuffer for direct CPU access.
+ * Lock an AHardwareBuffer for direct CPU access, obtaining layout information.
  *
  * This function is the same as the above lock function, but passes back
  * additional information about the bytes per pixel and the bytes per stride
