@@ -86,6 +86,8 @@ private:
 
     friend class sp<BLASTBufferItemConsumer>;
 
+    void onDisconnectLocked() REQUIRES(mMutex);
+
     const wp<BLASTBufferQueue> mBLASTBufferQueue;
 
     uint64_t mCurrentFrameNumber GUARDED_BY(mMutex) = 0;
