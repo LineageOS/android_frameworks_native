@@ -377,16 +377,13 @@ private:
 skgpu::graphite::PersistentPipelineStorage*
 GraphiteVkRenderEngine::graphitePersistentPipelineStorage(const void* identity, ssize_t size,
                                                           bool isProtected) {
-    if (FlagManager::getInstance().shader_disk_cache()) {
-        if (!mInitializedGraphiteDiskCache) {
-            ShaderCache::get(RenderEngine::SkiaBackend::Graphite)
-                    .initShaderDiskCache(identity, size);
-            mUnprotectedPersistentPipelineStorage =
-                    std::make_unique<GraphitePipelineDiskStorage>(/* isProtected= */ false);
-            mProtectedPersistentPipelineStorage =
-                    std::make_unique<GraphitePipelineDiskStorage>(/* isProtected= */ true);
-            mInitializedGraphiteDiskCache = true;
-        }
+    if (!mInitializedGraphiteDiskCache) {
+        ShaderCache::get(RenderEngine::SkiaBackend::Graphite).initShaderDiskCache(identity, size);
+        mUnprotectedPersistentPipelineStorage =
+                std::make_unique<GraphitePipelineDiskStorage>(/* isProtected= */ false);
+        mProtectedPersistentPipelineStorage =
+                std::make_unique<GraphitePipelineDiskStorage>(/* isProtected= */ true);
+        mInitializedGraphiteDiskCache = true;
     }
 
     return isProtected ? mProtectedPersistentPipelineStorage.get()
@@ -396,8 +393,7 @@ GraphiteVkRenderEngine::graphitePersistentPipelineStorage(const void* identity, 
 PipelineCallbackHandler* GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCache(
         uint32_t driverVersion, bool isProtected) {
     if (!mInitializedGraphiteSerializedPipelineKeyCache) {
-        const bool storeSerializedKeys =
-                mForceOnStoreSerializedKeys || FlagManager::getInstance().shader_disk_cache();
+        const bool storeSerializedKeys = mForceOnStoreSerializedKeys;
 
         SerializedPipelineKeyCache::SetDriverVersion(driverVersion);
 

@@ -1073,16 +1073,14 @@ void Cache::primeShaderCache(SkiaRenderEngine* renderengine, PrimeCacheConfig co
 }
 
 static bool isCacheDirAvailable() {
-    if (FlagManager::getInstance().shader_disk_cache()) {
-        auto before = systemTime();
-        SFTRACE_NAME("Initializing disk cache");
-        if (base::WaitForProperty(kCacheAvailableProp, "1", std::chrono::seconds(5))) {
-            auto after = systemTime();
-            ALOGD("Waited %.4fms for disk to be ready", (after - before) / 1000000.0f);
-            return true;
-        } else {
-            ALOGW("Timeout waiting for shader disk cache location");
-        }
+    auto before = systemTime();
+    SFTRACE_NAME("Initializing disk cache");
+    if (base::WaitForProperty(kCacheAvailableProp, "1", std::chrono::seconds(5))) {
+        auto after = systemTime();
+        ALOGD("Waited %.4fms for disk to be ready", (after - before) / 1000000.0f);
+        return true;
+    } else {
+        ALOGW("Timeout waiting for shader disk cache location");
     }
 
     return false;
