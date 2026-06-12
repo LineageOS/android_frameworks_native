@@ -106,7 +106,18 @@ public:
      * - The origin of the surface in texture space corresponds to the top-left content pixel.
      * - AA is always enabled.
      */
-    virtual sk_sp<SkSurface> createRenderTarget(SkImageInfo imageInfo) = 0;
+    virtual sk_sp<SkSurface> createRenderTarget(SkImageInfo imageInfo, const SkSurfaceProps* props,
+                                                const char* label) = 0;
+    /**
+     * Notes:
+     * - The surface doesn't count against Skia's caching budgets.
+     * - Protected status is set to match the implementation's underlying context.
+     * - The origin of the surface in texture space corresponds to the top-left content pixel.
+     * - AA is always enabled.
+     */
+    sk_sp<SkSurface> createRenderTarget(SkImageInfo imageInfo, const char* label) {
+        return createRenderTarget(imageInfo, /*props=*/nullptr, label);
+    }
 
     virtual void purgeResourcesNotUsedIn(std::chrono::milliseconds) = 0;
 

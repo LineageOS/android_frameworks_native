@@ -108,7 +108,7 @@ sk_sp<SkImage> KawaseBlurFilter::generateTemporaryImage(SkiaGpuContext* context,
             input->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, linear, blurMatrix);
     blurBuilder.uniform("in_blurOffset") = radiusByPasses * kInputScale;
 
-    sk_sp<SkSurface> surface = context->createRenderTarget(scaledInfo);
+    sk_sp<SkSurface> surface = context->createRenderTarget(scaledInfo, "KawaseBlurV1");
     LOG_ALWAYS_FATAL_IF(!surface, "%s: Failed to create surface for blurring!", __func__);
     sk_sp<SkImage> tmpBlur = makeImage(surface.get(), &blurBuilder);
 

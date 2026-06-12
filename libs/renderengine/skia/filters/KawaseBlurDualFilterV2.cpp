@@ -211,13 +211,13 @@ sk_sp<SkImage> KawaseBlurDualFilterV2::generateTemporaryImage(SkiaGpuContext* co
     SkIRect targetBlurRect;
     blurRect.roundIn(&targetBlurRect);
 
-    auto makeSurface = [&](float scale) -> sk_sp<SkSurface> {
+    auto makeSurface = [&](float scale, const char* label) -> sk_sp<SkSurface> {
         const int newW =
                 std::max(1, static_cast<int>(static_cast<float>(targetBlurRect.width()) / scale));
         const int newH =
                 std::max(1, static_cast<int>(static_cast<float>(targetBlurRect.height()) / scale));
         sk_sp<SkSurface> surface =
-                context->createRenderTarget(input->imageInfo().makeWH(newW, newH));
+                context->createRenderTarget(input->imageInfo().makeWH(newW, newH), label);
         LOG_THREAD_STATE_AND_CRASH_IF(!surface, "%s: Failed to create surface for blurring!",
                                       __func__);
         return surface;
@@ -243,7 +243,9 @@ sk_sp<SkImage> KawaseBlurDualFilterV2::generateTemporaryImage(SkiaGpuContext* co
     SkImageInfo imageInfos[kMaxSurfaces];
     if (!usesPreallocatedTextures) {
         for (int i = 0; i < kMaxSurfaces; i++) {
-            surfaces[i] = filterPasses >= i ? makeSurface(kScales[i]) : nullptr;
+            surfaces[i] = filterPasses >= i
+                    ? makeSurface(kScales[i], "DualKawaseV2_NonPreallocBlurStep")
+                    : nullptr;
             imageInfos[i] = surfaces[i] != nullptr ? surfaces[i]->imageInfo() : SkImageInfo();
         }
     } else {

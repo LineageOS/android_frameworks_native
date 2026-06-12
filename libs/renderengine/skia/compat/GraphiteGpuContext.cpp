@@ -69,6 +69,7 @@ public:
         }
 
         // No caching 🙅
+        SFTRACE_NAME("GraphiteImageProvider::findOrCreate");
         return SkImages::TextureFromImage(recorder, image);
     }
 };
@@ -138,9 +139,11 @@ std::unique_ptr<SkiaBackendTexture> GraphiteGpuContext::makeBackendTexture(AHard
     return std::make_unique<GraphiteBackendTexture>(graphiteRecorder(), buffer, isOutputBuffer);
 }
 
-sk_sp<SkSurface> GraphiteGpuContext::createRenderTarget(SkImageInfo imageInfo) {
-    constexpr SkSurfaceProps* kProps = nullptr;
-    return SkSurfaces::RenderTarget(mRecorder.get(), imageInfo, skgpu::Mipmapped::kNo, kProps);
+sk_sp<SkSurface> GraphiteGpuContext::createRenderTarget(SkImageInfo imageInfo,
+                                                        const SkSurfaceProps* props,
+                                                        const char* label) {
+    return SkSurfaces::RenderTarget(mRecorder.get(), imageInfo, skgpu::Mipmapped::kNo, props,
+                                    "RE_RenderTarget_" + std::string(label));
 }
 
 size_t GraphiteGpuContext::getMaxRenderTargetSize() const {
