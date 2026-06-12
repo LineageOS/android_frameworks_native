@@ -265,13 +265,10 @@ status_t Parcel::flattenBinder(const sp<IBinder>& binder) {
             status = writeUint64(address);
             if (status != OK) return status;
 
-            if (rpcFields->mSession->getProtocolVersion() >=
-                RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS) {
-                rpcFields->mObjectPositions
-                        .insert(std::upper_bound(rpcFields->mObjectPositions.begin(),
-                                                 rpcFields->mObjectPositions.end(), dataPos),
-                                dataPos);
-            }
+            rpcFields->mObjectPositions.insert(std::upper_bound(rpcFields->mObjectPositions.begin(),
+                                                                rpcFields->mObjectPositions.end(),
+                                                                dataPos),
+                                               dataPos);
         } else {
             status_t status = writeInt32(RpcFields::TYPE_BINDER_NULL); // null
             if (status != OK) return status;
@@ -406,10 +403,7 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
         sp<IBinder> binder;
 
         if (isPresent & 1) {
-            const bool bindersInObjectPositions = rpcFields->mSession->getProtocolVersion() >=
-                    RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS;
-            if (bindersInObjectPositions &&
-                !std::binary_search(rpcFields->mObjectPositions.begin(),
+            if (!std::binary_search(rpcFields->mObjectPositions.begin(),
                                     rpcFields->mObjectPositions.end(), objectPos)) {
                 ALOGE("Cannot read object from position where there is not an object: %zu",
                       objectPos);
@@ -3145,8 +3139,6 @@ status_t Parcel::rpcSetDataReference(
     }
 
     // acquire and validate all objects
-    bool bindersInObjectPositions = session.getProtocolVersion() >=
-            RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS;
     size_t numFds = 0;
     for (uint32_t pos : rpcFields->mObjectPositions) {
         mDataPos = pos;
@@ -3161,11 +3153,6 @@ status_t Parcel::rpcSetDataReference(
         if (objectType == RpcFields::TYPE_NATIVE_FILE_DESCRIPTOR) {
             numFds++;
         } else if (objectType == RpcFields::TYPE_BINDER) {
-            if (!bindersInObjectPositions) {
-                ALOGE("Binder objects should only be in object positions starting at protocol V2");
-                (void)session.shutdownAndWait(false);
-                return BAD_VALUE;
-            }
             mDataPos = pos;
             sp<IBinder> binder; // also held by mAcquiredEnteringBinders
             if (status_t status = readStrongBinder(&binder); status != OK) {
