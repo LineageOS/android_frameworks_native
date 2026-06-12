@@ -16210,37 +16210,36 @@ TEST_F(InputDispatcherObscuredFlagTest, MouseHoverObscuredTest) {
     mDispatcher->onWindowInfosChanged(
             {{*mOcclusionWindow->getInfo(), *mWindow->getInfo()}, {}, 0, 0});
 
-    // TODO(b/328160937): The window should receive a motion event with the
-    // MotionFlag::WINDOW_IS_OBSCURED flag.
+    // The window should receive a motion event with the MotionFlag::WINDOW_IS_OBSCURED flag.
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
                     .pointer(PointerBuilder(/*id=*/0, ToolType::MOUSE).x(50).y(20))
                     .build());
     mWindow->consumeMotionEvent(
-            AllOf(WithMotionAction(ACTION_HOVER_ENTER), WithFlags(ftl::Flags<MotionFlag>{})));
+            AllOf(WithMotionAction(ACTION_HOVER_ENTER), WithFlags(MotionFlag::WINDOW_IS_OBSCURED)));
 
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
                     .pointer(PointerBuilder(/*id=*/0, ToolType::MOUSE).x(50).y(30))
                     .build());
     mWindow->consumeMotionEvent(
-            AllOf(WithMotionAction(ACTION_HOVER_MOVE), WithFlags(ftl::Flags<MotionFlag>{})));
+            AllOf(WithMotionAction(ACTION_HOVER_MOVE), WithFlags(MotionFlag::WINDOW_IS_OBSCURED)));
 
-    // TODO(b/328160937): The window should receive a motion event with the
+    // The window should receive a motion event with the
     // MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED flag.
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
                     .pointer(PointerBuilder(/*id=*/0, ToolType::MOUSE).x(50).y(50))
                     .build());
-    mWindow->consumeMotionEvent(
-            AllOf(WithMotionAction(ACTION_HOVER_MOVE), WithFlags(ftl::Flags<MotionFlag>{})));
+    mWindow->consumeMotionEvent(AllOf(WithMotionAction(ACTION_HOVER_MOVE),
+                                      WithFlags(MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED)));
 
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
                     .pointer(PointerBuilder(/*id=*/0, ToolType::MOUSE).x(50).y(60))
                     .build());
-    mWindow->consumeMotionEvent(
-            AllOf(WithMotionAction(ACTION_HOVER_MOVE), WithFlags(ftl::Flags<MotionFlag>{})));
+    mWindow->consumeMotionEvent(AllOf(WithMotionAction(ACTION_HOVER_MOVE),
+                                      WithFlags(MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED)));
 
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
@@ -16269,44 +16268,43 @@ TEST_F(InputDispatcherObscuredFlagTest, StylusHoverObscuredTest) {
     mDispatcher->onWindowInfosChanged(
             {{*mOcclusionWindow->getInfo(), *mWindow->getInfo()}, {}, 0, 0});
 
-    // TODO(b/328160937): The window should receive a motion event with the FLAG_WINDOW_IS_OBSCURED
-    // flag.
+    // The window should receive a motion event with the FLAG_WINDOW_IS_OBSCURED flag.
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_STYLUS)
                     .pointer(PointerBuilder(/*id=*/0, ToolType::STYLUS).x(50).y(20))
                     .build());
     mWindow->consumeMotionEvent(
-            AllOf(WithMotionAction(ACTION_HOVER_ENTER), WithFlags(ftl::Flags<MotionFlag>{})));
+            AllOf(WithMotionAction(ACTION_HOVER_ENTER), WithFlags(MotionFlag::WINDOW_IS_OBSCURED)));
 
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_STYLUS)
                     .pointer(PointerBuilder(/*id=*/0, ToolType::STYLUS).x(50).y(30))
                     .build());
     mWindow->consumeMotionEvent(
-            AllOf(WithMotionAction(ACTION_HOVER_MOVE), WithFlags(ftl::Flags<MotionFlag>{})));
+            AllOf(WithMotionAction(ACTION_HOVER_MOVE), WithFlags(MotionFlag::WINDOW_IS_OBSCURED)));
 
-    // TODO(b/328160937): The window should receive a motion event with the
+    // The window should receive a motion event with the
     // MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED flag.
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_STYLUS)
                     .pointer(PointerBuilder(/*id=*/0, ToolType::STYLUS).x(50).y(50))
                     .build());
-    mWindow->consumeMotionEvent(
-            AllOf(WithMotionAction(ACTION_HOVER_MOVE), WithFlags(ftl::Flags<MotionFlag>{})));
+    mWindow->consumeMotionEvent(AllOf(WithMotionAction(ACTION_HOVER_MOVE),
+                                      WithFlags(MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED)));
 
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_STYLUS)
                     .pointer(PointerBuilder(/*id=*/0, ToolType::STYLUS).x(50).y(60))
                     .build());
-    mWindow->consumeMotionEvent(
-            AllOf(WithMotionAction(ACTION_HOVER_MOVE), WithFlags(ftl::Flags<MotionFlag>{})));
+    mWindow->consumeMotionEvent(AllOf(WithMotionAction(ACTION_HOVER_MOVE),
+                                      WithFlags(MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED)));
 
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_EXIT, AINPUT_SOURCE_STYLUS)
                     .pointer(PointerBuilder(/*id=*/0, ToolType::STYLUS).x(50).y(70))
                     .build());
-    mWindow->consumeMotionEvent(
-            AllOf(WithMotionAction(ACTION_HOVER_EXIT), WithFlags(ftl::Flags<MotionFlag>{})));
+    mWindow->consumeMotionEvent(AllOf(WithMotionAction(ACTION_HOVER_EXIT),
+                                      WithFlags(MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED)));
 }
 
 class TransferOrDontTransferFixture : public InputDispatcherTest,

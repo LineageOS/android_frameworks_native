@@ -119,17 +119,20 @@ android::base::Result<void> TouchState::addOrUpdateWindow(
 }
 
 void TouchState::addHoveringPointerToWindow(const sp<WindowInfoHandle>& windowHandle,
+                                            ftl::Flags<InputTarget::Flags> targetFlags,
                                             DeviceId deviceId, const PointerProperties& pointer,
                                             float x, float y) {
     for (TouchedWindow& touchedWindow : windows) {
         if (touchedWindow.windowHandle == windowHandle) {
             touchedWindow.addHoveringPointer(deviceId, pointer, x, y);
+            touchedWindow.targetFlags |= targetFlags;
             return;
         }
     }
 
     TouchedWindow touchedWindow;
     touchedWindow.windowHandle = windowHandle;
+    touchedWindow.targetFlags = targetFlags;
     touchedWindow.addHoveringPointer(deviceId, pointer, x, y);
     windows.push_back(touchedWindow);
 }

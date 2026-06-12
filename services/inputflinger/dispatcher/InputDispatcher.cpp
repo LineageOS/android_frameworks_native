@@ -709,6 +709,7 @@ std::vector<TouchedWindow> getHoveringWindowsLocked(const TouchState* oldState,
                         TouchedWindow touchedWindow;
                         touchedWindow.windowHandle = oldWindow.windowHandle;
                         touchedWindow.dispatchMode = InputTarget::DispatchMode::HOVER_EXIT;
+                        touchedWindow.targetFlags = oldWindow.targetFlags;
                         out.push_back(touchedWindow);
                     }
                 });
@@ -747,6 +748,8 @@ std::vector<TouchedWindow> getHoveringWindowsLocked(const TouchState* oldState,
                 if (canReceiveForegroundTouches(*newWindow.windowHandle->getInfo())) {
                     touchedWindow.targetFlags |= InputTarget::Flags::FOREGROUND;
                 }
+                // Copy the stored target flags.
+                touchedWindow.targetFlags |= newWindow.targetFlags;
                 out.push_back(touchedWindow);
             });
     return out;
@@ -2797,15 +2800,15 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
                 continue;
             }
 
-            if (isHoverAction) {
-                // The "windowHandle" is the target of this hovering pointer.
-                tempTouchState.addHoveringPointerToWindow(windowHandle, entry.deviceId, pointer, x,
-                                                          y);
-            }
-
             // Set target flags.
             ftl::Flags<InputTarget::Flags> targetFlags =
                     getTargetFlags(windowHandle, {x, y}, isSplit);
+
+            if (isHoverAction) {
+                // The "windowHandle" is the target of this hovering pointer.
+                tempTouchState.addHoveringPointerToWindow(windowHandle, targetFlags, entry.deviceId,
+                                                          pointer, x, y);
+            }
 
             // Update the temporary touch state.
 
