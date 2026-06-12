@@ -14,6 +14,21 @@
  * limitations under the License.
  */
 
+package {
+    default_applicable_licenses: ["frameworks_native_libs_openxr_license"],
+}
+
+license {
+    name: "frameworks_native_libs_openxr_license",
+    visibility: [":__subpackages__"],
+    license_kinds: [
+        "SPDX-license-identifier-Apache-2.0",
+    ],
+    license_text: [
+        "NOTICE",
+    ],
+}
+
 aconfig_declarations {
     name: "android.openxr.flags-aconfig",
     package: "android.openxr.flags",
@@ -24,4 +39,41 @@ aconfig_declarations {
 cc_aconfig_library {
     name: "android.openxr.flags-aconfig-cc",
     aconfig_declarations: "android.openxr.flags-aconfig",
+}
+
+cc_library_shared {
+    name: "libopenxr",
+    cflags: [
+        "-DXR_OS_ANDROID",
+        "-DXR_USE_PLATFORM_ANDROID",
+    ],
+    cppflags: [
+        "-Wthread-safety",
+    ],
+    local_include_dirs: [
+        "src",
+        "src/common",
+    ],
+    srcs: [
+        "src/*.c",
+        "src/common/*.cpp",
+        "src/loader/*.cpp",
+    ],
+    header_libs: [
+        "jni_headers",
+        "openxr_headers",
+    ],
+    export_header_lib_headers: [
+        "openxr_headers",
+    ],
+    shared_libs: [
+        "libbase",
+        "libandroid",
+        "liblog",
+        "libutils",
+        "libnativewindow",
+        "libdl",
+        "libdl_android",
+        "libjsoncpp",
+    ],
 }
