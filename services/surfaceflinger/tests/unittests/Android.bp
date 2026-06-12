@@ -165,6 +165,7 @@ cc_defaults {
         "android.hardware.graphics.composer@2.4-command-buffer",
         "libscheduler_test_headers",
         "libsurfaceflinger_headers",
+        "frameworks-native-tracing-winscope-pbzero-cc-protos",
     ],
 }
 

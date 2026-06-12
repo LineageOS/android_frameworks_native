@@ -109,7 +109,7 @@ std::string AbsoluteTouchpadEventConverter::dump() const {
     out << "Down time: " << mDownTime << "\n";
     out << StringPrintf("Button state: 0x%08x\n", mButtonState);
 
-    out << StringPrintf("Pointer IDs in use: %s\n", mPointerIdsInUse.to_string().c_str());
+    out << "Pointer IDs in use: " << mPointerIdsInUse.to_string() << "\n";
 
     out << "Pointer IDs for slot numbers:\n";
     out << addLinePrefix(dumpMap(mPointerIdForSlotNumber), "  ") << "\n";

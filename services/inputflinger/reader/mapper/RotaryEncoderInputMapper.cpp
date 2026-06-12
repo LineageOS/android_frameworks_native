@@ -22,6 +22,7 @@
 
 #include <Counter.h>
 #include <com_android_input_flags.h>
+#include <input/PrintTools.h>
 #include <utils/Timers.h>
 #include <optional>
 
@@ -92,9 +93,9 @@ void RotaryEncoderInputMapper::populateDeviceInfo(InputDeviceInfo& info) {
 
 void RotaryEncoderInputMapper::dump(std::string& dump) {
     dump += INDENT2 "Rotary Encoder Input Mapper:\n";
-    dump += StringPrintf(INDENT3 "HaveWheel: %s\n",
-                         toString(mRotaryEncoderScrollAccumulator.haveRelativeVWheel()));
-    dump += StringPrintf(INDENT3 "HaveSlopController: %s\n", toString(mSlopController != nullptr));
+    dump += INDENT3 "HaveWheel: " +
+            constToString(mRotaryEncoderScrollAccumulator.haveRelativeVWheel()) + "\n";
+    dump += INDENT3 "HaveSlopController: " + constToString(mSlopController != nullptr) + "\n";
 }
 
 std::list<NotifyArgs> RotaryEncoderInputMapper::reconfigure(nsecs_t when,

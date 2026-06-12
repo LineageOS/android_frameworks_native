@@ -332,6 +332,18 @@ LayerInfo::RefreshRateVotes LayerInfo::getRefreshRateVote(nsecs_t now) {
     SFTRACE_CALL();
     LayerInfo::RefreshRateVotes votes;
 
+    // Vote for max refresh rate whenever we're front-buffered, unless the app
+    // explicitly set an exact frame rate.
+    if (isFrontBuffered()) {
+        if (mLayerVote.type != LayerHistory::LayerVoteType::ExplicitExact &&
+            mLayerVote.type != LayerHistory::LayerVoteType::ExplicitExactOrMultiple) {
+            SFTRACE_FORMAT_INSTANT("front buffered (overriding)");
+            ALOGV("%s is front-buffered, overriding vote to Max", mName.c_str());
+            votes.push_back({LayerHistory::LayerVoteType::Max, Fps()});
+            return votes;
+        }
+    }
+
     if (mLayerVote.type != LayerHistory::LayerVoteType::Heuristic) {
         if (mLayerVote.category != FrameRateCategory::Default) {
             const auto voteType = mLayerVote.type == LayerHistory::LayerVoteType::NoVote
@@ -365,14 +377,6 @@ LayerInfo::RefreshRateVotes LayerInfo::getRefreshRateVote(nsecs_t now) {
         SFTRACE_FORMAT_INSTANT("animating");
         ALOGV("%s is animating", mName.c_str());
         mLastRefreshRate.animating = true;
-        votes.push_back({LayerHistory::LayerVoteType::Max, Fps()});
-        return votes;
-    }
-
-    // Vote for max refresh rate whenever we're front-buffered.
-    if (isFrontBuffered()) {
-        SFTRACE_FORMAT_INSTANT("front buffered");
-        ALOGV("%s is front-buffered", mName.c_str());
         votes.push_back({LayerHistory::LayerVoteType::Max, Fps()});
         return votes;
     }

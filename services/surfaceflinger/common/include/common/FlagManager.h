@@ -56,7 +56,6 @@ public:
 
     /// Trunk stable server (R/W) flags ///
     /// IMPORTANT - please keep alphabetized to reduce merge conflicts
-    bool align_adpf_with_sf_opt_policy() const;
     bool bugfix_apply_selected_mode_on_hotplug() const;
     bool bugfix_clear_content_requirements() const;
     bool bugfix_clear_present_fence_when_display_off() const;

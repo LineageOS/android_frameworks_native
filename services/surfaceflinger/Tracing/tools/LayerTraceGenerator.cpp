@@ -41,6 +41,7 @@
 #include "Tracing/LayerTracing.h"
 #include "cutils/properties.h"
 
+#include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
 #include <perfetto/protozero/scattered_heap_buffer.h>
 #include <perfetto/trace/clock_snapshot.pbzero.h>
 #include <perfetto/trace/trace.pbzero.h>
@@ -155,8 +156,9 @@ void writePacket(std::ostream& outStream, std::string_view packetData) {
 } // namespace
 
 bool LayerTraceGenerator::generateLayersFromTransactionProto(
-        const protos::TransactionTraceFile& traceFile, std::uint32_t traceFlags,
-        std::function<void(protos::LayersSnapshotProto&&)> callback, bool onlyLastEntry) {
+        const com::android::internal::TransactionTraceFile& traceFile, std::uint32_t traceFlags,
+        std::function<void(com::android::internal::LayersSnapshotProto&&)> callback,
+        bool onlyLastEntry) {
     // We are generating the layers trace by replaying back a set of transactions. If the
     // transactions have unexpected states, we may generate a transaction trace to debug
     // the unexpected state. This is silly. So we disable it by poking the
@@ -185,7 +187,7 @@ bool LayerTraceGenerator::generateLayersFromTransactionProto(
     ALOGD("Generating %d transactions...", traceFile.entry_size());
     for (int i = 0; i < traceFile.entry_size(); i++) {
         // parse proto
-        protos::TransactionTraceEntry entry = traceFile.entry(i);
+        com::android::internal::TransactionTraceEntry entry = traceFile.entry(i);
         ALOGV("    Entry %04d/%04d for time=%" PRId64 " vsyncid=%" PRId64
               " layers +%d -%d handles -%d transactions=%d",
               i, traceFile.entry_size(), entry.elapsed_realtime_nanos(), entry.vsync_id(),
@@ -273,7 +275,7 @@ bool LayerTraceGenerator::generateLayersFromTransactionProto(
 
         auto displayProtos = LayerProtoHelper::writeDisplayInfoToProto(displayInfos);
         if (!onlyLastEntry || (i == traceFile.entry_size() - 1)) {
-            protos::LayersSnapshotProto snapshotProto{};
+            com::android::internal::LayersSnapshotProto snapshotProto{};
             snapshotProto.set_vsync_id(entry.vsync_id());
             snapshotProto.set_elapsed_realtime_nanos(entry.elapsed_realtime_nanos());
             snapshotProto.set_where(visibleRegionsDirty ? "visibleRegionsDirty" : "bufferLatched");
@@ -301,8 +303,8 @@ bool LayerTraceGenerator::generateLayersFromTransactionProto(
     return true;
 }
 
-bool LayerTraceGenerator::parseTransactionTraceFromFile(std::string_view tracePath,
-                                                        protos::TransactionTraceFile& traceFile) {
+bool LayerTraceGenerator::parseTransactionTraceFromFile(
+        std::string_view tracePath, com::android::internal::TransactionTraceFile& traceFile) {
     const std::optional<MappedFile> mappedFileOpt = MappedFile::map(tracePath);
     if (!mappedFileOpt) {
         return false;
@@ -327,10 +329,13 @@ bool LayerTraceGenerator::parseTransactionTraceFromFile(std::string_view tracePa
 
     bool parsedAny = false;
     for (auto it = traceDecoder.packet(); it; ++it) {
-        if (const protos::pbzero::TracePacket::Decoder packetDecoder(*it);
-            packetDecoder.has_surfaceflinger_transactions()) {
-            const auto sfTxBytes = packetDecoder.surfaceflinger_transactions();
-            protos::TransactionTraceEntry entry;
+        const protos::pbzero::TracePacket::Decoder packetDecoder(*it);
+        auto sfTxField = packetDecoder.GetExtensionSlowly<
+                com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket::
+                        kSurfaceflingerTransactionsFieldNumber>();
+        if (sfTxField.valid()) {
+            auto sfTxBytes = sfTxField.as_bytes();
+            com::android::internal::TransactionTraceEntry entry;
             entry.ParseFromArray(sfTxBytes.data, static_cast<int>(sfTxBytes.size));
             *traceFile.add_entry() = std::move(entry);
             parsedAny = true;
@@ -345,7 +350,7 @@ bool LayerTraceGenerator::parseTransactionTraceFromFile(std::string_view tracePa
 
 bool LayerTraceGenerator::generateFromFile(std::string_view tracePath, std::uint32_t traceFlags,
                                            bool onlyLastEntry, std::ostream& outStream) {
-    protos::TransactionTraceFile traceFile;
+    com::android::internal::TransactionTraceFile traceFile;
     if (!parseTransactionTraceFromFile(tracePath, traceFile)) {
         return false;
     }
@@ -388,16 +393,17 @@ bool LayerTraceGenerator::generateFromFile(std::string_view tracePath, std::uint
     }
 
     // Pass a callback that serializes to outStream
-    auto fileCallback = [&outStream](protos::LayersSnapshotProto&& snapshot) {
+    auto fileCallback = [&outStream](com::android::internal::LayersSnapshotProto&& snapshot) {
         protozero::HeapBuffered<protos::pbzero::TracePacket> packetWriter;
         packetWriter->set_timestamp(static_cast<uint64_t>(snapshot.elapsed_realtime_nanos()));
-        packetWriter->set_timestamp_clock_id(3); // MONOTONIC
+        packetWriter->set_timestamp_clock_id(protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
         packetWriter->set_trusted_packet_sequence_id(1);
 
         std::string snapshotBytes;
         snapshot.SerializeToString(&snapshotBytes);
         packetWriter
-                ->AppendBytes(protos::pbzero::TracePacket::kSurfaceflingerLayersSnapshotFieldNumber,
+                ->AppendBytes(com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket::
+                                      kSurfaceflingerLayersSnapshotFieldNumber,
                               reinterpret_cast<const uint8_t*>(snapshotBytes.data()),
                               snapshotBytes.size());
 

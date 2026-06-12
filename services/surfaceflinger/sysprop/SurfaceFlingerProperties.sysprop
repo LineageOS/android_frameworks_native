@@ -556,3 +556,14 @@ prop {
     access: Readonly
     prop_name: "ro.surface_flinger.protected_context_recovery"
 }
+
+# Control whether external formats are allowed in serialized key precompilation.
+# Serialized pipeline keys will retain prior external format identifiers. If
+# these are not stable driver instability may occur during precompilation.
+prop {
+    api_name: "allow_external_formats_in_precompilation"
+    type: Boolean
+    scope: Internal
+    access: Readonly
+    prop_name: "ro.surface_flinger.allow_external_formats_in_precompilation"
+}

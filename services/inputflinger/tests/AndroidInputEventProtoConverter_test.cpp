@@ -176,7 +176,8 @@ public:
 
 using TestProtoConverter =
         AndroidInputEventProtoConverter<MockProtoMotion, MockProtoKey, MockProtoDispatch,
-                                        MockProtoEvdev, proto::AndroidInputEventConfig::Decoder>;
+                                        MockProtoEvdev,
+                                        perfetto_proto::AndroidInputEventConfig::Decoder>;
 
 TEST(AndroidInputEventProtoConverterTest, ToProtoMotionEvent) {
     TracedMotionEvent event{};

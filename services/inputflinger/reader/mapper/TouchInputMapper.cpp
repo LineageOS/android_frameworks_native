@@ -21,7 +21,6 @@
 #include "TouchInputMapper.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstddef>
@@ -201,8 +200,7 @@ void TouchInputMapper::populateDeviceInfo(InputDeviceInfo& info) {
 }
 
 void TouchInputMapper::dump(std::string& dump) {
-    dump += StringPrintf(INDENT2 "Touch Input Mapper (mode - %s):\n",
-                         ftl::enum_string(mDeviceMode).c_str());
+    dump += INDENT2 "Touch Input Mapper (mode - " + ftl::enum_string(mDeviceMode) + "):\n";
     dumpParameters(dump);
     dumpVirtualKeys(dump);
     dumpRawPointerAxes(dump);
@@ -210,7 +208,7 @@ void TouchInputMapper::dump(std::string& dump) {
     dumpAffineTransformation(dump);
     dumpDisplay(dump);
 
-    dump += StringPrintf(INDENT3 "Translation and Scaling Factors:\n");
+    dump += INDENT3 "Translation and Scaling Factors:\n";
     mRawToDisplay.dump(dump, "RawToDisplay Transform:", INDENT4);
     mRawRotation.dump(dump, "RawRotation Transform:", INDENT4);
     dump += StringPrintf(INDENT4 "OrientedXPrecision: %0.3f\n", mOrientedXPrecision);
@@ -259,10 +257,8 @@ void TouchInputMapper::dump(std::string& dump) {
     }
 
     dump += INDENT3 "Stylus Fusion:\n";
-    dump += StringPrintf(INDENT4 "ExternalStylusPresence: %s\n",
-                         ftl::enum_string(mExternalStylusPresence).c_str());
-    dump += StringPrintf(INDENT4 "Fused External Stylus Pointer ID: %s\n",
-                         toString(mFusedStylusPointerId).c_str());
+    dump += INDENT4 "ExternalStylusPresence: " + ftl::enum_string(mExternalStylusPresence) + "\n";
+    dump += INDENT4 "Fused External Stylus Pointer ID: " + toString(mFusedStylusPointerId) + "\n";
     dump += StringPrintf(INDENT4 "External Stylus Data Timeout: %" PRId64 "\n",
                          mExternalStylusFusionTimeout);
     dump += StringPrintf(INDENT4 "External Stylus Buttons Applied: 0x%08x\n",
@@ -985,12 +981,11 @@ void TouchInputMapper::configureInputDevice(nsecs_t when, bool* outResetNeeded) 
 }
 
 void TouchInputMapper::dumpDisplay(std::string& dump) {
-    dump += StringPrintf(INDENT3 "%s\n", mViewport.toString().c_str());
-    dump += StringPrintf(INDENT3 "DisplayBounds: %s\n", toString(mDisplayBounds).c_str());
-    dump += StringPrintf(INDENT3 "PhysicalFrameInRotatedDisplay: %s\n",
-                         toString(mPhysicalFrameInRotatedDisplay).c_str());
-    dump += StringPrintf(INDENT3 "InputDeviceOrientation: %s\n",
-                         ftl::enum_string(mInputDeviceOrientation).c_str());
+    dump += INDENT3 + mViewport.toString() + "\n";
+    dump += INDENT3 "DisplayBounds: " + toString(mDisplayBounds) + "\n";
+    dump += INDENT3 "PhysicalFrameInRotatedDisplay: " + toString(mPhysicalFrameInRotatedDisplay) +
+            "\n";
+    dump += INDENT3 "InputDeviceOrientation: " + ftl::enum_string(mInputDeviceOrientation) + "\n";
 }
 
 void TouchInputMapper::configureVirtualKeys() {
@@ -1188,8 +1183,7 @@ void TouchInputMapper::dumpCalibration(std::string& dump) {
     }
 
     if (mCalibration.sizeIsSummed) {
-        dump += StringPrintf(INDENT4 "touch.size.isSummed: %s\n",
-                             toString(*mCalibration.sizeIsSummed));
+        dump += INDENT4 "touch.size.isSummed: " + constToString(*mCalibration.sizeIsSummed) + "\n";
     }
 
     // Pressure

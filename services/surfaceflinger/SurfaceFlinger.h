@@ -261,6 +261,7 @@ public:
     static bool useContextPriority;
 
     static bool supportsProtectedContextRecovery;
+    static bool allowExternalFormatsInPrecompilation;
 
     // The data space and pixel format that SurfaceFlinger expects hardware composer
     // to composite efficiently. Meaning under most scenarios, hardware composer
@@ -531,6 +532,7 @@ private:
     // ISurfaceComposer implementation:
     sp<IBinder> createVirtualDisplay(const std::string& displayName, bool isSecure,
                                      gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy,
+                                     gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy,
                                      const std::string& uniqueId, uid_t ownerUid,
                                      float requestedRefreshRate = 0.0f);
     status_t destroyVirtualDisplay(const sp<IBinder>& displayToken);
@@ -1169,7 +1171,9 @@ private:
     void invalidateLayerStack(const LayerFilter& layerFilter, const Region& dirty);
 
     LayerFilter makeLayerFilterForDisplay(DisplayIdVariant displayId, ui::LayerStack layerStack,
-                                          uint32_t exclusionMask = 0) REQUIRES(mStateLock) {
+                                          uint32_t exclusionMask = 0,
+                                          gui::Uid ownerUid = gui::Uid::INVALID)
+            REQUIRES(mStateLock) {
         return {.layerStack = layerStack,
                 .toInternalDisplay =
                         asPhysicalDisplayId(displayId)
@@ -1177,7 +1181,8 @@ private:
                                 .transform(&display::PhysicalDisplay::isInternal)
                                 .value_or(false),
                 .skipScreenshot = false,
-                .filterMask = exclusionMask};
+                .filterMask = exclusionMask,
+                .filterUid = ownerUid};
     }
 
     ui::Size findLargestFramebufferSizeLocked() const REQUIRES(mStateLock);
@@ -1349,21 +1354,24 @@ private:
     void dumpVisibleFrontEnd(std::string& result) REQUIRES(mStateLock, kMainThreadContext);
     void dumpRenderCommandBuffers(std::string& result) REQUIRES(kMainThreadContext);
 
-    perfetto::protos::LayersProto dumpDrawingStateProto(uint32_t traceFlags) const
+    com::android::internal::LayersProto dumpDrawingStateProto(uint32_t traceFlags) const
             REQUIRES(kMainThreadContext);
-    google::protobuf::RepeatedPtrField<perfetto::protos::DisplayProto> dumpDisplayProto() const;
+    google::protobuf::RepeatedPtrField<com::android::internal::DisplayProto> dumpDisplayProto()
+            const;
     void doActiveLayersTracingIfNeeded(bool isCompositionComputed, bool visibleRegionDirty,
                                        TimePoint, VsyncId) REQUIRES(kMainThreadContext);
-    perfetto::protos::LayersSnapshotProto takeLayersSnapshotProto(uint32_t flags, TimePoint,
-                                                                  VsyncId, bool visibleRegionDirty)
+    com::android::internal::LayersSnapshotProto takeLayersSnapshotProto(uint32_t flags, TimePoint,
+                                                                        VsyncId,
+                                                                        bool visibleRegionDirty)
             REQUIRES(kMainThreadContext);
-    perfetto::protos::LayersPatchProto takeInitialLayersPatchProto(uint32_t flags, TimePoint,
-                                                                   VsyncId, bool visibleRegionDirty)
+    com::android::internal::LayersPatchProto takeInitialLayersPatchProto(uint32_t flags, TimePoint,
+                                                                         VsyncId,
+                                                                         bool visibleRegionDirty)
             REQUIRES(kMainThreadContext);
 
     // Dumps state from HW Composer
     void dumpHwc(std::string& result) const;
-    perfetto::protos::LayersProto dumpProtoFromMainThread(
+    com::android::internal::LayersProto dumpProtoFromMainThread(
             uint32_t traceFlags = LayerTracing::TRACE_ALL) EXCLUDES(mStateLock);
     void dumpPlannerInfo(const DumpArgs& args, std::string& result) const REQUIRES(mStateLock);
 
@@ -1696,6 +1704,8 @@ private:
     void incRefreshableDisplays() REQUIRES(kMainThreadContext);
     void decRefreshableDisplays() REQUIRES(kMainThreadContext);
 
+    bool wasDisplayRemoved() const REQUIRES(kMainThreadContext) EXCLUDES(mStateLock);
+
     frontend::LayerLifecycleManager mLayerLifecycleManager GUARDED_BY(kMainThreadContext);
     frontend::LayerHierarchyBuilder mLayerHierarchyBuilder GUARDED_BY(kMainThreadContext);
     frontend::LayerSnapshotBuilder mLayerSnapshotBuilder GUARDED_BY(kMainThreadContext);
@@ -1802,6 +1812,7 @@ public:
     binder::Status createVirtualDisplay(
             const std::string& displayName, bool isSecure,
             gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy,
+            gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy,
             const std::string& uniqueId, int32_t ownerUid, float requestedRefreshRate,
             sp<IBinder>* outDisplay) override;
     binder::Status destroyVirtualDisplay(const sp<IBinder>& displayToken) override;

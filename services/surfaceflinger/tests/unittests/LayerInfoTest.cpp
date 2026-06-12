@@ -286,5 +286,48 @@ TEST_F(LayerInfoTest, isFrontBuffered) {
     ASSERT_FALSE(layerInfo.isFrontBuffered());
 }
 
+TEST_F(LayerInfoTest, getRefreshRateVote_frontBufferWithExplicitVote) {
+    // Set explicit category vote (Low)
+    LayerInfo::LayerVote vote = {
+            .type = LayerHistory::LayerVoteType::ExplicitCategory,
+            .category = FrameRateCategory::Low,
+    };
+    layerInfo.setLayerVote(vote);
+
+    // Set front buffer to true
+    LayerProps prop = {
+            .isFrontBuffered = true,
+            .refreshRateSelector = mScheduler->refreshRateSelector().get(),
+    };
+    layerInfo.setProperties(prop);
+
+    auto actualVotes = layerInfo.getRefreshRateVote(systemTime());
+    ASSERT_EQ(actualVotes.size(), 1u);
+    // We expect Max refresh rate because front buffer overrides category.
+    ASSERT_EQ(actualVotes[0].type, LayerHistory::LayerVoteType::Max);
+}
+
+TEST_F(LayerInfoTest, getRefreshRateVote_frontBufferRespectsExplicitExact) {
+    // Set explicit exact vote (LO_FPS = 30Hz)
+    LayerInfo::LayerVote vote = {
+            .type = LayerHistory::LayerVoteType::ExplicitExact,
+            .fps = LO_FPS,
+    };
+    layerInfo.setLayerVote(vote);
+
+    // Set front buffer to true
+    LayerProps prop = {
+            .isFrontBuffered = true,
+            .refreshRateSelector = mScheduler->refreshRateSelector().get(),
+    };
+    layerInfo.setProperties(prop);
+
+    auto actualVotes = layerInfo.getRefreshRateVote(systemTime());
+    ASSERT_EQ(actualVotes.size(), 1u);
+    // We expect ExplicitExact to be respected, NOT overridden by front buffer.
+    ASSERT_EQ(actualVotes[0].type, LayerHistory::LayerVoteType::ExplicitExact);
+    ASSERT_EQ(actualVotes[0].fps, LO_FPS);
+}
+
 } // namespace
 } // namespace android::scheduler

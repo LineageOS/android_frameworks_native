@@ -87,8 +87,9 @@ EOF
 class LayerTracing {
 public:
     using Mode = perfetto::protos::pbzero::SurfaceFlingerLayersConfig::Mode;
-    using OnLayersSnapshotCallback = std::function<void(perfetto::protos::LayersSnapshotProto&&)>;
-    using OnLayersPatchCallback = std::function<void(perfetto::protos::LayersPatchProto&&)>;
+    using OnLayersSnapshotCallback =
+            std::function<void(com::android::internal::LayersSnapshotProto&&)>;
+    using OnLayersPatchCallback = std::function<void(com::android::internal::LayersPatchProto&&)>;
 
     enum Flag : uint32_t {
         TRACE_INPUT = 1 << 1,
@@ -116,16 +117,19 @@ public:
     // Stop event from perfetto data source
     void onStop(Mode mode, uint32_t flags, std::function<void()>&& deferredStopDone);
 
-    void addProtoSnapshotToOstream(perfetto::protos::LayersSnapshotProto&& snapshot, Mode mode);
+    void addProtoSnapshotToOstream(com::android::internal::LayersSnapshotProto&& snapshot,
+                                   Mode mode);
     bool isActiveTracingStarted() const;
     uint32_t getActiveTracingFlags() const;
     bool isActiveTracingFlagSet(Flag flag) const;
-    static perfetto::protos::LayersTraceFileProto createTraceFileProto();
+    static com::android::internal::LayersTraceFileProto createTraceFileProto();
 
 private:
-    void writeSnapshotToStream(perfetto::protos::LayersSnapshotProto&& snapshot) const;
-    void writeSnapshotToPerfetto(const perfetto::protos::LayersSnapshotProto& snapshot, Mode mode);
-    void writePatchToPerfetto(const perfetto::protos::LayersPatchProto& snapshot);
+    void writeSnapshotToStream(com::android::internal::LayersSnapshotProto&& snapshot) const;
+    void writeSnapshotToPerfetto(const com::android::internal::LayersSnapshotProto& snapshot,
+                                 Mode mode);
+    void writePatchToPerfetto(const com::android::internal::LayersPatchProto& snapshot);
+
     bool checkAndUpdateLastVsyncIdWrittenToPerfetto(Mode mode, std::int64_t vsyncId);
 
     std::function<void(uint32_t, const OnLayersSnapshotCallback&)> mTakeLayersSnapshotProto;

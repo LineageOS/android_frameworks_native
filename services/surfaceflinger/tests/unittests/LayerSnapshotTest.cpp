@@ -2769,6 +2769,23 @@ TEST_F(LayerSnapshotTest, ExclusionMaskInheritance) {
     EXPECT_EQ(getSnapshot(111)->outputFilter.filterMask, 1u << 2);
 }
 
+TEST_F(LayerSnapshotTest, snapshotContainsFilterUid) {
+    LayerCreationArgs args(std::make_optional<uint32_t>(200));
+    args.name = "testlayer";
+    args.addToRoot = true;
+    args.ownerUid = 1234;
+
+    std::vector<std::unique_ptr<RequestedLayerState>> layers;
+    layers.emplace_back(std::make_unique<RequestedLayerState>(args));
+    mLifecycleManager.addLayers(std::move(layers));
+
+    std::vector<uint32_t> expected = STARTING_ZORDER;
+    expected.push_back(200);
+    UPDATE_AND_VERIFY(mSnapshotBuilder, expected);
+
+    EXPECT_EQ(getSnapshot(200)->outputFilter.filterUid, gui::Uid{1234});
+}
+
 TEST_F(LayerSnapshotTest, signaledAcquireFenceIsNoFence) {
     SET_FLAG_FOR_TEST(flags::optimize_signaled_fence, true);
 

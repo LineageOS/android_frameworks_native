@@ -21,11 +21,10 @@
 #include "AndroidInputEventProtoConverter.h"
 
 #include <android-base/logging.h>
+#include <android/tracing/winscope/android_input_event.pbzero.h>
+#include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
 #include <binder/IServiceManager.h>
 #include <input/Input.h>
-#include <perfetto/trace/android/android_input_event.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions.pbzero.h>
-#include <perfetto/trace/android/winscope_extensions_impl.pbzero.h>
 #include <private/android_filesystem_config.h>
 #include <utils/String16.h>
 
@@ -35,10 +34,9 @@ namespace {
 
 constexpr auto INPUT_EVENT_TRACE_DATA_SOURCE_NAME = "android.input.inputevent";
 
-using ProtoConverter =
-        AndroidInputEventProtoConverter<proto::AndroidMotionEvent, proto::AndroidKeyEvent,
-                                        proto::AndroidWindowInputDispatchEvent, proto::EvdevEvent,
-                                        proto::AndroidInputEventConfig::Decoder>;
+using ProtoConverter = AndroidInputEventProtoConverter<
+        proto::AndroidMotionEvent, proto::AndroidKeyEvent, proto::AndroidWindowInputDispatchEvent,
+        perfetto_proto::EvdevEvent, perfetto_proto::AndroidInputEventConfig::Decoder>;
 
 bool isPermanentlyAllowed(gui::Uid uid) {
     switch (uid.val()) {
@@ -239,9 +237,14 @@ void PerfettoBackend::traceMotionEvent(const TracedMotionEvent& event,
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(metadata.processingTimestamp);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* winscopeExtensions = static_cast<perfetto::protos::pbzero::WinscopeExtensionsImpl*>(
-                tracePacket->set_winscope_extensions());
-        auto* inputEvent = winscopeExtensions->set_android_input_event();
+        auto* winscopeExtensions =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket*>(
+                        tracePacket.get())
+                        ->set_winscope_extensions();
+        auto* inputEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeExtensions*>(
+                        winscopeExtensions)
+                        ->set_android_input_event();
         auto* dispatchMotion = isRedacted ? inputEvent->set_dispatcher_motion_event_redacted()
                                           : inputEvent->set_dispatcher_motion_event();
         ProtoConverter::toProtoMotionEvent(event, *dispatchMotion, isRedacted);
@@ -267,9 +270,14 @@ void PerfettoBackend::traceKeyEvent(const TracedKeyEvent& event,
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(metadata.processingTimestamp);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* winscopeExtensions = static_cast<perfetto::protos::pbzero::WinscopeExtensionsImpl*>(
-                tracePacket->set_winscope_extensions());
-        auto* inputEvent = winscopeExtensions->set_android_input_event();
+        auto* winscopeExtensions =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket*>(
+                        tracePacket.get())
+                        ->set_winscope_extensions();
+        auto* inputEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeExtensions*>(
+                        winscopeExtensions)
+                        ->set_android_input_event();
         auto* dispatchKey = isRedacted ? inputEvent->set_dispatcher_key_event_redacted()
                                        : inputEvent->set_dispatcher_key_event();
         ProtoConverter::toProtoKeyEvent(event, *dispatchKey, isRedacted);
@@ -295,9 +303,14 @@ void PerfettoBackend::traceWindowDispatch(const WindowDispatchArgs& dispatchArgs
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(dispatchArgs.deliveryTime);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* winscopeExtensions = static_cast<perfetto::protos::pbzero::WinscopeExtensionsImpl*>(
-                tracePacket->set_winscope_extensions());
-        auto* inputEvent = winscopeExtensions->set_android_input_event();
+        auto* winscopeExtensions =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket*>(
+                        tracePacket.get())
+                        ->set_winscope_extensions();
+        auto* inputEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeWinscopeExtensions*>(
+                        winscopeExtensions)
+                        ->set_android_input_event();
         auto* dispatchEvent = isRedacted
                 ? inputEvent->set_dispatcher_window_dispatch_event_redacted()
                 : inputEvent->set_dispatcher_window_dispatch_event();

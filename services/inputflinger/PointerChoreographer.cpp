@@ -598,16 +598,14 @@ void PointerChoreographer::dump(std::string& dump) {
     std::scoped_lock _l(mLock);
 
     dump += "PointerChoreographer:\n";
-    dump += StringPrintf(INDENT "Show Touches Enabled: %s\n",
-                         mShowTouchesEnabled ? "true" : "false");
+    dump += INDENT "Show Touches Enabled: " + constToString(mShowTouchesEnabled) + "\n";
     dump += INDENT "DisplaysWithShowTouchesForceEnabled: " +
             dumpContainer(mDisplaysWithShowTouchesForceEnabled,
                           [](const auto& displayId) { return displayId.toString(); });
     dump += "\n";
-    dump += StringPrintf(INDENT "Stylus PointerIcon Enabled: %s\n",
-                         mStylusPointerIconEnabled ? "true" : "false");
-    dump += StringPrintf(INDENT "Accessibility Pointer Motion Filter Enabled: %s\n",
-                         mPointerMotionFilterEnabled ? "true" : "false");
+    dump += INDENT "Stylus PointerIcon Enabled: " + constToString(mStylusPointerIconEnabled) + "\n";
+    dump += INDENT "Accessibility Pointer Motion Filter Enabled: " +
+            constToString(mPointerMotionFilterEnabled) + "\n";
 
     dump += INDENT "MousePointerControllers:\n";
     for (const auto& [displayId, mousePointerController] : mMousePointersByDisplay) {

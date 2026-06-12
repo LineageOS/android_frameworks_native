@@ -237,7 +237,6 @@ namespace {
 
 static constexpr int FOUR_K_WIDTH = 3840;
 static constexpr int FOUR_K_HEIGHT = 2160;
-
 // TODO(b/141333600): Consolidate with DisplayMode::Builder::getDefaultDensity.
 constexpr float FALLBACK_DENSITY = ACONFIGURATION_DENSITY_TV;
 
@@ -412,6 +411,14 @@ void invokeScreenCaptureError(const status_t status,
     captureListener->onScreenCaptureCompleted(captureResults);
 }
 
+gui::Uid getFilterUidFromContentAccessPolicy(
+        gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy, gui::Uid ownerUid) {
+    if (contentAccessPolicy == gui::ISurfaceComposer::ContentAccessPolicy::SameUid) {
+        return ownerUid;
+    }
+    return gui::Uid::INVALID;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -420,6 +427,8 @@ const String16 sHardwareTest("android.permission.HARDWARE_TEST");
 const String16 sAccessSurfaceFlinger("android.permission.ACCESS_SURFACE_FLINGER");
 const String16 sRotateSurfaceFlinger("android.permission.ROTATE_SURFACE_FLINGER");
 const String16 sReadFramebuffer("android.permission.READ_FRAME_BUFFER");
+const String16 sCaptureVideoOutput("android.permission.CAPTURE_VIDEO_OUTPUT");
+const String16 sCaptureSecureVideoOutput("android.permission.CAPTURE_SECURE_VIDEO_OUTPUT");
 const String16 sControlDisplayBrightness("android.permission.CONTROL_DISPLAY_BRIGHTNESS");
 const String16 sObservePictureProfiles("android.permission.OBSERVE_PICTURE_PROFILES");
 const String16 sDump("android.permission.DUMP");
@@ -438,6 +447,7 @@ uint32_t SurfaceFlinger::maxGraphicsWidth;
 uint32_t SurfaceFlinger::maxGraphicsHeight;
 bool SurfaceFlinger::useContextPriority;
 bool SurfaceFlinger::supportsProtectedContextRecovery;
+bool SurfaceFlinger::allowExternalFormatsInPrecompilation;
 Dataspace SurfaceFlinger::defaultCompositionDataspace = Dataspace::V0_SRGB;
 ui::PixelFormat SurfaceFlinger::defaultCompositionPixelFormat = ui::PixelFormat::RGBA_8888;
 Dataspace SurfaceFlinger::wideColorGamutCompositionDataspace = Dataspace::V0_SRGB;
@@ -536,6 +546,17 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
 
     supportsProtectedContextRecovery =
         base::GetBoolProperty("ro.surface_flinger.protected_context_recovery", false);
+
+    allowExternalFormatsInPrecompilation =
+            base::GetBoolProperty("ro.surface_flinger.allow_external_formats_in_precompilation",
+                                  true);
+    if (!allowExternalFormatsInPrecompilation) {
+        if (base::GetProperty("ro.surface_flinger.allow_external_formats_in_precompilation", "")
+                    .empty()) {
+            ALOGI("External Formats in Precompilation flag is not specified. This should be set "
+                  "for all devices!");
+        }
+    }
 
     // debugging stuff...
     char value[PROPERTY_VALUE_MAX];
@@ -636,17 +657,49 @@ void SurfaceFlinger::run() {
 
 sp<IBinder> SurfaceFlinger::createVirtualDisplay(
         const std::string& displayName, bool isSecure,
-        gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy, const std::string& uniqueId,
+        gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy,
+        gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy, const std::string& uniqueId,
         uid_t ownerUid, float requestedRefreshRate) {
-    (void)ownerUid;
-
-    // SurfaceComposerAIDL checks for some permissions, but adding an additional check here.
-    // This is to ensure that only root, system, and graphics can request to create a secure
-    // display. Secure displays can show secure content so we add an additional restriction on it.
+    const int pid = IPCThreadState::self()->getCallingPid();
     const uid_t uid = IPCThreadState::self()->getCallingUid();
-    if (isSecure && uid != AID_ROOT && uid != AID_GRAPHICS && uid != AID_SYSTEM) {
-        ALOGE("Only privileged processes can create a secure display");
-        return nullptr;
+    const bool isPrivileged = uid == AID_ROOT || uid == AID_GRAPHICS || uid == AID_SYSTEM;
+    const bool hasCapturePermission =
+            PermissionCache::checkPermission(sReadFramebuffer, pid, uid) ||
+            PermissionCache::checkPermission(sCaptureVideoOutput, pid, uid) ||
+            PermissionCache::checkPermission(sCaptureSecureVideoOutput, pid, uid);
+
+    if (FlagManager::getInstance().virtual_display_content_filtering()) {
+        // SurfaceComposerAIDL checks for some permissions, but adding an additional check here.
+        // This is to ensure that only root, system, graphics, and process with capture permissions
+        // can request to create a secure display. Secure displays can show secure content so we add
+        // an additional restriction on it.
+        if (!isPrivileged) {
+            if (isSecure) {
+                ALOGE("Only privileged processes can create a secure display");
+                return nullptr;
+            }
+
+            if (ownerUid != uid) {
+                ALOGW("Only privileged processes can override the owner UID of a virtual display.");
+                ownerUid = uid;
+            }
+
+            if (!hasCapturePermission &&
+                contentAccessPolicy == gui::ISurfaceComposer::ContentAccessPolicy::AllUids) {
+                ALOGE("Only privileged processes can create a virtual display that includes "
+                      "content from all UIDs.");
+                return nullptr;
+            }
+        }
+    } else {
+        // SurfaceComposerAIDL checks for some permissions, but adding an additional check here.
+        // This is to ensure that only root, system, and graphics can request to create a secure
+        // display. Secure displays can show secure content so we add an additional restriction
+        // on it.
+        if (isSecure && !isPrivileged) {
+            ALOGE("Only privileged processes can create a secure display");
+            return nullptr;
+        }
     }
 
     ALOGD("Creating virtual display: %s", displayName.c_str());
@@ -679,6 +732,8 @@ sp<IBinder> SurfaceFlinger::createVirtualDisplay(
     state.displayName = displayName;
     state.uniqueId = uniqueId;
     state.requestedRefreshRate = Fps::fromValue(requestedRefreshRate);
+    state.ownerUid = gui::Uid{static_cast<unsigned int>(ownerUid)};
+    state.contentAccessPolicy = contentAccessPolicy;
     mCurrentState.displays.emplace_or_replace(token, state);
     return token;
 }
@@ -953,17 +1008,19 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
     // Get a RenderEngine for the given display / config (can't fail)
     // TODO(b/77156734): We need to stop casting and use HAL types when possible.
     // Sending maxFrameBufferAcquiredBuffers as the cache size is tightly tuned to single-display.
-    auto builder = renderengine::RenderEngineCreationArgs::Builder()
-                           .setPixelFormat(static_cast<int32_t>(defaultCompositionPixelFormat))
-                           .setImageCacheSize(maxFrameBufferAcquiredBuffers)
-                           .setEnableProtectedContext(enable_protected_contents(false))
-                           .setEnableProtectedContextRecovery(supportsProtectedContextRecovery)
-                           .setPrecacheToneMapperShaderOnly(false)
-                           .setBlurAlgorithm(chooseBlurAlgorithm(true))
-                           .setContextPriority(
-                                   useContextPriority
-                                           ? renderengine::RenderEngine::ContextPriority::Realtime
-                                           : renderengine::RenderEngine::ContextPriority::Medium);
+    auto builder =
+            renderengine::RenderEngineCreationArgs::Builder()
+                    .setPixelFormat(static_cast<int32_t>(defaultCompositionPixelFormat))
+                    .setImageCacheSize(maxFrameBufferAcquiredBuffers)
+                    .setEnableProtectedContext(enable_protected_contents(false))
+                    .setEnableProtectedContextRecovery(supportsProtectedContextRecovery)
+                    .setPrecacheToneMapperShaderOnly(false)
+                    .setAllowExternalFormatsInPrecompilation(allowExternalFormatsInPrecompilation)
+                    .setBlurAlgorithm(chooseBlurAlgorithm(true))
+                    .setContextPriority(
+                            useContextPriority
+                                    ? renderengine::RenderEngine::ContextPriority::Realtime
+                                    : renderengine::RenderEngine::ContextPriority::Medium);
     chooseRenderEngineType(builder);
     mRenderEngine = renderengine::RenderEngine::create(builder.build());
     mCompositionEngine->setRenderEngine(mRenderEngine.get());
@@ -3075,17 +3132,11 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
     // Scheduler and CompositionEngine, but instead requires a call to processDisplayChangesLocked()
     // to process the rest in the next commit. We should retry the commit with the new set of
     // displays after display transactions have been propagated.
-    {
-        for (const auto [displayId, _] : frameTargets) {
-            const bool hasDisplay =
-                    FTL_FAKE_GUARD(mStateLock, mPhysicalDisplays.contains(displayId));
-            if (!hasDisplay) {
-                MODE_TRANSITION_LOCK();
-                processDisplayChangesLocked();
-                mScheduler->scheduleFrame();
-                return false;
-            }
-        }
+    if (wasDisplayRemoved()) {
+        MODE_TRANSITION_LOCK();
+        processDisplayChangesLocked();
+        mScheduler->scheduleFrame();
+        return false;
     }
 
     // If a mode set is pending and the fence hasn't fired yet, wait for the next commit.
@@ -3127,12 +3178,6 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
     // Determine if any displays, either physical or virtual, are on so that
     // power hints may be reported for performance boosts.
     bool shouldEnablePowerHintSession = true;
-    if (!FlagManager::getInstance().align_adpf_with_sf_opt_policy()) {
-        shouldEnablePowerHintSession =
-                FTL_FAKE_GUARD(mStateLock, hasDisplay([](const DisplayDevice& display) {
-                                   return display.getPowerMode() == hal::PowerMode::ON;
-                               }));
-    }
 
     // Save this once per commit + composite to ensure consistency.
     mPowerHintSessionEnabled = mPowerAdvisor->usePowerHintSession() && shouldEnablePowerHintSession;
@@ -4443,8 +4488,11 @@ sp<DisplayDevice> SurfaceFlinger::setupNewDisplayDeviceInternal(
             compositionengine::Output::ColorProfile{defaultColorMode, defaultDataSpace,
                                                     RenderIntent::COLORIMETRIC});
 
-    display->setLayerFilter(makeLayerFilterForDisplay(display->getDisplayIdVariant(),
-                                                      state.layerStack, state.exclusionMask));
+    display->setLayerFilter(
+            makeLayerFilterForDisplay(display->getDisplayIdVariant(), state.layerStack,
+                                      state.exclusionMask,
+                                      getFilterUidFromContentAccessPolicy(state.contentAccessPolicy,
+                                                                          state.ownerUid)));
     display->setProjection(state.orientation, state.layerStackSpaceRect,
                            state.orientedDisplaySpaceRect);
     display->setDisplayName(state.displayName);
@@ -4472,6 +4520,19 @@ void SurfaceFlinger::decRefreshableDisplays() {
             mScheduler->omitVsyncDispatching(true);
         }
     }
+}
+
+bool SurfaceFlinger::wasDisplayRemoved() const {
+    Mutex::Autolock lock(mStateLock);
+
+    const auto& currentDisplays = mCurrentState.displays;
+    const auto& drawingDisplays = mDrawingState.displays;
+    for (const auto& [displayToken, _] : drawingDisplays) {
+        if (!currentDisplays.contains(displayToken)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
@@ -4726,10 +4787,14 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
 
     if (const auto display = getDisplayDeviceLocked(displayToken)) {
         if (currentState.layerStack != drawingState.layerStack ||
-            currentState.exclusionMask != drawingState.exclusionMask) {
-            display->setLayerFilter(makeLayerFilterForDisplay(display->getDisplayIdVariant(),
-                                                              currentState.layerStack,
-                                                              currentState.exclusionMask));
+            currentState.exclusionMask != drawingState.exclusionMask ||
+            currentState.contentAccessPolicy != drawingState.contentAccessPolicy ||
+            currentState.ownerUid != drawingState.ownerUid) {
+            display->setLayerFilter(makeLayerFilterForDisplay(
+                    display->getDisplayIdVariant(), currentState.layerStack,
+                    currentState.exclusionMask,
+                    getFilterUidFromContentAccessPolicy(currentState.contentAccessPolicy,
+                                                        currentState.ownerUid)));
         }
         if (currentState.flags != drawingState.flags) {
             auto prevOptimizationPolicy = display->getOptimizationPolicy();
@@ -6592,17 +6657,12 @@ void SurfaceFlinger::applyOptimizationPolicy(const char* whence) FTL_FAKE_GUARD(
     const bool optimizeForPerformance =
             std::any_of(mDisplays.begin(), mDisplays.end(), [](const auto& pair) {
                 const auto& display = pair.second;
-                const bool displayPoweredOn =
-                        FlagManager::getInstance().align_adpf_with_sf_opt_policy()
-                        ? display->getPowerMode() == hal::PowerMode::ON
-                        : display->isPoweredOn();
+                const bool displayPoweredOn = display->getPowerMode() == hal::PowerMode::ON;
                 return displayPoweredOn &&
                         display->getOptimizationPolicy() ==
                         OptimizationPolicy::optimizeForPerformance;
             });
-    if (FlagManager::getInstance().align_adpf_with_sf_opt_policy()) {
-        mPowerAdvisor->setOptimizeForPerformance(optimizeForPerformance);
-    }
+    mPowerAdvisor->setOptimizeForPerformance(optimizeForPerformance);
     optimizeThreadScheduling(whence,
                              optimizeForPerformance ? OptimizationPolicy::optimizeForPerformance
                                                     : OptimizationPolicy::optimizeForPower);
@@ -6685,10 +6745,10 @@ status_t SurfaceFlinger::doDump(int fd, const DumpArgs& args, bool asProto) {
     }
 
     if (asProto && args.empty()) {
-        perfetto::protos::LayersTraceFileProto traceFileProto =
+        com::android::internal::LayersTraceFileProto traceFileProto =
                 mLayerTracing.createTraceFileProto();
-        perfetto::protos::LayersSnapshotProto* layersTrace = traceFileProto.add_entry();
-        perfetto::protos::LayersProto layersProto = dumpProtoFromMainThread();
+        com::android::internal::LayersSnapshotProto* layersTrace = traceFileProto.add_entry();
+        com::android::internal::LayersProto layersProto = dumpProtoFromMainThread();
         layersTrace->mutable_layers()->Swap(&layersProto);
         auto displayProtos = dumpDisplayProto();
         layersTrace->mutable_displays()->Swap(&displayProtos);
@@ -7054,7 +7114,8 @@ void SurfaceFlinger::dumpVisibleFrontEnd(std::string& result) {
     dumpHwcLayersMinidump(result);
 }
 
-perfetto::protos::LayersProto SurfaceFlinger::dumpDrawingStateProto(uint32_t traceFlags) const {
+com::android::internal::LayersProto SurfaceFlinger::dumpDrawingStateProto(
+        uint32_t traceFlags) const {
     std::unordered_set<uint64_t> stackIdsToSkip;
 
     // Determine if virtual layers display should be skipped
@@ -7079,12 +7140,12 @@ perfetto::protos::LayersProto SurfaceFlinger::dumpDrawingStateProto(uint32_t tra
     return traceGenerator.generate();
 }
 
-google::protobuf::RepeatedPtrField<perfetto::protos::DisplayProto>
+google::protobuf::RepeatedPtrField<com::android::internal::DisplayProto>
 SurfaceFlinger::dumpDisplayProto() const {
-    google::protobuf::RepeatedPtrField<perfetto::protos::DisplayProto> displayProtos;
+    google::protobuf::RepeatedPtrField<com::android::internal::DisplayProto> displayProtos;
     const auto& displays = FTL_FAKE_GUARD(mStateLock, mDisplays);
     for (const auto& [_, display] : displays) {
-        perfetto::protos::DisplayProto* displayProto = displayProtos.Add();
+        com::android::internal::DisplayProto* displayProto = displayProtos.Add();
         displayProto->set_id(display->getId().value);
         displayProto->set_name(display->getDisplayName());
         displayProto->set_layer_stack(display->getLayerStack().id);
@@ -7111,7 +7172,7 @@ void SurfaceFlinger::dumpHwc(std::string& result) const {
     getHwComposer().dump(result);
 }
 
-perfetto::protos::LayersProto SurfaceFlinger::dumpProtoFromMainThread(uint32_t traceFlags) {
+com::android::internal::LayersProto SurfaceFlinger::dumpProtoFromMainThread(uint32_t traceFlags) {
     return mScheduler
             ->schedule([=, this]() FTL_FAKE_GUARD(kMainThreadContext) {
                 return dumpDrawingStateProto(traceFlags);
@@ -9862,10 +9923,10 @@ void SurfaceFlinger::doActiveLayersTracingIfNeeded(bool isCompositionComputed,
     mLayerTracing.addProtoSnapshotToOstream(std::move(snapshot), LayerTracing::Mode::MODE_ACTIVE);
 }
 
-perfetto::protos::LayersSnapshotProto SurfaceFlinger::takeLayersSnapshotProto(
+com::android::internal::LayersSnapshotProto SurfaceFlinger::takeLayersSnapshotProto(
         uint32_t traceFlags, TimePoint time, VsyncId vsyncId, bool visibleRegionDirty) {
     SFTRACE_CALL();
-    perfetto::protos::LayersSnapshotProto snapshot;
+    com::android::internal::LayersSnapshotProto snapshot;
     snapshot.set_elapsed_realtime_nanos(time.ns());
     snapshot.set_vsync_id(ftl::to_underlying(vsyncId));
     snapshot.set_where(visibleRegionDirty ? "visibleRegionsDirty" : "bufferLatched");
@@ -9886,10 +9947,10 @@ perfetto::protos::LayersSnapshotProto SurfaceFlinger::takeLayersSnapshotProto(
     return snapshot;
 }
 
-perfetto::protos::LayersPatchProto SurfaceFlinger::takeInitialLayersPatchProto(
+com::android::internal::LayersPatchProto SurfaceFlinger::takeInitialLayersPatchProto(
         uint32_t traceFlags, TimePoint time, VsyncId vsyncId, bool visibleRegionDirty) {
     SFTRACE_CALL();
-    perfetto::protos::LayersPatchProto patch;
+    com::android::internal::LayersPatchProto patch;
     patch.set_elapsed_realtime_nanos(time.ns());
     patch.set_vsync_id(ftl::to_underlying(vsyncId));
     patch.set_where(visibleRegionDirty ? "visibleRegionsDirty" : "bufferLatched");
@@ -10011,14 +10072,16 @@ binder::Status SurfaceComposerAIDL::createConnection(sp<gui::ISurfaceComposerCli
 
 binder::Status SurfaceComposerAIDL::createVirtualDisplay(
         const std::string& displayName, bool isSecure,
-        gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy, const std::string& uniqueId,
+        gui::ISurfaceComposer::OptimizationPolicy optimizationPolicy,
+        gui::ISurfaceComposer::ContentAccessPolicy contentAccessPolicy, const std::string& uniqueId,
         int32_t ownerUid, float requestedRefreshRate, sp<IBinder>* outDisplay) {
     status_t status = checkAccessPermission();
     if (status != OK) {
         return binderStatusFromStatusT(status);
     }
     *outDisplay = mFlinger->createVirtualDisplay(displayName, isSecure, optimizationPolicy,
-                                                 uniqueId, ownerUid, requestedRefreshRate);
+                                                 contentAccessPolicy, uniqueId, ownerUid,
+                                                 requestedRefreshRate);
     return binder::Status::ok();
 }
 

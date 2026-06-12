@@ -93,7 +93,7 @@ sp<FakeWindowHandle> generateFuzzedWindow(FuzzedDataProvider& fdp,
                                           ui::LogicalDisplayId displayId) {
     static size_t windowNumber = 0;
     std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
-    std::string windowName = android::base::StringPrintf("Win") + std::to_string(windowNumber++);
+    std::string windowName = "Win" + std::to_string(windowNumber++);
     sp<FakeWindowHandle> window =
             sp<FakeWindowHandle>::make(application, dispatcher, windowName, displayId);
 

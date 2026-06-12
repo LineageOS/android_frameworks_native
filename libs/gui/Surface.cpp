@@ -2363,6 +2363,7 @@ int Surface::dispatchSetFrameTimelineInfo(va_list args) {
     ftlInfo.vsyncResyncedJitterNanos = nativeWindowFtlInfo.vsyncResyncedJitterNanos;
     ftlInfo.dequeueBufferDurationNanos = nativeWindowFtlInfo.dequeueBufferDurationNanos;
     ftlInfo.animationTime = nativeWindowFtlInfo.animationTime;
+    ftlInfo.animationCounter = nativeWindowFtlInfo.animationCounter;
 
     return setFrameTimelineInfo(nativeWindowFtlInfo.frameNumber, ftlInfo);
 #endif

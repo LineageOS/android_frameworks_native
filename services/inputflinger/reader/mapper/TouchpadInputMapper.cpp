@@ -26,7 +26,6 @@
 #include <vector>
 
 #include <android-base/logging.h>
-#include <android-base/stringprintf.h>
 #include <android-base/thread_annotations.h>
 #include <android/input.h>
 #include <com_android_input_flags.h>
@@ -351,8 +350,7 @@ void TouchpadInputMapper::dump(std::string& dump) {
     dump += addLinePrefix(mAbsoluteModeEventConverter.dump(), INDENT4);
     dump += INDENT3 "Relative mode gesture converter:\n";
     dump += addLinePrefix(mRelativeModeGestureConverter.dump(), INDENT4);
-    dump += StringPrintf(INDENT3 "DisplayId: %s\n",
-                         toString(mDisplayId, streamableToString).c_str());
+    dump += INDENT3 "DisplayId: " + toString(mDisplayId, streamableToString) + "\n";
 }
 
 std::list<NotifyArgs> TouchpadInputMapper::reconfigure(nsecs_t when,

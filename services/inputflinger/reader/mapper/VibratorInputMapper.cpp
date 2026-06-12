@@ -18,6 +18,8 @@
 
 #include "VibratorInputMapper.h"
 
+#include <input/PrintTools.h>
+
 namespace android {
 
 VibratorInputMapper::VibratorInputMapper(InputDeviceContext& deviceContext,
@@ -132,7 +134,7 @@ NotifyVibratorStateArgs VibratorInputMapper::stopVibrating() {
 
 void VibratorInputMapper::dump(std::string& dump) {
     dump += INDENT2 "Vibrator Input Mapper:\n";
-    dump += StringPrintf(INDENT3 "Vibrating: %s\n", toString(mVibrating));
+    dump += INDENT3 "Vibrating: " + constToString(mVibrating) + "\n";
     if (mVibrating) {
         dump += INDENT3 "Pattern: ";
         dump += mSequence.toString();

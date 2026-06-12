@@ -386,6 +386,7 @@ struct RenderEngineCreationArgs {
     bool enableProtectedContext;
     bool enableProtectedContextRecovery;
     bool precacheToneMapperShaderOnly;
+    bool allowExternalFormatsInPrecompilation;
     RenderEngine::BlurAlgorithm blurAlgorithm;
     RenderEngine::ContextPriority contextPriority;
     RenderEngine::Threaded threaded;
@@ -396,20 +397,18 @@ struct RenderEngineCreationArgs {
 
 private:
     // must be created by Builder via constructor with full argument list
-    RenderEngineCreationArgs(int _pixelFormat, uint32_t _imageCacheSize,
-                             bool _enableProtectedContext,
-                             bool _enableProtectedContextRecovery,
-                             bool _precacheToneMapperShaderOnly,
-                             RenderEngine::BlurAlgorithm _blurAlgorithm,
-                             RenderEngine::ContextPriority _contextPriority,
-                             RenderEngine::Threaded _threaded,
-                             RenderEngine::GraphicsApi _graphicsApi,
-                             RenderEngine::SkiaBackend _skiaBackend)
+    RenderEngineCreationArgs(
+            int _pixelFormat, uint32_t _imageCacheSize, bool _enableProtectedContext,
+            bool _enableProtectedContextRecovery, bool _precacheToneMapperShaderOnly,
+            bool _allowExternalFormatsInPrecompilation, RenderEngine::BlurAlgorithm _blurAlgorithm,
+            RenderEngine::ContextPriority _contextPriority, RenderEngine::Threaded _threaded,
+            RenderEngine::GraphicsApi _graphicsApi, RenderEngine::SkiaBackend _skiaBackend)
           : pixelFormat(_pixelFormat),
             imageCacheSize(_imageCacheSize),
             enableProtectedContext(_enableProtectedContext),
             enableProtectedContextRecovery(_enableProtectedContextRecovery),
             precacheToneMapperShaderOnly(_precacheToneMapperShaderOnly),
+            allowExternalFormatsInPrecompilation(_allowExternalFormatsInPrecompilation),
             blurAlgorithm(_blurAlgorithm),
             contextPriority(_contextPriority),
             threaded(_threaded),
@@ -441,6 +440,10 @@ struct RenderEngineCreationArgs::Builder {
         this->precacheToneMapperShaderOnly = precacheToneMapperShaderOnly;
         return *this;
     }
+    Builder& setAllowExternalFormatsInPrecompilation(bool allowExternalFormatsInPrecompilation) {
+        this->allowExternalFormatsInPrecompilation = allowExternalFormatsInPrecompilation;
+        return *this;
+    }
     Builder& setBlurAlgorithm(RenderEngine::BlurAlgorithm blurAlgorithm) {
         this->blurAlgorithm = blurAlgorithm;
         return *this;
@@ -464,7 +467,8 @@ struct RenderEngineCreationArgs::Builder {
     RenderEngineCreationArgs build() const {
         return RenderEngineCreationArgs(pixelFormat, imageCacheSize, enableProtectedContext,
                                         enableProtectedContextRecovery,
-                                        precacheToneMapperShaderOnly, blurAlgorithm,
+                                        precacheToneMapperShaderOnly,
+                                        allowExternalFormatsInPrecompilation, blurAlgorithm,
                                         contextPriority, threaded, graphicsApi, skiaBackend);
     }
 
@@ -475,6 +479,8 @@ private:
     bool enableProtectedContext = false;
     bool enableProtectedContextRecovery = false;
     bool precacheToneMapperShaderOnly = false;
+    // SurfaceFlinger will, by default, set this to true
+    bool allowExternalFormatsInPrecompilation = false;
     RenderEngine::BlurAlgorithm blurAlgorithm = RenderEngine::BlurAlgorithm::None;
     RenderEngine::ContextPriority contextPriority = RenderEngine::ContextPriority::Medium;
     RenderEngine::Threaded threaded = RenderEngine::Threaded::Yes;
