@@ -11,3 +11,6 @@ per-file *luts* = file:platform/frameworks/base:/graphics/java/android/graphics/
 per-file performance_hint.h = file:platform/frameworks/base:/ADPF_OWNERS
 per-file system_health.h = file:platform/frameworks/base:/ADPF_OWNERS
 per-file thermal.h = file:platform/frameworks/base:/ADPF_OWNERS
+
+# MemoryBudgetManager
+per-file memory_budget_manager.h = shayba@google.com, mfasheh@google.com, shombert@google.com, kevinjeon@google.com
