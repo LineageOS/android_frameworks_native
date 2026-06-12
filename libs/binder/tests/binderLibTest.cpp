@@ -19,6 +19,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <fstream>
@@ -2067,6 +2068,26 @@ TEST_F(BinderLibTest, PccAuditTestLogPccTransaction) {
 
     // Case 5: CallingUid is PCC, receiver is non-PCC, service available -> returns true
     EXPECT_TRUE(IPCThreadState::logPccTransaction(binder.get(), 0, pccUid));
+
+    // Case 6: CallingUid is PCC, receiver is PCC, service available -> returns false (skipped)
+    struct ScopedUidRestore {
+        uid_t r = -1, e = -1, s = -1;
+        bool success = false;
+        ScopedUidRestore() { success = (getresuid(&r, &e, &s) == 0); }
+        ~ScopedUidRestore() {
+            if (success) {
+                EXPECT_EQ(0, setresuid(r, e, s));
+            }
+        }
+    } restoreGuard;
+
+    if (setresuid(pccUid, pccUid, 0) == 0) {
+        EXPECT_FALSE(IPCThreadState::logPccTransaction(binder.get(), 0, pccUid));
+        // Receiver is PCC, sender is non-PCC -> should NOT skip
+        EXPECT_TRUE(IPCThreadState::logPccTransaction(binder.get(), 0, nonPccUid));
+    } else {
+        ADD_FAILURE() << "Failed to setresuid to PCC UID, errno: " << errno;
+    }
 #endif
 }
 
