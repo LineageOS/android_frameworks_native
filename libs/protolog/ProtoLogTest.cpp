@@ -238,8 +238,7 @@ std::string GetLine(const std::string& input, int line_number) {
 }
 
 // Verifies that logging before, during, and after a trace session does not crash.
-TEST_F_WITH_FLAGS(ProtoLogTest, LogsWithoutCrashing,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, LogsWithoutCrashing) {
     // Log before a session is active. This message should be dropped.
     PROTOLOG_I("TestGroup", "Message before tracing starts");
 
@@ -257,23 +256,8 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LogsWithoutCrashing,
     EXPECT_EQ(it.Get(0).AsLong(), 2);
 }
 
-// Verifies that no logs are produced when the flag is disabled.
-TEST_F_WITH_FLAGS(ProtoLogTest, NoOutputWhenFlagDisabled,
-                  REQUIRES_FLAGS_DISABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
-    auto session = StartTracing();
-    PROTOLOG_E("NoTraceGroup", "This message should not be logged");
-    std::string trace_str = StopAndReadTrace(session.get());
-
-    auto tp = GetTraceProcessor(trace_str);
-    auto it = tp->ExecuteQuery("SELECT count(*) FROM protolog");
-    ASSERT_TRUE(it.Next());
-    EXPECT_EQ(it.Get(0).AsLong(), 0);
-    ASSERT_FALSE(it.Next());
-}
-
 // Verifies that messages logged before a tracing session starts are not included in the trace.
-TEST_F_WITH_FLAGS(ProtoLogTest, NoOutputWhenTracingIsOff,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, NoOutputWhenTracingIsOff) {
     // Log a message with a unique string *before* starting the trace.
     PROTOLOG_E("NoTraceGroup", "This message has a unique string: %s", "unwanted");
 
@@ -291,8 +275,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, NoOutputWhenTracingIsOff,
 }
 
 // Verifies that various parameter types are correctly serialized into the trace protobuf.
-TEST_F_WITH_FLAGS(ProtoLogTest, LogsParametersCorrectly,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, LogsParametersCorrectly) {
     auto session = StartTracing();
 
     const char* str_param = "test_string";
@@ -317,8 +300,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LogsParametersCorrectly,
 }
 
 // Verifies that more than 16 arguments can be logged correctly.
-TEST_F_WITH_FLAGS(ProtoLogTest, LogsMoreThan16ParametersCorrectly,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, LogsMoreThan16ParametersCorrectly) {
     auto session = StartTracing();
 
     PROTOLOG_W("MultiGroup",
@@ -337,8 +319,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LogsMoreThan16ParametersCorrectly,
 }
 
 // Verifies that duplicate strings are only interned and written to the trace once.
-TEST_F_WITH_FLAGS(ProtoLogTest, InterningIsCorrect,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, InterningIsCorrect) {
     auto session = StartTracing();
 
     // Log the same message, group, and string parameter twice.
@@ -357,8 +338,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, InterningIsCorrect,
 }
 
 // Verifies that string arguments are traced and decoded properly.
-TEST_F_WITH_FLAGS(ProtoLogTest, StringArgumentInterningIsCorrect,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, StringArgumentInterningIsCorrect) {
     auto session = StartTracing();
 
     PROTOLOG_I("StringInternGroup", "Logging a string: %s", "unique_intern_string");
@@ -382,8 +362,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, StringArgumentInterningIsCorrect,
 
 // Verifies that the LRU cache for string arguments evicts old entries and
 // doesn't grow beyond its limit.
-TEST_F_WITH_FLAGS(ProtoLogTest, LruCacheEviction,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, LruCacheEviction) {
     auto session = StartTracing();
 
     constexpr int kCacheSize = 1024;
@@ -424,8 +403,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, LruCacheEviction,
 }
 
 // Verifies that multiple concurrent tracing sessions with different configs work correctly.
-TEST_F_WITH_FLAGS(ProtoLogTest, ConcurrentSessions,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, ConcurrentSessions) {
     perfetto::TraceConfig cfg1;
     cfg1.add_buffers()->set_size_kb(1024);
 
@@ -489,8 +467,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, ConcurrentSessions,
 }
 
 // Verifies that messages are filtered correctly based on the log level in the config.
-TEST_F_WITH_FLAGS(ProtoLogTest, FiltersByLevel,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, FiltersByLevel) {
     auto count_messages = [this](perfetto::protos::ProtoLogLevel level) -> int {
         auto session = StartTracing(perfetto::protos::ProtoLogConfig_TracingMode_ENABLE_ALL, level);
         PROTOLOG_V("FilterGroup", "Verbose");
@@ -518,14 +495,12 @@ TEST_F_WITH_FLAGS(ProtoLogTest, FiltersByLevel,
 }
 
 // Verifies that stack traces are captured when configured.
-TEST_F_WITH_FLAGS(ProtoLogTest, LogsWithStacktrace,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, LogsWithStacktrace) {
     // TODO(b/477870887): Unsupported for now, so test was removed. Context: b/473868195.
 }
 
 // Verifies that logging from multiple threads simultaneously works correctly.
-TEST_F_WITH_FLAGS(ProtoLogTest, MultiThreadedLogging,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, MultiThreadedLogging) {
     auto session = StartTracing();
 
     constexpr int kNumThreads = 10;
@@ -556,8 +531,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, MultiThreadedLogging,
 // Verifies that concurrent sessions starting and stopping during continuous
 // logging capture the correct messages. This test uses in-band markers to
 // define the capture window, making it robust against timing-related flakiness.
-TEST_F_WITH_FLAGS(ProtoLogTest, StressTestConcurrentSessions,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, StressTestConcurrentSessions) {
     std::atomic<bool> stop_logging(false);
     std::atomic<int> message_counter(0);
 
@@ -604,8 +578,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, StressTestConcurrentSessions,
     EXPECT_LT(range1.second, range2.second);
 }
 
-TEST_F_WITH_FLAGS(ProtoLogTest, InvalidFormatStringTrailingPercent,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, InvalidFormatStringTrailingPercent) {
     auto session = StartTracing();
 
     TestArgumentProvider provider;
@@ -616,8 +589,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, InvalidFormatStringTrailingPercent,
     EXPECT_EQ(provider.errors[0], "Invalid format string: trailing %");
 }
 
-TEST_F_WITH_FLAGS(ProtoLogTest, InvalidFormatStringUnsupportedSpecifier,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, InvalidFormatStringUnsupportedSpecifier) {
     auto session = StartTracing();
 
     TestArgumentProvider provider;
@@ -630,8 +602,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, InvalidFormatStringUnsupportedSpecifier,
               "unsupported %q specifier'");
 }
 
-TEST_F_WITH_FLAGS(ProtoLogTest, MergeConfigurationsCorrectly_SingleSession,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, MergeConfigurationsCorrectly_SingleSession) {
     ConfigWatcher watcher;
 
     auto pl_cfg =
@@ -651,8 +622,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, MergeConfigurationsCorrectly_SingleSession,
     session->StopBlocking();
 }
 
-TEST_F_WITH_FLAGS(ProtoLogTest, MergeConfigurationsCorrectly_TwoSessionsMerged,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, MergeConfigurationsCorrectly_TwoSessionsMerged) {
     ConfigWatcher watcher;
 
     auto pl_cfg1 =
@@ -683,8 +653,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, MergeConfigurationsCorrectly_TwoSessionsMerged,
     session1->StopBlocking();
 }
 
-TEST_F_WITH_FLAGS(ProtoLogTest, MergeConfigurationsCorrectly_SessionStopped,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, MergeConfigurationsCorrectly_SessionStopped) {
     ConfigWatcher watcher;
 
     auto pl_cfg1 =
@@ -716,8 +685,7 @@ TEST_F_WITH_FLAGS(ProtoLogTest, MergeConfigurationsCorrectly_SessionStopped,
     session1->StopBlocking();
 }
 
-TEST_F_WITH_FLAGS(ProtoLogTest, StateChangeCallbackGenerationIncrements,
-                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(FLAG_PACKAGE, native_proto_logging))) {
+TEST_F(ProtoLogTest, StateChangeCallbackGenerationIncrements) {
     std::mutex mtx;
     std::vector<uint64_t> generations;
 
