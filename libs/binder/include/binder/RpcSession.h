@@ -42,6 +42,9 @@ constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_NEXT = 3;
 constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_EXPERIMENTAL = 0xF0000000;
 constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION = 2;
 
+// Versions before the MIN will be rejected.
+constexpr uint32_t RPC_WIRE_PROTOCOL_VERSION_MIN = 2;
+
 // Starting with this version:
 //
 // * RpcWireReply is larger (4 bytes -> 20).

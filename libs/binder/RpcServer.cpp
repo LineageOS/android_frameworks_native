@@ -498,19 +498,26 @@ void RpcServer::establishConnection(
         incoming = header.options & RPC_CONNECTION_OPTION_INCOMING;
         protocolVersion = std::min(header.version,
                                    server->mProtocolVersion.value_or(RPC_WIRE_PROTOCOL_VERSION));
-        requestingNewSession = sessionId.empty();
+        if (protocolVersion < RPC_WIRE_PROTOCOL_VERSION_MIN) {
+            ALOGE("Rejecting connection: protocol version %u is too old (min=%u)", protocolVersion,
+                  RPC_WIRE_PROTOCOL_VERSION_MIN);
+            status = BAD_VALUE;
+        } else {
+            requestingNewSession = sessionId.empty();
 
-        if (requestingNewSession) {
-            RpcNewSessionResponse response{
-                    .version = protocolVersion,
-            };
+            if (requestingNewSession) {
+                RpcNewSessionResponse response{
+                        .version = protocolVersion,
+                };
 
-            iovec iov{&response, sizeof(response)};
-            status = client->interruptableWriteFully(server->mShutdownTrigger.get(), &iov, 1,
-                                                     std::nullopt, nullptr);
-            if (status != OK) {
-                ALOGE("Failed to send new session response: %s", statusToString(status).c_str());
-                // still need to cleanup before we can return
+                iovec iov{&response, sizeof(response)};
+                status = client->interruptableWriteFully(server->mShutdownTrigger.get(), &iov, 1,
+                                                         std::nullopt, nullptr);
+                if (status != OK) {
+                    ALOGE("Failed to send new session response: %s",
+                          statusToString(status).c_str());
+                    // still need to cleanup before we can return
+                }
             }
         }
     }

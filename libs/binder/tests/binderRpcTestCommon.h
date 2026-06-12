@@ -103,7 +103,7 @@ static inline bool hasExperimentalRpc() {
 
 static inline std::vector<uint32_t> testVersions() {
     std::vector<uint32_t> versions;
-    for (size_t i = 0; i < RPC_WIRE_PROTOCOL_VERSION_NEXT; i++) {
+    for (size_t i = RPC_WIRE_PROTOCOL_VERSION_MIN; i < RPC_WIRE_PROTOCOL_VERSION_NEXT; i++) {
         versions.push_back(i);
     }
     if (hasExperimentalRpc()) {
