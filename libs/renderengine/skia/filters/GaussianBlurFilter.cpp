@@ -53,7 +53,7 @@ sk_sp<SkImage> GaussianBlurFilter::generateTemporaryImage(SkiaGpuContext* contex
     // Create blur surface with the bit depth and colorspace of the original surface
     SkImageInfo scaledInfo = input->imageInfo().makeWH(std::ceil(blurRect.width() * kInputScale),
                                                        std::ceil(blurRect.height() * kInputScale));
-    sk_sp<SkSurface> surface = context->createRenderTarget(scaledInfo);
+    sk_sp<SkSurface> surface = context->createRenderTarget(scaledInfo, "GaussianBlur");
 
     SkPaint paint;
     paint.setBlendMode(SkBlendMode::kSrc);

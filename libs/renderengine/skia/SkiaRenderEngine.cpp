@@ -550,8 +550,10 @@ void SkiaRenderEngine::ensureContextsCreated() {
     mOoprFuncs =
             OoprRenderFuncs{.createHardwareSurface = [&](int32_t width,
                                                          int32_t height) -> sk_sp<SkSurface> {
-                                return getActiveContext()->createRenderTarget(
-                                        SkImageInfo::MakeN32Premul(width, height));
+                                return getActiveContext()
+                                        ->createRenderTarget(SkImageInfo::MakeN32Premul(width,
+                                                                                        height),
+                                                             "OOPR");
                             },
 
                             .getOrCreateBackendTexture =
@@ -1119,7 +1121,9 @@ void SkiaRenderEngine::drawLayersInternal(
                 }
             }
             if (requiresCompositionLayer) {
-                activeSurface = dstSurface->makeSurface(dstSurface->imageInfo());
+                activeSurface =
+                        context->createRenderTarget(dstSurface->imageInfo(), &dstSurface->props(),
+                                                    "CompositionLayer");
                 canvas = mCapture->tryOffscreenCapture(activeSurface.get(), &offscreenCaptureState);
                 blurCompositionLayer = &layer;
                 break;
@@ -1301,7 +1305,8 @@ void SkiaRenderEngine::drawLayersInternal(
                         // Must create a new render target and copy the blurred image into it
                         // before caching.
                         if (sk_sp<SkSurface> cacheSurface =
-                                    context->createRenderTarget(blurredImage->imageInfo())) {
+                                    context->createRenderTarget(blurredImage->imageInfo(),
+                                                                "PersistentBlurCacheSnapshot")) {
                             cacheSurface->getCanvas()->drawImage(blurredImage, 0, 0);
                             sk_sp<SkImage> cachedImage = cacheSurface->makeImageSnapshot();
                             mPersistentBlurCache[key] = {currentTime, cachedImage, blurRect};
