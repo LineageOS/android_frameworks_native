@@ -198,6 +198,7 @@ struct OoprNodeProxy {
 
     // These 3 fields are mutually exclusive for a node
     SkBitmap mHeapBitmap;
+    uint32_t mLastBitmapGenId = 0;
     sk_sp<SkSurface> mSurface;
     sp<GraphicBuffer> mBuffer;
 
