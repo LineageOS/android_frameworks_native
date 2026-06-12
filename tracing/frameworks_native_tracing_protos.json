@@ -24,13 +24,19 @@
     },
     {
       "scope": "perfetto.protos.TracePacket",
-      "ranges": [[93, 94], [104, 105], [112, 112]],
+      "ranges": [[93, 94], [104, 105], [112, 112], [121, 121]],
       "allocations": [
         {
           "name": "frameworks_native_winscope",
           "comment": ["Native-owned Winscope direct fields on TracePacket"],
           "ranges": [[93, 94], [104, 105], [112, 112]],
           "proto": "frameworks/native/tracing/winscope/frameworks_native_winscope.proto"
+        },
+        {
+          "name": "frameworks_native_input",
+          "comment": ["Native-owned Input direct fields on TracePacket"],
+          "ranges": [[121, 121]],
+          "proto": "frameworks/native/tracing/frameworks_native_trace_packet.proto"
         }
       ]
     }

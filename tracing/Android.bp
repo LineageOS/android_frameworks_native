@@ -24,6 +24,7 @@ filegroup {
     srcs: [
         "frameworks_native_tracing_protos.json",
         "frameworks_native_track_event.proto",
+        "frameworks_native_trace_packet.proto",
     ],
 }
 
@@ -193,6 +194,42 @@ cc_library_headers {
     ],
 }
 
+genrule {
+    name: "frameworks-native-trace-packet-pbzero-h-gen",
+    tools: [
+        "protozero_plugin",
+        "aprotoc",
+    ],
+    srcs: [
+        "frameworks_native_trace_packet.proto",
+        "//external/perfetto:perfetto_protos_perfetto_trace_non_minimal_protos",
+    ],
+    out: [
+        "android/tracing/frameworks_native_trace_packet.pbzero.h",
+    ],
+    cmd: "mkdir -p $(genDir)/android/tracing && " +
+        "$(location aprotoc) " +
+        "  --plugin=protoc-gen-plugin=$(location protozero_plugin) " +
+        "  --plugin_out=wrapper_namespace=pbzero:$(genDir)/android/tracing " +
+        "  --proto_path=external/perfetto " +
+        "  --proto_path=frameworks/native/tracing " +
+        "  frameworks/native/tracing/frameworks_native_trace_packet.proto",
+}
+
+cc_library_headers {
+    name: "frameworks-native-trace-packet-pbzero-cc-protos",
+    host_supported: true,
+    device_supported: true,
+    vendor_available: true,
+    recovery_available: true,
+    generated_headers: [
+        "frameworks-native-trace-packet-pbzero-h-gen",
+    ],
+    export_generated_headers: [
+        "frameworks-native-trace-packet-pbzero-h-gen",
+    ],
+}
+
 // Lite C++ MESSAGE classes for SurfaceFlinger's dump path (returns LayersProto by value).
 // Deliberately scoped to the SF protos only — never add the wrapper protos here (they import
 // perfetto's trace_packet.proto and pull in the whole perfetto closure).
@@ -249,5 +286,31 @@ cc_library_static {
     static_libs: [
         "frameworks-native-tracing-winscope-lite-cc-protos",
         "perfetto_trace_protos",
+    ],
+}
+
+// Similar to above one of Lite classes for the TracePacket extension, for tests
+cc_library_static {
+    name: "frameworks-native-tracing-lite-cc-protos",
+    host_supported: true,
+    device_supported: true,
+    vendor_available: true,
+    proto: {
+        type: "lite",
+        export_proto_headers: true,
+        canonical_path_from_root: true,
+        include_dirs: [
+            "external/perfetto",
+            "external/protobuf/src",
+        ],
+    },
+    srcs: [
+        "frameworks_native_trace_packet.proto",
+    ],
+    static_libs: [
+        "perfetto_trace_protos",
+    ],
+    shared_libs: [
+        "libprotobuf-cpp-lite",
     ],
 }

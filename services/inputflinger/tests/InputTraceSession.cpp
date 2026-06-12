@@ -19,12 +19,12 @@
 #include <NotifyArgsBuilders.h>
 #include <android-base/logging.h>
 #include <android-base/stringprintf.h>
+#include <frameworks/native/tracing/frameworks_native_trace_packet.pb.h>
 #include <frameworks/native/tracing/winscope/frameworks_native_winscope.pb.h>
 #include <gtest/gtest.h>
 #include <input/InputEventLabels.h>
 #include <input/PrintTools.h>
 #include <protos/perfetto/common/builtin_clock.pb.h>
-#include <protos/perfetto/trace/evdev.pb.h>
 #include <protos/perfetto/trace/trace_packet.pb.h>
 #include <utility>
 
@@ -34,10 +34,10 @@ using com::android::internal::AndroidInputEvent;
 using com::android::internal::AndroidKeyEvent;
 using com::android::internal::AndroidMotionEvent;
 using com::android::internal::AndroidWindowInputDispatchEvent;
+using com::android::internal::EvdevEvent;
 using com::android::internal::FrameworksNativeWinscopeExtensions;
 using com::android::internal::FrameworksNativeWinscopeTracePacket;
 using com::android::internal::WinscopeExtensions;
-using perfetto::protos::EvdevEvent;
 using perfetto::protos::pbzero::AndroidInputEventConfig;
 
 // These operator<< definitions must be in the global namespace for them to be accessible to the
@@ -94,8 +94,10 @@ auto decodeTrace(const std::string& rawTrace) {
     perfetto::protos::Trace trace;
     if (trace.ParseFromString(rawTrace)) {
         for (const perfetto::protos::TracePacket& packet : trace.packet()) {
-            if (packet.has_evdev_event()) {
-                tracedRawEvents.emplace_back(packet.evdev_event());
+            if (packet.HasExtension(
+                        com::android::internal::FrameworksNativeTracePacket::evdev_event)) {
+                tracedRawEvents.emplace_back(packet.GetExtension(
+                        com::android::internal::FrameworksNativeTracePacket::evdev_event));
             }
             if (!packet.HasExtension(FrameworksNativeWinscopeTracePacket::winscope_extensions)) {
                 continue;
