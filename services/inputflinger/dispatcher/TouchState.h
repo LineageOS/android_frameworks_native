@@ -17,8 +17,8 @@
 #pragma once
 
 #include <bitset>
+#include <functional>
 #include <ostream>
-#include <set>
 #include "TouchedWindow.h"
 
 namespace android {
@@ -76,8 +76,12 @@ struct TouchState {
 
     bool hasActiveStylus() const;
 
-    std::set<sp<android::gui::WindowInfoHandle>> getWindowsWithHoveringPointer(
-            DeviceId deviceId, int32_t pointerId) const;
+    bool hasAnyWindowWithHoveringPointer(DeviceId deviceId, int32_t pointerId) const;
+    bool hasHoveringPointer(const sp<android::gui::WindowInfoHandle>& windowHandle,
+                            DeviceId deviceId, int32_t pointerId) const;
+
+    void forEachHoveringWindow(DeviceId deviceId, int32_t pointerId,
+                               const std::function<void(const TouchedWindow&)>& callback) const;
     std::string dump() const;
 };
 
