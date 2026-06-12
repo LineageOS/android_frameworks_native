@@ -471,69 +471,6 @@ TEST_F(ServiceTest, CleanupInvalidPackageDirs) {
     }
 }
 
-TEST_F(ServiceTest, HashSecondaryDex) {
-    LOG(INFO) << "HashSecondaryDex";
-
-    mkdir("user/0/com.example", 10000, 10000, 0700);
-    mkdir("user/0/com.example/foo", 10000, 10000, 0700);
-    touch("user/0/com.example/foo/file", 10000, 20000, 0700);
-
-    std::vector<uint8_t> result;
-    std::string dexPath = get_full_path("user/0/com.example/foo/file");
-    EXPECT_BINDER_SUCCESS(service->hashSecondaryDexFile(
-        dexPath, "com.example", 10000, testUuid, FLAG_STORAGE_CE, &result));
-
-    EXPECT_EQ(result.size(), 32U);
-
-    std::ostringstream output;
-    output << std::hex << std::setfill('0');
-    for (auto b : result) {
-        output << std::setw(2) << +b;
-    }
-
-    // This is the SHA256 of an empty string (sha256sum /dev/null)
-    EXPECT_EQ(output.str(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-}
-
-TEST_F(ServiceTest, HashSecondaryDex_NoSuch) {
-    LOG(INFO) << "HashSecondaryDex_NoSuch";
-
-    std::vector<uint8_t> result;
-    std::string dexPath = get_full_path("user/0/com.example/foo/file");
-    EXPECT_BINDER_SUCCESS(service->hashSecondaryDexFile(
-        dexPath, "com.example", 10000, testUuid, FLAG_STORAGE_CE, &result));
-
-    EXPECT_EQ(result.size(), 0U);
-}
-
-TEST_F(ServiceTest, HashSecondaryDex_Unreadable) {
-    LOG(INFO) << "HashSecondaryDex_Unreadable";
-
-    mkdir("user/0/com.example", 10000, 10000, 0700);
-    mkdir("user/0/com.example/foo", 10000, 10000, 0700);
-    touch("user/0/com.example/foo/file", 10000, 20000, 0300);
-
-    std::vector<uint8_t> result;
-    std::string dexPath = get_full_path("user/0/com.example/foo/file");
-    EXPECT_BINDER_SUCCESS(service->hashSecondaryDexFile(
-        dexPath, "com.example", 10000, testUuid, FLAG_STORAGE_CE, &result));
-
-    EXPECT_EQ(result.size(), 0U);
-}
-
-TEST_F(ServiceTest, HashSecondaryDex_WrongApp) {
-    LOG(INFO) << "HashSecondaryDex_WrongApp";
-
-    mkdir("user/0/com.example", 10000, 10000, 0700);
-    mkdir("user/0/com.example/foo", 10000, 10000, 0700);
-    touch("user/0/com.example/foo/file", 10000, 20000, 0700);
-
-    std::vector<uint8_t> result;
-    std::string dexPath = get_full_path("user/0/com.example/foo/file");
-    EXPECT_BINDER_FAIL(service->hashSecondaryDexFile(
-        dexPath, "com.wrong", 10000, testUuid, FLAG_STORAGE_CE, &result));
-}
-
 TEST_F(ServiceTest, CalculateOat) {
     char buf[PKG_PATH_MAX];
 

@@ -115,10 +115,6 @@ bool reconcile_secondary_dex_file(const std::string& dex_path,
         const std::optional<std::string>& volumeUuid, int storage_flag,
         /*out*/bool* out_secondary_dex_exists);
 
-bool hash_secondary_dex_file(const std::string& dex_path,
-        const std::string& pkgname, int uid, const std::optional<std::string>& volume_uuid,
-        int storage_flag, std::vector<uint8_t>* out_secondary_dex_hash);
-
 // completed pass false if it is canceled. Otherwise it will be true even if there is other
 // error.
 int dexopt(const char *apk_path, uid_t uid, const char *pkgName, const char *instruction_set,
