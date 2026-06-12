@@ -55,11 +55,6 @@ void Initialize() {
 void Initialize(uint32_t backends) {
     ALOGD("Initializing ProtoLog");
 
-    if (!android_tracing_native_proto_logging()) {
-        ALOGD("ProtoLog is disabled. Skipping initialization.");
-        return;
-    }
-
     android::protolog::datasource::InitDataSource(backends);
 }
 
@@ -188,10 +183,6 @@ template <typename MessageIdGetter, typename ArgProcessor>
 void LogInternal(ProtoLogLevel level, const std::string_view group,
                  MessageIdGetter message_id_getter, ArgProcessor arg_processor,
                  bool incrementalStateRequired) {
-    if (!android_tracing_native_proto_logging()) {
-        return;
-    }
-
     auto current_boottime_ns = GetBootTimeNanos();
 
     auto trace_logic = [&](auto* ds,
