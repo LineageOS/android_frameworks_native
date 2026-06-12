@@ -634,22 +634,6 @@ const skgpu::graphite::RenderPassProperties kRGBA_1_D_Linear {
     /* fRequiresMSAA= */ false
 };
 
-// MSAA RGBA w/ depth and stencil
-const skgpu::graphite::RenderPassProperties kRGBA_4_DS {
-        skgpu::graphite::DepthStencilFlags::kDepthStencil,
-        kRGBA_8888_SkColorType,
-        /* fDstCS= */ nullptr,
-        /* fRequiresMSAA= */ true
-};
-
-// The same as kRGBA_4_DS but w/ an SRGB colorSpace
-const skgpu::graphite::RenderPassProperties kRGBA_4_DS_SRGB {
-        skgpu::graphite::DepthStencilFlags::kDepthStencil,
-        kRGBA_8888_SkColorType,
-        SkColorSpace::MakeSRGB(),
-        /* fRequiresMSAA= */ true
-};
-
 // Single sampled RGBA16F w/ just depth
 const skgpu::graphite::RenderPassProperties kRGBA16F_1_D {
         skgpu::graphite::DepthStencilFlags::kDepth,
@@ -676,10 +660,8 @@ const skgpu::graphite::RenderPassProperties kRGBA16F_1_D_Linear {
 
 // clang-format on
 
-const RenderPassProperties kCombo_RGBA_1D_4DS[2] = {kRGBA_1_D, kRGBA_4_DS};
-const RenderPassProperties kCombo_RGBA_1D_4DS_SRGB[2] = {kRGBA_1_D_SRGB, kRGBA_4_DS_SRGB};
-const RenderPassProperties kCombo_RGBA_1D_SRGB_w16F[2] = {kRGBA_1_D_SRGB, kRGBA16F_1_D_SRGB};
-const RenderPassProperties kCombo_RGBA_1D_4DS_16F[3] = {kRGBA_1_D, kRGBA_4_DS, kRGBA16F_1_D};
+const RenderPassProperties kCombo_RGBA_1D_SRGB_w16F[] = {kRGBA_1_D_SRGB, kRGBA16F_1_D_SRGB};
+const RenderPassProperties kCombo_RGBA_1D_16F[] = {kRGBA_1_D, kRGBA16F_1_D};
 
 // =======================================
 //            DrawTypeFlags
@@ -722,7 +704,7 @@ PrecompileSettings linear_hw_image(RuntimeEffectManager& effectManager,
                           /* dither= */ false,
                           SkColorSpace::MakeSRGBLinear()),
              rrectStyle ? DrawTypeFlags::kAnalyticRRect: DrawTypeFlags::kNonAAFillRect,
-             kCombo_RGBA_1D_4DS_SRGB,
+             kRGBA_1_D_SRGB,
              rrectStyle ? false : kWithAnalyticClip };
 }
 
@@ -739,7 +721,7 @@ PrecompileSettings linear_hw_image_srgb(RuntimeEffectManager& effectManager,
                           /* dither= */ false,
                           SkColorSpace::MakeSRGB()), // note: not MakeSRGBLinear
              rrectStyle ? DrawTypeFlags::kAnalyticRRect: DrawTypeFlags::kNonAAFillRect,
-             kCombo_RGBA_1D_4DS_SRGB,
+             kRGBA_1_D_SRGB,
              rrectStyle ? false : kWithAnalyticClip };
 }
 
@@ -782,7 +764,7 @@ PrecompileSettings linear_hw_image_matrixfilter_dither(RuntimeEffectManager& eff
                           /* dither= */ true,
                           SkColorSpace::MakeSRGBLinear()),
              rrectStyle ? DrawTypeFlags::kAnalyticRRect: DrawTypeFlags::kNonAAFillRect,
-             kCombo_RGBA_1D_4DS_SRGB,
+             kRGBA_1_D_SRGB,
              rrectStyle ? false : kWithAnalyticClip };
 }
 
@@ -867,10 +849,6 @@ void GraphitePipelineManager::PrecompilePipelines(
           kRGBA_1_D,
           kWithAnalyticClip },
 
-        { Builder().hwImg(kPremul).srcOver(),
-          kRRectAndNonAARect,
-          kRGBA_4_DS },
-
         { Builder().hwImg(kSRGB).srcOver(),
           DrawTypeFlags::kNonAAFillRect,
           kRGBA16F_1_D_SRGB },
@@ -885,22 +863,18 @@ void GraphitePipelineManager::PrecompilePipelines(
           kRGBA_1_D,
           kWithAnalyticClip },
 
-        { Builder().transparent().hwImg(kPremul).srcOver(),
-          kRRectAndNonAARect,
-          kRGBA_4_DS },
-
         { Builder().transparent().hwImg(kSRGB).srcOver(),
           kRRectAndNonAARect,
-          kCombo_RGBA_1D_4DS_SRGB },
+          kRGBA_1_D_SRGB },
 
         { Builder().src().srcOver(),
           DrawTypeFlags::kNonAAFillRect,
-          kCombo_RGBA_1D_4DS_16F,
+          kCombo_RGBA_1D_16F,
           kWithAnalyticClip },
 
         { Builder().src().srcOver(),
           DrawTypeFlags::kAnalyticRRect,
-          kCombo_RGBA_1D_4DS },
+          kRGBA_1_D },
 
         { Builder().hwImg(kPremul).matrixCF().srcOver(),
           kRRectAndNonAARect,
@@ -916,18 +890,10 @@ void GraphitePipelineManager::PrecompilePipelines(
           DrawTypeFlags::kAnalyticRRect,
           kRGBA_1_D },
 
-        { Builder().transparent().hwImg(kPremul).matrixCF().dither().srcOver(),
-          DrawTypeFlags::kNonAAFillRect,
-          kRGBA_4_DS },
-
         { Builder().hwImg(kPremul).matrixCF().dither().srcOver(),
           kRRectAndNonAARect,
           kRGBA_1_D,
           kWithAnalyticClip },
-
-        { Builder().hwImg(kPremul).matrixCF().dither().srcOver(),
-          DrawTypeFlags::kNonAAFillRect,
-          kRGBA_4_DS },
 
         { Builder().transparent().hwImg(kSRGB).matrixCF().dither().srcOver(),
           kRRectAndNonAARect,
@@ -938,13 +904,9 @@ void GraphitePipelineManager::PrecompilePipelines(
           kRGBA_1_D_SRGB,
           kWithAnalyticClip },
 
-        { Builder().hwImg(kSRGB).matrixCF().dither().srcOver(),
-          DrawTypeFlags::kAnalyticRRect,
-          kRGBA_4_DS_SRGB },
-
         { Builder().hwImg(kAlphaSRGB).matrixCF().srcOver(),
           DrawTypeFlags::kNonAAFillRect,
-          kCombo_RGBA_1D_4DS_SRGB },
+          kRGBA_1_D_SRGB },
 
         { Builder().hwImg(kPremul).src(),
           DrawTypeFlags::kAnalyticRRect,
@@ -953,10 +915,6 @@ void GraphitePipelineManager::PrecompilePipelines(
         { Builder().hwImg(kPremul).src(),
           DrawTypeFlags::kPerEdgeAAQuad,
           kRGBA_1_D },
-
-        { Builder().hwImg(kPremul).src(),
-          DrawTypeFlags::kNonAAFillRect,
-          kRGBA_4_DS },
 
         { MouriMapBlur(effectManager),
           DrawTypeFlags::kNonAAFillRect,
@@ -978,21 +936,9 @@ void GraphitePipelineManager::PrecompilePipelines(
           kRRectAndNonAARect,
           kRGBA_1_D },
 
-        { Builder().srcOver(),
-          DrawTypeFlags::kNonSimpleShape,
-          kRGBA_4_DS },
-
-        { Builder().hwImg(kPremul).srcOver(),
-          DrawTypeFlags::kNonAAFillRect | DrawTypeFlags::kAnalyticClip,
-          kRGBA_4_DS },
-
         { {}, // ignored
           DrawTypeFlags::kDropShadows,
           kRGBA_1_D },
-
-        { {}, // ignored
-          DrawTypeFlags::kDropShadows,
-          kRGBA_4_DS },
 
         { EdgeExtensionPremulSrcover(effectManager),
           kRRectAndNonAARect,
@@ -1029,7 +975,7 @@ void GraphitePipelineManager::PrecompilePipelines(
 
         { Builder().blend().srcOver(),
           DrawTypeFlags::kAnalyticRRect,
-          kCombo_RGBA_1D_4DS },
+          kRGBA_1_D },
 
         { Builder().blend().srcOver(),
           DrawTypeFlags::kNonAAFillRect | DrawTypeFlags::kAnalyticClip,
@@ -1230,7 +1176,7 @@ void GraphitePipelineManager::PrecompilePipelines(
                        create_hw_image_precompile_shader(),
                        SkBlendMode::kSrcOver),
           DrawTypeFlags::kAnalyticRRect,
-          kCombo_RGBA_1D_4DS_SRGB },
+          kRGBA_1_D_SRGB },
 
         { LinearEffect(effectManager, k0x188a0000__DISPLAY_P3__false__0x90a0000__Shader,
                        create_hw_image_precompile_shader(),
@@ -1244,7 +1190,7 @@ void GraphitePipelineManager::PrecompilePipelines(
                        SkBlendMode::kSrcOver,
                        /* paintColorIsOpaque= */ false),
           DrawTypeFlags::kAnalyticRRect,
-          kCombo_RGBA_1D_4DS_SRGB },
+          kRGBA_1_D_SRGB },
 
         //------------------------------------------------------------------------------------------
         // k0x188a0000__V0_SRGB__true__0x9010000__Shader
@@ -1411,7 +1357,7 @@ void GraphitePipelineManager::PrecompilePipelines(
 
         { ImagePremulYCbCr238Srcover(/* narrow= */ false),
           DrawTypeFlags::kNonAAFillRect,
-          kCombo_RGBA_1D_4DS_SRGB,
+          kRGBA_1_D_SRGB,
           kWithAnalyticClip },
 
         // 238 Narrow range (kHoAAO4AAAAAAAAA) block ----------------
@@ -1423,7 +1369,7 @@ void GraphitePipelineManager::PrecompilePipelines(
 
         { TransparentPaintImagePremulYCbCr238Srcover(),
           kRRectAndNonAARect,
-          kCombo_RGBA_1D_4DS },
+          kRGBA_1_D },
 
         { TransparentPaintImagePremulYCbCr238Srcover(),
           DrawTypeFlags::kNonAAFillRect | DrawTypeFlags::kAnalyticClip,
@@ -1452,7 +1398,7 @@ void GraphitePipelineManager::PrecompilePipelines(
 
         { TransparentPaintImagePremulYCbCr240Srcover(),
           DrawTypeFlags::kNonAAFillRect,
-          kCombo_RGBA_1D_4DS },
+          kRGBA_1_D },
 
         // 247 (kEwAAPcAAAAAAAAA) block ----------------
 

@@ -47,6 +47,9 @@ static skgpu::graphite::ContextOptions graphiteOptions(
         PipelineCallbackHandler* callbackHandler) {
     skgpu::graphite::ContextOptions options;
     options.fDisableDriverCorrectnessWorkarounds = true;
+    // Rely on analytic clipping (and the rare potential of atlas-based clipping), and fully avoid
+    // the possibility of the massive allocations and pipeline explosion required for MSAA.
+    options.fInternalMultisampleCount = skgpu::graphite::SampleCount::k1;
     options.fUserDefinedKnownRuntimeEffects = userDefinedKnownRuntimeEffects;
 
     options.fPipelineCallbackContext = callbackHandler;
