@@ -207,10 +207,12 @@ cc_library_static {
         "winscope/surfaceflinger_common.proto",
         "winscope/common/rect.proto",
         "winscope/common/corner_radii.proto",
+        "winscope/layertracegenerator_trace.proto",
     ],
     proto: {
         type: "lite",
         export_proto_headers: true,
         canonical_path_from_root: true,
+        include_dirs: ["external/perfetto"],
     },
 }

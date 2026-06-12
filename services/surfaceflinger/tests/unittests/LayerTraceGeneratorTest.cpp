@@ -14,21 +14,14 @@
  * limitations under the License.
  */
 
-// NOTE on the protozero usage in this test: the winscope payloads on TracePacket
-// (surfaceflinger_layers_snapshot = 93, surfaceflinger_transactions = 94) are proto2 EXTENSIONS
-// declared by com.android.internal.FrameworksNativeWinscopeTracePacket, and the extension wrapper
-// is deliberately not compiled into any lite/full message library (it would pull in perfetto's
-// whole proto closure). There is therefore no lite-message API to write or read these fields:
-// the test builds input packets with protozero (AppendBytes with the extension field number) and
-// verifies output with the protozero decoder (GetExtensionSlowly), mirroring how the production
-// writers (LayerTracing/TransactionTracing) and readers (LayerTraceGenerator) work.
-
 #include <Tracing/LayerTracing.h>
 #include <Tracing/tools/LayerTraceGenerator.h>
 #include <android-base/file.h>
 #include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
+#include <frameworks/native/tracing/winscope/layertracegenerator_trace.pb.h>
 #include <frameworks/native/tracing/winscope/surfaceflinger_layers.pb.h>
 #include <frameworks/native/tracing/winscope/surfaceflinger_transactions.pb.h>
+#include <google/protobuf/io/coded_stream.h>
 #include <gtest/gtest.h>
 #include <perfetto/protozero/scattered_heap_buffer.h>
 #include <perfetto/trace/trace.pbzero.h>
@@ -55,9 +48,12 @@ void verifyOutputTrace(const std::string& path, uint64_t expectedTs1, uint64_t e
     std::string fileContent;
     ASSERT_TRUE(android::base::ReadFileToString(path, &fileContent));
 
-    const perfetto::protos::pbzero::Trace::Decoder traceDecoder(reinterpret_cast<const uint8_t*>(
-                                                                        fileContent.data()),
-                                                                fileContent.size());
+    android::surfaceflinger::layertracegenerator::Trace trace;
+    google::protobuf::io::CodedInputStream codedInput(reinterpret_cast<const uint8_t*>(
+                                                              fileContent.data()),
+                                                      static_cast<int>(fileContent.size()));
+    codedInput.SetTotalBytesLimit(INT_MAX);
+    ASSERT_TRUE(trace.ParseFromCodedStream(&codedInput));
 
     int packetCount = 0;
     uint64_t timestamp1 = 0;
@@ -66,22 +62,18 @@ void verifyOutputTrace(const std::string& path, uint64_t expectedTs1, uint64_t e
     bool hasSnapshot1 = false;
     bool hasSnapshot2 = false;
 
-    for (auto it = traceDecoder.packet(); it; ++it) {
-        const perfetto::protos::pbzero::TracePacket::Decoder packetDecoder(*it);
+    for (const auto& packet : trace.packet()) {
         packetCount++;
-        if (packetDecoder.has_clock_snapshot()) {
+        if (packet.has_clock_snapshot()) {
             hasClockSnapshot = true;
         }
-        auto snapshotField = packetDecoder.GetExtensionSlowly<
-                com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket::
-                        kSurfaceflingerLayersSnapshotFieldNumber>();
-        if (snapshotField.valid()) {
+        if (packet.has_surfaceflinger_layers_snapshot()) {
             if (packetCount == 2) {
                 hasSnapshot1 = true;
-                timestamp1 = packetDecoder.timestamp();
+                timestamp1 = packet.timestamp();
             } else if (packetCount == 3) {
                 hasSnapshot2 = true;
-                timestamp2 = packetDecoder.timestamp();
+                timestamp2 = packet.timestamp();
             }
         }
     }

@@ -17,7 +17,7 @@
 #pragma once
 
 #include <Tracing/TransactionTracing.h>
-#include <perfetto/trace/trace.pb.h>
+#include <frameworks/native/tracing/winscope/layertracegenerator_trace.pb.h>
 
 #include <functional>
 #include <optional>
