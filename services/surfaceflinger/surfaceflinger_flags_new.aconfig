@@ -456,12 +456,7 @@ flag {
   }
 } # set_power_mode_async
 
-flag {
-  name: "shader_disk_cache"
-  namespace: "core_graphics"
-  description: "Enable shader disk cache for RenderEngine"
-  bug: "428980914"
-} # shader_disk_cache
+
 
 flag {
   name: "small_blur_region_improvements"
