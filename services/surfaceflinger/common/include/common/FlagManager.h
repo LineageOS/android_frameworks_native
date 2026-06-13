@@ -88,7 +88,6 @@ public:
     bool optimize_signaled_fence() const;
     bool re_powered_off_displays_inform_cache_budgets() const;
     bool readback_screenshot() const;
-    bool refresh_rate_overlay_on_external_display() const;
     bool renderengine_gpu_stats_desktop_rollout() const;
     bool renderengine_track_vulkan_gpu_memory() const;
     bool rounded_corner_opaque_optimization() const;
