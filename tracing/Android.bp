@@ -207,10 +207,47 @@ cc_library_static {
         "winscope/surfaceflinger_common.proto",
         "winscope/common/rect.proto",
         "winscope/common/corner_radii.proto",
+        "winscope/layertracegenerator_trace.proto",
     ],
     proto: {
         type: "lite",
         export_proto_headers: true,
         canonical_path_from_root: true,
+        include_dirs: ["external/perfetto"],
     },
+}
+
+// Lite classes for the winscope TracePacket extension wrapper, for tests and
+// local/host tools that read or write winscope payloads inside whole trace
+// packets (LayerTraceGenerator, trace tests). Not for production use -- it
+// pulls in perfetto's trace protos and descriptor.proto.
+cc_library_static {
+    name: "frameworks-native-tracing-winscope-lite-for-tests-cc-protos",
+    host_supported: true,
+    srcs: [
+        // descriptor.proto compiled in because common/typedef.proto defines
+        // custom options (extend google.protobuf.FieldOptions) whose
+        // generated code needs FieldOptions definitions that
+        // libprotobuf-cpp-lite does not provide.
+        ":libprotobuf-internal-protos",
+        "winscope/frameworks_native_winscope.proto",
+        "winscope/android_input_event.proto",
+        "winscope/protolog.proto",
+        "winscope/common/typedef.proto",
+    ],
+    proto: {
+        type: "lite",
+        export_proto_headers: true,
+        canonical_path_from_root: true,
+        include_dirs: [
+            "external/perfetto",
+            "external/protobuf/src",
+        ],
+    },
+    // The wrapper's generated code includes the payload and perfetto
+    // generated headers; both deps export them.
+    static_libs: [
+        "frameworks-native-tracing-winscope-lite-cc-protos",
+        "perfetto_trace_protos",
+    ],
 }

@@ -267,11 +267,6 @@ cc_defaults {
     name: "libbinder_common_defaults",
     host_supported: true,
 
-    defaults: [
-        "libbinder_bpbinder_decstrong_last_flag_default",
-        "libbinder_defer_bc_request_freeze_notification_flag_default",
-    ],
-
     srcs: [
         "Binder.cpp",
         "BpBinder.cpp",
@@ -539,35 +534,7 @@ cc_library_shared {
 }
 
 cc_defaults {
-    name: "libbinder_bpbinder_decstrong_last_flag_default",
-    cflags: select(release_flag("RELEASE_LIBBINDER_BPBINDER_DECSTRONG_LAST"), {
-        true: ["-DLIBBINDER_BPBINDER_DECSTRONG_LAST"],
-        default: [],
-    }),
-}
-
-cc_defaults {
-    name: "libbinder_defer_bc_request_freeze_notification_flag_default",
-    cflags: select(release_flag("RELEASE_LIBBINDER_DEFER_BC_REQUEST_FREEZE_NOTIFICATION"), {
-        true: ["-DLIBBINDER_DEFER_BC_REQUEST_FREEZE_NOTIFICATION"],
-        default: [],
-    }),
-}
-
-cc_defaults {
-    name: "libbinder_freeze_use_flush_eagerly_flag_default",
-    cflags: select(release_flag("RELEASE_LIBBINDER_FREEZE_USE_FLUSH_EAGERLY"), {
-        true: ["-DLIBBINDER_FREEZE_USE_FLUSH_EAGERLY"],
-        default: [],
-    }),
-}
-
-cc_defaults {
     name: "libbinder_kernel_defaults",
-    defaults: [
-        "libbinder_defer_bc_request_freeze_notification_flag_default",
-        "libbinder_freeze_use_flush_eagerly_flag_default",
-    ],
     srcs: [
         "BufferedTextOutput.cpp",
         "BackendUnifiedServiceManager.cpp",

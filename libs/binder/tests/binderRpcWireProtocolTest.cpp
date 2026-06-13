@@ -245,14 +245,6 @@ const std::string kCurrentRepr =
         "0100000025000000|03000000|00000000|ffffffff|03000000|00000000|00000000|"
         "07000000020000003a0044000000000000000000|f8ffffff020000003a002f00000000000000000008000000";
 
-TEST(RpcWire, V0) {
-    checkRepr(kCurrentRepr, 0);
-}
-
-TEST(RpcWire, V1) {
-    checkRepr(kCurrentRepr, 1);
-}
-
 TEST(RpcWire, V2) {
     checkRepr(kCurrentRepr, 2);
 }

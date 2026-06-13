@@ -159,12 +159,17 @@ sk_sp<SkImage> MouriMap::downchunk(SkiaGpuContext* context, sk_sp<SkShader> inpu
     sk_sp<SkColorSpace> linearCS = image->imageInfo().colorSpace()->makeLinearGamma();
 
     static constexpr auto kFirstDownscaleAmount = 16;
-    sk_sp<SkSurface> firstDownsampledSurface = context->createRenderTarget(
-            image->imageInfo()
-                    .makeWH(std::max(1, image->width() / kFirstDownscaleAmount),
-                            std::max(1, image->height() / kFirstDownscaleAmount))
-                    .makeColorSpace(linearCS)
-                    .makeColorType(kRGBA_F16_SkColorType));
+    sk_sp<SkSurface> firstDownsampledSurface =
+            context->createRenderTarget(image->imageInfo()
+                                                .makeWH(std::max(1,
+                                                                 image->width() /
+                                                                         kFirstDownscaleAmount),
+                                                        std::max(1,
+                                                                 image->height() /
+                                                                         kFirstDownscaleAmount))
+                                                .makeColorSpace(linearCS)
+                                                .makeColorType(kRGBA_F16_SkColorType),
+                                        "MouriMap_FirstDownsample");
     LOG_ALWAYS_FATAL_IF(!firstDownsampledSurface, "%s: Failed to create surface!", __func__);
     auto firstDownsampledImage =
             makeImage(firstDownsampledSurface.get(), crosstalkAndChunk16x16Builder);
@@ -176,10 +181,15 @@ sk_sp<SkImage> MouriMap::downchunk(SkiaGpuContext* context, sk_sp<SkShader> inpu
             firstDownsampledImage->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                                               SkSamplingOptions());
     static constexpr auto kSecondDownscaleAmount = 8;
-    sk_sp<SkSurface> secondDownsampledSurface = context->createRenderTarget(
-            firstDownsampledImage->imageInfo()
-                    .makeWH(std::max(1, firstDownsampledImage->width() / kSecondDownscaleAmount),
-                            std::max(1, firstDownsampledImage->height() / kSecondDownscaleAmount)));
+    sk_sp<SkSurface> secondDownsampledSurface =
+            context->createRenderTarget(firstDownsampledImage->imageInfo()
+                                                .makeWH(std::max(1,
+                                                                 firstDownsampledImage->width() /
+                                                                         kSecondDownscaleAmount),
+                                                        std::max(1,
+                                                                 firstDownsampledImage->height() /
+                                                                         kSecondDownscaleAmount)),
+                                        "MouriMap_SecondDownsample");
     LOG_ALWAYS_FATAL_IF(!secondDownsampledSurface, "%s: Failed to create surface!", __func__);
     return makeImage(secondDownsampledSurface.get(), chunk8x8Builder);
 }
@@ -189,7 +199,7 @@ sk_sp<SkImage> MouriMap::blur(SkiaGpuContext* context, SkImage* input) const {
     SkRuntimeShaderBuilder blurBuilder(mBlur);
     blurBuilder.child("bitmap") =
             input->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, SkSamplingOptions());
-    sk_sp<SkSurface> blurSurface = context->createRenderTarget(input->imageInfo());
+    sk_sp<SkSurface> blurSurface = context->createRenderTarget(input->imageInfo(), "MouriMap_Blur");
     LOG_ALWAYS_FATAL_IF(!blurSurface, "%s: Failed to create surface!", __func__);
     return makeImage(blurSurface.get(), blurBuilder);
 }

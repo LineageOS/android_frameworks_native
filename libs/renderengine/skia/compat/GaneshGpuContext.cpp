@@ -82,12 +82,13 @@ std::unique_ptr<SkiaBackendTexture> GaneshGpuContext::makeBackendTexture(AHardwa
     return std::make_unique<GaneshBackendTexture>(mGrContext, buffer, isOutputBuffer);
 }
 
-sk_sp<SkSurface> GaneshGpuContext::createRenderTarget(SkImageInfo imageInfo) {
+sk_sp<SkSurface> GaneshGpuContext::createRenderTarget(SkImageInfo imageInfo,
+                                                      const SkSurfaceProps* props,
+                                                      const char* /*label*/) {
     constexpr int kSampleCount = 1; // enable AA
-    constexpr SkSurfaceProps* kProps = nullptr;
     constexpr bool kMipmapped = false;
     return SkSurfaces::RenderTarget(mGrContext.get(), skgpu::Budgeted::kNo, imageInfo, kSampleCount,
-                                    kTopLeft_GrSurfaceOrigin, kProps, kMipmapped,
+                                    kTopLeft_GrSurfaceOrigin, props, kMipmapped,
                                     mGrContext->supportsProtectedContent());
 }
 

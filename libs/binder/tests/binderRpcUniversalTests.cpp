@@ -157,31 +157,14 @@ TEST_P(BinderRpc, ObjectCountRight) {
     EXPECT_EQ(OK, data.writeStrongBinder(nullptr)); // not considered an object
     EXPECT_EQ(0u, data.objectsCount());
     EXPECT_EQ(OK, data.writeStrongBinder(sp<BBinder>::make()));
-
-    const bool binderInObjects = proc.proc->sessions.at(0).session->getProtocolVersion() >=
-            RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS;
-
-    if (binderInObjects) {
-        EXPECT_EQ(1u, data.objectsCount());
-    } else {
-        EXPECT_EQ(0u, data.objectsCount());
-    }
+    EXPECT_EQ(1u, data.objectsCount());
 
     Parcel data2;
     data2.markForBinder(proc.rootBinder);
     EXPECT_EQ(OK, data2.writeStrongBinder(sp<BBinder>::make()));
+    EXPECT_EQ(1u, data2.objectsCount());
     EXPECT_EQ(OK, data.appendFrom(&data2, 0, data2.dataSize()));
-
-    if (binderInObjects) {
-        EXPECT_EQ(2u, data.objectsCount());
-        EXPECT_EQ(1u, data2.objectsCount());
-    } else {
-        EXPECT_EQ(0u, data.objectsCount());
-        EXPECT_EQ(0u, data2.objectsCount());
-
-        // the old protocol will leak the binder object in this case
-        proc.forceShutdown();
-    }
+    EXPECT_EQ(2u, data.objectsCount());
 }
 
 TEST_P(BinderRpc, UnknownTransaction) {
@@ -604,8 +587,6 @@ TEST_P(BinderRpc, AidlDelegatorTest) {
 
 TEST_P(BinderRpc, WriteReadLocalRpcBinder) {
     auto proc = createRpcTestSocketServerProcess({});
-    const bool binderInObjects = proc.proc->sessions.at(0).session->getProtocolVersion() >=
-            RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS;
 
     sp<IBinder> b = sp<BBinder>::make();
     Parcel p;
@@ -619,10 +600,6 @@ TEST_P(BinderRpc, WriteReadLocalRpcBinder) {
     EXPECT_EQ(OK, p.readStrongBinder(&b2));
     EXPECT_NE(b2, nullptr);
     EXPECT_EQ(b, b2);
-    if (!binderInObjects) {
-        // the old protocol will leak the binder object in this case
-        proc.forceShutdown();
-    }
 }
 
 #if !defined(BINDER_DISABLE_BLOB) && !defined(BINDER_NO_KERNEL_IPC_TESTING)
@@ -665,9 +642,6 @@ TEST_P(BinderRpc, RpcValidateReadOverFds) {
 
 TEST_P(BinderRpc, RpcValidateReadBinders) {
     auto proc = createRpcTestSocketServerProcess({});
-    const bool binderInObjects = proc.proc->sessions.at(0).session->getProtocolVersion() >=
-            RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS;
-    if (!binderInObjects) GTEST_SKIP() << "Test is not relevant if we don't track binders";
     sp<IBinder> b1 = sp<BBinder>::make();
     Parcel p1;
     p1.markForRpc(proc.proc->sessions[0].session);
@@ -676,9 +650,6 @@ TEST_P(BinderRpc, RpcValidateReadBinders) {
 
 TEST_P(BinderRpc, RpcValidateReadOverBinders) {
     auto proc = createRpcTestSocketServerProcess({});
-    const bool binderInObjects = proc.proc->sessions.at(0).session->getProtocolVersion() >=
-            RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS;
-    if (!binderInObjects) GTEST_SKIP() << "Test is not relevant if we don't track binders";
     sp<IBinder> b1 = sp<BBinder>::make();
     Parcel p1;
     p1.markForRpc(proc.proc->sessions[0].session);

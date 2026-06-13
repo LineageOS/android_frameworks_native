@@ -1410,21 +1410,8 @@ private:
             // same order as `mObjectPositions`.
             std::vector<std::variant<binder::unique_fd, binder::borrowed_fd>> mFds;
 
-            // Any binder written to a Parcel is automatically acquired. However, when
-            // you receive a binder, you have to acquire it.
-            //
-            // Before RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS:
-            // - binders are acquired the first time they are read
-            // - there may be leaks if an error happens before they are acquired
-            //
-            // After RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS
-            // - binders are acquired in rpcSetDataReference
-            //
-            // In either case, the first time a binder object is read, it is acquired
-            // into this list, and after that point, it is pulled from this list.
-            //
-            // object position -> binder
-            mutable std::map<uint32_t, sp<IBinder>> mAcquiredEnteringBinders;
+            // All the binders in the Parcel. Indexed by object position.
+            mutable std::map<uint32_t, sp<IBinder>> mBinders;
         };
         const Impl& maybeMakeImpl() const {
             if (mImpl == nullptr) {

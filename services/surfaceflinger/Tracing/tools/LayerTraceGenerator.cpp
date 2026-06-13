@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-//#define LOG_NDEBUG 0
+// #define LOG_NDEBUG 0
 
 #include <Tracing/TransactionProtoParser.h>
 #include <android-base/logging.h>
@@ -42,6 +42,8 @@
 #include "cutils/properties.h"
 
 #include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
+#include <frameworks/native/tracing/winscope/layertracegenerator_trace.pb.h>
+#include <google/protobuf/io/coded_stream.h>
 #include <perfetto/protozero/scattered_heap_buffer.h>
 #include <perfetto/trace/clock_snapshot.pbzero.h>
 #include <perfetto/trace/trace.pbzero.h>
@@ -323,21 +325,20 @@ bool LayerTraceGenerator::parseTransactionTraceFromFile(
     }
 
     // Try to parse as Perfetto trace
-    const protos::pbzero::Trace::Decoder traceDecoder(reinterpret_cast<const uint8_t*>(
+    android::surfaceflinger::layertracegenerator::Trace perfettoTrace;
+    google::protobuf::io::CodedInputStream codedInput(reinterpret_cast<const uint8_t*>(
                                                               fileView.data()),
-                                                      fileView.size());
+                                                      static_cast<int>(fileView.size()));
+    codedInput.SetTotalBytesLimit(INT_MAX);
+    if (!perfettoTrace.ParseFromCodedStream(&codedInput)) {
+        LOG(ERROR) << "Failed to parse " << tracePath << " as a protobuf trace";
+        return false;
+    }
 
     bool parsedAny = false;
-    for (auto it = traceDecoder.packet(); it; ++it) {
-        const protos::pbzero::TracePacket::Decoder packetDecoder(*it);
-        auto sfTxField = packetDecoder.GetExtensionSlowly<
-                com::android::internal::pbzero::FrameworksNativeWinscopeTracePacket::
-                        kSurfaceflingerTransactionsFieldNumber>();
-        if (sfTxField.valid()) {
-            auto sfTxBytes = sfTxField.as_bytes();
-            com::android::internal::TransactionTraceEntry entry;
-            entry.ParseFromArray(sfTxBytes.data, static_cast<int>(sfTxBytes.size));
-            *traceFile.add_entry() = std::move(entry);
+    for (auto& packet : *perfettoTrace.mutable_packet()) {
+        if (packet.has_surfaceflinger_transactions()) {
+            *traceFile.add_entry() = std::move(*packet.mutable_surfaceflinger_transactions());
             parsedAny = true;
         }
     }
@@ -370,7 +371,7 @@ bool LayerTraceGenerator::generateFromFile(std::string_view tracePath, std::uint
 
     // Manually serialize each TracePacket to the file to avoid memory spikes.
     // Since LayersSnapshotProto can be huge, accumulating thousands of them into a single
-    // perfetto::protos::Trace object before serializing will cause Out-Of-Memory (OOM) crashes.
+    // Trace object before serializing will cause Out-Of-Memory (OOM) crashes.
     // Instead, we stream the packets. In the protobuf binary format, a repeated field
     // (like `repeated TracePacket packet = 1;`) is encoded as a sequence of the individual
     // serialized items, each prefixed by a tag and a varint representing its length.

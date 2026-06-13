@@ -396,8 +396,8 @@ GraphiteVkRenderEngine::graphitePersistentPipelineStorage(const void* identity, 
 PipelineCallbackHandler* GraphiteVkRenderEngine::graphiteSerializedPipelineKeyCache(
         uint32_t driverVersion, bool isProtected) {
     if (!mInitializedGraphiteSerializedPipelineKeyCache) {
-        const bool storeSerializedKeys = mForceOnStoreSerializedKeys ||
-                /* FlagManager::getInstance().shader_disk_cache(); */ false;
+        const bool storeSerializedKeys =
+                mForceOnStoreSerializedKeys || FlagManager::getInstance().shader_disk_cache();
 
         SerializedPipelineKeyCache::SetDriverVersion(driverVersion);
 

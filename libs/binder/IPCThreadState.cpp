@@ -86,24 +86,6 @@ namespace android {
 
 using namespace std::chrono_literals;
 
-namespace {
-    bool waitForFrozenListenerRemovalCompletion() {
-#if defined(LIBBINDER_DEFER_BC_REQUEST_FREEZE_NOTIFICATION)
-        return true;
-#else
-        return false;
-#endif
-    }
-
-    bool freezeUseFlushEagerly() {
-#if defined(LIBBINDER_FREEZE_USE_FLUSH_EAGERLY)
-        return true;
-#else
-        return false;
-#endif
-    }
-}
-
 // Static const and functions will be optimized out if not used,
 // when LOG_NDEBUG and references in IF_LOG_COMMANDS() are optimized out.
 static const char* kReturnStrings[] = {
@@ -1073,17 +1055,11 @@ status_t IPCThreadState::addFrozenStateChangeCallback(int32_t handle, BpBinder* 
     mOut.writeInt32((int32_t)handle);
     mOut.writePointer((uintptr_t)proxy);
 
-    if (freezeUseFlushEagerly()) {
-        if (!mIsProcessingPostWriteDerefs) {
-            if (status_t res = flushCommands(); res != OK) {
-                LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
-            }
+    if (!mIsProcessingPostWriteDerefs) {
+        if (status_t res = flushCommands(); res != OK) {
+            LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
         }
-        return NO_ERROR;
-    } else if (status_t res = flushCommands(); res != OK) {
-        LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
     }
-
     return NO_ERROR;
 }
 
@@ -1097,17 +1073,11 @@ status_t IPCThreadState::removeFrozenStateChangeCallback(int32_t handle, BpBinde
     mOut.writeInt32((int32_t)handle);
     mOut.writePointer((uintptr_t)proxy);
 
-    if (freezeUseFlushEagerly()) {
-        if (!mIsProcessingPostWriteDerefs) {
-            if (status_t res = flushCommands(); res != OK) {
-                LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
-            }
+    if (!mIsProcessingPostWriteDerefs) {
+        if (status_t res = flushCommands(); res != OK) {
+            LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
         }
-        return NO_ERROR;
-    } else if (status_t res = flushCommands(); res != OK) {
-        LOG_ALWAYS_FATAL("%s(%d): %s", __func__, handle, statusToString(res).c_str());
     }
-
     return NO_ERROR;
 }
 
@@ -1651,9 +1621,7 @@ status_t IPCThreadState::executeCommand(int32_t cmd)
    case BR_CLEAR_FREEZE_NOTIFICATION_DONE:
         {
             BpBinder* proxy = (BpBinder*)mIn.readPointer();
-            if (waitForFrozenListenerRemovalCompletion()) {
-                proxy->getPrivateAccessor().onFrozenStateChangeListenerRemoved();
-            }
+            proxy->getPrivateAccessor().onFrozenStateChangeListenerRemoved();
             proxy->getWeakRefs()->decWeak(proxy);
         }
         break;

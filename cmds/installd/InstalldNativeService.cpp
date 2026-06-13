@@ -4162,22 +4162,6 @@ binder::Status InstalldNativeService::reconcileSecondaryDexFile(
     return result ? ok() : error();
 }
 
-binder::Status InstalldNativeService::hashSecondaryDexFile(
-        const std::string& dexPath, const std::string& packageName, int32_t uid,
-        const std::optional<std::string>& volumeUuid, int32_t storageFlag,
-        std::vector<uint8_t>* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_UUID(volumeUuid);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(dexPath);
-
-    // mLock is not taken here since we will never modify the file system.
-    // If a file is modified just as we are reading it this may result in an
-    // anomalous hash, but that's ok.
-    bool result = android::installd::hash_secondary_dex_file(
-        dexPath, packageName, uid, volumeUuid, storageFlag, _aidl_return);
-    return result ? ok() : error();
-}
 /**
  * Returns true if ioctl feature (F2FS_IOC_FS{GET,SET}XATTR) is supported as
  * these were introduced in Linux 4.14, so kernel versions before that will fail

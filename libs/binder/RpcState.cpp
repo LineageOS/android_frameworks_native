@@ -80,13 +80,6 @@ static bool enableAncillaryFds(RpcSession::FileDescriptorTransportMode mode) {
 RpcState::RpcState() {}
 RpcState::~RpcState() {}
 
-sp<IBinder> RpcState::lookupAddress(uint64_t address) {
-    for (auto& [addr, node] : mNodeForAddress) {
-        if (addr == address) return node.sentRef;
-    }
-    return nullptr;
-}
-
 status_t RpcState::onBinderLeaving(RpcSession& session, const sp<IBinder>& binder,
                                    uint64_t* outAddress) {
     bool isRemote = binder->remoteBinder();
@@ -472,6 +465,10 @@ status_t RpcState::rpcRec(RpcSession::RpcConnection& connection, RpcSession& ses
 }
 
 bool RpcState::validateProtocolVersion(uint32_t version) {
+    if (version < RPC_WIRE_PROTOCOL_VERSION_MIN) {
+        ALOGE("Protocol version %u is too old (min=%u)", version, RPC_WIRE_PROTOCOL_VERSION_MIN);
+        return false;
+    }
     if (version == RPC_WIRE_PROTOCOL_VERSION_EXPERIMENTAL) {
 #if defined(__ANDROID__)
         char codename[PROPERTY_VALUE_MAX];
@@ -850,33 +847,27 @@ status_t RpcState::waitForReply(RpcSession::RpcConnection& connection, RpcSessio
     if (rpcReply.status != OK) return rpcReply.status;
 
     Span<const uint8_t> parcelSpan = {data.data(), data.size()};
-    Span<const uint32_t> objectTableSpan;
-    if (*session.mProtocolVersion >=
-        RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE) {
-        std::optional<Span<const uint8_t>> objectTableBytes =
-                parcelSpan.splitOff(rpcReply.parcelDataSize);
-        if (!objectTableBytes.has_value()) {
-            ALOGE("Parcel size larger than available bytes: %" PRId32 " vs %zu. Terminating!",
-                  rpcReply.parcelDataSize, parcelSpan.byteSize());
-            (void)session.shutdownAndWait(false);
-            return BAD_VALUE;
-        }
-        std::optional<Span<const uint32_t>> maybeSpan =
-                objectTableBytes->reinterpret<const uint32_t>();
-        if (!maybeSpan.has_value()) {
-            ALOGE("Bad object table size inferred from RpcWireReply. Saw bodySize=%" PRId32
-                  " sizeofHeader=%zu parcelSize=%" PRId32 " objectTableBytesSize=%zu. Terminating!",
-                  command.bodySize, rpcReplyWireSize, rpcReply.parcelDataSize,
-                  objectTableBytes->size);
-            (void)session.shutdownAndWait(false);
-            return BAD_VALUE;
-        }
-        objectTableSpan = *maybeSpan;
+    std::optional<Span<const uint8_t>> objectTableBytes =
+            parcelSpan.splitOff(rpcReply.parcelDataSize);
+    if (!objectTableBytes.has_value()) {
+        ALOGE("Parcel size larger than available bytes: %" PRId32 " vs %zu. Terminating!",
+              rpcReply.parcelDataSize, parcelSpan.byteSize());
+        (void)session.shutdownAndWait(false);
+        return BAD_VALUE;
+    }
+    std::optional<Span<const uint32_t>> objectTableSpan =
+            objectTableBytes->reinterpret<const uint32_t>();
+    if (!objectTableSpan.has_value()) {
+        ALOGE("Bad object table size inferred from RpcWireReply. Saw bodySize=%" PRId32
+              " sizeofHeader=%zu parcelSize=%" PRId32 " objectTableBytesSize=%zu. Terminating!",
+              command.bodySize, rpcReplyWireSize, rpcReply.parcelDataSize, objectTableBytes->size);
+        (void)session.shutdownAndWait(false);
+        return BAD_VALUE;
     }
 
     data.release();
     return reply->rpcSetDataReference(session, parcelSpan.data, parcelSpan.size,
-                                      objectTableSpan.data, objectTableSpan.size,
+                                      objectTableSpan->data, objectTableSpan->size,
                                       std::move(ancillaryFds), cleanup_reply_data);
 }
 
@@ -1154,29 +1145,23 @@ processTransactInternalTailCall:
         Span<const uint8_t> parcelSpan = {transaction->data,
                                           transactionData.size() -
                                                   offsetof(RpcWireTransaction, data)};
-        Span<const uint32_t> objectTableSpan;
-        if (*session.mProtocolVersion >=
-            RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE) {
-            std::optional<Span<const uint8_t>> objectTableBytes =
-                    parcelSpan.splitOff(transaction->parcelDataSize);
-            if (!objectTableBytes.has_value()) {
-                ALOGE("Parcel size (%" PRId32 ") greater than available bytes (%zu). Terminating!",
-                      transaction->parcelDataSize, parcelSpan.byteSize());
-                (void)session.shutdownAndWait(false);
-                return BAD_VALUE;
-            }
-            std::optional<Span<const uint32_t>> maybeSpan =
-                    objectTableBytes->reinterpret<const uint32_t>();
-            if (!maybeSpan.has_value()) {
-                ALOGE("Bad object table size inferred from RpcWireTransaction. Saw bodySize=%zu "
-                      "sizeofHeader=%zu parcelSize=%" PRId32
-                      " objectTableBytesSize=%zu. Terminating!",
-                      transactionData.size(), sizeof(RpcWireTransaction),
-                      transaction->parcelDataSize, objectTableBytes->size);
-                (void)session.shutdownAndWait(false);
-                return BAD_VALUE;
-            }
-            objectTableSpan = *maybeSpan;
+        std::optional<Span<const uint8_t>> objectTableBytes =
+                parcelSpan.splitOff(transaction->parcelDataSize);
+        if (!objectTableBytes.has_value()) {
+            ALOGE("Parcel size (%" PRId32 ") greater than available bytes (%zu). Terminating!",
+                  transaction->parcelDataSize, parcelSpan.byteSize());
+            (void)session.shutdownAndWait(false);
+            return BAD_VALUE;
+        }
+        std::optional<Span<const uint32_t>> objectTableSpan =
+                objectTableBytes->reinterpret<const uint32_t>();
+        if (!objectTableSpan.has_value()) {
+            ALOGE("Bad object table size inferred from RpcWireTransaction. Saw bodySize=%zu "
+                  "sizeofHeader=%zu parcelSize=%" PRId32 " objectTableBytesSize=%zu. Terminating!",
+                  transactionData.size(), sizeof(RpcWireTransaction), transaction->parcelDataSize,
+                  objectTableBytes->size);
+            (void)session.shutdownAndWait(false);
+            return BAD_VALUE;
         }
 
         Parcel data;
@@ -1186,7 +1171,7 @@ processTransactInternalTailCall:
 
         replyStatus =
                 data.rpcSetDataReference(session, parcelSpan.data, parcelSpan.size,
-                                         objectTableSpan.data, objectTableSpan.size,
+                                         objectTableSpan->data, objectTableSpan->size,
                                          std::move(ancillaryFds), do_nothing_to_transact_data);
         // Reset to avoid spurious use-after-move warning from clang-tidy.
         ancillaryFds = std::remove_reference<decltype(ancillaryFds)>::type();
@@ -1480,17 +1465,6 @@ status_t RpcState::validateParcel(RpcSession& session, const Parcel& parcel,
     if (rpcFields->mSession != &session) {
         *errorMsg = "Parcel's session doesn't match";
         return BAD_TYPE;
-    }
-
-    uint32_t protocolVersion = *session.mProtocolVersion;
-    if (protocolVersion < RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE &&
-        !rpcFields->mObjectPositions.empty()) {
-        *errorMsg = "Parcel has attached objects but the session's protocol version ";
-        errorMsg->append(std::to_string(protocolVersion));
-        errorMsg->append(" is too old, must be at least ");
-        errorMsg->append(
-                std::to_string(RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_FEATURE_EXPLICIT_PARCEL_SIZE));
-        return BAD_VALUE;
     }
 
     if (rpcFields->mImpl && !rpcFields->mImpl->mFds.empty()) {

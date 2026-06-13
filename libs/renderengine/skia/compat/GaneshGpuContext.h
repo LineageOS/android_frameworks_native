@@ -32,7 +32,8 @@ public:
     std::unique_ptr<SkiaBackendTexture> makeBackendTexture(AHardwareBuffer* buffer,
                                                            bool isOutputBuffer) override;
 
-    sk_sp<SkSurface> createRenderTarget(SkImageInfo imageInfo) override;
+    sk_sp<SkSurface> createRenderTarget(SkImageInfo imageInfo, const SkSurfaceProps* props,
+                                        const char* label) override;
 
     constexpr RenderEngine::SkiaBackend getBackend_onlyUseForCriticalWorkarounds() const override {
         return RenderEngine::SkiaBackend::Ganesh;

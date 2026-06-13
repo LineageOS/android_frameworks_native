@@ -1,0 +1,62 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto2";
+
+package android.surfaceflinger.layertracegenerator;
+
+option optimize_for = LITE_RUNTIME;
+
+import "frameworks/native/tracing/winscope/surfaceflinger_layers.proto";
+import "frameworks/native/tracing/winscope/surfaceflinger_transactions.proto";
+
+message ClockSnapshot {
+  enum BuiltinClock {
+    BUILTIN_CLOCK_UNKNOWN = 0;
+    BUILTIN_CLOCK_REALTIME = 1;
+    BUILTIN_CLOCK_REALTIME_COARSE = 2;
+    BUILTIN_CLOCK_MONOTONIC = 3;
+    BUILTIN_CLOCK_MONOTONIC_COARSE = 4;
+    BUILTIN_CLOCK_MONOTONIC_RAW = 5;
+    BUILTIN_CLOCK_BOOTTIME = 6;
+    BUILTIN_CLOCK_TSC = 9;
+    BUILTIN_CLOCK_PERF = 10;
+    BUILTIN_CLOCK_TRACE_FILE = 11;
+    BUILTIN_CLOCK_MAX_ID = 63;
+  }
+
+  message Clock {
+    optional uint32 clock_id = 1;
+    optional uint64 timestamp = 2;
+  }
+  repeated Clock clocks = 1;
+  optional BuiltinClock primary_trace_clock = 2;
+}
+
+// Mirrors enough of the perfetto TracePacket proto to allow parsing TransactionTraceEntry
+// and LayersSnapshotProto.
+message TracePacket {
+  optional ClockSnapshot clock_snapshot = 6;
+  optional uint64 timestamp = 8;
+  optional uint32 trusted_packet_sequence_id = 10;
+  optional uint32 timestamp_clock_id = 58;
+  optional com.android.internal.LayersSnapshotProto surfaceflinger_layers_snapshot = 93;
+  optional com.android.internal.TransactionTraceEntry surfaceflinger_transactions = 94;
+}
+
+message Trace {
+  repeated TracePacket packet = 1;
+}
