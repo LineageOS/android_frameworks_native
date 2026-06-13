@@ -269,6 +269,7 @@ status_t Parcel::flattenBinder(const sp<IBinder>& binder) {
                                                                 rpcFields->mObjectPositions.end(),
                                                                 dataPos),
                                                dataPos);
+            rpcFields->maybeMakeImpl().mBinders.emplace(dataPos, binder);
         } else {
             status_t status = writeInt32(RpcFields::TYPE_BINDER_NULL); // null
             if (status != OK) return status;
@@ -410,9 +411,9 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
                 return BAD_VALUE;
             }
 
-            auto& acquiredEnteringBinders = rpcFields->maybeMakeImpl().mAcquiredEnteringBinders;
-            auto it = acquiredEnteringBinders.find(objectPos);
-            if (it != acquiredEnteringBinders.end()) {
+            auto& binders = rpcFields->maybeMakeImpl().mBinders;
+            auto it = binders.find(objectPos);
+            if (it != binders.end()) {
                 binder = it->second;
                 LOG_ALWAYS_FATAL_IF(binder == nullptr);
             }
@@ -421,11 +422,8 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
             if (status_t status = readRpcBinderAddress(&addr); status != OK) return status;
 
             if (binder == nullptr) {
-                binder = rpcFields->mSession->state()->lookupAddress(addr);
-                if (binder == nullptr) {
-                    ALOGE("Failed to lookup binder with address %" PRIu64, addr);
-                    return BAD_VALUE;
-                }
+                ALOGE("Invalid binder with address %" PRIu64, addr);
+                return BAD_VALUE;
             }
         }
 
@@ -760,14 +758,15 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
                 if (objectType == RpcFields::TYPE_BINDER) {
                     uint64_t addr = 0;
                     if (status_t status = readRpcBinderAddress(&addr); status != OK) return status;
-                    sp<IBinder> binder = rpcFields->mSession->state()->lookupAddress(addr);
-                    if (binder == nullptr) {
-                        ALOGE("Invalid state could not find address: %" PRIu64
-                              ". Terminating!" PRIu64,
-                              addr);
-                        (void)rpcFields->mSession->shutdownAndWait(false);
+
+                    auto& otherBinders = otherRpcFields->maybeMakeImpl().mBinders;
+                    auto it = otherBinders.find(objPos);
+                    if (it == otherBinders.end()) {
+                        ALOGE("Invalid binder with address %" PRIu64, addr);
                         return BAD_VALUE;
                     }
+                    sp<IBinder> binder = it->second;
+                    LOG_ALWAYS_FATAL_IF(binder == nullptr);
 
                     uint64_t leavingAddress;
                     if (status_t status =
@@ -784,6 +783,8 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
                         (void)rpcFields->mSession->shutdownAndWait(false);
                         return BAD_VALUE;
                     }
+
+                    rpcFields->maybeMakeImpl().mBinders.emplace(newDataPos, std::move(binder));
 
                     continue;
                 }
@@ -3162,7 +3163,7 @@ status_t Parcel::rpcSetDataReference(
                 return status;
             }
 
-            rpcFields->maybeMakeImpl().mAcquiredEnteringBinders.emplace(pos, std::move(binder));
+            rpcFields->maybeMakeImpl().mBinders.emplace(pos, std::move(binder));
         } else {
             ALOGE("Unrecognized object type: %" PRId32 ". Terminating.", objectType);
             (void)session.shutdownAndWait(false);
@@ -3667,6 +3668,7 @@ status_t Parcel::truncateRpcObjects(size_t newObjectsSize) {
         rpcFields->mObjectPositions.clear();
         if (rpcFields->mImpl) {
             rpcFields->mImpl->mFds.clear();
+            rpcFields->mImpl->mBinders.clear();
         }
         return OK;
     }
@@ -3689,6 +3691,9 @@ status_t Parcel::truncateRpcObjects(size_t newObjectsSize) {
             }
             // In practice, this always removes the last element.
             rpcFields->mImpl->mFds.erase(rpcFields->mImpl->mFds.begin() + fdIndex);
+        }
+        if (objectType == RpcFields::TYPE_BINDER && rpcFields->mImpl) {
+            rpcFields->mImpl->mBinders.erase(pos);
         }
         rpcFields->mObjectPositions.pop_back();
     }
