@@ -1664,8 +1664,12 @@ bool IPCThreadState::logPccTransaction(BBinder* binder, uint32_t code, uid_t cal
         return false;
     }
     // Do not log PCC -> PCC transactions.
-    if (callingUid >= AID_PCC_COMPONENT_PROCESS_START
-        && callingUid <= AID_PCC_COMPONENT_PROCESS_END) {
+    uid_t myUid = getuid();
+    bool isSenderPcc = (callingUid >= AID_PCC_COMPONENT_PROCESS_START
+                        && callingUid <= AID_PCC_COMPONENT_PROCESS_END);
+    bool isReceiverPcc = (myUid >= AID_PCC_COMPONENT_PROCESS_START
+                          && myUid <= AID_PCC_COMPONENT_PROCESS_END);
+    if (isSenderPcc && isReceiverPcc) {
         return false;
     }
 
