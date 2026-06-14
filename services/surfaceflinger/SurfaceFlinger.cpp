@@ -9442,30 +9442,27 @@ status_t SurfaceFlinger::setSmallAreaDetectionThreshold(int32_t appId, float thr
 void SurfaceFlinger::enableRefreshRateOverlay(bool enable) {
     bool setByHwc = getHwComposer().hasCapability(Capability::REFRESH_RATE_CHANGED_CALLBACK_DEBUG);
     for (const auto& [displayId, physical] : mPhysicalDisplays) {
-        if (physical.snapshot().connectionType() == ui::DisplayConnectionType::Internal ||
-            FlagManager::getInstance().refresh_rate_overlay_on_external_display()) {
-            if (const auto display = getDisplayDeviceLocked(displayId)) {
-                const auto enableOverlay = [&](bool setByHwc) FTL_FAKE_GUARD(kMainThreadContext) {
-                    const auto activeMode = mDisplayModeController.getActiveMode(displayId);
-                    const Fps refreshRate = activeMode->modePtr->getVsyncRate();
-                    const Fps renderFps = activeMode->fps;
+        if (const auto display = getDisplayDeviceLocked(displayId)) {
+            const auto enableOverlay = [&](bool setByHwc) FTL_FAKE_GUARD(kMainThreadContext) {
+                const auto activeMode = mDisplayModeController.getActiveMode(displayId);
+                const Fps refreshRate = activeMode->modePtr->getVsyncRate();
+                const Fps renderFps = activeMode->fps;
 
-                    display->enableRefreshRateOverlay(enable, setByHwc, refreshRate, renderFps,
-                                                      mRefreshRateOverlaySpinner,
-                                                      mRefreshRateOverlayRenderRate,
-                                                      mRefreshRateOverlayShowInMiddle);
-                };
+                display->enableRefreshRateOverlay(enable, setByHwc, refreshRate, renderFps,
+                                                  mRefreshRateOverlaySpinner,
+                                                  mRefreshRateOverlayRenderRate,
+                                                  mRefreshRateOverlayShowInMiddle);
+            };
 
-                enableOverlay(setByHwc);
-                if (setByHwc) {
-                    const auto status =
-                            getHwComposer().setRefreshRateChangedCallbackDebugEnabled(displayId,
-                                                                                      enable);
-                    if (status != NO_ERROR) {
-                        ALOGE("Error %s refresh rate changed callback debug",
-                              enable ? "enabling" : "disabling");
-                        enableOverlay(/*setByHwc*/ false);
-                    }
+            enableOverlay(setByHwc);
+            if (setByHwc) {
+                const auto status =
+                        getHwComposer().setRefreshRateChangedCallbackDebugEnabled(displayId,
+                                                                                  enable);
+                if (status != NO_ERROR) {
+                    ALOGE("Error %s refresh rate changed callback debug",
+                          enable ? "enabling" : "disabling");
+                    enableOverlay(/*setByHwc*/ false);
                 }
             }
         }

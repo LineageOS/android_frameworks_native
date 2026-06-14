@@ -88,7 +88,6 @@ public:
     bool optimize_signaled_fence() const;
     bool re_powered_off_displays_inform_cache_budgets() const;
     bool readback_screenshot() const;
-    bool refresh_rate_overlay_on_external_display() const;
     bool renderengine_gpu_stats_desktop_rollout() const;
     bool renderengine_track_vulkan_gpu_memory() const;
     bool rounded_corner_opaque_optimization() const;
@@ -123,7 +122,6 @@ public:
     bool parse_edid_version_and_input_type_v2() const;
     bool protected_if_client() const;
     bool renderable_buffer_usage() const;
-    bool shader_disk_cache() const;
     bool small_blur_region_improvements() const;
     bool skip_invisible_windows_in_input() const;
     bool synced_resolution_switch() const;

@@ -330,11 +330,7 @@ void SkiaRenderEngine::SkSLCacheMonitor::store(const SkData& key, const SkData& 
 }
 
 int SkiaRenderEngine::reportShadersCompiled() {
-    if (FlagManager::getInstance().shader_disk_cache()) {
-        return ShaderCache::get(this->backend()).totalShadersCompiled();
-    } else {
-        return mSkSLCacheMonitor.totalShadersCompiled();
-    }
+    return ShaderCache::get(this->backend()).totalShadersCompiled();
 }
 
 void SkiaRenderEngine::setEnableTracing(bool tracingEnabled) {
@@ -528,16 +524,12 @@ static bool needsToneMapping(ui::Dataspace sourceDataspace, ui::Dataspace destin
 
 GrContextOptions::PersistentCache& SkiaRenderEngine::ganeshPersistentCache(const void* identity,
                                                                            ssize_t size) {
-    if (FlagManager::getInstance().shader_disk_cache()) {
-        auto& cache = ShaderCache::get(renderengine::RenderEngine::SkiaBackend::Ganesh);
-        if (!mInitializedGaneshDiskCache) {
-            cache.initShaderDiskCache(identity, size);
-            mInitializedGaneshDiskCache = true;
-        }
-        return cache;
-    } else {
-        return mSkSLCacheMonitor;
+    auto& cache = ShaderCache::get(renderengine::RenderEngine::SkiaBackend::Ganesh);
+    if (!mInitializedGaneshDiskCache) {
+        cache.initShaderDiskCache(identity, size);
+        mInitializedGaneshDiskCache = true;
     }
+    return cache;
 }
 
 void SkiaRenderEngine::ensureContextsCreated() {
@@ -2015,12 +2007,7 @@ void SkiaRenderEngine::dump(std::string& result) {
     StringAppendF(&result, "RenderEngine supports protected context: %d\n",
                   supportsProtectedContent());
     StringAppendF(&result, "RenderEngine is in protected context: %d\n", mInProtectedContext);
-    int shadersCachedSinceLastCall = 0;
-    if (FlagManager::getInstance().shader_disk_cache()) {
-        shadersCachedSinceLastCall = ShaderCache::get(this->backend()).shadersCachedSinceLastCall();
-    } else {
-        shadersCachedSinceLastCall = mSkSLCacheMonitor.shadersCachedSinceLastCall();
-    }
+    int shadersCachedSinceLastCall = ShaderCache::get(this->backend()).shadersCachedSinceLastCall();
     StringAppendF(&result, "RenderEngine shaders cached since last dump/primeCache: %d\n",
                   shadersCachedSinceLastCall);
 

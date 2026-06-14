@@ -3484,9 +3484,6 @@ status_t SurfaceComposerClient::removeActivePictureListener(
 
 sp<IBinder> SurfaceComposerClient::registerShader(const std::string& uniqueShaderName,
                                                   const std::string& shaderString) {
-    if (!com_android_graphics_libgui_flags_composition_shaders()) {
-        return nullptr;
-    }
     sp<IBinder> token = sp<BBinder>::make();
     binder::Status status =
             ComposerServiceAIDL::getComposerService()->registerShader(token, uniqueShaderName,

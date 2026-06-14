@@ -143,15 +143,7 @@ flag {
   }
 }
 
-flag {
-  name: "composition_shaders"
-  namespace: "core_graphics"
-  description: "Enable composition shaders"
-  bug: "321775340"
-  metadata {
-      purpose: PURPOSE_BUGFIX
-  }
-}
+
 
 flag {
   name: "wb_aaos"

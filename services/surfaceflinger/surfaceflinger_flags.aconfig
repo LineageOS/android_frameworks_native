@@ -21,15 +21,6 @@ flag {
   is_fixed_read_only: true
 }
 
-# This file is locked and should not be changed. Use surfaceflinger_flags_new.aconfig
-
-flag {
-  name: "refresh_rate_overlay_on_external_display"
-  namespace: "core_graphics"
-  description: "enable refresh rate indicator on the external display"
-  bug: "301647974"
-}
-
 # This flag is broken.
 # See alternative one: cache_when_source_crop_layer_only_moved
 # flag {
