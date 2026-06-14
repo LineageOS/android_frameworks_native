@@ -31,9 +31,9 @@ namespace {
 constexpr size_t kMaxBytesName = 1024;
 
 // Avoiding pulling in ICU here.
-status_t writeUtf8AsUtf16WithTruncation(Parcel* parcel, const std::string& str, size_t max_bytes) {
+std::string getTruncatedString(const std::string& str, size_t max_bytes) {
     if (str.size() <= max_bytes) {
-        return parcel->writeUtf8AsUtf16(str);
+        return str;
     }
     std::string truncated;
     truncated.reserve(max_bytes);
@@ -45,7 +45,7 @@ status_t writeUtf8AsUtf16WithTruncation(Parcel* parcel, const std::string& str, 
     }
     truncated.append(str.substr(0, truncated_length));
     truncated.append(kTail);
-    return parcel->writeUtf8AsUtf16(truncated);
+    return truncated;
 }
 
 std::ostream& operator<<(std::ostream& out, const sp<IBinder>& binder) {
@@ -163,11 +163,14 @@ status_t WindowInfo::writeToParcel(android::Parcel* parcel) const {
     static_assert(sizeof(ownerPid.val()) == 4u);
     static_assert(sizeof(ownerUid.val()) == 4u);
 
+    InputApplicationInfo safeAppInfo = applicationInfo;
+    safeAppInfo.name = getTruncatedString(safeAppInfo.name, kMaxBytesName);
+
     // clang-format off
     status_t status = parcel->writeStrongBinder(token) ?:
         parcel->writeInt64(dispatchingTimeout.count()) ?:
         parcel->writeInt32(id) ?:
-        writeUtf8AsUtf16WithTruncation(parcel, name, kMaxBytesName) ?:
+        parcel->writeUtf8AsUtf16(getTruncatedString(name, kMaxBytesName)) ?:
         parcel->writeInt32(layoutParamsFlags.get()) ?:
         parcel->writeInt32(
                 static_cast<std::underlying_type_t<WindowInfo::Type>>(layoutParamsType)) ?:
@@ -181,10 +184,10 @@ status_t WindowInfo::writeToParcel(android::Parcel* parcel) const {
         parcel->writeInt32(static_cast<int32_t>(touchOcclusionMode)) ?:
         parcel->writeInt32(ownerPid.val()) ?:
         parcel->writeInt32(ownerUid.val()) ?:
-        parcel->writeUtf8AsUtf16(packageName) ?:
+        parcel->writeUtf8AsUtf16(getTruncatedString(packageName, kMaxBytesName)) ?:
         parcel->writeInt32(inputConfig.get()) ?:
         parcel->writeInt32(displayId.val()) ?:
-        applicationInfo.writeToParcel(parcel) ?:
+        safeAppInfo.writeToParcel(parcel) ?:
         parcel->write(touchableRegion) ?:
         parcel->writeBool(replaceTouchableRegionWithCrop) ?:
         parcel->writeStrongBinder(touchableRegionCropHandle.promote()) ?:
