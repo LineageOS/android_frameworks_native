@@ -101,7 +101,14 @@ namespace android {
     base::ScopedLockAssertion assumeLocked(mutex);
 
 void BLASTBufferItemConsumer::onDisconnect() {
-    Mutex::Autolock lock(mMutex);
+    {
+        Mutex::Autolock lock(mMutex);
+        onDisconnectLocked();
+    }
+    BufferItemConsumer::onDisconnect();
+}
+
+void BLASTBufferItemConsumer::onDisconnectLocked() {
     mPreviouslyConnected = mCurrentlyConnected;
     mCurrentlyConnected = false;
     if (mPreviouslyConnected) {
