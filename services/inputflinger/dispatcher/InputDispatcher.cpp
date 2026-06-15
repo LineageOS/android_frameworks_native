@@ -6798,7 +6798,7 @@ InputDispatcher::DispatcherTouchState::pilferPointers(
         return Error(BAD_VALUE);
     }
 
-    auto [state, window, displayId] = touchStateWindowAndDisplay.value();
+    auto [state, window, topologyDisplayId] = touchStateWindowAndDisplay.value();
 
     std::set<int32_t> deviceIds = window.getTouchingDeviceIds();
     if (deviceIds.empty()) {
@@ -6824,7 +6824,8 @@ InputDispatcher::DispatcherTouchState::pilferPointers(
             }
             cancellations.emplace_back(CancellationOptions::Mode::CANCEL_POINTER_EVENTS,
                                        "input channel stole pointer stream", w.windowHandle,
-                                       deviceId, displayId, pointerIds, traceTracker);
+                                       deviceId, w.windowHandle->getInfo()->displayId, pointerIds,
+                                       traceTracker);
             canceledWindows += canceledWindows.empty() ? "[" : ", ";
             canceledWindows += w.windowHandle->getName();
         }
