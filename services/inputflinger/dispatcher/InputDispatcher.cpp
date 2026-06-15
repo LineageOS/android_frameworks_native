@@ -698,54 +698,57 @@ std::vector<TouchedWindow> getHoveringWindowsLocked(const TouchState* oldState,
     // We should consider all hovering pointers here. But for now, just use the first one
     const PointerProperties& pointer = entry.pointerProperties[0];
 
-    std::set<sp<WindowInfoHandle>> oldWindows;
-    if (oldState != nullptr) {
-        oldWindows = oldState->getWindowsWithHoveringPointer(entry.deviceId, pointer.id);
-    }
-
-    std::set<sp<WindowInfoHandle>> newWindows =
-            newTouchState.getWindowsWithHoveringPointer(entry.deviceId, pointer.id);
-
     // If the pointer is no longer in the new window set, send HOVER_EXIT.
-    for (const sp<WindowInfoHandle>& oldWindow : oldWindows) {
-        if (newWindows.find(oldWindow) == newWindows.end()) {
-            TouchedWindow touchedWindow;
-            touchedWindow.windowHandle = oldWindow;
-            touchedWindow.dispatchMode = InputTarget::DispatchMode::HOVER_EXIT;
-            out.push_back(touchedWindow);
-        }
+    if (oldState != nullptr) {
+        oldState->forEachHoveringWindow(
+                entry.deviceId, pointer.id, [&](const TouchedWindow& oldWindow) {
+                    const bool isStillHovering =
+                            newTouchState.hasHoveringPointer(oldWindow.windowHandle, entry.deviceId,
+                                                             pointer.id);
+                    if (!isStillHovering) {
+                        TouchedWindow touchedWindow;
+                        touchedWindow.windowHandle = oldWindow.windowHandle;
+                        touchedWindow.dispatchMode = InputTarget::DispatchMode::HOVER_EXIT;
+                        out.push_back(touchedWindow);
+                    }
+                });
     }
 
-    for (const sp<WindowInfoHandle>& newWindow : newWindows) {
-        TouchedWindow touchedWindow;
-        touchedWindow.windowHandle = newWindow;
-        if (oldWindows.find(newWindow) == oldWindows.end()) {
-            // Any windows that have this pointer now, and didn't have it before, should get
-            // HOVER_ENTER
-            touchedWindow.dispatchMode = InputTarget::DispatchMode::HOVER_ENTER;
-        } else {
-            // This pointer was already sent to the window. Use ACTION_HOVER_MOVE.
-            if (CC_UNLIKELY(maskedAction != AMOTION_EVENT_ACTION_HOVER_MOVE)) {
-                android::base::LogSeverity severity = android::base::LogSeverity::FATAL;
-                if (!input_flags::a11y_crash_on_inconsistent_event_stream() &&
-                    entry.flags.test(MotionFlag::IS_ACCESSIBILITY_EVENT)) {
-                    // The Accessibility injected touch exploration event stream
-                    // has known inconsistencies, so log ERROR instead of
-                    // crashing the device with FATAL.
-                    severity = android::base::LogSeverity::ERROR;
+    newTouchState
+            .forEachHoveringWindow(entry.deviceId, pointer.id, [&](const TouchedWindow& newWindow) {
+                const bool wasHovering = oldState != nullptr &&
+                        oldState->hasHoveringPointer(newWindow.windowHandle, entry.deviceId,
+                                                     pointer.id);
+                TouchedWindow touchedWindow;
+                touchedWindow.windowHandle = newWindow.windowHandle;
+                if (!wasHovering) {
+                    // Any windows that have this pointer now, and didn't have it before, should get
+                    // HOVER_ENTER
+                    touchedWindow.dispatchMode = InputTarget::DispatchMode::HOVER_ENTER;
+                } else {
+                    // This pointer was already sent to the window. Use ACTION_HOVER_MOVE.
+                    if (CC_UNLIKELY(maskedAction != AMOTION_EVENT_ACTION_HOVER_MOVE)) {
+                        android::base::LogSeverity severity = android::base::LogSeverity::FATAL;
+                        if (!input_flags::a11y_crash_on_inconsistent_event_stream() &&
+                            entry.flags.test(MotionFlag::IS_ACCESSIBILITY_EVENT)) {
+                            // The Accessibility injected touch exploration event stream
+                            // has known inconsistencies, so log ERROR instead of
+                            // crashing the device with FATAL.
+                            severity = android::base::LogSeverity::ERROR;
+                        }
+                        dump();
+                        LOG(severity) << "Expected ACTION_HOVER_MOVE instead of "
+                                      << entry.getDescription();
+                    }
+                    touchedWindow.dispatchMode = InputTarget::DispatchMode::AS_IS;
                 }
-                dump();
-                LOG(severity) << "Expected ACTION_HOVER_MOVE instead of " << entry.getDescription();
-            }
-            touchedWindow.dispatchMode = InputTarget::DispatchMode::AS_IS;
-        }
-        const auto [x, y] = resolveTouchedPosition(entry);
-        touchedWindow.addHoveringPointer(entry.deviceId, pointer, x, y);
-        if (canReceiveForegroundTouches(*newWindow->getInfo())) {
-            touchedWindow.targetFlags |= InputTarget::Flags::FOREGROUND;
-        }
-        out.push_back(touchedWindow);
-    }
+                const auto [x, y] = resolveTouchedPosition(entry);
+                touchedWindow.addHoveringPointer(entry.deviceId, pointer, x, y);
+                if (canReceiveForegroundTouches(*newWindow.windowHandle->getInfo())) {
+                    touchedWindow.targetFlags |= InputTarget::Flags::FOREGROUND;
+                }
+                out.push_back(touchedWindow);
+            });
     return out;
 }
 
@@ -2883,7 +2886,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
         if (maskedAction == AMOTION_EVENT_ACTION_HOVER_EXIT) {
             const int32_t pointerId = entry.pointerProperties[0].id;
             if (oldState == nullptr ||
-                oldState->getWindowsWithHoveringPointer(entry.deviceId, pointerId).empty()) {
+                !oldState->hasAnyWindowWithHoveringPointer(entry.deviceId, pointerId)) {
                 LOG(INFO) << "Dropping event because the hovering pointer is not in any windows in "
                              "display "
                           << displayId << ": " << entry.getDescription();
