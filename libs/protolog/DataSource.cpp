@@ -393,6 +393,14 @@ InternResult IncrementalState::internString(std::string_view str) {
     return {id, is_new};
 }
 
+InternResult IncrementalState::internStacktrace(std::string_view str) {
+    auto [id, is_new] = stacktrace_intern_table.getOrEmplace(str, next_stacktrace_id);
+    if (is_new) {
+        next_stacktrace_id++;
+    }
+    return {id, is_new};
+}
+
 } // namespace datasource
 
 void SetThreadLocalTestDataSourceActive(bool active) {
