@@ -311,6 +311,22 @@ binder::Status BLASTBufferQueue::clearRemote(const gui::BLASTBufferQueueState& s
     return binder::Status::ok();
 }
 
+binder::Status BLASTBufferQueue::getSurfaceForPixelCopy(android::view::Surface* outSurface) {
+    return forwardOrExecute(
+            [&](const sp<gui::IBLASTBufferQueue>& remote) {
+                return remote->getSurfaceForPixelCopy(outSurface);
+            },
+            [&]() REQUIRES(mMutex) {
+                sp<Surface> localSurface =
+                        getSurfaceLocked(false /* includeSurfaceControlHandle */);
+                if (localSurface == nullptr) {
+                    return binder::Status::fromExceptionCode(binder::Status::EX_NULL_POINTER);
+                }
+                *outSurface = android::view::Surface::fromSurface(localSurface);
+                return binder::Status::ok();
+            });
+}
+
 status_t BLASTBufferQueue::setAsRemoteFor(const sp<gui::IBLASTBufferQueue>& host) {
     std::lock_guard _lock{mMutex};
     if (host != nullptr) {
@@ -1359,10 +1375,9 @@ void BLASTBufferQueue::setSidebandStream(const sp<NativeHandle>& stream) {
     t.setSidebandStream(mState.surfaceControl, stream).apply();
 }
 
-sp<Surface> BLASTBufferQueue::getSurface(
+sp<Surface> BLASTBufferQueue::getSurfaceLocked(
         bool includeSurfaceControlHandle,
         std::optional<IGraphicBufferProducer::SurfaceConfig>&& surfaceConfig) {
-    std::lock_guard _lock{mMutex};
     sp<IBinder> scHandle = nullptr;
     if (includeSurfaceControlHandle && mState.surfaceControl) {
         scHandle = mState.surfaceControl->getHandle();
@@ -1370,6 +1385,13 @@ sp<Surface> BLASTBufferQueue::getSurface(
 
     return sp<BBQSurface>::make(mProducer, true, scHandle, std::move(surfaceConfig),
                                 sp<BLASTBufferQueue>::fromExisting(this));
+}
+
+sp<Surface> BLASTBufferQueue::getSurface(
+        bool includeSurfaceControlHandle,
+        std::optional<IGraphicBufferProducer::SurfaceConfig>&& surfaceConfig) {
+    std::lock_guard _lock{mMutex};
+    return getSurfaceLocked(includeSurfaceControlHandle, std::move(surfaceConfig));
 }
 
 void BLASTBufferQueue::mergeWithNextTransactionLocked(SurfaceComposerClient::Transaction* t,

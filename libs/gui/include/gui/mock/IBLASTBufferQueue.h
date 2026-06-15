@@ -42,6 +42,7 @@ public:
                 (const sp<IBLASTBufferQueue>& remoteBBQ, BLASTBufferQueueState* outState),
                 (override));
     MOCK_METHOD(binder::Status, clearRemote, (const BLASTBufferQueueState& state), (override));
+    MOCK_METHOD(binder::Status, getSurfaceForPixelCopy, (view::Surface* outSurface), (override));
 
     sp<IInterface> queryLocalInterface(const String16& /*descriptor*/) override {
         return mIsLocal ? this : nullptr;

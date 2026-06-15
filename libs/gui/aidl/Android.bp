@@ -59,6 +59,7 @@ aidl_interface {
         "frameworks/native/libs/gui/aidl",
     ],
     headers: [
+        "framework_native_aidl_gui_aidl",
         "libgui_aidl_hdrs",
         "libgui_aidl_private",
         "libgui_extra_unstructured_aidl_hdrs",
@@ -68,6 +69,7 @@ aidl_interface {
             enabled: true,
             additional_rustlibs: [
                 "libgui_aidl_types_rs",
+                "libnativewindow_rs",
             ],
         },
         java: {
