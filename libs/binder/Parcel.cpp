@@ -397,13 +397,12 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
     if (const auto* rpcFields = maybeRpcFields()) {
         const size_t objectPos = mDataPos;
 
-        // see TYPE_BINDER/TYPE_BINDER_NULL
-        int32_t isPresent = 0;
-        if (status_t status = readRpcObjectType(&isPresent); status != OK) return status;
+        int32_t objectType = 0;
+        if (status_t status = readRpcObjectType(&objectType); status != OK) return status;
 
         sp<IBinder> binder;
 
-        if (isPresent & 1) {
+        if (objectType == RpcFields::TYPE_BINDER) {
             // In the success case, we'll find the binder in mBinders, then we
             // just need to consume the address to move the cursor forward. The
             // presence of an entry in mBinders implies the object position is
@@ -433,6 +432,8 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
 
             binder = it->second;
             LOG_ALWAYS_FATAL_IF(binder == nullptr);
+        } else if (objectType != RpcFields::TYPE_BINDER_NULL) {
+            return BAD_TYPE;
         }
 
         return finishUnflattenBinder(binder, out);
