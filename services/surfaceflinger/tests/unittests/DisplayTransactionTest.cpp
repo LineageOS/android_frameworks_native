@@ -17,6 +17,7 @@
 #undef LOG_TAG
 #define LOG_TAG "LibSurfaceFlingerUnittests"
 
+#include "BackgroundExecutor.h"
 #include "DisplayTransactionTestHelpers.h"
 
 namespace android {
@@ -50,6 +51,7 @@ DisplayTransactionTest::~DisplayTransactionTest() {
     const ::testing::TestInfo* const test_info =
             ::testing::UnitTest::GetInstance()->current_test_info();
     ALOGD("**** Tearing down after %s.%s\n", test_info->test_case_name(), test_info->name());
+    BackgroundExecutor::getInstance().flushQueue();
     mFlinger.resetScheduler(nullptr);
 }
 
