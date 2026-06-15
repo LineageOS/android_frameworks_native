@@ -173,6 +173,19 @@ public:
         mFlinger->mPowerAdvisor = std::move(powerAdvisor);
     }
 
+    void setupPowerIdleTimer() {
+        struct PowerIdleTimerHandler : MessageHandler {
+            SurfaceFlinger* mFlinger;
+            PowerIdleTimerHandler(SurfaceFlinger* flinger) : mFlinger(flinger) {}
+            void handleMessage(const Message&) override {
+                ftl::FakeGuard guard(kMainThreadContext);
+                mFlinger->mPowerAdvisor->onIdleTimeout();
+                mFlinger->disableExpensiveRendering();
+            }
+        };
+        mFlinger->mPowerIdleTimerHandler = sp<PowerIdleTimerHandler>::make(mFlinger.get());
+    }
+
     void setupTimeStats(const std::shared_ptr<TimeStats>& timeStats) {
         mFlinger->mCompositionEngine->setTimeStats(timeStats);
     }
@@ -676,6 +689,9 @@ public:
      * Read-write access to private data to set up preconditions and assert
      * post-conditions.
      */
+
+    auto& mutableIdleTimerActive() { return mFlinger->mIdleTimerActive; }
+    auto& mutablePowerIdleTimerHandler() { return mFlinger->mPowerIdleTimerHandler; }
 
     const auto& displays() const NO_THREAD_SAFETY_ANALYSIS { return mFlinger->mDisplays; }
     const auto& physicalDisplays() const NO_THREAD_SAFETY_ANALYSIS {

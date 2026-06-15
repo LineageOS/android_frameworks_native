@@ -423,6 +423,14 @@ gui::Uid getFilterUidFromContentAccessPolicy(
 
 // ---------------------------------------------------------------------------
 
+class TimerHandler : public MessageHandler {
+public:
+    explicit TimerHandler(std::function<void()> callback) : mCallback(std::move(callback)) {}
+    void handleMessage(const Message&) override { mCallback(); }
+private:
+    std::function<void()> mCallback;
+};
+
 const String16 sHardwareTest("android.permission.HARDWARE_TEST");
 const String16 sAccessSurfaceFlinger("android.permission.ACCESS_SURFACE_FLINGER");
 const String16 sRotateSurfaceFlinger("android.permission.ROTATE_SURFACE_FLINGER");
@@ -498,7 +506,9 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory, SkipInitializationTag)
                                                                 80)))),
         mDisplayEventListenerInvoker(sp<DisplayEventListenerInvoker>::make()),
         mWindowInfosListenerInvoker(sp<WindowInfosListenerInvoker>::make()),
-        mSkipPowerOnForQuiescent(base::GetBoolProperty("ro.boot.quiescent"s, false)) {
+        mSkipPowerOnForQuiescent(base::GetBoolProperty("ro.boot.quiescent"s, false)),
+        mPowerIdleTimeoutMs(std::chrono::milliseconds(
+                sysprop::display_update_imminent_timeout_ms(80))) {
     ALOGI("Using HWComposer service: %s", mHwcServiceName.c_str());
 }
 
@@ -1034,6 +1044,12 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
     }
 
     mCompositionEngine->setTimeStats(mTimeStats);
+
+    mPowerIdleTimerHandler = sp<TimerHandler>::make([this]() {
+        ftl::FakeGuard guard(kMainThreadContext);
+        mPowerAdvisor->onIdleTimeout();
+        disableExpensiveRendering();
+    });
 
     mHWComposer = getFactory().createHWComposer(mHwcServiceName);
     mCompositionEngine->setHwComposer(mHWComposer.get());
@@ -1890,7 +1906,8 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
 
 void SurfaceFlinger::disableExpensiveRendering() {
     const char* const whence = __func__;
-    auto future = mScheduler->schedule([=, this]() FTL_FAKE_GUARD(mStateLock) {
+    auto task = [=, this]() {
+        ftl::FakeGuard guard(mStateLock);
         SFTRACE_NAME(whence);
         if (mPowerAdvisor->isUsingExpensiveRendering()) {
             for (const auto& [_, display] : mDisplays) {
@@ -1898,9 +1915,13 @@ void SurfaceFlinger::disableExpensiveRendering() {
                 mPowerAdvisor->setExpensiveRenderingExpected(display->getId(), kDisable);
             }
         }
-    });
+    };
 
-    future.wait();
+    if (FlagManager::getInstance().main_thread_idle_timer()) {
+        task();
+    } else {
+        mScheduler->schedule(task).wait();
+    }
 }
 
 status_t SurfaceFlinger::getDisplayNativePrimaries(const sp<IBinder>& displayToken,
@@ -2589,8 +2610,14 @@ sp<IDisplayEventConnection> SurfaceFlinger::createDisplayEventConnection(
 void SurfaceFlinger::scheduleCommit(FrameHint hint, Duration workDurationSlack) {
     if (hint == FrameHint::kActive) {
         mScheduler->resetAllIdleTimers();
+
+        if (FlagManager::getInstance().main_thread_idle_timer()) {
+            resetIdleTimer();
+        }
     }
-    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    if (!FlagManager::getInstance().main_thread_idle_timer()) {
+        mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    }
     mScheduler->scheduleFrame(workDurationSlack);
 }
 
@@ -3301,7 +3328,15 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
 
     persistDisplayBrightness(mustComposite);
 
-    return mustComposite && CC_LIKELY(mBootStage != BootStage::BOOTLOADER);
+    const bool willComposite = mustComposite && CC_LIKELY(mBootStage != BootStage::BOOTLOADER);
+    if (!willComposite && mLayersWithQueuedFrames.empty() &&
+        !mTransactionHandler.hasPendingTransactions()) {
+        if (FlagManager::getInstance().main_thread_idle_timer()) {
+            startIdleTimer();
+        }
+    }
+
+    return willComposite;
 }
 
 std::optional<compositionengine::CompositionRefreshArgs> SurfaceFlinger::addOutputsToRefreshArgs(
@@ -3678,6 +3713,13 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
 
     if (mPowerHintSessionEnabled) {
         mPowerAdvisor->setCompositeEnd(TimePoint::now());
+    }
+
+    if (!mCompositionEngine->needsAnotherUpdate() &&
+        !mTransactionHandler.hasPendingTransactions()) {
+        if (FlagManager::getInstance().main_thread_idle_timer()) {
+            startIdleTimer();
+        }
     }
 
     CompositeResultsPerDisplay resultsPerDisplay;
@@ -5390,6 +5432,10 @@ void SurfaceFlinger::setTransactionFlags(uint32_t mask, TransactionSchedule sche
         // Even if the next frame is already scheduled, we should reset the idle timer
         // as a new activity just happened.
         mScheduler->resetAllIdleTimers();
+
+        if (FlagManager::getInstance().main_thread_idle_timer()) {
+            resetIdleTimer();
+        }
     }
 }
 
@@ -9623,6 +9669,27 @@ bool SurfaceFlinger::registerShader(const sp<IBinder>& shaderToken,
 
 void SurfaceFlinger::unregisterShader(const sp<IBinder>& shaderToken) {
     mShaderRegistry->unregisterShader(shaderToken);
+}
+
+void SurfaceFlinger::resetIdleTimer() {
+    if (!FlagManager::getInstance().main_thread_idle_timer()) {
+        return;
+    }
+    if (mIdleTimerActive.exchange(false)) {
+        SFTRACE_CALL();
+        mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+        mScheduler->cancelMessage(mPowerIdleTimerHandler);
+    }
+}
+
+void SurfaceFlinger::startIdleTimer() {
+    if (!mIdleTimerActive.exchange(true)) {
+        SFTRACE_CALL();
+        mScheduler->postMessageDelayed(sp<MessageHandler>(mPowerIdleTimerHandler),
+                                       std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               mPowerIdleTimeoutMs)
+                                               .count());
+    }
 }
 
 std::shared_ptr<renderengine::ExternalTexture> SurfaceFlinger::getExternalTextureFromBufferData(

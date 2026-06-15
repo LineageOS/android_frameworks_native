@@ -1798,6 +1798,15 @@ private:
     void setVisibleRegionDirtyIfNeeded(compositionengine::CompositionRefreshArgs& refreshArgs);
 
     void setForcedClientCompositionLayerStacks(compositionengine::CompositionRefreshArgs&);
+
+    void resetIdleTimer();
+    void startIdleTimer() REQUIRES(kMainThreadContext);
+
+    std::atomic<bool> mIdleTimerActive = false;
+
+    sp<MessageHandler> mPowerIdleTimerHandler;
+
+    const std::chrono::milliseconds mPowerIdleTimeoutMs;
 };
 
 class SurfaceComposerAIDL : public gui::BnSurfaceComposer {

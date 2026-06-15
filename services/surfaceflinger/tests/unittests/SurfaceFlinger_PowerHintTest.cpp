@@ -18,6 +18,10 @@
 #define LOG_TAG "SurfaceFlingerPowerHintTest"
 
 #include <chrono>
+
+#include <common/test/FlagUtils.h>
+#include <utils/Looper.h>
+
 #include "CommitAndCompositeTest.h"
 #include "DisplayHardware/Hal.h"
 #include "PowerAdvisor/Workload.h"
@@ -58,6 +62,52 @@ TEST_F(SurfaceFlingerPowerHintTest, inactiveOnDisplayDoze) {
     EXPECT_CALL(*mPowerAdvisor, setOptimizeForPerformance(false)).Times(1);
     mFlinger.applyOptimizationPolicy(__func__);
 }
+
+TEST_F(SurfaceFlingerPowerHintTest, mainThreadIdleTimerFeature) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, true);
+
+    EXPECT_CALL(*mPowerAdvisor, setExpensiveRenderingExpected(_, false)).Times(testing::AtLeast(1));
+    ON_CALL(*mPowerAdvisor, isUsingExpensiveRendering()).WillByDefault(Return(true));
+
+    // Ensure the idle timer is set up
+    mFlinger.setupPowerIdleTimer();
+
+    // Initial state
+    mFlinger.flinger()->scheduleCommit(SurfaceFlinger::FrameHint::kActive);
+
+    EXPECT_FALSE(mFlinger.mutableIdleTimerActive().load());
+
+    // Do a commit and composite, which should call startIdleTimer
+    mFlinger.commitAndComposite();
+
+    EXPECT_TRUE(mFlinger.mutableIdleTimerActive().load());
+
+    // Verify disableExpensiveRendering by firing the timer
+    mFlinger.mutablePowerIdleTimerHandler()->handleMessage(Message());
+}
+
+TEST_F(SurfaceFlingerPowerHintTest, mainThreadIdleTimerCancellation) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, true);
+
+    // Ensure the idle timer is set up
+    mFlinger.setupPowerIdleTimer();
+
+    // Do a commit and composite to transition the system to an idle state
+    mFlinger.commitAndComposite();
+
+    // Verify the timer became active
+    EXPECT_TRUE(mFlinger.mutableIdleTimerActive().load());
+
+    // PowerAdvisor to be notified to reset the CPU load
+    EXPECT_CALL(*mPowerAdvisor, notifyDisplayUpdateImminentAndCpuReset()).Times(1);
+
+    // Trigger the cancellation by scheduling an active commit
+    mFlinger.flinger()->scheduleCommit(SurfaceFlinger::FrameHint::kActive);
+
+    // Verify the timer is no longer active
+    EXPECT_FALSE(mFlinger.mutableIdleTimerActive().load());
+}
+
 
 TEST_F(SurfaceFlingerPowerHintTest, colorLayerNotEffectsWorkload) {
     // Ensure our display will include the layer
