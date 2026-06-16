@@ -238,3 +238,10 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 }
+
+flag {
+  name: "enable_host_controlled_touchpad_haptics"
+  namespace: "input"
+  description: "Enables host-controlled mode for haptic touchpads. When true, the OS (inputflinger and libchrome-gestures) will manage click detection and trigger haptic feedback, overriding the firmware's default automatic haptic behavior."
+  bug: "524183026"
+}
