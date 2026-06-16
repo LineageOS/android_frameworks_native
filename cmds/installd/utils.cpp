@@ -18,7 +18,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <fts.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -420,53 +420,207 @@ int set_quota_project_id(const std::string& path, long project_id, bool set_inhe
     return 0;
 }
 
-int calculate_tree_size(const std::string& path, int64_t* size,
-        int32_t include_gid, int32_t exclude_gid, bool exclude_apps) {
-    FTS *fts;
-    FTSENT *p;
+namespace {
+
+/**
+ * Action to be taken by the directory walker after visiting an entry.
+ */
+enum class WalkAction {
+    /// Continue normal traversal.
+    CONTINUE,
+    /// If the entry is a directory, do not recurse into it.
+    SKIP_CHILDREN,
+    /// Abort the entire traversal immediately.
+    ABORT
+};
+
+/**
+ * Represents a visited directory entry during traversal.
+ */
+struct WalkEntry {
+    /// File descriptor of the parent directory containing this entry.
+    int parent_fd;
+    /// Relative name of the entry within the parent directory.
+    const char* name;
+    /// Cached stat information of the entry, obtained via fstatat(..., AT_SYMLINK_NOFOLLOW).
+    const struct stat& stat;
+};
+
+/**
+ * Recursively traverses a directory tree starting from a safely opened directory file descriptor.
+ *
+ * This helper mitigates TOCTOU (Time-of-Check to Time-of-Use) symlink attacks by operating
+ * entirely on file descriptors (`openat`, `fstatat`, `fdopendir`) instead of path strings.
+ * It never follows symlinks during traversal.
+ *
+ * It also enforces the XDEV boundary, preventing descent into different filesystems.
+ *
+ * @param dfd File descriptor of the directory to traverse. The function takes ownership
+ *            of this file descriptor and will close it (via Fdopendir/closedir).
+ * @param callback A callable object (lambda or functor) invoked for each entry.
+ *                 It must match the signature: `WalkAction(const WalkEntry& entry, int subfd)`
+ *                 Where `subfd` is a safely opened file descriptor to the entry if it is a
+ *                 directory (or -1 otherwise). The callback does NOT own `subfd` and must
+ *                 not close it.
+ * @param base_dev The device ID (st_dev) of the root directory. Traversal will not descend
+ *                 into any subdirectory residing on a different device (XDEV check).
+ * @return true if the entire traversal completed successfully, or false if an error occurred.
+ */
+template <typename F>
+bool traverse_dir_recursive(int dfd, const F& callback, dev_t base_dev) {
+    // Wrap the raw file descriptor in unique_fd to ensure it is automatically
+    // closed when we exit this scope.
+    android::base::unique_fd dir_fd(dfd);
+
+    // Fdopendir takes ownership of dir_fd. If it fails, Fdopendir closes
+    // the file descriptor. If it succeeds, closedir(d) will close it.
+    DIR* d = Fdopendir(std::move(dir_fd));
+    if (d == nullptr) {
+        PLOG(ERROR) << "Failed to fdopendir";
+        return false;
+    }
+
+    struct dirent* de;
+    bool success = true;
+    while ((de = readdir(d))) {
+        const char* name = de->d_name;
+        if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))) {
+            continue;
+        }
+
+        // AT_SYMLINK_NOFOLLOW ensures we query the symlink itself, not its target.
+        struct stat st;
+        if (fstatat(dirfd(d), name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+            PLOG(WARNING) << "Failed to stat " << name;
+            continue;
+        }
+
+        WalkEntry entry{dirfd(d), name, st};
+
+        if (S_ISDIR(st.st_mode)) {
+            // O_NOFOLLOW prevents following symlinks if the directory was swapped
+            // with a symlink after our fstatat check.
+            int subfd = openat(dirfd(d), name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (subfd < 0) {
+                PLOG(WARNING) << "Failed to openat " << name;
+                continue;
+            }
+
+            // XDEV check: Do not descend into a different filesystem (mount point).
+            if (st.st_dev != base_dev) {
+                close(subfd);
+                continue;
+            }
+
+            WalkAction action = callback(entry, subfd);
+            if (action == WalkAction::ABORT) {
+                close(subfd);
+                success = false;
+                break;
+            } else if (action == WalkAction::SKIP_CHILDREN) {
+                close(subfd);
+                continue;
+            }
+
+            // traverse_dir_recursive takes ownership of subfd and will close it.
+            if (!traverse_dir_recursive(subfd, callback, base_dev)) {
+                success = false;
+            }
+        } else {
+            WalkAction action = callback(entry, -1);
+            if (action == WalkAction::ABORT) {
+                success = false;
+                break;
+            }
+        }
+    }
+    closedir(d); // Closes the underlying directory file descriptor safely.
+    return success;
+}
+
+} // namespace
+
+// Recursively calculates the size of a directory tree or a single file.
+int calculate_tree_size(const std::string& path, int64_t* size, int32_t include_gid,
+                        int32_t exclude_gid, bool exclude_apps) {
     int64_t matchedSize = 0;
-    char *argv[] = { (char*) path.c_str(), nullptr };
-    if (!(fts = fts_open(argv, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nullptr))) {
+
+    // Helper lambda to determine if an entry should be excluded from measurement
+    // based on application UID/GID ranges.
+    auto should_exclude = [&](int32_t uid, int32_t gid) {
+        int32_t user_uid = multiuser_get_app_id(uid);
+        int32_t user_gid = multiuser_get_app_id(gid);
+        return exclude_apps &&
+                ((user_uid >= AID_APP_START && user_uid <= AID_APP_END) ||
+                 (user_gid >= AID_CACHE_GID_START && user_gid <= AID_CACHE_GID_END) ||
+                 (user_gid >= AID_SHARED_GID_START && user_gid <= AID_SHARED_GID_END));
+    };
+
+    // Helper lambda to determine if an entry's GID matches our inclusion/exclusion filters.
+    auto should_count = [&](int32_t gid) {
+        if (include_gid != -1 && gid != include_gid) return false;
+        if (exclude_gid != -1 && gid == exclude_gid) return false;
+        return true;
+    };
+
+    // Open the root path. O_NOFOLLOW prevents following if the root itself is a symlink.
+    android::base::unique_fd fd(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    if (fd.get() < 0) {
+        if (errno == ELOOP) {
+            // Root is a symlink. We cannot open it with O_NOFOLLOW, but we can safely
+            // lstat it directly since we only measure it and do not traverse it.
+            struct stat s;
+            if (lstat(path.c_str(), &s) == 0) {
+                if (should_exclude(s.st_uid, s.st_gid)) return 0;
+                if (should_count(s.st_gid)) matchedSize += (s.st_blocks * 512);
+                *size += matchedSize;
+                return 0;
+            }
+        }
         if (errno != ENOENT) {
-            PLOG(ERROR) << "Failed to fts_open " << path;
+            PLOG(ERROR) << "Failed to open " << path;
         }
         return -1;
     }
-    while ((p = fts_read(fts)) != nullptr) {
-        switch (p->fts_info) {
-        case FTS_D:
-        case FTS_DEFAULT:
-        case FTS_F:
-        case FTS_SL:
-        case FTS_SLNONE:
-            int32_t uid = p->fts_statp->st_uid;
-            int32_t gid = p->fts_statp->st_gid;
-            int32_t user_uid = multiuser_get_app_id(uid);
-            int32_t user_gid = multiuser_get_app_id(gid);
-            if (exclude_apps && ((user_uid >= AID_APP_START && user_uid <= AID_APP_END)
-                    || (user_gid >= AID_CACHE_GID_START && user_gid <= AID_CACHE_GID_END)
-                    || (user_gid >= AID_SHARED_GID_START && user_gid <= AID_SHARED_GID_END))) {
-                // Don't traverse inside or measure
-                fts_set(fts, p, FTS_SKIP);
-                break;
+
+    struct stat s;
+    if (fstat(fd.get(), &s) != 0) {
+        PLOG(ERROR) << "Failed to fstat " << path;
+        return -1;
+    }
+
+    // Process the root entry itself.
+    if (should_exclude(s.st_uid, s.st_gid)) {
+        return 0;
+    }
+    if (should_count(s.st_gid)) {
+        matchedSize += (s.st_blocks * 512);
+    }
+
+    // If the root is a directory, recursively walk and measure its contents.
+    if (S_ISDIR(s.st_mode)) {
+        auto callback = [&](const WalkEntry& entry, int) {
+            if (should_exclude(entry.stat.st_uid, entry.stat.st_gid)) {
+                // If excluded, skip traversing its children and do not measure it.
+                return WalkAction::SKIP_CHILDREN;
             }
-            if (include_gid != -1 && gid != include_gid) {
-                break;
+            if (should_count(entry.stat.st_gid)) {
+                matchedSize += (entry.stat.st_blocks * 512);
             }
-            if (exclude_gid != -1 && gid == exclude_gid) {
-                break;
-            }
-            matchedSize += (p->fts_statp->st_blocks * 512);
-            break;
+            return WalkAction::CONTINUE;
+        };
+
+        // Pass the root device ID to enforce the XDEV same-filesystem boundary.
+        if (!traverse_dir_recursive(fd.release(), callback, s.st_dev)) {
+            return -1;
         }
     }
-    fts_close(fts);
 #if MEASURE_DEBUG
     if ((include_gid == -1) && (exclude_gid == -1)) {
         LOG(DEBUG) << "Measured " << path << " size " << matchedSize;
     } else {
         LOG(DEBUG) << "Measured " << path << " size " << matchedSize << "; include " << include_gid
-                << " exclude " << exclude_gid;
+                   << " exclude " << exclude_gid;
     }
 #endif
     *size += matchedSize;
@@ -1145,13 +1299,10 @@ int ensure_config_user_dirs(userid_t userid) {
     return fs_prepare_dir(path.c_str(), 0750, uid, gid);
 }
 
-/**
- * Prepare an app cache directory, which offers to fix-up the GID and
- * directory mode flags during a platform upgrade.
- * The app cache directory path will be 'parent'/'name'.
- */
+// Prepares an app cache directory, creating it if missing or fixing its
+// ownership (GID) and permissions (mode) if they mismatch (e.g., during a platform upgrade).
 int prepare_app_cache_dir(const std::string& parent, const char* name, mode_t target_mode,
-        uid_t uid, gid_t gid) {
+                          uid_t uid, gid_t gid) {
     auto path = StringPrintf("%s/%s", parent.c_str(), name);
     struct stat st;
     if (stat(path.c_str(), &st) != 0) {
@@ -1186,34 +1337,61 @@ int prepare_app_cache_dir(const std::string& parent, const char* name, mode_t ta
 
     // Directory is owned correctly, but GID or mode mismatch means it's
     // probably a platform upgrade so we need to fix them
-    FTS *fts;
-    FTSENT *p;
-    char *argv[] = { (char*) path.c_str(), nullptr };
-    if (!(fts = fts_open(argv, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nullptr))) {
-        PLOG(ERROR) << "Failed to fts_open " << path;
+    // Open the cache directory safely. O_NOFOLLOW prevents following symlinks.
+    // O_DIRECTORY ensures we fail immediately if the path is not a directory.
+    android::base::unique_fd fd(
+            open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (fd.get() < 0) {
+        PLOG(ERROR) << "Failed to open " << path;
         return -1;
     }
-    while ((p = fts_read(fts)) != nullptr) {
-        switch (p->fts_info) {
-        case FTS_DP:
-            if (chmod(p->fts_path, target_mode) != 0) {
-                PLOG(WARNING) << "Failed to chmod " << p->fts_path;
-            }
-            [[fallthrough]]; // to also set GID
-        case FTS_F:
-            if (chown(p->fts_path, -1, gid) != 0) {
-                PLOG(WARNING) << "Failed to chown " << p->fts_path;
-            }
-            break;
-        case FTS_SL:
-        case FTS_SLNONE:
-            if (lchown(p->fts_path, -1, gid) != 0) {
-                PLOG(WARNING) << "Failed to chown " << p->fts_path;
-            }
-            break;
-        }
+
+    struct stat st_fd;
+    if (fstat(fd.get(), &st_fd) != 0) {
+        PLOG(ERROR) << "Failed to fstat " << path;
+        return -1;
     }
-    fts_close(fts);
+
+    // Mismatched UID is fatal and cannot be safely recovered.
+    if (st_fd.st_uid != uid) {
+        LOG(ERROR) << "Mismatched UID at " << path << ": found " << st_fd.st_uid << " but expected "
+                   << uid;
+        return -1;
+    }
+
+    // Fix up the base directory's permissions and ownership first.
+    if (fchmod(fd.get(), target_mode) != 0) {
+        PLOG(WARNING) << "Failed to fchmod " << path;
+    }
+    if (fchown(fd.get(), -1, gid) != 0) {
+        PLOG(WARNING) << "Failed to fchown " << path;
+    }
+
+    // Walk and fix up all contents recursively.
+    auto callback = [&](const WalkEntry& entry, int subfd) {
+        if (S_ISDIR(entry.stat.st_mode)) {
+            // For subdirectories, apply chmod and chown to the safely opened file descriptor.
+            if (fchmod(subfd, target_mode) != 0) {
+                PLOG(WARNING) << "Failed to fchmod " << entry.name;
+            }
+            if (fchown(subfd, -1, gid) != 0) {
+                PLOG(WARNING) << "Failed to fchown " << entry.name;
+            }
+        } else {
+            // For non-directories (files, symlinks), use fchownat with AT_SYMLINK_NOFOLLOW
+            // to ensure we change the ownership of the entry itself (e.g., the symlink),
+            // and never follow it to a target outside the directory tree.
+            if (fchownat(entry.parent_fd, entry.name, -1, gid, AT_SYMLINK_NOFOLLOW) != 0) {
+                PLOG(WARNING) << "Failed to fchownat " << entry.name;
+            }
+        }
+        return WalkAction::CONTINUE;
+    };
+
+    // Pass the root device ID to enforce the XDEV same-filesystem boundary.
+    if (!traverse_dir_recursive(fd.release(), callback, st_fd.st_dev)) {
+        return -1;
+    }
     return 0;
 }
 
