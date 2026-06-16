@@ -1732,10 +1732,10 @@ Error AidlComposer::getDisplayDecorationSupport(Display display,
                                                 std::optional<DisplayDecorationSupport>* support) {
     const auto status =
             mAidlComposerClient->getDisplayDecorationSupport(translate<int64_t>(display), support);
-    if (!status.isOk()) {
-        ALOGE("getDisplayDecorationSupport failed %s", status.getDescription().c_str());
+    const auto error = handleStatus(status, __func__);
+    if (error != Error::NONE) {
         support->reset();
-        return static_cast<Error>(status.getServiceSpecificError());
+        return error;
     }
     return Error::NONE;
 }
