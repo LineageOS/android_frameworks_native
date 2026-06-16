@@ -171,7 +171,7 @@ private:
     std::shared_ptr<TexturePool::AutoTexture> mTexture;
     sp<Fence> mDrawFence;
     ProjectionSpace mOutputSpace;
-    ui::Dataspace mOutputDataspace;
+    ui::Dataspace mOutputDataspace = ui::Dataspace::UNKNOWN;
     ui::Transform::RotationFlags mOrientation = ui::Transform::ROT_0;
 
     bool mForceHolePunch = false;
