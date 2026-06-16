@@ -100,8 +100,10 @@ sp<IBinder> AnrTracker::popNextPreAnr() {
     if (mPreAnrTimeouts.empty()) {
         return nullptr;
     }
+    // Clear any tokens in our queue with the same value, this mirrors
+    // what we do when triggering an ANR or when a channel becomes responsive.
     sp<IBinder> token = mPreAnrTimeouts.begin()->second;
-    mPreAnrTimeouts.erase(mPreAnrTimeouts.begin());
+    std::erase_if(mPreAnrTimeouts, [&token](const auto& item) { return item.second == token; });
     return token;
 }
 
