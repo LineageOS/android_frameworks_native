@@ -170,8 +170,8 @@ sk_sp<SkShader> LutShader::generateLutShader(sk_sp<SkShader> input,
                                              const std::vector<float>& buffers,
                                              const int32_t offset, const int32_t length,
                                              const int32_t dimension, const int32_t size,
-                                             const int32_t samplingKey,
-                                             ui::Dataspace srcDataspace) {
+                                             const int32_t samplingKey, ui::Dataspace srcDataspace,
+                                             float normalizeScalar) {
     SFTRACE_NAME("lut shader");
     std::vector<half> buffer(length * 4); // 4 is for RGBA
     auto d = static_cast<LutProperties::Dimension>(dimension);
@@ -230,7 +230,6 @@ sk_sp<SkShader> LutShader::generateLutShader(sk_sp<SkShader> input,
                                             ? SkSamplingOptions(SkFilterMode::kLinear)
                                             : SkSamplingOptions());
 
-    float normalizeScalar = getSdrRelativeScaleFactor(srcDataspace);
     const int uSize = static_cast<int>(size); // the size per dimension
     const int uKey = static_cast<int>(samplingKey);
     const int uDimension = static_cast<int>(dimension);
@@ -294,9 +293,10 @@ sk_sp<SkShader> LutShader::lutShader(sk_sp<SkShader>& input,
                 LutProperties::Dimension::THREE_D) {
                 bufferSizePerLut /= 3;
             }
+            const float normalizeScalar = i == 0 ? getSdrRelativeScaleFactor(srcDataspace) : 1.0f;
             input = generateLutShader(input, buffers, offsets[i], bufferSizePerLut,
                                       lutProperties[i].dimension, lutProperties[i].size,
-                                      lutProperties[i].samplingKey, srcDataspace);
+                                      lutProperties[i].samplingKey, srcDataspace, normalizeScalar);
         }
     }
     return input;
