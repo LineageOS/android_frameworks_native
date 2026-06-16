@@ -563,7 +563,7 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
     if (!allowExternalFormatsInPrecompilation) {
         if (base::GetProperty("ro.surface_flinger.allow_external_formats_in_precompilation", "")
                     .empty()) {
-            ALOGI("External Formats in Precompilation flag is not specified. This should be set "
+            ALOGE("External Formats in Precompilation flag is not specified. This should be set "
                   "for all devices!");
         }
     }

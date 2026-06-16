@@ -47,8 +47,6 @@ namespace android::renderengine::skia {
 
 using base::StringAppendF;
 
-bool GraphiteVkRenderEngine::mForceOnStoreSerializedKeys = false;
-
 GraphiteVkRenderEngine::GraphiteVkRenderEngine(const RenderEngineCreationArgs& args)
       : SkiaVkRenderEngine(args) {
     // GraphiteVk is the first RenderEngine implementation to switch from the default cache
