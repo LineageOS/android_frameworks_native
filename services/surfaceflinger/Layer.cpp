@@ -26,6 +26,7 @@
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <binder/IPCThreadState.h>
+#include <common/FlagManager.h>
 #include <common/trace.h>
 #include <compositionengine/CompositionEngine.h>
 #include <compositionengine/Display.h>
@@ -1510,26 +1511,35 @@ void Layer::onCompositionPresented(const DisplayDevice* display,
             mFlinger->mFrameTracer->traceFence(layerId, getLatchedBufferId(), mCurrentFrameNumber,
                                                presentFence,
                                                FrameTracer::FrameEvent::PRESENT_FENCE);
-        } else if (const auto displayId = asPhysicalDisplayId(display->getDisplayIdVariant());
-                   displayId.has_value() && mFlinger->getHwComposer().isConnected(*displayId)) {
-            // The HWC doesn't support present fences, so use the present timestamp instead.
-            const nsecs_t presentTimestamp =
-                    mFlinger->getHwComposer().getPresentTimestamp(*displayId);
+        } else {
+            const auto displayId = asPhysicalDisplayId(display->getDisplayIdVariant());
+            bool isPoweredOn = display->isPoweredOn();
+            bool isConnected =
+                    displayId.has_value() && mFlinger->getHwComposer().isConnected(*displayId);
+            bool shouldCallHwc = isConnected &&
+                    (!FlagManager::getInstance().bugfix_clear_present_fence_when_display_off() ||
+                     isPoweredOn);
+            if (displayId.has_value() && shouldCallHwc) {
+                // The HWC doesn't support present fences, so use the present timestamp instead.
+                const nsecs_t presentTimestamp =
+                        mFlinger->getHwComposer().getPresentTimestamp(*displayId);
 
-            const nsecs_t now = systemTime(CLOCK_MONOTONIC);
-            const nsecs_t vsyncPeriod =
-                    mFlinger->getHwComposer()
-                            .getDisplayVsyncPeriod(*displayId)
-                            .value_opt()
-                            .value_or(activeMode.modePtr->getVsyncRate().getPeriodNsecs());
+                const nsecs_t now = systemTime(CLOCK_MONOTONIC);
+                const nsecs_t vsyncPeriod =
+                        mFlinger->getHwComposer()
+                                .getDisplayVsyncPeriod(*displayId)
+                                .value_opt()
+                                .value_or(activeMode.modePtr->getVsyncRate().getPeriodNsecs());
 
-            const nsecs_t actualPresentTime = now - ((now - presentTimestamp) % vsyncPeriod);
+                const nsecs_t actualPresentTime = now - ((now - presentTimestamp) % vsyncPeriod);
 
-            mFlinger->mTimeStats->setPresentTime(layerId, mCurrentFrameNumber, actualPresentTime,
-                                                 refreshRate, renderRate, vote, gameMode);
-            mFlinger->mFrameTracer->traceTimestamp(layerId, getLatchedBufferId(),
-                                                   mCurrentFrameNumber, actualPresentTime,
-                                                   FrameTracer::FrameEvent::PRESENT_FENCE);
+                mFlinger->mTimeStats->setPresentTime(layerId, mCurrentFrameNumber,
+                                                     actualPresentTime, refreshRate, renderRate,
+                                                     vote, gameMode);
+                mFlinger->mFrameTracer->traceTimestamp(layerId, getLatchedBufferId(),
+                                                       mCurrentFrameNumber, actualPresentTime,
+                                                       FrameTracer::FrameEvent::PRESENT_FENCE);
+            }
         }
     }
 
