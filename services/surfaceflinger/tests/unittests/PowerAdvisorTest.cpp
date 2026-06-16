@@ -59,6 +59,30 @@ public:
     ftl::Flags<Workload> getQueuedWorkload() const;
     int64_t toNanos(Duration d);
 
+    void recreatePowerAdvisorWithMock(std::chrono::milliseconds timeout,
+                                      std::function<void()> disableExpensiveFn) {
+        mPowerAdvisor =
+                std::make_unique<impl::PowerAdvisor>(std::move(disableExpensiveFn), timeout);
+        mPowerAdvisor->mPowerHal = std::make_unique<NiceMock<MockPowerHalController>>();
+        mMockPowerHalController =
+                reinterpret_cast<MockPowerHalController*>(mPowerAdvisor->mPowerHal.get());
+        ON_CALL(*mMockPowerHalController, getHintSessionPreferredRate)
+                .WillByDefault(Return(
+                        ByMove(HalResult<int64_t>::fromStatus(ndk::ScopedAStatus::ok(), 16000))));
+        ON_CALL(*mMockPowerHalController, getSessionChannel)
+                .WillByDefault(Return(ByMove(
+                        HalResult<ChannelConfig>::fromStatus(ndk::ScopedAStatus::fromExceptionCode(
+                                                                     EX_UNSUPPORTED_OPERATION),
+                                                             {}))));
+        ON_CALL(*mMockPowerHalController, setBoost)
+                .WillByDefault([]() { return HalResult<void>::ok(); });
+    }
+
+    bool hasScreenUpdateTimer() const {
+        return static_cast<impl::PowerAdvisor*>(mPowerAdvisor.get())
+                ->mScreenUpdateTimer.has_value();
+    }
+
     struct GpuTestConfig {
         Duration frame1GpuFenceDuration;
         Duration frame2GpuFenceDuration;
@@ -111,6 +135,8 @@ void PowerAdvisorTest::SetUp() {
                     HalResult<ChannelConfig>::fromStatus(ndk::ScopedAStatus::fromExceptionCode(
                                                                  EX_UNSUPPORTED_OPERATION),
                                                          {}))));
+    ON_CALL(*mMockPowerHalController, setBoost)
+            .WillByDefault([]() { return HalResult<void>::ok(); });
 }
 
 void PowerAdvisorTest::SetUpFmq(bool usesSharedEventFlag, bool isQueueFull) {
@@ -804,6 +830,35 @@ TEST_F(PowerAdvisorTest, trackCommittedWorkloads) {
     ASSERT_EQ(getCommittedWorkload(), Workload::VISIBLE_REGION | Workload::DISPLAY_CHANGES);
 }
 
+TEST_F(PowerAdvisorTest, onIdleTimeout) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, true);
+    mPowerAdvisor->onBootFinished();
+    startPowerHintSession();
+
+    // First call: should send hint
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(1)
+            .WillOnce(Return(testing::ByMove(HalResult<void>::ok())));
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+
+    // Second call (throttled): should NOT send hint
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(0);
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+
+    // Timeout fires, unthrottling the hint
+    mPowerAdvisor->onIdleTimeout();
+
+    // Third call (unthrottled): should send hint again
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(1)
+            .WillOnce(Return(testing::ByMove(HalResult<void>::ok())));
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+}
+
 TEST_F(PowerAdvisorTest, enablePowerHintSession_DisablesSession) {
     mPowerAdvisor->onBootFinished();
     mPowerAdvisor->enablePowerHintSession(false);
@@ -844,6 +899,46 @@ TEST_F(PowerAdvisorTest, setDisplaysRemovesInactiveDisplays) {
     EXPECT_EQ(getDisplayTimingDataSize(), 1uz);
     EXPECT_TRUE(displayTimingDataContains(display1));
     EXPECT_FALSE(displayTimingDataContains(display2));
+}
+
+TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOn) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, true);
+    mPowerAdvisor = std::make_unique<impl::PowerAdvisor>([]() {}, 80ms);
+    mPowerAdvisor->init();
+    EXPECT_FALSE(hasScreenUpdateTimer());
+}
+
+TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOff_TimeoutFires_WithSleep) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, false);
+    std::atomic<bool> expensiveRenderingDisabled = false;
+
+    recreatePowerAdvisorWithMock(20ms, [&]() { expensiveRenderingDisabled = true; });
+
+    mPowerAdvisor->init();
+
+    mPowerAdvisor->onBootFinished();
+
+    // Expect setBoost to be called exactly once, proving the second notify
+    // call is throttled and mScreenUpdateTimer->reset() is never reached.
+    EXPECT_CALL(*mMockPowerHalController, setBoost(hal::Boost::DISPLAY_UPDATE_IMMINENT, 0))
+            .Times(1)
+            .WillOnce([]() { return HalResult<void>::ok(); });
+
+    // First call sets mSendUpdateImminent to false, calls setBoost, and starts the timer.
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+
+    // Sleep for 10ms
+    std::this_thread::sleep_for(10ms);
+
+    // Second call updates mLastScreenUpdatedTime but DOES NOT reset the timer
+    // (verified by the setBoost call count).
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+
+    // We must wait long enough for the callback's while(true) sleep loop to finish.
+    std::this_thread::sleep_for(25ms);
+
+    EXPECT_TRUE(expensiveRenderingDisabled.load());
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHalController);
 }
 
 } // namespace

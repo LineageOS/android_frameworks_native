@@ -18,6 +18,7 @@ package android.gui;
 
 import android.gui.BLASTBufferQueueState;
 import android.gui.ITransactionReadyCallback;
+import android.view.Surface;
 import android.view.SurfaceControl;
 import android.view.SurfaceControl.Transaction;
 
@@ -61,4 +62,14 @@ interface IBLASTBufferQueue {
      *     time of the handoff.
      */
     void clearRemote(in BLASTBufferQueueState state);
+
+    /**
+     * Returns a Surface that can be used to copy images from the BufferQueue
+     * owned by this specific BLASTBufferQueue instance.
+     *
+     * This is necessary because the host BBQ generally does not have access to
+     * the BufferQueue in the remote BBQ, but still may need occasional access
+     * to it to retrieve the last queued frame.
+     */
+    Surface getSurfaceForPixelCopy();
 }

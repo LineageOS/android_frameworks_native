@@ -339,6 +339,13 @@ flag {
 } # lower_blur_fps
 
 flag {
+  name: "main_thread_idle_timer"
+  namespace: "core_graphics"
+  description: "Consolidate the idle detection logic into the SurfaceFlinger main thread's event loop."
+  bug: "392095906"
+} # main_thread_idle_timer
+
+flag {
   name: "mirror_uid_filtering"
   namespace: "window_surfaces"
   description: "Enables UID filtering when building layer snapshots of mirrors. Layers that have different UID from the mirror root's will be dropped "

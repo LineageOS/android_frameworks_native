@@ -70,35 +70,48 @@ static constexpr ftl::Flags<Workload> TRIGGER_LOAD_CHANGE_HINTS = Workload::EFFE
 PowerAdvisor::PowerAdvisor(std::function<void()>&& sfDisableExpensiveFn,
                            std::chrono::milliseconds timeout)
       : mPowerHal(std::make_unique<power::PowerHalController>()) {
-    if (timeout > 0ms) {
-        mScreenUpdateTimer.emplace("UpdateImminentTimer", timeout,
-                                   /* resetCallback */ nullptr,
-                                   /* timeoutCallback */
-                                   [this, disableExpensiveFn = std::move(sfDisableExpensiveFn),
-                                    timeout] {
-                                       while (true) {
-                                           auto timeSinceLastUpdate = std::chrono::nanoseconds(
-                                                   systemTime() - mLastScreenUpdatedTime.load());
-                                           if (timeSinceLastUpdate >= timeout) {
-                                               break;
-                                           }
-                                           // We may try to disable expensive rendering and allow
-                                           // for sending DISPLAY_UPDATE_IMMINENT hints too early if
-                                           // we idled very shortly after updating the screen, so
-                                           // make sure we wait enough time.
-                                           std::this_thread::sleep_for(timeout -
-                                                                       timeSinceLastUpdate);
-                                       }
-                                       mSendUpdateImminent.store(true);
-                                       disableExpensiveFn();
-                                   });
+    if (FlagManager::getInstance().main_thread_idle_timer()) {
+        return;
     }
+
+    if (timeout <= 0ms) {
+        return;
+    }
+
+    auto timeoutCallback = [this, disableExpensiveFn = std::move(sfDisableExpensiveFn), timeout] {
+        while (true) {
+            const nsecs_t now = systemTime();
+            const nsecs_t lastUpdate = mLastScreenUpdatedTime.load();
+            const auto timeSinceLastUpdate = std::chrono::nanoseconds(now - lastUpdate);
+
+            if (timeSinceLastUpdate >= timeout) {
+                break;
+            }
+
+            // We may try to disable expensive rendering and allow
+            // for sending DISPLAY_UPDATE_IMMINENT hints too early if
+            // we idled very shortly after updating the screen, so
+            // make sure we wait enough time.
+            const auto remainingTime = timeout - timeSinceLastUpdate;
+            std::this_thread::sleep_for(remainingTime);
+        }
+        mSendUpdateImminent.store(true);
+        if (disableExpensiveFn) {
+            disableExpensiveFn();
+        }
+    };
+
+    mScreenUpdateTimer.emplace("UpdateImminentTimer", timeout,
+                               /* resetCallback */ nullptr, std::move(timeoutCallback));
 }
 
+
 void PowerAdvisor::init() {
-    // Defer starting the screen update timer until SurfaceFlinger finishes construction.
-    if (mScreenUpdateTimer) {
-        mScreenUpdateTimer->start();
+    if (!FlagManager::getInstance().main_thread_idle_timer()) {
+        // Defer starting the screen update timer until SurfaceFlinger finishes construction.
+        if (mScreenUpdateTimer) {
+            mScreenUpdateTimer->start();
+        }
     }
 }
 
@@ -153,7 +166,6 @@ void PowerAdvisor::notifyDisplayUpdateImminentAndCpuReset() {
     }
 
     if (mSendUpdateImminent.exchange(false)) {
-        ALOGV("AIDL notifyDisplayUpdateImminentAndCpuReset");
         sendHintSessionHint(hal::SessionHint::CPU_LOAD_RESET);
 
         if (!mHasDisplayUpdateImminent) {
@@ -165,18 +177,26 @@ void PowerAdvisor::notifyDisplayUpdateImminentAndCpuReset() {
             }
         }
 
-        if (mScreenUpdateTimer) {
-            mScreenUpdateTimer->reset();
-        } else {
-            // If we don't have a screen update timer, then we don't throttle power hal calls so
-            // flip this bit back to allow for calling into power hal again.
-            mSendUpdateImminent.store(true);
+        if (!FlagManager::getInstance().main_thread_idle_timer()) {
+            if (mScreenUpdateTimer) {
+                mScreenUpdateTimer->reset();
+            } else {
+                // If we don't have a screen update timer, then we don't throttle power hal calls so
+                // flip this bit back to allow for calling into power hal again.
+                mSendUpdateImminent.store(true);
+            }
         }
     }
 
-    if (mScreenUpdateTimer) {
-        mLastScreenUpdatedTime.store(systemTime());
+    if (!FlagManager::getInstance().main_thread_idle_timer()) {
+        if (mScreenUpdateTimer) {
+            mLastScreenUpdatedTime.store(systemTime());
+        }
     }
+}
+
+void PowerAdvisor::onIdleTimeout() {
+    mSendUpdateImminent.store(true);
 }
 
 bool PowerAdvisor::usePowerHintSession() {

@@ -161,11 +161,13 @@ void OoprClientCache::setNodeHeapBitmap(OoprNodeHandle handle, const SkBitmap& b
     OoprNodeProxy* node = findProxy(this, handle);
     if (!node) return;
 
-    if (node->mHeapBitmap.getGenerationID() == bitmap.getGenerationID()) {
+    uint32_t genId = bitmap.getGenerationID();
+    if (node->mLastBitmapGenId == genId) {
         return;
     }
 
     node->mHeapBitmap = bitmap;
+    node->mLastBitmapGenId = genId;
     node->flags |= OoprNodeProxy::eHeapBitmapDirty;
 }
 

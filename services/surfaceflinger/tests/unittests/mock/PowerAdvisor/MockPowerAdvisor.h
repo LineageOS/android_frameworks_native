@@ -34,6 +34,7 @@ public:
     MOCK_METHOD(bool, isUsingExpensiveRendering, (), (override));
     MOCK_METHOD(void, notifyCpuLoadUp, (), (override));
     MOCK_METHOD(void, notifyDisplayUpdateImminentAndCpuReset, (), (override));
+    MOCK_METHOD(void, onIdleTimeout, (), (override));
     MOCK_METHOD(bool, usePowerHintSession, (), (override));
     MOCK_METHOD(bool, supportsPowerHintSession, (), (override));
     MOCK_METHOD(void, setOptimizeForPerformance, (bool), (override));

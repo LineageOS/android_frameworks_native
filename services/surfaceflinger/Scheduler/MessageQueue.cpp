@@ -17,11 +17,12 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include <binder/IPCThreadState.h>
+#include <common/FlagManager.h>
+#include <common/trace.h>
+#include <scheduler/interface/ICompositor.h>
 #include <utils/Log.h>
 #include <utils/Timers.h>
 #include <utils/threads.h>
-
-#include <scheduler/interface/ICompositor.h>
 
 #include "EventThread.h"
 #include "FrameTimeline.h"
@@ -173,6 +174,10 @@ void MessageQueue::postMessage(sp<MessageHandler>&& handler) {
 
 void MessageQueue::postMessageDelayed(sp<MessageHandler>&& handler, nsecs_t uptimeDelay) {
     mLooper->sendMessageDelayed(uptimeDelay, handler, Message());
+}
+
+void MessageQueue::cancelMessage(const sp<MessageHandler>& handler) {
+    mLooper->removeMessages(handler);
 }
 
 void MessageQueue::scheduleConfigure() {

@@ -2148,4 +2148,189 @@ TEST_F(BLASTBufferQueueTest, FifoLatestReadySyncDeadlock) {
     }
 }
 
+TEST_F(BLASTBufferQueueTest, DisconnectLeakAccumulation) {
+    std::vector<sp<IGraphicBufferProducer>> leakedProducers;
+
+    for (int i = 0; i < 1000; i++) {
+        auto adapter = std::make_unique<BLASTBufferQueueHelper>(mSurfaceControl, mDisplayWidth,
+                                                                mDisplayHeight);
+        sp<IGraphicBufferProducer> igbProducer = adapter->getIGraphicBufferProducer();
+        setUpProducer(*adapter, igbProducer);
+
+        Transaction sync;
+        adapter->setSyncTransaction(sync);
+
+        queueBuffer(igbProducer, 255, 0, 0, 0);
+        queueBuffer(igbProducer, 0, 255, 0, 0);
+        queueBuffer(igbProducer, 0, 0, 255, 0);
+
+        sync.apply();
+
+        ASSERT_EQ(OK, igbProducer->disconnect(NATIVE_WINDOW_API_CPU));
+
+        adapter->waitForCallbacks();
+
+        leakedProducers.push_back(igbProducer);
+    }
+
+    BLASTBufferQueueHelper finalAdapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
+    sp<IGraphicBufferProducer> finalProducer;
+    setUpProducer(finalAdapter, finalProducer);
+    finalProducer->setDequeueTimeout(1000000); // 1ms
+
+    int slot;
+    sp<Fence> fence;
+    status_t err = finalProducer->dequeueBuffer(&slot, &fence, mDisplayWidth, mDisplayHeight,
+                                                PIXEL_FORMAT_RGBA_8888,
+                                                GRALLOC_USAGE_SW_WRITE_OFTEN, nullptr, nullptr);
+    ASSERT_TRUE(err == OK || err == IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION)
+            << "Starvation detected after 1000 disconnects! err=" << err;
+}
+
+TEST_F(BLASTBufferQueueTest, Disconnect_ReleasesUnacquiredBuffers) {
+    BLASTBufferQueueHelper adapter(mSurfaceControl, mDisplayWidth, mDisplayHeight);
+    sp<IGraphicBufferProducer> igbProducer;
+    setUpProducer(adapter, igbProducer);
+    igbProducer->setMaxDequeuedBufferCount(2);
+
+    Transaction sync;
+    adapter.setSyncTransaction(sync);
+
+    // Queue Buffer A (will be acquired)
+    int slotA;
+    sp<Fence> fenceA;
+    sp<GraphicBuffer> bufA;
+    status_t status = igbProducer->dequeueBuffer(&slotA, &fenceA, mDisplayWidth, mDisplayHeight,
+                                                 PIXEL_FORMAT_RGBA_8888,
+                                                 GRALLOC_USAGE_SW_WRITE_OFTEN, nullptr, nullptr);
+    ASSERT_TRUE(status == IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION || status == NO_ERROR);
+    ASSERT_EQ(OK, igbProducer->requestBuffer(slotA, &bufA));
+
+    IGraphicBufferProducer::QueueBufferOutput qbOutput;
+    IGraphicBufferProducer::QueueBufferInput inputA(0, false, HAL_DATASPACE_UNKNOWN,
+                                                    Rect(mDisplayWidth, mDisplayHeight / 2),
+                                                    NATIVE_WINDOW_SCALING_MODE_FREEZE, 0,
+                                                    Fence::NO_FENCE);
+    ASSERT_EQ(OK, igbProducer->queueBuffer(slotA, inputA, &qbOutput));
+
+    // Queue Buffer B (will remain in shadow queue/mQueue)
+    int slotB;
+    sp<Fence> fenceB;
+    sp<GraphicBuffer> bufB;
+    status = igbProducer->dequeueBuffer(&slotB, &fenceB, mDisplayWidth, mDisplayHeight,
+                                        PIXEL_FORMAT_RGBA_8888, GRALLOC_USAGE_SW_WRITE_OFTEN,
+                                        nullptr, nullptr);
+    ASSERT_TRUE(status == IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION || status == NO_ERROR);
+    ASSERT_EQ(OK, igbProducer->requestBuffer(slotB, &bufB));
+
+    wp<GraphicBuffer> wpBufferB = bufB;
+    bufB.clear(); // Release our strong reference!
+
+    IGraphicBufferProducer::QueueBufferInput inputB(0, false, HAL_DATASPACE_UNKNOWN,
+                                                    Rect(mDisplayWidth, mDisplayHeight / 2),
+                                                    NATIVE_WINDOW_SCALING_MODE_FREEZE, 0,
+                                                    Fence::NO_FENCE);
+    ASSERT_EQ(OK, igbProducer->queueBuffer(slotB, inputB, &qbOutput));
+
+    // Apply transaction to acquire Buffer A
+    sync.apply();
+
+    // Disconnect. In fixed build, this should flush Buffer B.
+    ASSERT_EQ(OK, igbProducer->disconnect(NATIVE_WINDOW_API_CPU));
+
+    adapter.waitForCallbacks();
+
+    // In fixed build, Buffer B should be released and destroyed.
+    // In buggy build, it remains in mQueue.
+    bool leaked = true;
+    for (int i = 0; i < 50; i++) {
+        if (wpBufferB.promote() == nullptr) {
+            leaked = false;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    ASSERT_FALSE(leaked) << "Buffer B was leaked in shadow queue!";
+}
+
+TEST_F(BLASTBufferQueueTest, Disconnect_DeadlockRace) {
+    sp<TestBLASTBufferQueue> bbq =
+            TestBLASTBufferQueue::create(mSurfaceControl, mDisplayWidth, mDisplayHeight);
+    sp<IGraphicBufferProducer> igbProducer = bbq->getIGraphicBufferProducer();
+
+    std::atomic<bool> running{true};
+    std::atomic<bool> thread1_finished{false};
+    std::atomic<bool> thread2_finished{false};
+
+    std::thread disconnectThread([&]() {
+        while (running) {
+            IGraphicBufferProducer::QueueBufferOutput qbOutput;
+            igbProducer->connect(new TestProducerListener(igbProducer), NATIVE_WINDOW_API_CPU,
+                                 false, &qbOutput);
+            igbProducer->disconnect(NATIVE_WINDOW_API_CPU);
+        }
+        thread1_finished = true;
+    });
+
+    std::thread queueThread([&]() {
+        bool connected = false;
+        while (running) {
+            if (!connected) {
+                IGraphicBufferProducer::QueueBufferOutput qbOutput;
+                status_t err = igbProducer->connect(new TestProducerListener(igbProducer),
+                                                    NATIVE_WINDOW_API_CPU, false, &qbOutput);
+                if (err == OK) {
+                    connected = true;
+                } else {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    continue;
+                }
+            }
+
+            int slot;
+            sp<Fence> fence;
+            sp<GraphicBuffer> buf;
+            status_t err =
+                    igbProducer->dequeueBuffer(&slot, &fence, mDisplayWidth, mDisplayHeight,
+                                               PIXEL_FORMAT_RGBA_8888, GRALLOC_USAGE_SW_WRITE_OFTEN,
+                                               nullptr, nullptr);
+            if (err == IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION || err == NO_ERROR) {
+                if (igbProducer->requestBuffer(slot, &buf) == OK) {
+                    IGraphicBufferProducer::QueueBufferOutput qbOutput;
+                    IGraphicBufferProducer::QueueBufferInput
+                            input(systemTime(), false, HAL_DATASPACE_UNKNOWN,
+                                  Rect(mDisplayWidth, mDisplayHeight / 2),
+                                  NATIVE_WINDOW_SCALING_MODE_FREEZE, 0, Fence::NO_FENCE);
+                    if (igbProducer->queueBuffer(slot, input, &qbOutput) != OK) {
+                        connected = false;
+                    }
+                } else {
+                    connected = false;
+                }
+            } else {
+                connected = false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        thread2_finished = true;
+    });
+
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    running = false;
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    bool deadlocked = !thread1_finished || !thread2_finished;
+
+    if (deadlocked) {
+        disconnectThread.detach();
+        queueThread.detach();
+        FAIL() << "Test failed: Deadlock detected in Disconnect/Acquire path!";
+    } else {
+        disconnectThread.join();
+        queueThread.join();
+    }
+}
+
 } // namespace android

@@ -119,17 +119,20 @@ android::base::Result<void> TouchState::addOrUpdateWindow(
 }
 
 void TouchState::addHoveringPointerToWindow(const sp<WindowInfoHandle>& windowHandle,
+                                            ftl::Flags<InputTarget::Flags> targetFlags,
                                             DeviceId deviceId, const PointerProperties& pointer,
                                             float x, float y) {
     for (TouchedWindow& touchedWindow : windows) {
         if (touchedWindow.windowHandle == windowHandle) {
             touchedWindow.addHoveringPointer(deviceId, pointer, x, y);
+            touchedWindow.targetFlags |= targetFlags;
             return;
         }
     }
 
     TouchedWindow touchedWindow;
     touchedWindow.windowHandle = windowHandle;
+    touchedWindow.targetFlags = targetFlags;
     touchedWindow.addHoveringPointer(deviceId, pointer, x, y);
     windows.push_back(touchedWindow);
 }
@@ -262,15 +265,30 @@ bool TouchState::hasActiveStylus() const {
                        [](const TouchedWindow& window) { return window.hasActiveStylus(); });
 }
 
-std::set<sp<WindowInfoHandle>> TouchState::getWindowsWithHoveringPointer(DeviceId deviceId,
-                                                                         int32_t pointerId) const {
-    std::set<sp<WindowInfoHandle>> out;
+bool TouchState::hasAnyWindowWithHoveringPointer(DeviceId deviceId, int32_t pointerId) const {
+    return std::any_of(windows.begin(), windows.end(), [&](const TouchedWindow& window) {
+        return window.hasHoveringPointer(deviceId, pointerId);
+    });
+}
+
+bool TouchState::hasHoveringPointer(const sp<android::gui::WindowInfoHandle>& windowHandle,
+                                    DeviceId deviceId, int32_t pointerId) const {
     for (const TouchedWindow& window : windows) {
-        if (window.hasHoveringPointer(deviceId, pointerId)) {
-            out.insert(window.windowHandle);
+        if (window.windowHandle == windowHandle) {
+            return window.hasHoveringPointer(deviceId, pointerId);
         }
     }
-    return out;
+    return false;
+}
+
+void TouchState::forEachHoveringWindow(
+        DeviceId deviceId, int32_t pointerId,
+        const std::function<void(const TouchedWindow&)>& callback) const {
+    for (const TouchedWindow& window : windows) {
+        if (window.hasHoveringPointer(deviceId, pointerId)) {
+            callback(window);
+        }
+    }
 }
 
 void TouchState::removeHoveringPointer(int32_t hoveringDeviceId, int32_t hoveringPointerId) {

@@ -117,6 +117,7 @@ public:
     bool layer_caching_new_layer_exclusion() const;
 
     bool luts_api() const;
+    bool main_thread_idle_timer() const;
     bool modeset_multi_display() const;
     bool no_vsyncs_on_screen_off() const;
     bool parse_edid_version_and_input_type_v2() const;

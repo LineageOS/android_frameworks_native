@@ -37,6 +37,8 @@
 
 namespace android {
 
+class TestableMessageQueue;
+
 struct ICompositor;
 
 template <typename F>
@@ -73,6 +75,7 @@ public:
     virtual void waitMessage() = 0;
     virtual void postMessage(sp<MessageHandler>&&) = 0;
     virtual void postMessageDelayed(sp<MessageHandler>&&, nsecs_t uptimeDelay) = 0;
+    virtual void cancelMessage(const sp<MessageHandler>& handler) = 0;
     virtual void scheduleConfigure() = 0;
     virtual void scheduleFrame(Duration workDurationSlack = Duration::fromNs(0)) = 0;
     virtual void scheduleImmediateFrame() = 0;
@@ -103,6 +106,7 @@ protected:
     };
 
     friend class Handler;
+    friend class android::TestableMessageQueue;
 
     // For tests.
     MessageQueue(ICompositor&, sp<Handler>);
@@ -148,6 +152,7 @@ public:
     void waitMessage() override;
     void postMessage(sp<MessageHandler>&&) override;
     void postMessageDelayed(sp<MessageHandler>&&, nsecs_t uptimeDelay) override;
+    void cancelMessage(const sp<MessageHandler>& handler) override;
 
     void scheduleConfigure() override;
     void scheduleFrame(Duration workDurationSlack = Duration::fromNs(0)) override;

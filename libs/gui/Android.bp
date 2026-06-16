@@ -265,6 +265,7 @@ aidl_library {
     srcs: ["aidl/**/*.aidl"],
     strip_import_prefix: "aidl",
     deps: [
+        "framework_native_aidl_gui_aidl",
         "libgui_aidl_hdrs",
         "libgui_aidl_private",
         "libgui_extra_unstructured_aidl_hdrs",
