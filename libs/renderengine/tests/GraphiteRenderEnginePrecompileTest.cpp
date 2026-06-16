@@ -177,12 +177,6 @@ public:
 
 class GraphiteVkRenderEngineTestUtils {
 public:
-    class AutoForceOnSerialization {
-    public:
-        AutoForceOnSerialization() { GraphiteVkRenderEngine::mForceOnStoreSerializedKeys = true; }
-        ~AutoForceOnSerialization() { GraphiteVkRenderEngine::mForceOnStoreSerializedKeys = false; }
-    };
-
     static void FastForward(GraphiteVkRenderEngine* re, bool longTime) {
         PipelineCallbackHandler* handler = re->mUnprotectedPipelineCallbackHandler.get();
         PipelineCallbackHandlerTestUtils::FastForward(handler, longTime);
@@ -243,7 +237,6 @@ TEST(GraphiteRenderEnginePrecompileTest, prepopulation) {
     ASSERT_TRUE(keyCleaner.cleanUpTestDir());
     ASSERT_TRUE(sentinelCleaner.cleanUpTestDir());
 
-    skia::GraphiteVkRenderEngineTestUtils::AutoForceOnSerialization afos;
     SerializedPipelineKeyCacheTestUtils::OverrideKeysFilename(keyCleaner.getFullName());
     PipelineManagerTestUtils::OverrideSentinelFilename(sentinelCleaner.getFullName());
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
@@ -363,7 +356,6 @@ TEST(GraphiteRenderEnginePrecompileTest, precompile) {
     ASSERT_TRUE(keyCleaner.cleanUpTestDir());
     ASSERT_TRUE(sentinelCleaner.cleanUpTestDir());
 
-    skia::GraphiteVkRenderEngineTestUtils::AutoForceOnSerialization afos;
     SerializedPipelineKeyCacheTestUtils::OverrideKeysFilename(keyCleaner.getFullName());
     PipelineManagerTestUtils::OverrideSentinelFilename(sentinelCleaner.getFullName());
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
@@ -440,7 +432,6 @@ TEST(GraphiteRenderEnginePrecompileTest, sentinel) {
     ASSERT_TRUE(keyCleaner.cleanUpTestDir());
     ASSERT_TRUE(sentinelCleaner.cleanUpTestDir());
 
-    skia::GraphiteVkRenderEngineTestUtils::AutoForceOnSerialization afos;
     SerializedPipelineKeyCacheTestUtils::OverrideKeysFilename(keyCleaner.getFullName());
     PipelineManagerTestUtils::OverrideSentinelFilename(sentinelCleaner.getFullName());
     SerializedPipelineKeyCacheTestUtils::ResetNumSaves();
