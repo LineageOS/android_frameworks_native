@@ -5139,9 +5139,14 @@ bool InputDispatcher::shouldRejectInjectedMotionLocked(const MotionEvent& motion
     // input filter. Print an error if the stream becomes inconsistent with this event.
     // An inconsistent injected event sent could cause a crash in the later stages of
     // dispatching pipeline.
-    auto [it, _] = mInputFilterVerifiersByDisplay.try_emplace(displayId,
+    ui::LogicalDisplayId resolvedDisplayId = displayId;
+    if (isMouseOrTouchpad(motionEvent.getSource())) {
+        resolvedDisplayId = mWindowInfos.getPrimaryDisplayId(displayId);
+    }
+
+    auto [it, _] = mInputFilterVerifiersByDisplay.try_emplace(resolvedDisplayId,
                                                               std::string("Injection on ") +
-                                                                      displayId.toString());
+                                                                      resolvedDisplayId.toString());
     InputVerifier& verifier = it->second;
 
     Result<bool> result =
