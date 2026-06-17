@@ -294,20 +294,20 @@ private:
             GUARDED_BY(mRenderingMutex);
     AutoBackendTexture::CleanupManager mTextureCleanupMgr GUARDED_BY(mRenderingMutex);
 
+    // Object to capture commands sent to Skia.
+    SkiaCapture mCapture;
+
     // Alphabetical by type name
     // TODO(b/380159947): move these into RuntimeEffectManager
     EdgeExtensionShaderFactory mEdgeExtensionShaderFactory =
             EdgeExtensionShaderFactory(mRuntimeEffectManager);
     GainmapFactory mGainmapFactory = GainmapFactory(mRuntimeEffectManager);
     LutShader mLutShader = LutShader(mRuntimeEffectManager);
-    MouriMap mLocalTonemapper = MouriMap(mRuntimeEffectManager);
+    MouriMap mLocalTonemapper = MouriMap(mRuntimeEffectManager, mCapture);
     StretchShaderFactory mStretchShaderFactory = StretchShaderFactory(mRuntimeEffectManager);
 
     sp<Fence> mLastDrawFence;
     BlurFilter* mBlurFilter = nullptr;
-
-    // Object to capture commands send to Skia.
-    std::unique_ptr<SkiaCapture> mCapture;
 
     // Mutex guarding rendering operations, so that internal state related to
     // rendering that is potentially modified by multiple threads is guaranteed thread-safe.
