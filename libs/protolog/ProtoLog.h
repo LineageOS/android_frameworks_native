@@ -123,14 +123,10 @@ void UnregisterOnProtoLogStateChangedCallback(CallbackHandle handle);
  */
 void Log(ProtoLogLevel level, const std::string_view group, const char* format, ...)
         __attribute__((format(printf, 3, 4)));
-void Log(ProtoLogLevel level, const std::string_view group,
-         const char* format, IArgumentProvider& provider);
-void Log(const char* stacktrace, ProtoLogLevel level, const std::string_view group,
-         const char* format, IArgumentProvider& provider);
-void Log(ProtoLogLevel level, const std::string_view group,
-         uint64_t messageHash, uint64_t paramsMask, int argCount, IArgumentProvider& provider);
-void Log(const char* stacktrace, ProtoLogLevel level, const std::string_view group,
-         uint64_t messageHash, uint64_t paramsMask, int argCount, IArgumentProvider& provider);
+void Log(ProtoLogLevel level, const std::string_view group, const char* format,
+         IArgumentProvider& provider);
+void Log(ProtoLogLevel level, const std::string_view group, uint64_t messageHash,
+         uint64_t paramsMask, int argCount, IArgumentProvider& provider);
 
 #define PROTOLOG(level, group, format, ...)                         \
     static_assert(android::protolog::isValidProtoLogFormat(format), \
@@ -157,16 +153,10 @@ inline void Initialize(uint32_t backends) {}
 inline void Destroy() {}
 inline void Log(ProtoLogLevel level, const std::string_view group, const std::string_view format,
                 ...) {}
-inline void Log(ProtoLogLevel level, const std::string_view group,
-                const std::string_view format, IArgumentProvider& provider) {}
-inline void Log(const char* stacktrace, ProtoLogLevel level, const std::string_view group,
-                const char* format, IArgumentProvider& provider) {}
-inline void Log(ProtoLogLevel level, const std::string_view group,
-                uint64_t messageHash, uint64_t paramsMask, int argCount,
+inline void Log(ProtoLogLevel level, const std::string_view group, const char* format,
                 IArgumentProvider& provider) {}
-inline void Log(const char* stacktrace, ProtoLogLevel level, const std::string_view group,
-                uint64_t messageHash, uint64_t paramsMask, int argCount,
-                IArgumentProvider& provider) {}
+inline void Log(ProtoLogLevel level, const std::string_view group, uint64_t messageHash,
+                uint64_t paramsMask, int argCount, IArgumentProvider& provider) {}
 
 #define PROTOLOG(...) (void)0
 #define PROTOLOG_V(...) (void)0
