@@ -1,0 +1,11 @@
+package {
+    default_team: "trendy_team_android_kernel",
+    default_applicable_licenses: ["frameworks_native_license"],
+}
+
+aconfig_declarations {
+    name: "cpustats_flags",
+    package: "com.android.os.cpustats",
+    container: "system",
+    srcs: ["cpustats.aconfig"],
+}
