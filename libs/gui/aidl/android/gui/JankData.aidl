@@ -37,9 +37,9 @@ parcelable JankData {
   int jankTypeLegacy;
 
   /**
-   * Bitmask of jank types that occurred using experimental classification.
+   * Bitmask of jank types that occurred.
    */
-  int jankTypeExperimental;
+  int jankType;
 
   /**
    * Time between frames in nanoseconds.

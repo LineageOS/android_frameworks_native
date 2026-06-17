@@ -506,13 +506,6 @@ flag {
 } # synced_resolution_switch
 
 flag {
-    name: "use_experimental_jank_classification"
-    namespace: "core_graphics"
-    description: "Use experimental jank classification"
-    bug: "416904263"
-} # use_experimental_jank_classification
-
-flag {
     name: "use_last_vsync_predict"
     namespace: "core_graphics"
     description: "Use the latest VSYNC timestamp for prediction on ARR devices with stable VSYNC signals."
