@@ -9180,12 +9180,10 @@ SurfaceFlinger::applyRefreshRateSelectorPolicy(PhysicalDisplayId displayId,
                                                         /*clearContentRequirements*/ true);
     if (isPacesetter) {
         mDisplayModeController.updateKernelIdleTimer(displayId);
-        if (FlagManager::getInstance().configure_work_duration()) {
-            if (currentPolicy.workDuration.has_value()) {
-                updateWorkDuration(displayId, *currentPolicy.workDuration);
-            } else if (const auto activeModeOpt = mDisplayModeController.getActiveMode(displayId)) {
-                mScheduler->resetPhaseConfiguration(*activeModeOpt);
-            }
+        if (currentPolicy.workDuration.has_value()) {
+            updateWorkDuration(displayId, *currentPolicy.workDuration);
+        } else if (const auto activeModeOpt = mDisplayModeController.getActiveMode(displayId)) {
+            mScheduler->resetPhaseConfiguration(*activeModeOpt);
         }
     }
 
