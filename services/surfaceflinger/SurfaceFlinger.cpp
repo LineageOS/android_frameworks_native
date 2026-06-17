@@ -8984,7 +8984,8 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
                 layerFE->mSnapshot->geomLayerTransform.inverse();
     }
 
-    const bool enableLocalTonemapping = !args.preserveDisplayColors;
+    const bool isRegionSampling = std::holds_alternative<std::monostate>(args.captureTypeVariant);
+    const bool enableLocalTonemapping = !args.preserveDisplayColors && !isRegionSampling;
 
     captureResults.capturedDataspace =
             pickBestDataspace(args.dataspace, args.colorMode, captureResults.capturedHdrLayers,
@@ -9025,7 +9026,8 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
     }
 
     auto present = [this, buffer = capturedBuffer, dataspace = captureResults.capturedDataspace,
-                    layerStack, args, renderIntent, enableLocalTonemapping]() -> FenceResult {
+                    layerStack, args, renderIntent, enableLocalTonemapping,
+                    isRegionSampling]() -> FenceResult {
         std::unique_ptr<compositionengine::CompositionEngine> compositionEngine =
                 mFactory.createCompositionEngine();
         compositionEngine->setRenderEngine(mRenderEngine.get());
@@ -9047,7 +9049,7 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
                                                              .renderIntent = renderIntent};
 
         float targetBrightness = 1.0f;
-        if (enableLocalTonemapping) {
+        if (enableLocalTonemapping || isRegionSampling) {
             // Boost the whole scene so that SDR white is at 1.0 while still communicating the hdr
             // sdr ratio via display brightness / sdrWhite nits.
             targetBrightness = args.sdrWhitePointNits / args.displayBrightnessNits;
