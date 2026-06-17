@@ -98,8 +98,9 @@ std::future<void> GraphiteVkRenderEngine::primeCache(PrimeCacheConfig config) {
         std::unique_ptr<graphite::PrecompileContext> unprotectedPrecompileContext =
                 mContext->graphiteContext()->makePrecompileContext();
 
-        std::unique_ptr<graphite::PrecompileContext> protectedPrecompileContext =
-                mProtectedContext->graphiteContext()->makePrecompileContext();
+        std::unique_ptr<graphite::PrecompileContext> protectedPrecompileContext = mProtectedContext
+                ? mProtectedContext->graphiteContext()->makePrecompileContext()
+                : nullptr;
 
         // The PipelineCallbackHandlers are owned by the GraphiteVkRenderEngine which
         // joins this thread before destruction. Additionally, the serialized keys
