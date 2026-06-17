@@ -32,7 +32,6 @@
 #include <android/hidl/manager/1.2/IServiceManager.h>
 #include <android/os/IIncidentCompanion.h>
 #include <android_app_admin_flags.h>
-#include <android_os.h>
 #include <android_tracing.h>
 #include <binder/IServiceManager.h>
 #include <cutils/multiuser.h>
@@ -2817,8 +2816,7 @@ static bool PrepareToWriteToFile() {
     }
 
     if (ds.options_->do_screenshot) {
-        if (android::os::bugreport_multi_display_screenshot_enabled() &&
-            ds.options_->multi_display_screenshot) {
+        if (ds.options_->multi_display_screenshot) {
             ds.screenshot_path_ =
                 ds.GetPath(ds.CalledByApi() ? "-screenshots-zip.tmp" : "-screenshots.zip");
 
@@ -4749,8 +4747,7 @@ void Dumpstate::UpdateProgress(int32_t delta_sec) {
 }
 
 void Dumpstate::TakeScreenshot(const std::string& path) {
-    if (android::os::bugreport_multi_display_screenshot_enabled() &&
-        ds.options_->multi_display_screenshot) {
+    if (ds.options_->multi_display_screenshot) {
         TakeMultiDisplayScreenshots(path);
     } else {
         TakeSingleDisplayScreenshot(path);
