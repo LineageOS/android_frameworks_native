@@ -1549,18 +1549,20 @@ void GraphitePipelineManager::PrecompileSerializedKeys(
         /*bool result =*/unprotectedPrecompileContext->precompile(k.mSerializedKey);
     }
 
-    ALOGD("GraphitePipelineManager::PrecompileSerializedKeys: Precompiling %zu protected "
-          "serialized keys",
-          protectedKeys.size());
+    if (protectedPrecompileContext) {
+        ALOGD("GraphitePipelineManager::PrecompileSerializedKeys: Precompiling %zu protected "
+              "serialized keys",
+              protectedKeys.size());
 
-    for (const auto& k : protectedKeys) {
-        if (!sAllowExtFormatsInPrecompilation &&
-            kHasExternalFormat ==
-                    protectedPrecompileContext->containsExternalFormat(k.mSerializedKey)) {
-            continue;
+        for (const auto& k : protectedKeys) {
+            if (!sAllowExtFormatsInPrecompilation &&
+                kHasExternalFormat ==
+                        protectedPrecompileContext->containsExternalFormat(k.mSerializedKey)) {
+                continue;
+            }
+
+            /*bool result =*/protectedPrecompileContext->precompile(k.mSerializedKey);
         }
-
-        /*bool result =*/protectedPrecompileContext->precompile(k.mSerializedKey);
     }
 
     // If we can't remove the sentinel file serialized-key-precompilation will, essentially,
