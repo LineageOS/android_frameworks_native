@@ -689,6 +689,7 @@ status_t HWComposer::presentAndGetReleaseFences(
 }
 
 status_t HWComposer::executeCommands(HalDisplayId displayId) {
+    RETURN_IF_INVALID_DISPLAY(displayId, BAD_INDEX);
     auto& hwcDisplay = mDisplayData[displayId].hwcDisplay;
     auto error = static_cast<hal::Error>(mComposer->executeCommands(hwcDisplay->getId()));
     RETURN_IF_HWC_ERROR_FOR("executeCommands", error, displayId, UNKNOWN_ERROR);
@@ -1074,7 +1075,8 @@ status_t HWComposer::getDisplayDecorationSupport(
     RETURN_IF_INVALID_DISPLAY(displayId, BAD_INDEX);
     const auto error = mDisplayData[displayId].hwcDisplay->getDisplayDecorationSupport(support);
     if (error == hal::Error::UNSUPPORTED) {
-        RETURN_IF_HWC_ERROR(error, displayId, INVALID_OPERATION);
+        ALOGW("%s is UNSUPPORTED for display %s", __func__, to_string(displayId).c_str());
+        return INVALID_OPERATION;
     }
     if (error == hal::Error::BAD_PARAMETER) {
         RETURN_IF_HWC_ERROR(error, displayId, BAD_VALUE);

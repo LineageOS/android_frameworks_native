@@ -110,8 +110,10 @@ MATCHER_P2(HasActiveMode, dmc, modeId, "") {
     return true;
 }
 
-class DisplayModeSwitchingTest : public DisplayTransactionTest {
+class DisplayModeSwitchingTest : public DisplayTransactionTest,
+                                 public testing::WithParamInterface<bool> {
 public:
+    DisplayModeSwitchingTest() { SET_FLAG_FOR_TEST(flags::set_power_mode_async, GetParam()); }
     void SetUp() override {
         PrimaryDisplayVariant::setupHwcHotplugCallExpectations(this);
         PrimaryDisplayVariant::setupHwcGetActiveConfigCallExpectations(this);
@@ -272,7 +274,7 @@ void DisplayModeSwitchingTest::setupScheduler(
                             TestableSurfaceFlinger::SchedulerCallbackImpl::kNoOp);
 }
 
-TEST_F(DisplayModeSwitchingTest, changeRefreshRateWithRefreshRequired) {
+TEST_P(DisplayModeSwitchingTest, changeRefreshRateWithRefreshRequired) {
     EXPECT_NO_FATAL_FAILURE(setupChangeRefreshRateTests());
 
     // Verify that the next commit will complete the mode change and send
@@ -290,7 +292,7 @@ TEST_F(DisplayModeSwitchingTest, changeRefreshRateWithRefreshRequired) {
     EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId90));
 }
 
-TEST_F(DisplayModeSwitchingTest, changeRefreshRateWithoutRefreshRequired) {
+TEST_P(DisplayModeSwitchingTest, changeRefreshRateWithoutRefreshRequired) {
     EXPECT_NO_FATAL_FAILURE(setupChangeRefreshRateTests(true));
 
     EXPECT_CALL(*mAppEventThread,
@@ -305,7 +307,7 @@ TEST_F(DisplayModeSwitchingTest, changeRefreshRateWithoutRefreshRequired) {
     EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId90));
 }
 
-TEST_F(DisplayModeSwitchingTest, changeRefreshRateOnTwoDisplaysWithoutRefreshRequired) {
+TEST_P(DisplayModeSwitchingTest, changeRefreshRateOnTwoDisplaysWithoutRefreshRequired) {
     const auto [innerDisplay, outerDisplay] = injectOuterDisplay();
     EXPECT_NO_FATAL_FAILURE(setupChangeRefreshRateOnTwoDisplays(innerDisplay, outerDisplay));
 
@@ -317,14 +319,14 @@ TEST_F(DisplayModeSwitchingTest, changeRefreshRateOnTwoDisplaysWithoutRefreshReq
     EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 }
 
-TEST_F(DisplayModeSwitchingTest, errorsOnInvalidDisplay) {
+TEST_P(DisplayModeSwitchingTest, errorsOnInvalidDisplay) {
     static const std::string kDisplayName("fakeDisplay");
     sp<IBinder> displayToken = mFlinger.createVirtualDisplay(kDisplayName, /*isSecure=*/false);
     gui::DisplayModeSpecs specs = mock::createDisplayModeSpecs(displayToken, kModeId60, 60_Hz);
     EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(specs), NAME_NOT_FOUND);
 }
 
-TEST_F(DisplayModeSwitchingTest, twoConsecutiveSetDesiredDisplayModeSpecs) {
+TEST_P(DisplayModeSwitchingTest, twoConsecutiveSetDesiredDisplayModeSpecs) {
     // Test that if we call setDesiredDisplayModeSpecs while a previous mode change
     // is still being processed the later call will be respected.
 
@@ -351,7 +353,7 @@ TEST_F(DisplayModeSwitchingTest, twoConsecutiveSetDesiredDisplayModeSpecs) {
     EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId120));
 }
 
-TEST_F(DisplayModeSwitchingTest, changeResolutionWithoutRefreshRequired) {
+TEST_P(DisplayModeSwitchingTest, changeResolutionWithoutRefreshRequired) {
     SET_FLAG_FOR_TEST(flags::synced_resolution_switch, false);
 
     EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId60));
@@ -374,7 +376,7 @@ TEST_F(DisplayModeSwitchingTest, changeResolutionWithoutRefreshRequired) {
     EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId90_4K));
 }
 
-TEST_F(DisplayModeSwitchingTest, changeResolutionSynced) {
+TEST_P(DisplayModeSwitchingTest, changeResolutionSynced) {
     SET_FLAG_FOR_TEST(flags::synced_resolution_switch, true);
 
     EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId60));
@@ -409,7 +411,7 @@ TEST_F(DisplayModeSwitchingTest, changeResolutionSynced) {
     EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId60_8K));
 }
 
-TEST_F(DisplayModeSwitchingTest, innerXorOuterDisplay) {
+TEST_P(DisplayModeSwitchingTest, innerXorOuterDisplay) {
     const auto [innerDisplay, outerDisplay] = injectOuterDisplay();
 
     EXPECT_TRUE(innerDisplay->isPoweredOn());
@@ -466,7 +468,7 @@ TEST_F(DisplayModeSwitchingTest, innerXorOuterDisplay) {
     EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 }
 
-TEST_F(DisplayModeSwitchingTest, innerAndOuterDisplay) {
+TEST_P(DisplayModeSwitchingTest, innerAndOuterDisplay) {
     const auto [innerDisplay, outerDisplay] = injectOuterDisplay();
 
     EXPECT_TRUE(innerDisplay->isPoweredOn());
@@ -502,7 +504,7 @@ TEST_F(DisplayModeSwitchingTest, innerAndOuterDisplay) {
     EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId60));
 }
 
-TEST_F(DisplayModeSwitchingTest, powerOffDuringModeSet) {
+TEST_P(DisplayModeSwitchingTest, powerOffDuringModeSet) {
     EXPECT_TRUE(mDisplay->isPoweredOn());
     EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId60));
 
@@ -527,7 +529,7 @@ TEST_F(DisplayModeSwitchingTest, powerOffDuringModeSet) {
     EXPECT_THAT(mDisplay, HasActiveMode(&dmc(), kModeId90));
 }
 
-TEST_F(DisplayModeSwitchingTest, powerOffDuringConcurrentModeSet) {
+TEST_P(DisplayModeSwitchingTest, powerOffDuringConcurrentModeSet) {
     const auto [innerDisplay, outerDisplay] = injectOuterDisplay();
 
     EXPECT_TRUE(innerDisplay->isPoweredOn());
@@ -592,7 +594,7 @@ TEST_F(DisplayModeSwitchingTest, powerOffDuringConcurrentModeSet) {
     EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId120));
 }
 
-TEST_F(DisplayModeSwitchingTest, changeRefreshRateTriggersPacesetterChange) {
+TEST_P(DisplayModeSwitchingTest, changeRefreshRateTriggersPacesetterChange) {
     const auto [innerDisplay, outerDisplay] = injectOuterDisplay();
 
     EXPECT_TRUE(innerDisplay->isPoweredOn());
@@ -639,7 +641,7 @@ TEST_F(DisplayModeSwitchingTest, changeRefreshRateTriggersPacesetterChange) {
     EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), outerDisplay->getPhysicalId());
 }
 
-TEST_F(DisplayModeSwitchingTest, updateWorkDuration) {
+TEST_P(DisplayModeSwitchingTest, updateWorkDuration) {
     SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
 
     gui::DisplayModeSpecs specs =
@@ -663,7 +665,7 @@ TEST_F(DisplayModeSwitchingTest, updateWorkDuration) {
               std::chrono::nanoseconds(workDuration.maxSfDurationNanos));
 }
 
-TEST_F(DisplayModeSwitchingTest, sameSpecResultsInUnchanged) {
+TEST_P(DisplayModeSwitchingTest, sameSpecResultsInUnchanged) {
     SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
 
     // set display for next part of test.
@@ -686,7 +688,7 @@ TEST_F(DisplayModeSwitchingTest, sameSpecResultsInUnchanged) {
     EXPECT_EQ(result, gui::BnSurfaceComposer::ModeSpecsUpdateResult::successModesUnchanged);
 }
 
-TEST_F(DisplayModeSwitchingTest, closeSpecResultsInUnchanged) {
+TEST_P(DisplayModeSwitchingTest, closeSpecResultsInUnchanged) {
     SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
 
     // set display for next part of test.
@@ -711,4 +713,7 @@ TEST_F(DisplayModeSwitchingTest, closeSpecResultsInUnchanged) {
 }
 
 } // namespace
+
+INSTANTIATE_TEST_SUITE_P(AsyncPowerMode, DisplayModeSwitchingTest, testing::Values(false, true));
+
 } // namespace android

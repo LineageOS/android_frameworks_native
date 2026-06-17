@@ -2002,7 +2002,6 @@ TEST_F(FrameTimelineTest,
 TEST_F(FrameTimelineTest,
        presentFenceSignaled_displayFramePredictionExpiredNonAnimating_Experimental) {
     SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
-    SET_FLAG_FOR_TEST(flags::use_content_priority_for_jank_classification, true);
     Fps refreshRate = RR_11;
     addFirstFrame(refreshRate, /*expectedStartTime*/ 10, /*expectedEndTime*/ 20,
                   /*sfExpectedStartTime*/ 20, /*sfExpectedEndTime*/ 60,
@@ -5436,7 +5435,6 @@ TEST_F(FrameTimelineTest, presviousSurfaceFrame) {
 
 TEST_F(FrameTimelineTest, negativeContentPriorityIsNonAnimating) {
     SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
-    SET_FLAG_FOR_TEST(flags::use_content_priority_for_jank_classification, true);
 
     Fps refreshRate = RR_11;
     addFirstFrame(refreshRate, /*expectedStartTime*/ 10, /*expectedEndTime*/ 20,
