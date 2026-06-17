@@ -8,13 +8,13 @@ per-file EndToEndNativeInputTest.cpp = svv@google.com
 
 # BufferQueue is feature-frozen
 per-file BufferQueue* = set noparent
-per-file BufferQueue* = jreck@google.com, alecmouri@google.com, jshargo@google.com, carlosmr@google.com
+per-file BufferQueue* = jreck@google.com, alecmouri@google.com, carlosmr@google.com
 per-file IGraphicBuffer* = set noparent
-per-file IGraphicBuffer* = jreck@google.com, alecmouri@google.com, jshargo@google.com, carlosmr@google.com
+per-file IGraphicBuffer* = jreck@google.com, alecmouri@google.com, carlosmr@google.com
 per-file include/gui/BufferQueue* = set noparent
-per-file include/gui/BufferQueue* = jreck@google.com, alecmouri@google.com, jshargo@google.com, carlosmr@google.com
+per-file include/gui/BufferQueue* = jreck@google.com, alecmouri@google.com, carlosmr@google.com
 per-file include/gui/IGraphicBuffer* = set noparent
-per-file include/gui/IGraphicBuffer* = jreck@google.com, alecmouri@google.com, jshargo@google.com, carlosmr@google.com
+per-file include/gui/IGraphicBuffer* = jreck@google.com, alecmouri@google.com, carlosmr@google.com
 
 # SF front end related
 per-file **BLASTBufferQueue* = file:/services/surfaceflinger/OWNERS
