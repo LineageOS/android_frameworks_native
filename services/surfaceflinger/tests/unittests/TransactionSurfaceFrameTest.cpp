@@ -476,11 +476,11 @@ public:
         // The odd indices are the bufferless frames.
         for (uint32_t i = 1; i < 10; i += 2) {
             surfaceFrames[i]->onPresent(20, JankType::None, JankType::None, 90_Hz, 90_Hz,
-                                        /*displayDeadlineDelta*/ 0, /*displayPresentDelta*/ 0);
+                                        /*displayDeadlineDelta*/ 0, /*displayPresentDelta*/ 0, {});
         }
         presentedBufferSurfaceFrame->onPresent(20, JankType::None, JankType::None, 90_Hz, 90_Hz,
                                                /*displayDeadlineDelta*/ 0,
-                                               /*displayPresentDelta*/ 0);
+                                               /*displayPresentDelta*/ 0, {});
 
         // For the frames upto 8, the bufferSurfaceFrame should have been dropped while the
         // bufferlessSurfaceFrame presented

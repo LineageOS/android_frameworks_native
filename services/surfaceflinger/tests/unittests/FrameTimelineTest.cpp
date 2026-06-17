@@ -1639,7 +1639,7 @@ TEST_F(FrameTimelineTest, jankClassification_tooFarBack_Experimental) {
                                                                        sContentPriority,
                                                                        LatchedFenceState::Unset,
                                                                        gui::Pid::INVALID);
-        surfaceFrame->onCommitNotComposited(refreshRate, refreshRate);
+        surfaceFrame->onCommitNotComposited(refreshRate, refreshRate, {});
         mFrameTimeline->addSurfaceFrame(surfaceFrame);
     }
 
@@ -3252,6 +3252,66 @@ TEST_F(FrameTimelineTest, jankClassification_displayPowerChangeInProgress) {
 
     // Verify DisplayPowerModeChangeInProgress is tagged
     EXPECT_EQ(displayFrame->getJankType(), JankType::DisplayPowerModeChangeInProgress);
+    EXPECT_EQ(presentedSurfaceFrame.getJankType().value(),
+              JankType::DisplayPowerModeChangeInProgress);
+}
+
+TEST_F(FrameTimelineTest, jankClassification_surfaceFrameJankyDisplayPowerChangeInProgress) {
+    SET_FLAG_FOR_TEST(flags::use_experimental_jank_classification, true);
+    // Layer specific increment
+    EXPECT_CALL(*mTimeStats, incrementJankyFrames(_));
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    auto presentFence2 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+
+    int64_t surfaceFrameToken = mTokenManager->generateTokenForPredictions({10, 20, 30});
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions({22, 30, 30});
+    int64_t sfToken2 = mTokenManager->generateTokenForPredictions({32, 40, 40});
+
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceFrameToken;
+    ftInfo.inputEventId = sInputEventId;
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+
+    // Set acquire fence time to 35, which is after predictions.endTime (20) -> App deadline missed
+    surfaceFrame->setAcquireFenceTime(35);
+
+    // Frame 1: Presents on time at 30. No surface frame added.
+    mFrameTimeline->setSfWakeUp(sfToken1, 22, RR_11, RR_11);
+    mFrameTimeline->setSfPresent(30, presentFence1);
+    presentFence1->signalForTest(30);
+
+    // Frame 2: Presents on time at 40. Power mode change in progress.
+    FrameTimelineDisplayState displayState = {.poweredOn = true,
+                                              .modeChangeInProgress = false,
+                                              .powerModeChangeInProgress = true};
+    mFrameTimeline->setSfWakeUp(sfToken2, 32, RR_11, RR_11, displayState);
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+    mFrameTimeline->setSfPresent(40, presentFence2);
+    presentFence2->signalForTest(40);
+
+    addEmptyDisplayFrame();
+
+    auto displayFrame1 = getDisplayFrame(0);
+    auto displayFrame2 = getDisplayFrame(1);
+    auto& presentedSurfaceFrame = getSurfaceFrame(1, 0);
+
+    // Fences have flushed, so the present timestamps should be updated
+    EXPECT_EQ(displayFrame1->getActuals().presentTime, 30);
+    EXPECT_EQ(displayFrame2->getActuals().presentTime, 40);
+    EXPECT_EQ(presentedSurfaceFrame.getActuals().presentTime, 40);
+    EXPECT_EQ(displayFrame2->getFramePresentMetadata(), FramePresentMetadata::OnTimePresent);
+    EXPECT_EQ(displayFrame2->getFrameReadyMetadata(), FrameReadyMetadata::OnTimeFinish);
+
+    // Verify DisplayFrame is NOT janky
+    EXPECT_EQ(displayFrame2->getJankType(), JankType::None);
+
+    // Verify SurfaceFrame is classified as DisplayPowerModeChangeInProgress
     EXPECT_EQ(presentedSurfaceFrame.getJankType().value(),
               JankType::DisplayPowerModeChangeInProgress);
 }

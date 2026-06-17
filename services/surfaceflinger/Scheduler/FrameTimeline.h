@@ -48,6 +48,12 @@ namespace android::scheduler {
 
 class FrameTimelineTest;
 
+struct FrameTimelineDisplayState {
+    bool poweredOn = true;
+    bool modeChangeInProgress = false;
+    bool powerModeChangeInProgress = false;
+};
+
 using namespace std::chrono_literals;
 
 // Metadata indicating how the frame was presented w.r.t expected present time.
@@ -259,9 +265,10 @@ public:
     void onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLegacy,
                    int32_t displayFrameJankTypeExperimental, Fps refreshRate,
                    Fps displayFrameRenderRate, nsecs_t displayDeadlineDelta,
-                   nsecs_t displayPresentJitter);
+                   nsecs_t displayPresentJitter, const FrameTimelineDisplayState& displayState);
     // Sets the frame as none janky as there was no real display frame.
-    void onCommitNotComposited(Fps refreshRate, Fps displayFrameRenderRate);
+    void onCommitNotComposited(Fps refreshRate, Fps displayFrameRenderRate,
+                               const FrameTimelineDisplayState& displayState);
     // All the timestamps are dumped relative to the baseTime
     template <typename Period>
     void dump(std::string& result, const std::string& indent, nsecs_t baseTime) const;
@@ -363,8 +370,9 @@ private:
                       bool filterFramesBeforeTraceStarts) const;
     void classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                             int32_t displayFrameJankTypeExperimental, const Fps& refreshRate,
-                            Fps displayFrameRenderRate, nsecs_t* outDeadlineDelta,
-                            nsecs_t* outPresentDelay) REQUIRES(mMutex);
+                            Fps displayFrameRenderRate,
+                            const FrameTimelineDisplayState& displayState,
+                            nsecs_t* outDeadlineDelta, nsecs_t* outPresentDelay) REQUIRES(mMutex);
     void classifyJankLegacyLocked(int32_t displayFrameJankTypeLegacy, const Fps& refreshRate,
                                   Fps displayFrameRenderRate, nsecs_t* outDeadlineDelta,
                                   nsecs_t* outPresentDelay) REQUIRES(mMutex);
@@ -432,12 +440,6 @@ private:
     JankSeverityType mJankSeverity GUARDED_BY(mMutex) = JankSeverityType::None;
     float mJankScore GUARDED_BY(mMutex) = 0.0f;
     const bool mNoMoreResync;
-};
-
-struct FrameTimelineDisplayState {
-    bool poweredOn = true;
-    bool modeChangeInProgress = false;
-    bool powerModeChangeInProgress = false;
 };
 
 /*
