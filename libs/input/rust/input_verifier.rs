@@ -202,7 +202,6 @@ pub struct InputVerifier {
     name: String,
     should_log: bool,
     verify_buttons: bool,
-    verify_captured_events: bool,
     touching_pointer_ids_by_device: HashMap<DeviceId, HashSet<i32>>,
     hovering_pointer_ids_by_device: HashMap<DeviceId, HashSet<i32>>,
     button_verifier_by_device: HashMap<DeviceId, ButtonVerifier>,
@@ -211,12 +210,7 @@ pub struct InputVerifier {
 
 impl InputVerifier {
     /// Create a new InputVerifier.
-    pub fn new(
-        name: &str,
-        should_log: bool,
-        verify_buttons: bool,
-        verify_captured_events: bool,
-    ) -> Self {
+    pub fn new(name: &str, should_log: bool, verify_buttons: bool) -> Self {
         logger::init(
             logger::Config::default()
                 .with_tag_on_device("InputVerifier")
@@ -226,7 +220,6 @@ impl InputVerifier {
             name: name.to_owned(),
             should_log,
             verify_buttons,
-            verify_captured_events,
             touching_pointer_ids_by_device: HashMap::new(),
             hovering_pointer_ids_by_device: HashMap::new(),
             button_verifier_by_device: HashMap::new(),
@@ -238,9 +231,8 @@ impl InputVerifier {
     /// If the event is not valid, we return an error string that describes the issue.
     /// On success, returns true if the verifier is now empty (no pointers touching or hovering).
     pub fn process_movement(&mut self, event: NotifyMotionArgs<'_>) -> Result<bool, String> {
-        let is_captured_source = self.verify_captured_events
-            && (event.source.is_from_class(SourceClass::Position)
-                || event.source == Source::MouseRelative);
+        let is_captured_source = event.source.is_from_class(SourceClass::Position)
+            || event.source == Source::MouseRelative;
         if !(event.source.is_from_class(SourceClass::Pointer) || is_captured_source) {
             // Skip unsupported source types.
             return Ok(self.is_empty());
@@ -536,10 +528,7 @@ mod tests {
         NotifyMotionArgs { source: Source::Mouse, ..BASE_EVENT };
 
     fn make_test_verifier() -> InputVerifier {
-        InputVerifier::new(
-            "Test", /*should_log*/ false, /*verify_buttons*/ true,
-            /*verify_captured_events*/ true,
-        )
+        InputVerifier::new("Test", /*should_log*/ false, /*verify_buttons*/ true)
     }
 
     #[test]
