@@ -4,16 +4,10 @@
       "name": "installd_cache_test"
     },
     {
-      "name": "installd_dexopt_test"
-    },
-    {
       "name": "installd_service_test"
     },
     {
       "name": "installd_utils_test"
-    },
-    {
-      "name": "run_dex2oat_test"
     },
     {
       "name": "CtsUsesLibraryHostTestCases"

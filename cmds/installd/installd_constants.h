@@ -18,7 +18,7 @@
 #ifndef INSTALLD_CONSTANTS_H_
 #define INSTALLD_CONSTANTS_H_
 
-#include "cutils/multiuser.h"
+#include <stddef.h>
 
 namespace android {
 namespace installd {
@@ -28,71 +28,8 @@ namespace installd {
 constexpr const char* PRIMARY_USER_PREFIX = "data/";
 constexpr const char* SECONDARY_USER_PREFIX = "user/";
 
-// This is used as a string literal, can't be constants. TODO: std::string...
-#define DALVIK_CACHE "dalvik-cache"
-constexpr const char* DALVIK_CACHE_POSTFIX = "@classes.dex";
-
 constexpr size_t PKG_NAME_MAX = 128u;   /* largest allowed package name */
 constexpr size_t PKG_PATH_MAX = 1024u;  /* max size of any path we use */
-
-/****************************************************************************
- * IMPORTANT: These values are passed from Java code. Keep them in sync with
- * frameworks/base/services/core/java/com/android/server/pm/Installer.java
- ***************************************************************************/
-constexpr int DEXOPT_PUBLIC         = 1 << 1;
-constexpr int DEXOPT_DEBUGGABLE     = 1 << 2;
-constexpr int DEXOPT_BOOTCOMPLETE   = 1 << 3;
-constexpr int DEXOPT_PROFILE_GUIDED = 1 << 4;
-constexpr int DEXOPT_SECONDARY_DEX  = 1 << 5;
-// DEXOPT_FORCE, DEXOPT_STORAGE_CE, DEXOPT_STORAGE_DE are exposed for secondary
-// dex files only. Primary apks are analyzed in PackageManager and installd
-// does not need to know if the compilation is forced or on what kind of storage
-// the dex files are.
-constexpr int DEXOPT_FORCE          = 1 << 6;
-constexpr int DEXOPT_STORAGE_CE     = 1 << 7;
-constexpr int DEXOPT_STORAGE_DE     = 1 << 8;
-// Tells the compiler that it is invoked from the background service.  This
-// controls whether extra debugging flags can be used (taking more compile time.)
-constexpr int DEXOPT_IDLE_BACKGROUND_JOB = 1 << 9;
-constexpr int DEXOPT_ENABLE_HIDDEN_API_CHECKS = 1 << 10;
-constexpr int DEXOPT_GENERATE_COMPACT_DEX = 1 << 11;
-constexpr int DEXOPT_GENERATE_APP_IMAGE = 1 << 12;
-constexpr int DEXOPT_FOR_RESTORE = 1 << 13; // TODO(b/135202722): remove
-
-/* all known values for dexopt flags */
-constexpr int DEXOPT_MASK =
-    DEXOPT_PUBLIC
-    | DEXOPT_DEBUGGABLE
-    | DEXOPT_BOOTCOMPLETE
-    | DEXOPT_PROFILE_GUIDED
-    | DEXOPT_SECONDARY_DEX
-    | DEXOPT_FORCE
-    | DEXOPT_STORAGE_CE
-    | DEXOPT_STORAGE_DE
-    | DEXOPT_IDLE_BACKGROUND_JOB
-    | DEXOPT_ENABLE_HIDDEN_API_CHECKS
-    | DEXOPT_GENERATE_COMPACT_DEX
-    | DEXOPT_GENERATE_APP_IMAGE
-    | DEXOPT_FOR_RESTORE;
-
-// NOTE: keep in sync with StorageManager
-constexpr int FLAG_STORAGE_DE = 1 << 0;
-constexpr int FLAG_STORAGE_CE = 1 << 1;
-
-// TODO: import them from dexoptanalyzer.h
-// NOTE: keep in sync with Installer.java
-constexpr int PROFILES_ANALYSIS_OPTIMIZE                     = 1;
-constexpr int PROFILES_ANALYSIS_DONT_OPTIMIZE_SMALL_DELTA    = 2;
-constexpr int PROFILES_ANALYSIS_DONT_OPTIMIZE_EMPTY_PROFILES = 3;
-
-// NOTE: keep in sync with Installer.java
-constexpr int ODEX_NOT_FOUND = 0;
-constexpr int ODEX_IS_PUBLIC = 1;
-constexpr int ODEX_IS_PRIVATE = 2;
-
-// NOTE: keep in sync with UserHandle.java
-constexpr userid_t USER_NULL = -10000;
-constexpr userid_t USER_SYSTEM = 0;
 
 // NOTE: keep in sync with Process.java
 constexpr const char* kPccDataSuffix = "-pcc";

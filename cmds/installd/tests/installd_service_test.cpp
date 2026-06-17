@@ -45,13 +45,13 @@
 #include "QuotaUtils.h"
 #include "binder/Status.h"
 #include "binder_test_utils.h"
-#include "dexopt.h"
 #include "globals.h"
-#include "unique_file.h"
 #include "utils.h"
 
 using android::base::StringPrintf;
 using android::base::unique_fd;
+using android::os::IInstalld::FLAG_STORAGE_CE;
+using android::os::IInstalld::FLAG_STORAGE_DE;
 using android::os::ParcelFileDescriptor;
 using std::filesystem::is_empty;
 namespace flags = android::installd::flags;
@@ -108,28 +108,6 @@ const gid_t kTestCacheGid = multiuser_get_cache_gid(kTestUserId, kTestAppId);
 const uid_t kTestSdkSandboxUid = multiuser_get_sdk_sandbox_uid(kTestUserId, kTestAppId);
 
 #define FLAG_FORCE InstalldNativeService::FLAG_FORCE
-
-int get_property(const char *key, char *value, const char *default_value) {
-    return property_get(key, value, default_value);
-}
-
-bool calculate_oat_file_path(char path[PKG_PATH_MAX], const char *oat_dir, const char *apk_path,
-        const char *instruction_set) {
-    return calculate_oat_file_path_default(path, oat_dir, apk_path, instruction_set);
-}
-
-bool calculate_odex_file_path(char path[PKG_PATH_MAX], const char *apk_path,
-        const char *instruction_set) {
-    return calculate_odex_file_path_default(path, apk_path, instruction_set);
-}
-
-bool create_cache_path(char path[PKG_PATH_MAX], const char *src, const char *instruction_set) {
-    return create_cache_path_default(path, src, instruction_set);
-}
-
-bool force_compile_without_image() {
-    return false;
-}
 
 static std::string get_full_path(const std::string& path) {
     return StringPrintf("%s/%s", kTestPath.c_str(), path.c_str());
@@ -471,29 +449,6 @@ TEST_F(ServiceTest, CleanupInvalidPackageDirs) {
     }
 }
 
-TEST_F(ServiceTest, CalculateOat) {
-    char buf[PKG_PATH_MAX];
-
-    EXPECT_TRUE(calculate_oat_file_path(buf, "/path/to/oat", "/path/to/file.apk", "isa"));
-    EXPECT_EQ("/path/to/oat/isa/file.odex", std::string(buf));
-
-    EXPECT_FALSE(calculate_oat_file_path(buf, "/path/to/oat", "/path/to/file", "isa"));
-    EXPECT_FALSE(calculate_oat_file_path(buf, "/path/to/oat", "file", "isa"));
-}
-
-TEST_F(ServiceTest, CalculateOdex) {
-    char buf[PKG_PATH_MAX];
-
-    EXPECT_TRUE(calculate_odex_file_path(buf, "/path/to/file.apk", "isa"));
-    EXPECT_EQ("/path/to/oat/isa/file.odex", std::string(buf));
-}
-
-TEST_F(ServiceTest, CalculateCache) {
-    char buf[PKG_PATH_MAX];
-
-    EXPECT_TRUE(create_cache_path(buf, "/path/to/file.apk", "isa"));
-    EXPECT_EQ("/data/dalvik-cache/isa/path@to@file.apk@classes.dex", std::string(buf));
-}
 TEST_F(ServiceTest, GetAppSizeManualForMedia) {
     struct stat s;
 
@@ -1060,7 +1015,7 @@ protected:
 TEST_F(FsverityTest, enableFsverity) {
     const std::string path = kTestPath + "/foo";
     create_with_content(path, kTestAppUid, kTestAppUid, 0600, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Expect to fs-verity setup to succeed
     sp<IFsveritySetupAuthToken> authToken;
@@ -1078,7 +1033,7 @@ TEST_F(FsverityTest, enableFsverity) {
 TEST_F(FsverityTest, enableFsverity_nullAuthToken) {
     const std::string path = kTestPath + "/foo";
     create_with_content(path, kTestAppUid, kTestAppUid, 0600, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Verity null auth token fails
     sp<IFsveritySetupAuthToken> authToken;
@@ -1091,7 +1046,7 @@ TEST_F(FsverityTest, enableFsverity_nullAuthToken) {
 TEST_F(FsverityTest, enableFsverity_differentFile) {
     const std::string path = kTestPath + "/foo";
     create_with_content(path, kTestAppUid, kTestAppUid, 0600, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Expect to fs-verity setup to succeed
     sp<IFsveritySetupAuthToken> authToken;
@@ -1102,7 +1057,7 @@ TEST_F(FsverityTest, enableFsverity_differentFile) {
     // Verity auth token does not work for a different file
     const std::string anotherPath = kTestPath + "/bar";
     ASSERT_TRUE(android::base::WriteStringToFile("content", anotherPath));
-    UniqueFile raii2(/*fd=*/-1, anotherPath, &unlink_path);
+    auto guard2 = android::base::make_scope_guard([&anotherPath]() { unlink_path(anotherPath); });
     int32_t errno_local;
     status = service->enableFsverity(authToken, anotherPath, "fake.package.name", &errno_local);
     EXPECT_TRUE(status.isOk());
@@ -1112,7 +1067,7 @@ TEST_F(FsverityTest, enableFsverity_differentFile) {
 TEST_F(FsverityTest, enableFsverity_errnoBeforeAuthenticated) {
     const std::string path = kTestPath + "/foo";
     create_with_content(path, kTestAppUid, kTestAppUid, 0600, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Expect to fs-verity setup to succeed
     sp<IFsveritySetupAuthToken> authToken;
@@ -1131,7 +1086,7 @@ TEST_F(FsverityTest, enableFsverity_errnoBeforeAuthenticated) {
 TEST_F(FsverityTest, createFsveritySetupAuthToken_ReadonlyFdDoesNotAuthenticate) {
     const std::string path = kTestPath + "/foo";
     create_with_content(path, kTestAppUid, kTestAppUid, 0600, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Expect the fs-verity setup to fail
     sp<IFsveritySetupAuthToken> authToken;
@@ -1143,7 +1098,7 @@ TEST_F(FsverityTest, createFsveritySetupAuthToken_UnownedFile) {
     const std::string path = kTestPath + "/foo";
     // Simulate world-writable file owned by another app
     create_with_content(path, kTestAppUid + 1, kTestAppUid + 1, 0666, "content");
-    UniqueFile raii(/*fd=*/-1, path, &unlink_path);
+    auto guard = android::base::make_scope_guard([&path]() { unlink_path(path); });
 
     // Expect the fs-verity setup to fail
     sp<IFsveritySetupAuthToken> authToken;
