@@ -1527,8 +1527,9 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     snapshot.inputInfo.id = static_cast<int32_t>(snapshot.uniqueSequence);
     snapshot.inputInfo.displayId =
             ui::LogicalDisplayId{static_cast<int32_t>(snapshot.outputFilter.get().layerStack.id)};
-    snapshot.inputInfo.focusGroup =
-            requested.focusGroup != 0 ? requested.focusGroup : parentSnapshot.inputInfo.focusGroup;
+    snapshot.inputInfo.focusGroup = requested.focusGroup != gui::UNSET_FOCUS_GROUP
+            ? requested.focusGroup
+            : parentSnapshot.inputInfo.focusGroup;
     snapshot.inputInfo.touchOcclusionMode = requested.hasInputInfo()
             ? requested.getWindowInfo().touchOcclusionMode
             : parentSnapshot.inputInfo.touchOcclusionMode;
