@@ -290,54 +290,6 @@ TEST_F(UtilsTest, IsValidApkPath_ThreeSubdirFail) {
             << badasec8 << " should be rejcted as an invalid path";
 }
 
-TEST_F(UtilsTest, CheckSystemApp_Dir1) {
-    const char *sysapp1 = TEST_SYSTEM_DIR1 "Voice.apk";
-    EXPECT_EQ(0, validate_system_app_path(sysapp1))
-            << sysapp1 << " should be allowed as a system path";
-}
-
-TEST_F(UtilsTest, CheckSystemApp_Dir2) {
-    const char *sysapp2 = TEST_SYSTEM_DIR2 "com.example.myapp.apk";
-    EXPECT_EQ(0, validate_system_app_path(sysapp2))
-            << sysapp2 << " should be allowed as a system path";
-}
-
-TEST_F(UtilsTest, CheckSystemApp_EscapeFail) {
-    const char *badapp1 = TEST_SYSTEM_DIR1 "../com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp1))
-            << badapp1 << " should be rejected not a system path";
-}
-
-TEST_F(UtilsTest, CheckSystemApp_DoubleEscapeFail) {
-    const char *badapp2 = TEST_SYSTEM_DIR2 "/../../com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp2))
-            << badapp2 << " should be rejected not a system path";
-}
-
-TEST_F(UtilsTest, CheckSystemApp_BadPathEscapeFail) {
-    const char *badapp3 = TEST_APP_DIR "/../../com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp3))
-            << badapp3 << " should be rejected not a system path";
-}
-
-TEST_F(UtilsTest, CheckSystemApp_Subdir) {
-    const char *sysapp = TEST_SYSTEM_DIR1 "com.example/com.example.apk";
-    EXPECT_EQ(0, validate_system_app_path(sysapp))
-            << sysapp << " should be allowed as a system path";
-
-    const char *badapp = TEST_SYSTEM_DIR1 "com.example/subdir/com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp))
-            << badapp << " should be rejected not a system path";
-
-    const char *badapp1 = TEST_SYSTEM_DIR1 "com.example/subdir/../com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp1))
-            << badapp1 << " should be rejected not a system path";
-
-    const char *badapp2 = TEST_SYSTEM_DIR1 "com.example1/../com.example2/com.example.apk";
-    EXPECT_EQ(-1, validate_system_app_path(badapp2))
-            << badapp2 << " should be rejected not a system path";
-}
-
 TEST_F(UtilsTest, CreateDataPath) {
     EXPECT_EQ("/data", create_data_path(nullptr));
     EXPECT_EQ("/mnt/expand/57f8f4bc-abf4-655f-bf67-946fc0f9f25b",
@@ -419,140 +371,6 @@ TEST_F(UtilsTest, CreateDataRefProfilePath) {
 TEST_F(UtilsTest, CreateDataRefProfilePackagePath) {
     EXPECT_EQ("/data/misc/profiles/ref/com.example",
         create_primary_reference_profile_package_dir_path("com.example"));
-}
-
-TEST_F(UtilsTest, CreatePrimaryCurrentProfile) {
-    std::string expected_base =
-        create_primary_current_profile_package_dir_path(0, "com.example") + "/primary.prof";
-    EXPECT_EQ(expected_base,
-            create_current_profile_path(/*user*/0, "com.example", "primary.prof",
-                    /*is_secondary*/false));
-
-    std::string expected_split =
-        create_primary_current_profile_package_dir_path(0, "com.example") + "/split.prof";
-    EXPECT_EQ(expected_split,
-            create_current_profile_path(/*user*/0, "com.example", "split.prof",
-                    /*is_secondary*/false));
-}
-
-TEST_F(UtilsTest, CreatePrimaryReferenceProfile) {
-    std::string expected_base =
-        create_primary_reference_profile_package_dir_path("com.example") + "/primary.prof";
-    EXPECT_EQ(expected_base,
-            create_reference_profile_path("com.example", "primary.prof", /*is_secondary*/false));
-
-    std::string expected_split =
-        create_primary_reference_profile_package_dir_path("com.example") + "/split.prof";
-    EXPECT_EQ(expected_split,
-            create_reference_profile_path("com.example", "split.prof", /*is_secondary*/false));
-}
-
-TEST_F(UtilsTest, CreateProfileSnapshot) {
-    std::string expected_base =
-        create_primary_reference_profile_package_dir_path("com.example") + "/primary.prof.snapshot";
-    EXPECT_EQ(expected_base, create_snapshot_profile_path("com.example", "primary.prof"));
-
-    std::string expected_split =
-        create_primary_reference_profile_package_dir_path("com.example") + "/split.prof.snapshot";
-    EXPECT_EQ(expected_split, create_snapshot_profile_path("com.example", "split.prof"));
-}
-
-TEST_F(UtilsTest, CreateSecondaryCurrentProfile) {
-    EXPECT_EQ("/data/user/0/com.example/oat/secondary.dex.cur.prof",
-            create_current_profile_path(/*user*/0, "com.example",
-                    "/data/user/0/com.example/secondary.dex", /*is_secondary*/true));
-}
-
-TEST_F(UtilsTest, CreateSecondaryReferenceProfile) {
-    EXPECT_EQ("/data/user/0/com.example/oat/secondary.dex.prof",
-            create_reference_profile_path("com.example",
-                    "/data/user/0/com.example/secondary.dex", /*is_secondary*/true));
-}
-
-static void pass_secondary_dex_validation(const std::string& package_name,
-        const std::string& dex_path, int uid, int storage_flag) {
-    EXPECT_TRUE(validate_secondary_dex_path(package_name, dex_path, /*volume_uuid*/ nullptr, uid,
-            storage_flag))
-            << dex_path << " should be allowed as a valid secondary dex path";
-}
-
-static void fail_secondary_dex_validation(const std::string& package_name,
-        const std::string& dex_path, int uid, int storage_flag) {
-    EXPECT_FALSE(validate_secondary_dex_path(package_name, dex_path, /*volume_uuid*/ nullptr, uid,
-            storage_flag))
-            << dex_path << " should not be allowed as a valid secondary dex path";
-}
-
-TEST_F(UtilsTest, ValidateSecondaryDexFilesPath) {
-    std::string package_name = "com.test.app";
-    std::string app_dir_ce_user_0 = "/data/data/" + package_name;
-    std::string app_dir_ce_user_0_link = "/data/user/0/" + package_name;
-    std::string app_dir_ce_user_10 = "/data/user/10/" + package_name;
-
-    std::string app_dir_de_user_0 = "/data/user_de/0/" + package_name;
-    std::string app_dir_de_user_10 = "/data/user_de/10/" + package_name;
-
-    EXPECT_EQ(app_dir_ce_user_0,
-            create_data_user_ce_package_path(nullptr, 0, package_name.c_str()));
-    EXPECT_EQ(app_dir_ce_user_10,
-            create_data_user_ce_package_path(nullptr, 10, package_name.c_str()));
-
-    EXPECT_EQ(app_dir_de_user_0,
-            create_data_user_de_package_path(nullptr, 0, package_name.c_str()));
-    EXPECT_EQ(app_dir_de_user_10,
-            create_data_user_de_package_path(nullptr, 10, package_name.c_str()));
-
-    uid_t app_uid_for_user_0 = multiuser_get_uid(/*user_id*/0, /*app_id*/ 1234);
-    uid_t app_uid_for_user_10 = multiuser_get_uid(/*user_id*/10, /*app_id*/ 1234);
-
-    // Standard path for user 0 on CE storage.
-    pass_secondary_dex_validation(
-        package_name, app_dir_ce_user_0 + "/ce0.dex", app_uid_for_user_0, FLAG_STORAGE_CE);
-    pass_secondary_dex_validation(
-        package_name, app_dir_ce_user_0_link + "/ce0.dex", app_uid_for_user_0, FLAG_STORAGE_CE);
-    // Standard path for user 10 on CE storage.
-    pass_secondary_dex_validation(
-        package_name, app_dir_ce_user_10 + "/ce10.dex", app_uid_for_user_10, FLAG_STORAGE_CE);
-
-    // Standard path for user 0 on DE storage.
-    pass_secondary_dex_validation(
-        package_name, app_dir_de_user_0 + "/de0.dex", app_uid_for_user_0, FLAG_STORAGE_DE);
-    // Standard path for user 10 on DE storage.
-    pass_secondary_dex_validation(
-        package_name, app_dir_de_user_10 + "/de0.dex", app_uid_for_user_10, FLAG_STORAGE_DE);
-
-    // Dex path for user 0 accessed from user 10.
-    fail_secondary_dex_validation(
-        package_name, app_dir_ce_user_0 + "/path0_from10.dex",
-        app_uid_for_user_10, FLAG_STORAGE_CE);
-
-    // Dex path for CE storage accessed with DE.
-    fail_secondary_dex_validation(
-        package_name, app_dir_ce_user_0 + "/ce_from_de.dex", app_uid_for_user_0, FLAG_STORAGE_DE);
-
-    // Dex path for DE storage accessed with CE.
-    fail_secondary_dex_validation(
-        package_name, app_dir_de_user_0 + "/de_from_ce.dex", app_uid_for_user_0, FLAG_STORAGE_CE);
-
-    // Location which does not start with '/'.
-    fail_secondary_dex_validation(
-        package_name, "without_slash.dex", app_uid_for_user_10, FLAG_STORAGE_DE);
-
-    // The dex file is not in the specified package directory.
-    fail_secondary_dex_validation(
-        "another.package", app_dir_ce_user_0 + "/for_another_package.dex",
-        app_uid_for_user_0, FLAG_STORAGE_DE);
-
-    // The dex path contains indirect directories.
-    fail_secondary_dex_validation(
-        package_name, app_dir_ce_user_0 + "/1/../foo.dex", app_uid_for_user_0, FLAG_STORAGE_CE);
-    fail_secondary_dex_validation(
-        package_name, app_dir_ce_user_0 + "/1/./foo.dex", app_uid_for_user_0, FLAG_STORAGE_CE);
-
-    // Super long path.
-    std::string too_long = create_too_long_path("too_long_");
-    fail_secondary_dex_validation(
-        package_name, app_dir_ce_user_10 + "/" + too_long, app_uid_for_user_10, FLAG_STORAGE_CE);
 }
 
 TEST_F(UtilsTest, ValidateApkPath) {
@@ -749,32 +567,6 @@ TEST_F(UtilsTest, TestSdkSandboxDataPaths) {
               create_data_misc_sdk_sandbox_sdk_path(nullptr, false, 10, "com.foo", "bar@random"));
 }
 
-TEST_F(UtilsTest, WaitChild) {
-    pid_t pid = fork();
-    if (pid == 0) {
-        /* child */
-        // Do nothing.
-        _exit(0);
-    }
-    /* parent */
-    int return_code = wait_child_with_timeout(pid, /*timeout_ms=*/100);
-    EXPECT_TRUE(WIFEXITED(return_code));
-    EXPECT_EQ(WEXITSTATUS(return_code), 0);
-}
-
-TEST_F(UtilsTest, WaitChildTimeout) {
-    pid_t pid = fork();
-    if (pid == 0) {
-        /* child */
-        sleep(1);
-        _exit(0);
-    }
-    /* parent */
-    int return_code = wait_child_with_timeout(pid, /*timeout_ms=*/1);
-    EXPECT_FALSE(WIFEXITED(return_code));
-    EXPECT_EQ(WTERMSIG(return_code), SIGKILL);
-}
-
 TEST_F(UtilsTest, GetProjectId) {
     EXPECT_EQ(PROJECT_ID_APP_START, get_project_id(AID_APP_START, PROJECT_ID_APP_START));
     EXPECT_EQ(PROJECT_ID_APP_CACHE_START,
@@ -786,20 +578,6 @@ TEST_F(UtilsTest, GetPccProjectId) {
               get_pcc_project_id(AID_PCC_COMPONENT_PROCESS_START, PROJECT_ID_PCC_START));
     EXPECT_EQ(PROJECT_ID_PCC_CACHE_START,
               get_pcc_project_id(AID_PCC_COMPONENT_PROCESS_START, PROJECT_ID_PCC_CACHE_START));
-}
-
-TEST_F(UtilsTest, RemoveFileAtFd) {
-    std::string filename = "/data/local/tmp/tempfile-XXXXXX";
-    int fd = mkstemp(filename.data());
-    ASSERT_GE(fd, 0);
-    ASSERT_EQ(access(filename.c_str(), F_OK), 0);
-
-    std::string actual_filename;
-    remove_file_at_fd(fd, &actual_filename);
-    EXPECT_NE(access(filename.c_str(), F_OK), 0);
-    EXPECT_EQ(filename, actual_filename);
-
-    close(fd);
 }
 
 }  // namespace installd

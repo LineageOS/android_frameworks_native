@@ -26,8 +26,6 @@ interface IInstalld {
 
     void reconcileSdkData(in android.os.ReconcileSdkDataArgs args);
 
-    void restoreconAppData(@nullable @utf8InCpp String uuid, @utf8InCpp String packageName,
-            int userId, int flags, int appId, @utf8InCpp String seInfo);
     void migrateAppData(@nullable @utf8InCpp String uuid, @utf8InCpp String packageName,
             int userId, int flags);
     void clearAppData(@nullable @utf8InCpp String uuid, @utf8InCpp String packageName,
@@ -60,35 +58,6 @@ interface IInstalld {
             @utf8InCpp String packageName, int appId, int pccId,
             @utf8InCpp String seInfo, int targetSdkVersion, @utf8InCpp String fromCodePath);
 
-    // Returns false if it is cancelled. Returns true if it is completed or have other errors.
-    boolean dexopt(@utf8InCpp String apkPath, int uid, @utf8InCpp String packageName,
-            @utf8InCpp String instructionSet, int dexoptNeeded,
-            @nullable @utf8InCpp String outputPath, int dexFlags,
-            @utf8InCpp String compilerFilter, @nullable @utf8InCpp String uuid,
-            @nullable @utf8InCpp String sharedLibraries,
-            @nullable @utf8InCpp String seInfo, boolean downgrade, int targetSdkVersion,
-            @nullable @utf8InCpp String profileName,
-            @nullable @utf8InCpp String dexMetadataPath,
-            @nullable @utf8InCpp String compilationReason);
-    // Blocks (when block is true) or unblock (when block is false) dexopt.
-    // Blocking also invloves cancelling the currently running dexopt.
-    void controlDexOptBlocking(boolean block);
-
-    void rmdex(@utf8InCpp String codePath, @utf8InCpp String instructionSet);
-
-    int mergeProfiles(int uid, @utf8InCpp String packageName, @utf8InCpp String profileName);
-    boolean dumpProfiles(int uid, @utf8InCpp String packageName, @utf8InCpp String  profileName,
-            @utf8InCpp String codePath, boolean dumpClassesAndMethods);
-    boolean copySystemProfile(@utf8InCpp String systemProfile, int uid,
-            @utf8InCpp String packageName, @utf8InCpp String profileName);
-    void clearAppProfiles(@utf8InCpp String packageName, @utf8InCpp String profileName);
-    void destroyAppProfiles(@utf8InCpp String packageName);
-    void deleteReferenceProfile(@utf8InCpp String packageName, @utf8InCpp String profileName);
-
-    boolean createProfileSnapshot(int appId, @utf8InCpp String packageName,
-            @utf8InCpp String profileName, @utf8InCpp String classpath);
-    void destroyProfileSnapshot(@utf8InCpp String packageName, @utf8InCpp String profileName);
-
     void rmPackageDir(@utf8InCpp String packageName, @utf8InCpp String packageDir);
     void freeCache(@nullable @utf8InCpp String uuid, long targetFreeBytes, int flags);
     void linkNativeLibraryDirectory(@nullable @utf8InCpp String uuid,
@@ -97,21 +66,9 @@ interface IInstalld {
             in @utf8InCpp List<String> oatSubDirs);
     void linkFile(@utf8InCpp String packageName, @utf8InCpp String relativePath,
             @utf8InCpp String fromBase, @utf8InCpp String toBase);
-    void moveAb(@utf8InCpp String packageName, @utf8InCpp String apkPath,
-            @utf8InCpp String instructionSet, @utf8InCpp String outputPath);
-    long deleteOdex(@utf8InCpp String packageName, @utf8InCpp String apkPath,
-            @utf8InCpp String instructionSet, @nullable @utf8InCpp String outputPath);
-
-    boolean reconcileSecondaryDexFile(@utf8InCpp String dexPath, @utf8InCpp String pkgName,
-        int uid, in @utf8InCpp String[] isas, @nullable @utf8InCpp String volume_uuid,
-        int storage_flag);
 
     void invalidateMounts();
     boolean isQuotaSupported(@nullable @utf8InCpp String uuid);
-
-    boolean prepareAppProfile(@utf8InCpp String packageName,
-        int userId, int appId, @utf8InCpp String profileName, @utf8InCpp String codePath,
-        @nullable @utf8InCpp String dexMetadata);
 
     long snapshotAppData(@nullable @utf8InCpp String uuid, in @utf8InCpp String packageName,
             int userId, int snapshotId, int storageFlags);
@@ -128,9 +85,6 @@ interface IInstalld {
     void migrateLegacyObbData();
 
     void cleanupInvalidPackageDirs(@nullable @utf8InCpp String uuid, int userId, int flags);
-
-    int getOdexVisibility(@utf8InCpp String packageName, @utf8InCpp String apkPath,
-            @utf8InCpp String instructionSet, @nullable @utf8InCpp String outputPath);
 
     interface IFsveritySetupAuthToken {
         // Using an interface here is an easy way to create and maintain an IBinder object across
