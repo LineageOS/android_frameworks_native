@@ -16,10 +16,10 @@
 
 #pragma once
 
+#include <android/tracing/frameworks_native_trace_packet.pbzero.h>
 #include <android/tracing/winscope/android_input_event.pbzero.h>
 #include <input/Input.h>
 #include <perfetto/config/android/android_input_event_config.pbzero.h>
-#include <perfetto/trace/evdev.pbzero.h>
 
 #include "InputTracingBackendInterface.h"
 #include "InputTracingPerfettoBackendConfig.h"
