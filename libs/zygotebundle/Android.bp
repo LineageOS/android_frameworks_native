@@ -1,0 +1,49 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This is for early processes:
+// - `bootstrap: true` binaries like init, apexd, servicemanager
+// - binaries run in the bootstrap mount namespace like vold
+//
+// Do not add libraries that are supposed to be used across the linker namespace boundary.
+// Do not add libraries that depend on APEX libraries.
+cc_library_bundle {
+    name: "libinit_bundle",
+    bundled_libs: [
+        "libbase",
+    ],
+    sanitize: {
+        never: true,
+    },
+    lto: {
+        never: true,
+    },
+}
+
+// This is for zygote-forked processes.
+//
+// Do not add libraries that are supposed to be used across the linker namespace boundary.
+// Do not add libraries that are used by early processes.
+cc_library_bundle {
+    name: "libzygote_bundle",
+    bundled_libs: [
+        "framework-permission-aidl-cpp",
+    ],
+    sanitize: {
+        never: true,
+    },
+    lto: {
+        never: true,
+    },
+}
