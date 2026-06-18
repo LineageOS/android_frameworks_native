@@ -133,7 +133,6 @@ fn create_input_verifier(name: String) -> Box<InputVerifier> {
         &name,
         ffi::shouldLog("InputVerifierLogEvents"),
         input_flags::enable_button_state_verification(),
-        input_flags::enable_captured_verification(),
     ))
 }
 
@@ -278,9 +277,9 @@ fn process_key(
 
 #[cfg(test)]
 mod tests {
-    use crate::process_movement;
     use crate::InputVerifier;
     use crate::RustPointerProperties;
+    use crate::process_movement;
 
     const BASE_POINTER_PROPERTIES: [RustPointerProperties; 1] = [RustPointerProperties { id: 0 }];
 
@@ -288,43 +287,45 @@ mod tests {
     fn verify_nonbutton_action_with_action_button() {
         let mut verifier = Box::new(InputVerifier::new(
             "Test", /*should_log=*/ false, /*verify_buttons=*/ true,
-            /*verify_captured_events=*/ true,
         ));
-        assert!(process_movement(
-            &mut verifier,
-            1,
-            0,
-            input_bindgen::AINPUT_SOURCE_MOUSE,
-            input_bindgen::AMOTION_EVENT_ACTION_HOVER_ENTER,
-            input_bindgen::AMOTION_EVENT_BUTTON_PRIMARY,
-            &BASE_POINTER_PROPERTIES,
-            0,
-            0,
-            0,
-        )
-        .error
-        .contains("button action"));
+        assert!(
+            process_movement(
+                &mut verifier,
+                1,
+                0,
+                input_bindgen::AINPUT_SOURCE_MOUSE,
+                input_bindgen::AMOTION_EVENT_ACTION_HOVER_ENTER,
+                input_bindgen::AMOTION_EVENT_BUTTON_PRIMARY,
+                &BASE_POINTER_PROPERTIES,
+                0,
+                0,
+                0,
+            )
+            .error
+            .contains("button action")
+        );
     }
 
     #[test]
     fn verify_nonbutton_action_with_action_button_and_button_state() {
         let mut verifier = Box::new(InputVerifier::new(
             "Test", /*should_log=*/ false, /*verify_buttons=*/ true,
-            /*verify_captured_events=*/ true,
         ));
-        assert!(process_movement(
-            &mut verifier,
-            1,
-            0,
-            input_bindgen::AINPUT_SOURCE_MOUSE,
-            input_bindgen::AMOTION_EVENT_ACTION_HOVER_ENTER,
-            input_bindgen::AMOTION_EVENT_BUTTON_PRIMARY,
-            &BASE_POINTER_PROPERTIES,
-            0,
-            input_bindgen::AMOTION_EVENT_BUTTON_PRIMARY,
-            0,
-        )
-        .error
-        .contains("button action"));
+        assert!(
+            process_movement(
+                &mut verifier,
+                1,
+                0,
+                input_bindgen::AINPUT_SOURCE_MOUSE,
+                input_bindgen::AMOTION_EVENT_ACTION_HOVER_ENTER,
+                input_bindgen::AMOTION_EVENT_BUTTON_PRIMARY,
+                &BASE_POINTER_PROPERTIES,
+                0,
+                input_bindgen::AMOTION_EVENT_BUTTON_PRIMARY,
+                0,
+            )
+            .error
+            .contains("button action")
+        );
     }
 }

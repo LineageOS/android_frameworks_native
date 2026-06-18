@@ -2888,4 +2888,40 @@ TEST_F(LayerSnapshotTest, unsignaledAcquireFenceIsPreserved) {
     EXPECT_EQ(getSnapshot({.id = 1})->acquireFence, fence);
 }
 
+TEST_F(LayerSnapshotTest, dropInputModeObscuredAllowParentCrop) {
+    // Parent is 1, Child is 11
+    // We set parent crop to 1000x1000
+    setCrop(1, Rect(0, 0, 1000, 1000));
+
+    // We set child buffer to 1000x1000
+    setBuffer(11,
+              std::make_shared<renderengine::mock::FakeExternalTexture>(1000U /*width*/,
+                                                                        1000U /*height*/,
+                                                                        1ULL /* bufferId */,
+                                                                        HAL_PIXEL_FORMAT_RGBA_8888,
+                                                                        0 /*usage*/));
+    // Calling setInputInfo will set a valid token so NO_INPUT_CHANNEL is false
+    setInputInfo(11, [](auto&) {});
+    setDropInputMode(11, gui::DropInputMode::OBSCURED_ALLOW_PARENT_CROP);
+
+    // Case 1: Child is shifted to the right by 201px, so the remaining visible bounds is
+    // 799x1000.
+    // In OBSCURED, this would set DROP_INPUT.
+    // In OBSCURED_ALLOW_PARENT_CROP, we expect DROP_INPUT to NOT be set,
+    // but DROP_INPUT_IF_OBSCURED to be set.
+    setPosition(11, 201.f, 0.f);
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+    EXPECT_FALSE(
+            getSnapshot(11)->inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::DROP_INPUT));
+    EXPECT_TRUE(getSnapshot(11)->inputInfo.inputConfig.test(
+            gui::WindowInfo::InputConfig::DROP_INPUT_IF_OBSCURED));
+
+    // Case 2: Parent alpha is set to not 1.0 (translucent).
+    // We expect DROP_INPUT to be set unconditionally regardless of crop.
+    setAlpha(1, 0.5f);
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+    EXPECT_TRUE(
+            getSnapshot(11)->inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::DROP_INPUT));
+}
+
 } // namespace android::surfaceflinger::frontend

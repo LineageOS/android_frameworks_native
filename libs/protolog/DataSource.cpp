@@ -168,8 +168,7 @@ std::vector<uint8_t> MergeActiveConfigurationsLocked() {
     perfetto_protos_DataSourceConfig_begin_protolog_config(&ds_cfg, &pl_cfg);
 
     TracingMode merged_mode = TracingMode::DEFAULT;
-    ProtoLogLevel merged_default_level =
-            (ProtoLogLevel)(static_cast<uint32_t>(ProtoLogLevel::WTF) + 1);
+    ProtoLogLevel merged_default_level = ProtoLogLevel::NONE;
     std::unordered_map<std::string, ProtoLogGroupConfig> merged_groups;
 
     for (const auto& inst : g_active_instances) {
@@ -389,14 +388,6 @@ InternResult IncrementalState::internString(std::string_view str) {
     auto [id, is_new] = string_intern_table.getOrEmplace(str, next_string_id);
     if (is_new) {
         next_string_id++;
-    }
-    return {id, is_new};
-}
-
-InternResult IncrementalState::internStacktrace(std::string_view str) {
-    auto [id, is_new] = stacktrace_intern_table.getOrEmplace(str, next_stacktrace_id);
-    if (is_new) {
-        next_stacktrace_id++;
     }
     return {id, is_new};
 }
