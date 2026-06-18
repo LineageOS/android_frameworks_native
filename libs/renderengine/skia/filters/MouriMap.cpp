@@ -110,26 +110,13 @@ const SkString kEffectSource_MouriMap_TonemapEffect(R"(
     }
 )");
 
-namespace {
-
-// Draws the given runtime shader on a GPU surface and returns the result as an SkImage.
-sk_sp<SkImage> makeImage(SkSurface* surface, const SkRuntimeShaderBuilder& builder) {
-    sk_sp<SkShader> shader = builder.makeShader(nullptr);
-    LOG_ALWAYS_FATAL_IF(!shader, "%s, Failed to make shader!", __func__);
-    SkPaint paint;
-    paint.setShader(std::move(shader));
-    paint.setBlendMode(SkBlendMode::kSrc);
-    surface->getCanvas()->drawPaint(paint);
-    return surface->makeTemporaryImage();
-}
-
-} // namespace
-MouriMap::MouriMap(RuntimeEffectManager& effectManager)
+MouriMap::MouriMap(RuntimeEffectManager& effectManager, const SkiaCapture& capture)
       : mCrosstalkAndChunk16x16(
                 effectManager.mKnownEffects[kMouriMap_CrossTalkAndChunk16x16Effect]),
         mChunk8x8(effectManager.mKnownEffects[kMouriMap_Chunk8x8Effect]),
         mBlur(effectManager.mKnownEffects[kMouriMap_BlurEffect]),
-        mTonemap(effectManager.mKnownEffects[kMouriMap_TonemapEffect]) {}
+        mTonemap(effectManager.mKnownEffects[kMouriMap_TonemapEffect]),
+        mCapture(capture) {}
 
 sk_sp<SkShader> MouriMap::mouriMap(SkiaGpuContext* context, sk_sp<SkShader> input,
                                    float inputMultiplier, float targetHdrSdrRatio) {
@@ -159,6 +146,7 @@ sk_sp<SkImage> MouriMap::downchunk(SkiaGpuContext* context, sk_sp<SkShader> inpu
     sk_sp<SkColorSpace> linearCS = image->imageInfo().colorSpace()->makeLinearGamma();
 
     static constexpr auto kFirstDownscaleAmount = 16;
+    static constexpr const char* kFirstDownsampleLabel = "MouriMap_FirstDownsample";
     sk_sp<SkSurface> firstDownsampledSurface =
             context->createRenderTarget(image->imageInfo()
                                                 .makeWH(std::max(1,
@@ -169,10 +157,10 @@ sk_sp<SkImage> MouriMap::downchunk(SkiaGpuContext* context, sk_sp<SkShader> inpu
                                                                          kFirstDownscaleAmount))
                                                 .makeColorSpace(linearCS)
                                                 .makeColorType(kRGBA_F16_SkColorType),
-                                        "MouriMap_FirstDownsample");
+                                        kFirstDownsampleLabel);
     LOG_ALWAYS_FATAL_IF(!firstDownsampledSurface, "%s: Failed to create surface!", __func__);
-    auto firstDownsampledImage =
-            makeImage(firstDownsampledSurface.get(), crosstalkAndChunk16x16Builder);
+    auto firstDownsampledImage = makeImage(firstDownsampledSurface.get(),
+                                           crosstalkAndChunk16x16Builder, kFirstDownsampleLabel);
 
     // Since `secondDownsampledSurface` has the same color space as `firstDownsampledImage`, this
     // is equivalent to using makeRawShader(), but preserves the color space on the objects.
@@ -181,6 +169,7 @@ sk_sp<SkImage> MouriMap::downchunk(SkiaGpuContext* context, sk_sp<SkShader> inpu
             firstDownsampledImage->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                                               SkSamplingOptions());
     static constexpr auto kSecondDownscaleAmount = 8;
+    static constexpr const char* kSecondDownsampleLabel = "MouriMap_SecondDownsample";
     sk_sp<SkSurface> secondDownsampledSurface =
             context->createRenderTarget(firstDownsampledImage->imageInfo()
                                                 .makeWH(std::max(1,
@@ -189,9 +178,9 @@ sk_sp<SkImage> MouriMap::downchunk(SkiaGpuContext* context, sk_sp<SkShader> inpu
                                                         std::max(1,
                                                                  firstDownsampledImage->height() /
                                                                          kSecondDownscaleAmount)),
-                                        "MouriMap_SecondDownsample");
+                                        kSecondDownsampleLabel);
     LOG_ALWAYS_FATAL_IF(!secondDownsampledSurface, "%s: Failed to create surface!", __func__);
-    return makeImage(secondDownsampledSurface.get(), chunk8x8Builder);
+    return makeImage(secondDownsampledSurface.get(), chunk8x8Builder, kSecondDownsampleLabel);
 }
 sk_sp<SkImage> MouriMap::blur(SkiaGpuContext* context, SkImage* input) const {
     // Since the `blurSurface` has the same color space as `input`, this will perform no color
@@ -199,9 +188,10 @@ sk_sp<SkImage> MouriMap::blur(SkiaGpuContext* context, SkImage* input) const {
     SkRuntimeShaderBuilder blurBuilder(mBlur);
     blurBuilder.child("bitmap") =
             input->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, SkSamplingOptions());
-    sk_sp<SkSurface> blurSurface = context->createRenderTarget(input->imageInfo(), "MouriMap_Blur");
+    static constexpr const char* kBlurLabel = "MouriMap_Blur";
+    sk_sp<SkSurface> blurSurface = context->createRenderTarget(input->imageInfo(), kBlurLabel);
     LOG_ALWAYS_FATAL_IF(!blurSurface, "%s: Failed to create surface!", __func__);
-    return makeImage(blurSurface.get(), blurBuilder);
+    return makeImage(blurSurface.get(), blurBuilder, kBlurLabel);
 }
 sk_sp<SkShader> MouriMap::tonemap(sk_sp<SkShader> input, SkImage* localLux, float inputMultiplier,
                                   float targetHdrSdrRatio) const {
@@ -223,6 +213,27 @@ sk_sp<SkShader> MouriMap::tonemap(sk_sp<SkShader> input, SkImage* localLux, floa
     // is automatically converted at the start, and the output is automatically converted from
     // lux's space to the final destination color space.
     return tonemapShader->makeWithWorkingColorSpace(localLux->imageInfo().refColorSpace());
+}
+
+// Draws the given runtime shader on a GPU surface and returns the result as an SkImage.
+sk_sp<SkImage> MouriMap::makeImage(SkSurface* surface, const SkRuntimeShaderBuilder& builder,
+                                   const char* label) const {
+    sk_sp<SkShader> shader = builder.makeShader(nullptr);
+    LOG_ALWAYS_FATAL_IF(!shader, "%s, Failed to make shader!", __func__);
+    SkPaint paint;
+    paint.setShader(std::move(shader));
+    paint.setBlendMode(SkBlendMode::kSrc);
+
+    SkiaCapture::OffscreenState captureState;
+    SkCanvas* canvas = mCapture.tryOffscreenCapture(surface, &captureState);
+    if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
+        canvas->drawAnnotation(SkRect::MakeEmpty(), label, nullptr);
+    }
+
+    canvas->drawPaint(paint);
+
+    mCapture.endOffscreenCapture(&captureState);
+    return surface->makeTemporaryImage();
 }
 } // namespace skia
 } // namespace renderengine

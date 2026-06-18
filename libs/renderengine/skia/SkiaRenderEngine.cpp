@@ -363,7 +363,7 @@ SkiaRenderEngine::SkiaRenderEngine(Threaded threaded, PixelFormat pixelFormat,
         }
         case BlurAlgorithm::KawaseDualFilterV2: {
             ALOGD("Background Blurs Enabled (Kawase dual-filtering V2 algorithm)");
-            mBlurFilter = new KawaseBlurDualFilterV2(mRuntimeEffectManager);
+            mBlurFilter = new KawaseBlurDualFilterV2(mRuntimeEffectManager, mCapture);
             break;
         }
     }
@@ -371,8 +371,6 @@ SkiaRenderEngine::SkiaRenderEngine(Threaded threaded, PixelFormat pixelFormat,
     mProtectedContextRecoveryDuration = std::chrono::milliseconds(
             base::GetUintProperty<uint32_t>("debug.sf.protected_context_recovery_duration_ms",
                                             1000));
-
-    mCapture = std::make_unique<SkiaCapture>();
 }
 
 SkiaRenderEngine::~SkiaRenderEngine() { }
@@ -872,7 +870,7 @@ sk_sp<SkShader> SkiaRenderEngine::localTonemap(sk_sp<SkShader> shader, float inp
 }
 
 void SkiaRenderEngine::initCanvas(SkCanvas* canvas, const DisplaySettings& display) {
-    if (CC_UNLIKELY(mCapture->isCaptureRunning())) {
+    if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
         // Record display settings when capture is running.
         std::stringstream displaySettings;
         PrintTo(display, &displaySettings);
@@ -1048,7 +1046,7 @@ void SkiaRenderEngine::drawLayersInternal(
 
     sk_sp<SkSurface> dstSurface = surfaceTextureRef->getOrCreateSurface(display.outputDataspace);
 
-    SkCanvas* dstCanvas = mCapture->tryCapture(dstSurface.get(), context);
+    SkCanvas* dstCanvas = mCapture.tryCapture(dstSurface.get(), context);
     if (dstCanvas == nullptr) {
         ALOGE("Cannot acquire canvas from Skia.");
         resultPromise->set_value(base::unexpected(BAD_VALUE));
@@ -1116,7 +1114,7 @@ void SkiaRenderEngine::drawLayersInternal(
                 activeSurface =
                         context->createRenderTarget(dstSurface->imageInfo(), &dstSurface->props(),
                                                     "CompositionLayer");
-                canvas = mCapture->tryOffscreenCapture(activeSurface.get(), &offscreenCaptureState);
+                canvas = mCapture.tryOffscreenCapture(activeSurface.get(), &offscreenCaptureState);
                 blurCompositionLayer = &layer;
                 break;
             }
@@ -1174,8 +1172,8 @@ void SkiaRenderEngine::drawLayersInternal(
             // initialized.
             SkPaint paint;
             paint.setBlendMode(SkBlendMode::kSrc);
-            if (CC_UNLIKELY(mCapture->isCaptureRunning())) {
-                uint64_t id = mCapture->endOffscreenCapture(&offscreenCaptureState);
+            if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
+                uint64_t id = mCapture.endOffscreenCapture(&offscreenCaptureState);
                 dstCanvas->drawAnnotation(SkRect::Make(dstCanvas->imageInfo().dimensions()),
                                           String8::format("SurfaceID|%" PRId64, id).c_str(),
                                           nullptr);
@@ -1196,7 +1194,7 @@ void SkiaRenderEngine::drawLayersInternal(
         }
 
         SkAutoCanvasRestore layerAutoSaveRestore(canvas, true);
-        if (CC_UNLIKELY(mCapture->isCaptureRunning())) {
+        if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
             // Record the name of the layer if the capture is running.
             std::stringstream layerSettings;
             PrintTo(layer, &layerSettings);
@@ -1787,7 +1785,7 @@ void SkiaRenderEngine::drawLayersInternal(
     }
 
     surfaceAutoSaveRestore.restore();
-    mCapture->endCapture();
+    mCapture.endCapture();
 
     LOG_THREAD_STATE_AND_CRASH_IF(activeSurface != dstSurface);
 
@@ -1823,21 +1821,36 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
         const std::shared_ptr<ExternalTexture>& gainmap, const ftl::Flags<DrawingOptions> options) {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
 
-    ThreadStateCrashLogger parametersLogger([inProtectedContext = this->mInProtectedContext, &hdr,
-                                             hdrSdrRatio, dataspace, &sdr, &gainmap] {
-        ALOGD(" --- tonemapAndDrawGainmapInternal debugging context --- ");
-        ALOGD("Context: %s", inProtectedContext ? "protected" : "unprotected");
-        ALOGD("Input HDR buffer: %s", toString(*hdr).c_str());
-        ALOGD("hdrSdrRatio: %f", hdrSdrRatio);
-        ALOGD("dataspace: %s (%s)", toString(dataspace).c_str(),
-              dataspaceDetails(static_cast<android_dataspace>(dataspace)).c_str());
-        ALOGD("Output SDR buffer: %s", toString(*sdr).c_str());
-        ALOGD("Output gainmap buffer: %s", toString(*gainmap).c_str());
+    auto dumpInputParameters = [inProtectedContext = this->mInProtectedContext, &hdr, hdrSdrRatio,
+                                dataspace, &sdr, &gainmap](std::string& result) {
+        StringAppendF(&result, " --- tonemapAndDrawGainmapInternal debugging context --- ");
+        StringAppendF(&result, "\nContext: %s", inProtectedContext ? "protected" : "unprotected");
+        StringAppendF(&result, "\nInput HDR buffer: %s", toString(*hdr).c_str());
+        StringAppendF(&result, "\nhdrSdrRatio: %f", hdrSdrRatio);
+        StringAppendF(&result, "\ndataspace: %s (%s)", toString(dataspace).c_str(),
+                      dataspaceDetails(static_cast<android_dataspace>(dataspace)).c_str());
+        StringAppendF(&result, "\nOutput SDR buffer: %s", toString(*sdr).c_str());
+        StringAppendF(&result, "\nOutput gainmap buffer: %s", toString(*gainmap).c_str());
+    };
+
+    ThreadStateCrashLogger parametersLogger([dumpInputParameters] {
+        std::string debugInfo;
+        dumpInputParameters(debugInfo);
+        logEachLineOfString(debugInfo);
     });
 
     auto context = getActiveContext();
-    auto gainmapTextureRef = getOrCreateBackendTexture(gainmap->getBuffer(), true);
+    sk_sp<SkSurface> fakeSurfaceForCapture = SkSurfaces::Null(hdr->getWidth(), hdr->getHeight());
+    // Must occur before offscreen capture is initiated, but the resulting canvas is irrelevant.
+    SkCanvas* fakeCanvasForCapture = mCapture.tryCapture(fakeSurfaceForCapture.get(), context);
+    if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
+        std::string debugInfo;
+        dumpInputParameters(debugInfo);
+        fakeCanvasForCapture->drawAnnotation(SkRect::MakeEmpty(), "tonemapAndDrawGainmapInternal",
+                                             SkData::MakeWithCString(debugInfo.c_str()));
+    }
 
+    auto gainmapTextureRef = getOrCreateBackendTexture(gainmap->getBuffer(), true);
     // The Dataspace used to create the SkSurface must be a linear colorspace in order to meet the
     // requirements for the gainmap shader. Since this is done via the dst colorspace and the shader
     // is painted into the surface directly, there is no need to wrap the gainmap shader with
@@ -1863,19 +1876,33 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
             mGainmapFactory.createSkShader(tonemappedShader, hdrShader, hdrSdrRatio);
 
     {
-        const auto canvas = sdrSurface->getCanvas();
+        SkiaCapture::OffscreenState captureState;
+        SkCanvas* canvas = mCapture.tryOffscreenCapture(sdrSurface.get(), &captureState);
+        if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
+            canvas->drawAnnotation(SkRect::MakeEmpty(), "SDR", nullptr);
+        }
+
         SkPaint paint;
         paint.setShader(tonemappedShader);
         paint.setBlendMode(SkBlendMode::kSrc);
         canvas->drawPaint(paint);
+
+        mCapture.endOffscreenCapture(&captureState);
     }
 
     {
-        const auto canvas = gainmapSurface->getCanvas();
+        SkiaCapture::OffscreenState captureState;
+        SkCanvas* canvas = mCapture.tryOffscreenCapture(gainmapSurface.get(), &captureState);
+        if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
+            canvas->drawAnnotation(SkRect::MakeEmpty(), "Gainmap", nullptr);
+        }
+
         SkPaint paint;
         paint.setShader(gainmapShader);
         paint.setBlendMode(SkBlendMode::kSrc);
         canvas->drawPaint(paint);
+
+        mCapture.endOffscreenCapture(&captureState);
     }
 
     auto res = flushAndSubmit(context, "<tonemapAndDrawGainmap>", options);
@@ -1886,6 +1913,8 @@ void SkiaRenderEngine::tonemapAndDrawGainmapInternal(
     } else {
         resultPromise->set_value(base::unexpected(res.error()));
     }
+
+    mCapture.endCapture();
 }
 
 size_t SkiaRenderEngine::getMaxTextureSize() const {

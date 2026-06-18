@@ -22,12 +22,16 @@
 #include <SkRefCnt.h>
 #include <SkStream.h>
 #include <SkSurface.h>
-#include "tools/SkSharingProc.h"
+#include <android-base/parseint.h>
+#include <android-base/properties.h>
+#include <tools/SkSharingProc.h>
 
 #include <chrono>
+#include <cstdint>
 #include <mutex>
 
 #include "CaptureTimer.h"
+#include "renderengine/RenderEngine.h"
 
 namespace android {
 namespace renderengine {
@@ -46,14 +50,14 @@ class SkiaCapture {
 
 public:
     SkiaCapture() {}
-    virtual ~SkiaCapture();
+    ~SkiaCapture();
     // Called every frame. Normally returns early with screen canvas.
     // But when capture is enabled, returns an nwaycanvas where commands are also recorded.
     SkCanvas* tryCapture(SkSurface* surface, SkiaGpuContext* context);
     // Called at the end of every frame.
     void endCapture();
     // Returns whether the capture is running.
-    bool isCaptureRunning() { return mCaptureRunning; }
+    bool isCaptureRunning() const { return mCaptureRunning; }
 
     // Offscreen state member variables are private to SkiaCapture, but the allocation
     // and lifetime is managed by the caller. This enables nested offscreen
@@ -62,12 +66,12 @@ public:
         std::unique_ptr<SkPictureRecorder> offscreenRecorder;
         std::unique_ptr<SkNWayCanvas> offscreenCanvas;
     };
-    SkCanvas* tryOffscreenCapture(SkSurface* surface, OffscreenState* state);
-    uint64_t endOffscreenCapture(OffscreenState* state);
+    SkCanvas* tryOffscreenCapture(SkSurface* surface, OffscreenState* state) const;
+    uint64_t endOffscreenCapture(OffscreenState* state) const;
 
 private:
     // Performs the first-frame work of a multi frame SKP capture. Returns true if successful.
-    bool setupMultiFrameCapture(SkiaGpuContext* context);
+    bool setupMultiFrameCapture(SkiaGpuContext* context, const Interval timerInterval);
 
     // Closes the recording and serializes sequence to a file.
     void writeToFile();
@@ -81,15 +85,24 @@ private:
     SkCanvas* mCurrentPageCanvas = nullptr;
 
     // Capturing and interval control.
-    bool mCaptureRunning = false;
+    std::atomic<bool> mCaptureRunning = false;
     CaptureTimer mTimer;
-    Interval mTimerInterval = 0ms;
 
     // Mutex to ensure that a frame in progress when the timer fires is allowed to run to
     // completion before we write the file to disk.
-    std::mutex mMutex;
+    mutable std::mutex mMutex;
 
     std::string mCaptureFile;
+
+    // This avoids the expensive process of having to find the sysprop node again, since this
+    // sysprop is checked every frame to see if a capture was requested.
+    base::CachedParsedProperty<uint32_t (*)(const char*)>
+            mCaptureMsCachedProp{PROPERTY_DEBUG_RENDERENGINE_CAPTURE_SKIA_MS,
+                                 [](const char* val) -> uint32_t {
+                                     uint32_t parsed = 0;
+                                     base::ParseUint(val, &parsed);
+                                     return parsed;
+                                 }};
 };
 
 } // namespace skia
