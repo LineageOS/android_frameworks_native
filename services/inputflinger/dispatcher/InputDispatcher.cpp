@@ -6307,8 +6307,9 @@ bool InputDispatcher::transferTouchGesture(const sp<IBinder>& fromToken, const s
         std::scoped_lock _l(mLock);
 
         ScopedSyntheticEventTracer traceContext(mTracer);
-        auto&& result = mTouchStates.transferTouchGesture(fromToken, toToken, transferEntireGesture,
-                                                          traceContext.getTracker());
+        auto&& result =
+                mTouchStates.transferTouchGesture(fromToken, toToken, isDragDrop,
+                                                  transferEntireGesture, traceContext.getTracker());
         if (!result.has_value()) {
             return false;
         }
@@ -6329,11 +6330,6 @@ bool InputDispatcher::transferTouchGesture(const sp<IBinder>& fromToken, const s
 
         // Store the dragging window.
         if (isDragDrop) {
-            if (pointers.size() != 1) {
-                ALOGW("The drag and drop cannot be started when there is no pointer or more than 1"
-                      " pointer on the window.");
-                return false;
-            }
             // Track the pointer id for drag window and generate the drag state.
             const size_t id = pointers.begin()->id;
             mDragState = std::make_unique<DragState>(toWindowHandle, deviceId, id);
@@ -6349,7 +6345,7 @@ std::optional<std::tuple<sp<gui::WindowInfoHandle>, DeviceId, std::vector<Pointe
                          std::list<CancellationOptions>,
                          std::list<InputDispatcher::DispatcherTouchState::PointerDownArgs>>>
 InputDispatcher::DispatcherTouchState::transferTouchGesture(
-        const sp<android::IBinder>& fromToken, const sp<android::IBinder>& toToken,
+        const sp<android::IBinder>& fromToken, const sp<android::IBinder>& toToken, bool isDragDrop,
         bool transferEntireGesture,
         const std::unique_ptr<trace::EventTrackerInterface>& traceTracker) {
     // Find the target touch state and touched window by fromToken.
@@ -6380,13 +6376,21 @@ InputDispatcher::DispatcherTouchState::transferTouchGesture(
         return std::nullopt;
     }
 
-    LOG_IF(INFO, DEBUG_FOCUS) << __func__ << ": fromWindowHandle=" << fromWindowHandle->getName()
-                              << ", toWindowHandle=" << toWindowHandle->getName();
-
     // Erase old window.
     ftl::Flags<InputTarget::Flags> oldTargetFlags = touchedWindow.targetFlags;
     std::vector<PointerProperties> pointers = touchedWindow.getTouchingPointers(deviceId);
+
+    if (isDragDrop && pointers.size() != 1) {
+        LOG(WARNING) << "Drag and drop can only start when there is exactly 1 pointer. "
+                     << "Actual pointer count: " << pointers.size() << " for "
+                     << fromWindowHandle->getName();
+        return std::nullopt;
+    }
+
     state.removeWindowByToken(fromToken);
+
+    LOG_IF(INFO, DEBUG_FOCUS) << __func__ << ": fromWindowHandle=" << fromWindowHandle->getName()
+                              << ", toWindowHandle=" << toWindowHandle->getName();
 
     // Add new window.
     nsecs_t downTimeInTarget = now();
