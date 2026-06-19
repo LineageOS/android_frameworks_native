@@ -238,3 +238,13 @@ flag {
   description: "Enables host-controlled mode for haptic touchpads. When true, the OS (inputflinger and libchrome-gestures) will manage click detection and trigger haptic feedback, overriding the firmware's default automatic haptic behavior."
   bug: "524183026"
 }
+
+flag {
+  name: "prevent_eventhub_iterator_invalidation"
+  namespace: "input"
+  description: "Prevent iterator invalidation in EventHub when reopening devices."
+  bug: "514734916"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+}
