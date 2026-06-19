@@ -2944,13 +2944,32 @@ void EventHub::handleSysfsNodeChangeNotificationsLocked() {
 
     // Check in opening devices. These can be re-opened directly because we have not yet notified
     // the Reader about these devices.
-    for (const auto& dev : mOpeningDevices) {
-        if (shouldReopenDevice(*dev)) {
-            ALOGI("Reopening input device from mOpeningDevices: id=%d, name=%s", dev->id,
-                  dev->identifier.name.c_str());
-            const auto path = dev->path;
-            closeDeviceLocked(*dev); // The Device object is deleted by this function.
+    if (com::android::input::flags::prevent_eventhub_iterator_invalidation()) {
+        std::vector<std::pair<int32_t, std::string>> devicesToReopen;
+        for (const auto& dev : mOpeningDevices) {
+            if (shouldReopenDevice(*dev)) {
+                devicesToReopen.push_back({dev->id, dev->path});
+            }
+        }
+        for (const auto& [id, path] : devicesToReopen) {
+            auto it = std::find_if(mOpeningDevices.begin(), mOpeningDevices.end(),
+                                   [id](const auto& d) { return d->id == id; });
+            LOG_ALWAYS_FATAL_IF(it == mOpeningDevices.end(),
+                                "Couldn't find device with ID %d to reopen", id);
+            ALOGI("Reopening input device from mOpeningDevices: id=%d, name=%s", id,
+                  (*it)->identifier.name.c_str());
+            closeDeviceLocked(**it);
             openDeviceLocked(path);
+        }
+    } else {
+        for (const auto& dev : mOpeningDevices) {
+            if (shouldReopenDevice(*dev)) {
+                ALOGI("Reopening input device from mOpeningDevices: id=%d, name=%s", dev->id,
+                      dev->identifier.name.c_str());
+                const auto path = dev->path;
+                closeDeviceLocked(*dev); // The Device object is deleted by this function.
+                openDeviceLocked(path);
+            }
         }
     }
 
