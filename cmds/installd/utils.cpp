@@ -19,16 +19,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <fts.h>
-#include <poll.h>
 #include <stdlib.h>
-#include <sys/capability.h>
-#include <sys/pidfd.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/vfs.h>
-#include <sys/wait.h>
 #include <sys/xattr.h>
-#include <unistd.h>
 #include <uuid/uuid.h>
 
 #include <android-base/file.h>
@@ -43,7 +38,6 @@
 #include <private/android_filesystem_config.h>
 #include <private/android_projectid_config.h>
 
-#include "dexopt_return_codes.h"
 #include "globals.h"  // extern variables.
 #include "QuotaUtils.h"
 #include "SysTrace.h"
@@ -55,7 +49,6 @@
 #define DEBUG_XATTRS 0
 
 using android::base::Dirname;
-using android::base::EndsWith;
 using android::base::Fdopendir;
 using android::base::Split;
 using android::base::StartsWith;
@@ -335,72 +328,6 @@ std::string create_system_user_ce_path(userid_t userId) {
 std::string create_system_user_ce_package_path(userid_t userId, const char* package_name) {
     check_package_name(package_name);
     return StringPrintf("%s/%s", create_system_user_ce_path(userId).c_str(), package_name);
-}
-
-// Keep profile paths in sync with ActivityThread and LoadedApk.
-const std::string PROFILE_EXT = ".prof";
-const std::string CURRENT_PROFILE_EXT = ".cur";
-const std::string SNAPSHOT_PROFILE_EXT = ".snapshot";
-
-// Gets the parent directory and the file name for the given secondary dex path.
-// Returns true on success, false on failure (if the dex_path does not have the expected
-// structure).
-static bool get_secondary_dex_location(const std::string& dex_path,
-        std::string* out_dir_name, std::string* out_file_name) {
-   size_t dirIndex = dex_path.rfind('/');
-   if (dirIndex == std::string::npos) {
-        return false;
-   }
-   if (dirIndex == dex_path.size() - 1) {
-        return false;
-   }
-   *out_dir_name = dex_path.substr(0, dirIndex);
-   *out_file_name = dex_path.substr(dirIndex + 1);
-
-   return true;
-}
-
-std::string create_current_profile_path(userid_t user, const std::string& package_name,
-        const std::string& location, bool is_secondary_dex) {
-    if (is_secondary_dex) {
-        // Secondary dex current profiles are stored next to the dex files under the oat folder.
-        std::string dex_dir;
-        std::string dex_name;
-        CHECK(get_secondary_dex_location(location, &dex_dir, &dex_name))
-                << "Unexpected dir structure for secondary dex " << location;
-        return StringPrintf("%s/oat/%s%s%s",
-                dex_dir.c_str(), dex_name.c_str(), CURRENT_PROFILE_EXT.c_str(),
-                PROFILE_EXT.c_str());
-    } else {
-        // Profiles for primary apks are under /data/misc/profiles/cur.
-        std::string profile_dir = create_primary_current_profile_package_dir_path(
-                user, package_name);
-        return StringPrintf("%s/%s", profile_dir.c_str(), location.c_str());
-    }
-}
-
-std::string create_reference_profile_path(const std::string& package_name,
-        const std::string& location, bool is_secondary_dex) {
-    if (is_secondary_dex) {
-        // Secondary dex reference profiles are stored next to the dex files under the oat folder.
-        std::string dex_dir;
-        std::string dex_name;
-        CHECK(get_secondary_dex_location(location, &dex_dir, &dex_name))
-                << "Unexpected dir structure for secondary dex " << location;
-        return StringPrintf("%s/oat/%s%s",
-                dex_dir.c_str(), dex_name.c_str(), PROFILE_EXT.c_str());
-    } else {
-        // Reference profiles for primary apks are stored in /data/misc/profile/ref.
-        std::string profile_dir = create_primary_reference_profile_package_dir_path(package_name);
-        return StringPrintf("%s/%s", profile_dir.c_str(), location.c_str());
-    }
-}
-
-std::string create_snapshot_profile_path(const std::string& package,
-        const std::string& profile_name) {
-    std::string ref_profile = create_reference_profile_path(package, profile_name,
-            /*is_secondary_dex*/ false);
-    return ref_profile + SNAPSHOT_PROFILE_EXT;
 }
 
 std::vector<userid_t> get_known_users(const char* volume_uuid) {
@@ -1108,57 +1035,6 @@ static int validate_path(const std::string& dir, const std::string& path, int ma
 }
 
 /**
- * Checks whether a path points to a system app (.apk file). Returns 0
- * if it is a system app or -1 if it is not.
- */
-int validate_system_app_path(const char* path) {
-    std::string path_ = path;
-    for (const auto& dir : android_system_dirs) {
-        if (validate_path(dir, path, 1) == 0) {
-            return 0;
-        }
-    }
-    return -1;
-}
-
-bool validate_secondary_dex_path(const std::string& pkgname, const std::string& dex_path,
-        const char* volume_uuid, int uid, int storage_flag) {
-    CHECK(storage_flag == FLAG_STORAGE_CE || storage_flag == FLAG_STORAGE_DE);
-
-    // Empty paths are not allowed.
-    if (dex_path.empty()) { return false; }
-    // First character should always be '/'. No relative paths.
-    if (dex_path[0] != '/') { return false; }
-    // The last character should not be '/'.
-    if (dex_path[dex_path.size() - 1] == '/') { return false; }
-    // There should be no '.' after the directory marker.
-    if (dex_path.find("/.") != std::string::npos) { return false; }
-    // The path should be at most PKG_PATH_MAX long.
-    if (dex_path.size() > PKG_PATH_MAX) { return false; }
-
-    // The dex_path should be under the app data directory.
-    std::string app_private_dir = storage_flag == FLAG_STORAGE_CE
-            ? create_data_user_ce_package_path(
-                    volume_uuid, multiuser_get_user_id(uid), pkgname.c_str())
-            : create_data_user_de_package_path(
-                    volume_uuid, multiuser_get_user_id(uid), pkgname.c_str());
-
-    if (strncmp(dex_path.c_str(), app_private_dir.c_str(), app_private_dir.size()) != 0) {
-        // The check above might fail if the dex file is accessed via the /data/user/0 symlink.
-        // If that's the case, attempt to validate against the user data link.
-        std::string app_private_dir_symlink = create_data_user_ce_package_path_as_user_link(
-                volume_uuid, multiuser_get_user_id(uid), pkgname.c_str());
-        if (strncmp(dex_path.c_str(), app_private_dir_symlink.c_str(),
-                app_private_dir_symlink.size()) != 0) {
-            return false;
-        }
-    }
-
-    // If we got here we have a valid path.
-    return true;
-}
-
-/**
  * Check whether path points to a valid path for an APK file. The path must
  * begin with a whitelisted prefix path and must be no deeper than |maxSubdirs| within
  * that path. Returns -1 when an invalid path is encountered and 0 when a valid path
@@ -1207,47 +1083,6 @@ int ensure_config_user_dirs(userid_t userid) {
 
     ScopedTrace tracer_dir("fs_prepare_dir");
     return fs_prepare_dir(path.c_str(), 0750, uid, gid);
-}
-
-static int wait_child(pid_t pid) {
-    int status;
-    pid_t got_pid = TEMP_FAILURE_RETRY(waitpid(pid, &status, /*options=*/0));
-
-    if (got_pid != pid) {
-        PLOG(ERROR) << "waitpid failed: wanted " << pid << ", got " << got_pid;
-        return W_EXITCODE(/*exit_code=*/255, /*signal_number=*/0);
-    }
-
-    return status;
-}
-
-int wait_child_with_timeout(pid_t pid, int timeout_ms) {
-    int pidfd = pidfd_open(pid, /*flags=*/0);
-    if (pidfd < 0) {
-        PLOG(ERROR) << "pidfd_open failed for pid " << pid
-                    << ", waiting for child process without timeout";
-        return wait_child(pid);
-    }
-
-    struct pollfd pfd;
-    pfd.fd = pidfd;
-    pfd.events = POLLIN;
-    int poll_ret = TEMP_FAILURE_RETRY(poll(&pfd, /*nfds=*/1, timeout_ms));
-
-    close(pidfd);
-
-    if (poll_ret < 0) {
-        PLOG(ERROR) << "poll failed for pid " << pid;
-        kill(pid, SIGKILL);
-        return wait_child(pid);
-    }
-    if (poll_ret == 0) {
-        LOG(WARNING) << "Child process " << pid << " timed out after " << timeout_ms
-                     << "ms. Killing it";
-        kill(pid, SIGKILL);
-        return wait_child(pid);
-    }
-    return wait_child(pid);
 }
 
 /**
@@ -1367,119 +1202,6 @@ int64_t get_occupied_app_cache_space_external(const std::string& uuid, int32_t u
         long projectId = uid - AID_APP_START + PROJECT_ID_EXT_CACHE_START;
         return GetOccupiedSpaceForProjectId(uuid, projectId);
     }
-}
-
-// Collect all non empty profiles from the given directory and puts then into profile_paths.
-// The profiles are identified based on PROFILE_EXT extension.
-// If a subdirectory or profile file cannot be opened the method logs a warning and moves on.
-// It returns true if there were no errors at all, and false otherwise.
-static bool collect_profiles(DIR* d,
-                             const std::string& current_path,
-                             std::vector<std::string>* profiles_paths) {
-    int32_t dir_fd = dirfd(d);
-    if (dir_fd < 0) {
-        return false;
-    }
-
-    bool result = true;
-    struct dirent* dir_entry;
-    while ((dir_entry = readdir(d))) {
-        std::string name = dir_entry->d_name;
-        std::string local_path = current_path + "/" + name;
-
-        if (dir_entry->d_type == DT_REG) {
-            // Check if this is a non empty profile file.
-            if (EndsWith(name, PROFILE_EXT)) {
-                struct stat st;
-                if (stat(local_path.c_str(), &st) != 0) {
-                    PLOG(WARNING) << "Cannot stat local path " << local_path;
-                    result = false;
-                    continue;
-                } else if (st.st_size > 0) {
-                    profiles_paths->push_back(local_path);
-                }
-            }
-        } else if (dir_entry->d_type == DT_DIR) {
-            // always skip "." and ".."
-            if (name == "." || name == "..") {
-                continue;
-            }
-
-            unique_fd subdir_fd(openat(dir_fd, name.c_str(),
-                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
-            if (subdir_fd < 0) {
-                PLOG(WARNING) << "Could not open dir path " << local_path;
-                result = false;
-                continue;
-            }
-
-            DIR* subdir = Fdopendir(std::move(subdir_fd));
-            if (subdir == nullptr) {
-                PLOG(WARNING) << "Could not open dir path " << local_path;
-                result = false;
-                continue;
-            }
-            bool new_result = collect_profiles(subdir, local_path, profiles_paths);
-            result = result && new_result;
-            if (closedir(subdir) != 0) {
-                PLOG(WARNING) << "Could not close dir path " << local_path;
-            }
-        }
-    }
-
-    return result;
-}
-
-bool collect_profiles(std::vector<std::string>* profiles_paths) {
-    DIR* d = opendir(android_profiles_dir.c_str());
-    if (d == nullptr) {
-        return false;
-    } else {
-        return collect_profiles(d, android_profiles_dir, profiles_paths);
-    }
-}
-
-void drop_capabilities(uid_t uid) {
-    if (setgid(uid) != 0) {
-        PLOG(ERROR) << "setgid(" << uid << ") failed in installd during dexopt";
-        exit(DexoptReturnCodes::kSetGid);
-    }
-    if (setuid(uid) != 0) {
-        PLOG(ERROR) << "setuid(" << uid << ") failed in installd during dexopt";
-        exit(DexoptReturnCodes::kSetUid);
-    }
-    // drop capabilities
-    struct __user_cap_header_struct capheader;
-    struct __user_cap_data_struct capdata[2];
-    memset(&capheader, 0, sizeof(capheader));
-    memset(&capdata, 0, sizeof(capdata));
-    capheader.version = _LINUX_CAPABILITY_VERSION_3;
-    if (capset(&capheader, &capdata[0]) < 0) {
-        PLOG(ERROR) << "capset failed";
-        exit(DexoptReturnCodes::kCapSet);
-    }
-}
-
-bool remove_file_at_fd(int fd, /*out*/ std::string* path) {
-    char path_buffer[PATH_MAX + 1];
-    std::string proc_path = android::base::StringPrintf("/proc/self/fd/%d", fd);
-    ssize_t len = readlink(proc_path.c_str(), path_buffer, PATH_MAX);
-    if (len < 0) {
-        PLOG(WARNING) << "Could not remove file at fd " << fd << ": Failed to get file path";
-        return false;
-    }
-    path_buffer[len] = '\0';
-    if (path != nullptr) {
-        *path = path_buffer;
-    }
-    if (unlink(path_buffer) != 0) {
-        if (errno == ENOENT) {
-            return true;
-        }
-        PLOG(WARNING) << "Could not remove file at path " << path_buffer;
-        return false;
-    }
-    return true;
 }
 
 bool is_path_normalized(std::string_view path) {

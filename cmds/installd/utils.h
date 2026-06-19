@@ -105,19 +105,6 @@ std::string create_primary_current_profile_package_dir_path(
 std::string create_primary_ref_profile_dir_path();
 std::string create_primary_reference_profile_package_dir_path(const std::string& package_name);
 
-std::string create_current_profile_path(
-        userid_t user,
-        const std::string& package_name,
-        const std::string& location,
-        bool is_secondary_dex);
-std::string create_reference_profile_path(
-        const std::string& package_name,
-        const std::string& location,
-        bool is_secondary_dex);
-std::string create_snapshot_profile_path(
-        const std::string& package,
-        const std::string& profile_name);
-
 std::vector<userid_t> get_known_users(const char* volume_uuid);
 
 int calculate_tree_size(const std::string& path, int64_t* size,
@@ -159,17 +146,10 @@ int write_path_inode(const std::string& parent, const char* name, const char* in
 std::string read_path_inode(const std::string& parent, const char* name, const char* inode_xattr);
 void remove_path_xattr(const std::string& path, const char* inode_xattr);
 
-int validate_system_app_path(const char* path);
-bool validate_secondary_dex_path(const std::string& pkgname, const std::string& dex_path,
-        const char* volume_uuid, int uid, int storage_flag);
-
 int validate_apk_path(const char *path);
 int validate_apk_path_subdirs(const char *path);
 
 int ensure_config_user_dirs(userid_t userid);
-
-// Waits for a child process, or kills it if it times out. Returns the exit code.
-int wait_child_with_timeout(pid_t pid, int timeout_ms);
 
 int prepare_app_cache_dir(const std::string& parent, const char* name, mode_t target_mode,
         uid_t uid, gid_t gid);
@@ -180,18 +160,6 @@ long get_pcc_project_id(uid_t uid, long start_project_id_range);
 int set_quota_project_id(const std::string& path, long project_id, bool set_inherit);
 int64_t get_occupied_app_space_external(const std::string& uuid, int32_t userId, int32_t appId);
 int64_t get_occupied_app_cache_space_external(const std::string& uuid, int32_t userId, int32_t appId);
-
-// Collect all non empty profiles from the global profile directory and
-// put then into profile_paths. The profiles are identified based on PROFILE_EXT extension.
-// If a subdirectory or profile file cannot be opened the method logs a warning and moves on.
-// It returns true if there were no errors at all, and false otherwise.
-bool collect_profiles(std::vector<std::string>* profiles_paths);
-
-void drop_capabilities(uid_t uid);
-
-// Removes a file specified by a file descriptor. Returns true on success. Reports the file path to
-// `path` if present.
-bool remove_file_at_fd(int fd, /*out*/ std::string* path = nullptr);
 
 // Recursively chown the given fd and all its children. Does not follow symlinks.
 void chown_recursive(int fd, uid_t uid, gid_t gid, const std::string& absolute_path,

@@ -146,6 +146,7 @@ cc_defaults {
         "inputflinger_rs_bootstrap_bridge_header",
     ],
     header_libs: [
+        "frameworks-native-trace-packet-pbzero-cc-protos",
         "frameworks-native-tracing-winscope-pbzero-cc-protos",
         "inputflinger_rs_bootstrap_cxx_headers",
         "libbatteryservice_headers",

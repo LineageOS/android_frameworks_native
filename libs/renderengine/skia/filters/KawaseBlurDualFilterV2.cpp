@@ -121,8 +121,9 @@ const SkString kEffectSource_KawaseBlurDualFilterV2_UpSampleBlurEffect(R"(
     }
 )");
 
-KawaseBlurDualFilterV2::KawaseBlurDualFilterV2(RuntimeEffectManager& effectManager)
-      : BlurFilter(effectManager) {
+KawaseBlurDualFilterV2::KawaseBlurDualFilterV2(RuntimeEffectManager& effectManager,
+                                               const SkiaCapture& capture)
+      : BlurFilter(effectManager), mCapture(capture) {
     mQuarterResDownSampleBlurEffect =
             effectManager.mKnownEffects[kKawaseBlurDualFilterV2_QuarterResDownSampleBlurEffect];
     mHalfResDownSampleBlurEffect =
@@ -133,21 +134,21 @@ KawaseBlurDualFilterV2::KawaseBlurDualFilterV2(RuntimeEffectManager& effectManag
 void KawaseBlurDualFilterV2::blurInto(const sk_sp<SkSurface>& drawSurface, const int destWidth,
                                       const sk_sp<SkImage>& readImage, const SkIRect& srcRect,
                                       const bool inputEdgesNeedClamp, const float radius,
-                                      const float alpha,
-                                      const sk_sp<SkRuntimeEffect>& blurEffect) const {
+                                      const float alpha, const sk_sp<SkRuntimeEffect>& blurEffect,
+                                      const char* label) const {
     const float scale = static_cast<float>(destWidth) / static_cast<float>(srcRect.width());
     SkMatrix blurMatrix = SkMatrix::Scale(scale, scale);
     blurInto(drawSurface,
              readImage->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                                    SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone)),
-             srcRect, blurMatrix, inputEdgesNeedClamp, radius, alpha, blurEffect);
+             srcRect, blurMatrix, inputEdgesNeedClamp, radius, alpha, blurEffect, label);
 }
 
 void KawaseBlurDualFilterV2::blurInto(const sk_sp<SkSurface>& drawSurface, sk_sp<SkShader> input,
                                       const SkIRect& srcRect, const SkMatrix& srcRectToInputMatrix,
                                       const bool inputEdgesNeedClamp, const float radius,
-                                      const float alpha,
-                                      const sk_sp<SkRuntimeEffect>& blurEffect) const {
+                                      const float alpha, const sk_sp<SkRuntimeEffect>& blurEffect,
+                                      const char* label) const {
     // Using preallocated textures that may be larger than the current blur region could lead to
     // bilinear filtering sampling beyond the desired bounds. This is prevented by insetting srcRect
     // slightly more than 0.5 texel (with a tiny epsilon to avoid rounding ambiguity on some
@@ -190,7 +191,16 @@ void KawaseBlurDualFilterV2::blurInto(const sk_sp<SkSurface>& drawSurface, sk_sp
         paint.setShader(blurBuilder.makeShader(nullptr));
     }
     paint.setBlendMode(alpha == 1.0f ? SkBlendMode::kSrc : SkBlendMode::kSrcOver);
-    drawSurface->getCanvas()->drawPaint(paint);
+
+    SkiaCapture::OffscreenState captureState;
+    SkCanvas* canvas = mCapture.tryOffscreenCapture(drawSurface.get(), &captureState);
+    if (CC_UNLIKELY(mCapture.isCaptureRunning())) {
+        canvas->drawAnnotation(SkRect::MakeEmpty(), label, nullptr);
+    }
+
+    canvas->drawPaint(paint);
+
+    mCapture.endOffscreenCapture(&captureState);
 }
 
 sk_sp<SkImage> KawaseBlurDualFilterV2::generateTemporaryImage(SkiaGpuContext* context,
@@ -281,7 +291,7 @@ sk_sp<SkImage> KawaseBlurDualFilterV2::generateTemporaryImage(SkiaGpuContext* co
         blurInto(surfaces[0], std::move(sourceShader), targetBlurRect, blurMatrix,
                  usesPreallocatedTextures,
                  0, // unused blur radius. The blur effect hardcodes the radius.
-                 1.0f, mQuarterResDownSampleBlurEffect);
+                 1.0f, mQuarterResDownSampleBlurEffect, "QuarterResDownsample");
     }
 
     // Next the remaining downscale blur passes.
@@ -289,13 +299,13 @@ sk_sp<SkImage> KawaseBlurDualFilterV2::generateTemporaryImage(SkiaGpuContext* co
         blurInto(surfaces[i + 1], imageInfos[i + 1].width(), surfaces[i]->makeTemporaryImage(),
                  imageInfos[i].bounds(), usesPreallocatedTextures,
                  0, // unused blur radius. The blur effect hardcodes the radius.
-                 1.0f, mHalfResDownSampleBlurEffect);
+                 1.0f, mHalfResDownSampleBlurEffect, "HalfResDownsample");
     }
     // Finally blur+upscale back to our original size.
     for (int i = filterPasses - 1; i >= 0; i--) {
         blurInto(surfaces[i], imageInfos[i].width(), surfaces[i + 1]->makeTemporaryImage(),
                  imageInfos[i + 1].bounds(), usesPreallocatedTextures, step,
-                 std::min(1.0f, filterDepth - i), mUpSampleBlurEffect);
+                 std::min(1.0f, filterDepth - i), mUpSampleBlurEffect, "Upsample");
     }
 
     return surfaces[0]->makeTemporaryImage();

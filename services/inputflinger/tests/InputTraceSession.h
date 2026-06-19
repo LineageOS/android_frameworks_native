@@ -19,11 +19,11 @@
 #include "FakeWindows.h"
 
 #include <android-base/logging.h>
+#include <frameworks/native/tracing/frameworks_native_trace_packet.pb.h>
 #include <gtest/gtest.h>
 #include <input/Input.h>
 #include <perfetto/config/android/android_input_event_config.pbzero.h>
 #include <perfetto/tracing.h>
-#include <protos/perfetto/trace/evdev.pb.h>
 #include <protos/perfetto/trace/trace.pb.h>
 #include <variant>
 #include <vector>
@@ -83,7 +83,7 @@ private:
     std::vector<RawEvent> mExpectedRawEvents;
 
     void verifyExpectations(const std::string& rawTrace);
-    void verifyRawEvents(const std::vector<perfetto::protos::EvdevEvent>& tracedRawEvents);
+    void verifyRawEvents(const std::vector<com::android::internal::EvdevEvent>& tracedRawEvents);
 };
 
 } // namespace android

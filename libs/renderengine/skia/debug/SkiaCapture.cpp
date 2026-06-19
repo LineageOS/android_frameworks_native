@@ -22,7 +22,6 @@
 #include <android-base/stringprintf.h>
 #include <common/trace.h>
 #include <log/log.h>
-#include <renderengine/RenderEngine.h>
 
 #include <sys/stat.h>
 #include "../compat/SkiaGpuContext.h"
@@ -52,11 +51,17 @@ SkCanvas* SkiaCapture::tryCapture(SkSurface* surface,
 
     // If we are not running yet, set up.
     if (CC_LIKELY(!mCaptureRunning)) {
-        mTimerInterval = std::chrono::milliseconds(
-                base::GetIntProperty(PROPERTY_DEBUG_RENDERENGINE_CAPTURE_SKIA_MS, 0));
+        bool didCachedCaptureMsChange = false;
+        const Interval timerInterval =
+                std::chrono::milliseconds(mCaptureMsCachedProp.Get(&didCachedCaptureMsChange));
+
         // Set up the multi-frame capture. If we fail to set it up, then just return canvas.
-        // If interval is 0, return surface.
-        if (CC_LIKELY(mTimerInterval == 0ms || !setupMultiFrameCapture(context))) {
+        // If interval is 0 (or if it wasn't updated since the last time we checked), return
+        // surface. The !didCaptureMsCachedPropChange check is load-bearing, since the sysprop is
+        // effectively one of the locks guarding restarting a capture, and there can be delay
+        // between SetProperty in the mTimer lambda and getting the updated value back above.
+        if (CC_LIKELY(!didCachedCaptureMsChange || timerInterval == 0ms ||
+                      !setupMultiFrameCapture(context, timerInterval))) {
             return surface->getCanvas();
         }
         // Start the new timer. When timer expires, write to file.
@@ -69,10 +74,16 @@ SkCanvas* SkiaCapture::tryCapture(SkSurface* surface,
                     // restarted just by setting the flag and without restarting the process.
                     base::SetProperty(PROPERTY_DEBUG_RENDERENGINE_CAPTURE_SKIA_MS, "0");
                 },
-                mTimerInterval);
+                timerInterval);
     }
 
     mMutex.lock();
+    // mCaptureRunning could've been set back to false by writeToFile from the timer above while
+    // this lock was waiting.
+    if (!mCaptureRunning) {
+        mMutex.unlock();
+        return tryCapture(surface, context);
+    }
 
     // Create a canvas pointer, fill it.
     mCurrentPageCanvas = mMultiPic->beginPage(surface->width(), surface->height());
@@ -86,11 +97,11 @@ SkCanvas* SkiaCapture::tryCapture(SkSurface* surface,
 }
 
 void SkiaCapture::endCapture() NO_THREAD_SAFETY_ANALYSIS {
-    SFTRACE_CALL();
     // Don't end anything if we are not running.
     if (CC_LIKELY(!mCaptureRunning)) {
         return;
     }
+    SFTRACE_CALL();
     // Reset the canvas pointer.
     mCurrentPageCanvas = nullptr;
     mNwayCanvas.reset();
@@ -101,12 +112,12 @@ void SkiaCapture::endCapture() NO_THREAD_SAFETY_ANALYSIS {
     mMutex.unlock();
 }
 
-SkCanvas* SkiaCapture::tryOffscreenCapture(SkSurface* surface, OffscreenState* state) {
-    SFTRACE_CALL();
+SkCanvas* SkiaCapture::tryOffscreenCapture(SkSurface* surface, OffscreenState* state) const {
     // Don't start anything if we are not running.
     if (CC_LIKELY(!mCaptureRunning)) {
         return surface->getCanvas();
     }
+    SFTRACE_CALL();
 
     // Create a canvas pointer, fill it.
     state->offscreenRecorder = std::make_unique<SkPictureRecorder>();
@@ -121,12 +132,12 @@ SkCanvas* SkiaCapture::tryOffscreenCapture(SkSurface* surface, OffscreenState* s
     return state->offscreenCanvas.get();
 }
 
-uint64_t SkiaCapture::endOffscreenCapture(OffscreenState* state) {
-    SFTRACE_CALL();
+uint64_t SkiaCapture::endOffscreenCapture(OffscreenState* state) const {
     // Don't end anything if we are not running.
     if (CC_LIKELY(!mCaptureRunning)) {
         return 0;
     }
+    SFTRACE_CALL();
 
     // compute the uniqueID for this capture
     static std::atomic<uint64_t> nextID{1};
@@ -151,26 +162,24 @@ uint64_t SkiaCapture::endOffscreenCapture(OffscreenState* state) {
 }
 
 void SkiaCapture::writeToFile() {
-    SFTRACE_CALL();
-    // Pass mMultiPic and mOpenMultiPicStream to a background thread, which will
-    // handle the heavyweight serialization work and destroy them.
-    // mOpenMultiPicStream is released to a bare pointer because keeping it in
-    // a smart pointer makes the lambda non-copyable. The lambda is only called
-    // once, so this is safe.
-    SkFILEWStream* stream = mOpenMultiPicStream.release();
-    CommonPool::post([doc = std::move(mMultiPic), stream, name = std::move(mCaptureFile)] {
-        ALOGD("Finalizing multi frame SKP");
-        doc->close();
-        delete stream;
-        ALOGD("Multi frame SKP saved to %s.", name.c_str());
-        base::SetProperty(PROPERTY_DEBUG_RENDERENGINE_CAPTURE_FILENAME, name);
-    });
+    // Defensively take ownership of all resources relevant to serialization to reduce the
+    // possibility of race conditions corrupting capture state.
+    std::shared_ptr<SkSharingSerialContext> serialContext = std::move(mSerialContext);
+    std::shared_ptr<SkFILEWStream> stream = std::move(mOpenMultiPicStream);
+    CommonPool::post(
+            [serialContext, stream, doc = std::move(mMultiPic), name = std::move(mCaptureFile)] {
+                SFTRACE_NAME("SkiaCapture::writeToFile lambda");
+                ALOGD("Finalizing multi frame SKP");
+                doc->close();
+                ALOGD("Multi frame SKP saved to %s.", name.c_str());
+                base::SetProperty(PROPERTY_DEBUG_RENDERENGINE_CAPTURE_FILENAME, name);
+            });
     mCaptureRunning = false;
 }
 
-bool SkiaCapture::setupMultiFrameCapture(SkiaGpuContext* context) {
+bool SkiaCapture::setupMultiFrameCapture(SkiaGpuContext* context, const Interval timerInterval) {
     SFTRACE_CALL();
-    ALOGD("Set up multi-frame capture, ms = %llu", mTimerInterval.count());
+    ALOGD("Set up multi-frame capture, ms = %llu", timerInterval.count());
     base::SetProperty(PROPERTY_DEBUG_RENDERENGINE_CAPTURE_FILENAME, "");
 
     mkdir(CAPTURED_FILE_DIR.c_str(), 0700);

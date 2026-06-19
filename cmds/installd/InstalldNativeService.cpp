@@ -66,9 +66,7 @@
 #include <system/thread_defs.h>
 #include <utils/Trace.h>
 
-#include "dexopt.h"
 #include "globals.h"
-#include "installd_deps.h"
 #include "utils.h"
 
 #include "CacheTracker.h"
@@ -215,27 +213,6 @@ binder::Status checkArgumentPath(const std::string& path) {
     return ok();
 }
 
-binder::Status checkArgumentPath(const std::optional<std::string>& path) {
-    if (path) {
-        return checkArgumentPath(*path);
-    } else {
-        return ok();
-    }
-}
-
-binder::Status checkArgumentFileName(const std::string& path) {
-    if (path.empty()) {
-        return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "Missing name");
-    }
-    for (const char& c : path) {
-        if (c == '\0' || c == '\n' || c == '/') {
-            return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
-                             StringPrintf("Name %s is malformed", path.c_str()));
-        }
-    }
-    return ok();
-}
-
 binder::Status checkArgumentAppId(int32_t appId) {
     if (FIRST_APPLICATION_UID <= appId && appId <= LAST_APPLICATION_UID) {
         return ok();
@@ -267,13 +244,6 @@ binder::Status checkArgumentAppIdsPccIds(const std::vector<int32_t>& appIds,
         if (static_cast<uid_t>(userId) >= std::numeric_limits<uid_t>::max() / AID_USER_OFFSET) { \
             return error("userId invalid: " + std::to_string(userId));                           \
         }                                                                                        \
-    }
-
-#define ENFORCE_VALID_USER_OR_NULL(userId)             \
-    {                                                  \
-        if (static_cast<uid_t>(userId) != USER_NULL) { \
-            ENFORCE_VALID_USER(userId);                \
-        }                                              \
     }
 
 #define CHECK_ARGUMENT_UUID(uuid) {                         \
@@ -485,8 +455,6 @@ status_t InstalldNativeService::dump(int fd, const Vector<String16>& /* args */)
             dprintf(fd, "    %d = %" PRId64 "\n", n.first, n.second);
         }
     }
-
-    dprintf(fd, "is_dexopt_blocked:%d\n", android::installd::is_dexopt_blocked());
 
     return NO_ERROR;
 }
@@ -1241,29 +1209,6 @@ binder::Status InstalldNativeService::migrateAppData(const std::optional<std::st
     return ok();
 }
 
-
-binder::Status InstalldNativeService::clearAppProfiles(const std::string& packageName,
-        const std::string& profileName) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_FILE_NAME(profileName);
-    if (!base::EndsWith(profileName, ".prof")) {
-        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
-                         StringPrintf("Profile name %s does not end with .prof",
-                                      profileName.c_str()));
-    }
-    LOCK_PACKAGE();
-
-    binder::Status res = ok();
-    if (!clear_primary_reference_profile(packageName, profileName)) {
-        res = error("Failed to clear reference profile for " + packageName);
-    }
-    if (!clear_primary_current_profiles(packageName, profileName)) {
-        res = error("Failed to clear current profiles for " + packageName);
-    }
-    return res;
-}
-
 binder::Status InstalldNativeService::clearAppData(const std::optional<std::string>& uuid,
                                                    const std::string& packageName, int32_t userId,
                                                    int32_t flags, int64_t ceDataInode,
@@ -1403,43 +1348,6 @@ static int destroy_app_current_profiles(const std::string& pkgname, userid_t use
     return delete_dir_contents_and_dir(
         create_primary_current_profile_package_dir_path(userid, pkgname),
         /*ignore_if_missing*/ true);
-}
-
-binder::Status InstalldNativeService::destroyAppProfiles(const std::string& packageName) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    LOCK_PACKAGE();
-
-    binder::Status res = ok();
-    std::vector<userid_t> users = get_known_users(/*volume_uuid*/ nullptr);
-    for (auto user : users) {
-        if (destroy_app_current_profiles(packageName, user) != 0) {
-            res = error("Failed to destroy current profiles for " + packageName);
-        }
-    }
-    if (destroy_app_reference_profile(packageName) != 0) {
-        res = error("Failed to destroy reference profile for " + packageName);
-    }
-    return res;
-}
-
-binder::Status InstalldNativeService::deleteReferenceProfile(const std::string& packageName,
-                                                             const std::string& profileName) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    LOCK_PACKAGE();
-
-    // This function only supports primary dex'es.
-    std::string path =
-            create_reference_profile_path(packageName, profileName, /*is_secondary_dex=*/false);
-    if (unlink(path.c_str()) != 0) {
-        if (errno == ENOENT) {
-            return ok();
-        } else {
-            return error("Failed to delete profile " + profileName + " for " + packageName);
-        }
-    }
-    return ok();
 }
 
 binder::Status InstalldNativeService::destroyAppData(const std::optional<std::string>& uuid,
@@ -2614,35 +2522,6 @@ binder::Status InstalldNativeService::freeCache(const std::optional<std::string>
     }
 }
 
-binder::Status InstalldNativeService::rmdex(const std::string& codePath,
-        const std::string& instructionSet) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PATH(codePath);
-
-    char dex_path[PKG_PATH_MAX];
-
-    const char* path = codePath.c_str();
-    const char* instruction_set = instructionSet.c_str();
-
-    if (validate_apk_path(path) && validate_system_app_path(path)) {
-        return error("Invalid path " + codePath);
-    }
-
-    if (!create_cache_path(dex_path, path, instruction_set)) {
-        return error("Failed to create cache path for " + codePath);
-    }
-
-    ALOGV("unlink %s\n", dex_path);
-    if (unlink(dex_path) < 0) {
-        // It's ok if we don't have a dalvik cache path. Report error only when the path exists
-        // but could not be unlinked.
-        if (errno != ENOENT) {
-            return error(StringPrintf("Failed to unlink %s", dex_path));
-        }
-    }
-    return ok();
-}
-
 struct stats {
     int64_t codeSize;
     int64_t dataSize;
@@ -3584,133 +3463,6 @@ binder::Status InstalldNativeService::setAppQuota(const std::optional<std::strin
     return ok();
 }
 
-// Dumps the contents of a profile file, using pkgname's dex files for pretty
-// printing the result.
-binder::Status InstalldNativeService::dumpProfiles(int32_t uid, const std::string& packageName,
-                                                   const std::string& profileName,
-                                                   const std::string& codePath,
-                                                   bool dumpClassesAndMethods, bool* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(codePath);
-    LOCK_PACKAGE();
-
-    *_aidl_return = dump_profiles(uid, packageName, profileName, codePath, dumpClassesAndMethods);
-    return ok();
-}
-
-// Copy the contents of a system profile over the data profile.
-binder::Status InstalldNativeService::copySystemProfile(const std::string& systemProfile,
-        int32_t packageUid, const std::string& packageName, const std::string& profileName,
-        bool* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PATH(systemProfile);
-    if (!base::EndsWith(systemProfile, ".prof")) {
-        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
-                         StringPrintf("System profile path %s does not end with .prof",
-                                      systemProfile.c_str()));
-    }
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_FILE_NAME(profileName);
-    if (!base::EndsWith(profileName, ".prof")) {
-        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
-                         StringPrintf("Profile name %s does not end with .prof",
-                                      profileName.c_str()));
-    }
-    LOCK_PACKAGE();
-    *_aidl_return = copy_system_profile(systemProfile, packageUid, packageName, profileName);
-    return ok();
-}
-
-// TODO: Consider returning error codes.
-binder::Status InstalldNativeService::mergeProfiles(int32_t uid, const std::string& packageName,
-        const std::string& profileName, int* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    LOCK_PACKAGE();
-
-    *_aidl_return = analyze_primary_profiles(uid, packageName, profileName);
-    return ok();
-}
-
-binder::Status InstalldNativeService::createProfileSnapshot(int32_t appId,
-        const std::string& packageName, const std::string& profileName,
-        const std::string& classpath, bool* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    LOCK_PACKAGE();
-
-    *_aidl_return = create_profile_snapshot(appId, packageName, profileName, classpath);
-    return ok();
-}
-
-binder::Status InstalldNativeService::destroyProfileSnapshot(const std::string& packageName,
-        const std::string& profileName) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    LOCK_PACKAGE();
-
-    std::string snapshot = create_snapshot_profile_path(packageName, profileName);
-    if ((unlink(snapshot.c_str()) != 0) && (errno != ENOENT)) {
-        return error("Failed to destroy profile snapshot for " + packageName + ":" + profileName);
-    }
-    return ok();
-}
-
-static const char* getCStr(const std::optional<std::string>& data,
-        const char* default_value = nullptr) {
-    return data ? data->c_str() : default_value;
-}
-binder::Status InstalldNativeService::dexopt(
-        const std::string& apkPath, int32_t uid, const std::string& packageName,
-        const std::string& instructionSet, int32_t dexoptNeeded,
-        const std::optional<std::string>& outputPath, int32_t dexFlags,
-        const std::string& compilerFilter, const std::optional<std::string>& uuid,
-        const std::optional<std::string>& classLoaderContext,
-        const std::optional<std::string>& seInfo, bool downgrade, int32_t targetSdkVersion,
-        const std::optional<std::string>& profileName,
-        const std::optional<std::string>& dexMetadataPath,
-        const std::optional<std::string>& compilationReason, bool* aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_UUID(uuid);
-    CHECK_ARGUMENT_PATH(apkPath);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(outputPath);
-    CHECK_ARGUMENT_PATH(dexMetadataPath);
-    const auto userId = multiuser_get_user_id(uid);
-    LOCK_PACKAGE_USER();
-
-    const char* oat_dir = getCStr(outputPath);
-    const char* instruction_set = instructionSet.c_str();
-    if (oat_dir != nullptr && !createOatDirs(packageName, oat_dir, {instruction_set}).isOk()) {
-        // Can't create oat dir - let dexopt use cache dir.
-        oat_dir = nullptr;
-    }
-
-    const char* apk_path = apkPath.c_str();
-    const char* pkgname = packageName.c_str();
-    const char* compiler_filter = compilerFilter.c_str();
-    const char* volume_uuid = getCStr(uuid);
-    const char* class_loader_context = getCStr(classLoaderContext);
-    const char* se_info = getCStr(seInfo);
-    const char* profile_name = getCStr(profileName);
-    const char* dm_path = getCStr(dexMetadataPath);
-    const char* compilation_reason = getCStr(compilationReason);
-    std::string error_msg;
-    bool completed = false; // not necessary but for compiler
-    int res = android::installd::dexopt(apk_path, uid, pkgname, instruction_set, dexoptNeeded,
-            oat_dir, dexFlags, compiler_filter, volume_uuid, class_loader_context, se_info,
-            downgrade, targetSdkVersion, profile_name, dm_path, compilation_reason, &error_msg,
-            &completed);
-    *aidl_return = completed;
-    return res ? error(res, error_msg) : ok();
-}
-
-binder::Status InstalldNativeService::controlDexOptBlocking(bool block) {
-    android::installd::control_dexopt_blocking(block);
-    return ok();
-}
-
 binder::Status InstalldNativeService::linkNativeLibraryDirectory(
         const std::optional<std::string>& uuid, const std::string& packageName,
         const std::string& nativeLibPath32, int32_t userId) {
@@ -4109,59 +3861,6 @@ binder::Status InstalldNativeService::linkFile(const std::string& packageName,
     return ok();
 }
 
-binder::Status InstalldNativeService::moveAb(const std::string& packageName,
-                                             const std::string& apkPath,
-                                             const std::string& instructionSet,
-                                             const std::string& outputPath) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(apkPath);
-    CHECK_ARGUMENT_PATH(outputPath);
-    LOCK_PACKAGE();
-
-    const char* apk_path = apkPath.c_str();
-    const char* instruction_set = instructionSet.c_str();
-    const char* oat_dir = outputPath.c_str();
-
-    bool success = move_ab(apk_path, instruction_set, oat_dir);
-    return success ? ok() : error();
-}
-
-binder::Status InstalldNativeService::deleteOdex(const std::string& packageName,
-                                                 const std::string& apkPath,
-                                                 const std::string& instructionSet,
-                                                 const std::optional<std::string>& outputPath,
-                                                 int64_t* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(apkPath);
-    CHECK_ARGUMENT_PATH(outputPath);
-    LOCK_PACKAGE();
-
-    const char* apk_path = apkPath.c_str();
-    const char* instruction_set = instructionSet.c_str();
-    const char* oat_dir = outputPath ? outputPath->c_str() : nullptr;
-
-    *_aidl_return = delete_odex(apk_path, instruction_set, oat_dir);
-    return *_aidl_return == -1 ? error() : ok();
-}
-
-binder::Status InstalldNativeService::reconcileSecondaryDexFile(
-        const std::string& dexPath, const std::string& packageName, int32_t uid,
-        const std::vector<std::string>& isas, const std::optional<std::string>& volumeUuid,
-        int32_t storage_flag, bool* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_UUID(volumeUuid);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(dexPath);
-    const auto userId = multiuser_get_user_id(uid);
-    LOCK_PACKAGE_USER();
-
-    bool result = android::installd::reconcile_secondary_dex_file(
-            dexPath, packageName, uid, isas, volumeUuid, storage_flag, _aidl_return);
-    return result ? ok() : error();
-}
-
 /**
  * Returns true if ioctl feature (F2FS_IOC_FS{GET,SET}XATTR) is supported as
  * these were introduced in Linux 4.14, so kernel versions before that will fail
@@ -4427,20 +4126,6 @@ binder::Status InstalldNativeService::isQuotaSupported(
     return ok();
 }
 
-binder::Status InstalldNativeService::prepareAppProfile(const std::string& packageName,
-        int32_t userId, int32_t appId, const std::string& profileName, const std::string& codePath,
-        const std::optional<std::string>& dexMetadata, bool* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    ENFORCE_VALID_USER_OR_NULL(userId);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(codePath);
-    LOCK_PACKAGE_USER();
-
-    *_aidl_return = prepare_app_profile(packageName, userId, appId, profileName, codePath,
-        dexMetadata);
-    return ok();
-}
-
 binder::Status InstalldNativeService::migrateLegacyObbData() {
     ENFORCE_UID(AID_SYSTEM);
     // NOTE: The lint warning doesn't apply to the use of system(3) with
@@ -4474,24 +4159,6 @@ binder::Status InstalldNativeService::cleanupInvalidPackageDirs(
     }
 
     return ok();
-}
-
-binder::Status InstalldNativeService::getOdexVisibility(
-        const std::string& packageName, const std::string& apkPath,
-        const std::string& instructionSet, const std::optional<std::string>& outputPath,
-        int32_t* _aidl_return) {
-    ENFORCE_UID(AID_SYSTEM);
-    CHECK_ARGUMENT_PACKAGE_NAME(packageName);
-    CHECK_ARGUMENT_PATH(apkPath);
-    CHECK_ARGUMENT_PATH(outputPath);
-    LOCK_PACKAGE();
-
-    const char* apk_path = apkPath.c_str();
-    const char* instruction_set = instructionSet.c_str();
-    const char* oat_dir = outputPath ? outputPath->c_str() : nullptr;
-
-    *_aidl_return = get_odex_visibility(apk_path, instruction_set, oat_dir);
-    return *_aidl_return == -1 ? error() : ok();
 }
 
 // Creates an auth token to be used in enableFsverity. This token is really to store a proof that

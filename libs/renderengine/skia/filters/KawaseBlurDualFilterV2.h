@@ -20,11 +20,11 @@
 #include <SkImage.h>
 #include <SkRuntimeEffect.h>
 #include <SkSurface.h>
-#include "BlurFilter.h"
-
+#include <ui/Size.h>
 #include "../AutoBackendTexture.h"
+#include "../debug/SkiaCapture.h"
+#include "BlurFilter.h"
 #include "RuntimeEffectManager.h"
-#include "ui/Size.h"
 
 namespace android {
 namespace renderengine {
@@ -46,7 +46,8 @@ public:
     static constexpr float kScales[kMaxSurfaces] = {1 * kInverseInputScale, 2 * kInverseInputScale,
                                                     4 * kInverseInputScale, 8 * kInverseInputScale};
 
-    explicit KawaseBlurDualFilterV2(RuntimeEffectManager& effectManager);
+    explicit KawaseBlurDualFilterV2(RuntimeEffectManager& effectManager,
+                                    const SkiaCapture& capture);
     virtual ~KawaseBlurDualFilterV2() {}
 
     // Execute blur, saving it to a texture
@@ -87,15 +88,17 @@ private:
     ui::Size mUnprotectedDisplaySize;
     ui::Size mProtectedDisplaySize;
 
+    const SkiaCapture& mCapture;
+
     void blurInto(const sk_sp<SkSurface>& drawSurface, const int destWidth,
                   const sk_sp<SkImage>& readImage, const SkIRect& srcRect,
                   const bool inputEdgesNeedClamp, const float radius, const float alpha,
-                  const sk_sp<SkRuntimeEffect>&) const;
+                  const sk_sp<SkRuntimeEffect>&, const char* label) const;
 
     void blurInto(const sk_sp<SkSurface>& drawSurface, const sk_sp<SkShader> input,
                   const SkIRect& srcRect, const SkMatrix& srcRectToInputMatrix,
                   const bool inputEdgesNeedClamp, const float radius, const float alpha,
-                  const sk_sp<SkRuntimeEffect>&) const;
+                  const sk_sp<SkRuntimeEffect>&, const char* label) const;
 };
 
 } // namespace skia

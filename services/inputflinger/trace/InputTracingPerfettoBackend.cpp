@@ -21,6 +21,7 @@
 #include "AndroidInputEventProtoConverter.h"
 
 #include <android-base/logging.h>
+#include <android/tracing/frameworks_native_trace_packet.pbzero.h>
 #include <android/tracing/winscope/android_input_event.pbzero.h>
 #include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
 #include <binder/IServiceManager.h>
@@ -34,9 +35,11 @@ namespace {
 
 constexpr auto INPUT_EVENT_TRACE_DATA_SOURCE_NAME = "android.input.inputevent";
 
-using ProtoConverter = AndroidInputEventProtoConverter<
-        proto::AndroidMotionEvent, proto::AndroidKeyEvent, proto::AndroidWindowInputDispatchEvent,
-        perfetto_proto::EvdevEvent, perfetto_proto::AndroidInputEventConfig::Decoder>;
+using ProtoConverter =
+        AndroidInputEventProtoConverter<proto::AndroidMotionEvent, proto::AndroidKeyEvent,
+                                        proto::AndroidWindowInputDispatchEvent,
+                                        com::android::internal::pbzero::EvdevEvent,
+                                        perfetto_proto::AndroidInputEventConfig::Decoder>;
 
 bool isPermanentlyAllowed(gui::Uid uid) {
     switch (uid.val()) {
@@ -330,7 +333,10 @@ void PerfettoBackend::traceRawEvent(const RawEvent& event, const TracedEventMeta
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(event.readTime);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* evdevEvent = tracePacket->set_evdev_event();
+        com::android::internal::pbzero::EvdevEvent* evdevEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeTracePacket*>(
+                        tracePacket.get())
+                        ->set_evdev_event();
         ProtoConverter::toProtoEvdevEvent(event, *evdevEvent);
     });
 }
@@ -348,7 +354,10 @@ void PerfettoBackend::traceEvdevDeviceAddition(const TracedEvdevDevice& device,
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(metadata.processingTimestamp);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* evdevEvent = tracePacket->set_evdev_event();
+        com::android::internal::pbzero::EvdevEvent* evdevEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeTracePacket*>(
+                        tracePacket.get())
+                        ->set_evdev_event();
         ProtoConverter::toProtoEvdevDeviceAdditionEvent(device, *evdevEvent);
     });
 }
@@ -367,7 +376,10 @@ void PerfettoBackend::traceEvdevDeviceRemoval(RawDeviceId deviceId,
         auto tracePacket = ctx.NewTracePacket();
         tracePacket->set_timestamp(metadata.processingTimestamp);
         tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
-        auto* evdevEvent = tracePacket->set_evdev_event();
+        com::android::internal::pbzero::EvdevEvent* evdevEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeTracePacket*>(
+                        tracePacket.get())
+                        ->set_evdev_event();
         ProtoConverter::toProtoEvdevDeviceRemovalEvent(deviceId, *evdevEvent);
     });
 }
