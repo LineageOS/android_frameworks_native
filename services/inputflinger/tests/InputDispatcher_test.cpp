@@ -5768,6 +5768,85 @@ TEST_F(InputDispatcherTest, InvalidA11yHoverStreamDoesNotCrash) {
               injectMotionEvent(*mDispatcher, hoverEnterBuilder.build()));
 }
 
+TEST_F(InputDispatcherTest, TargetedInjectionWithSpyWindow) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
+                                                             ui::LogicalDisplayId::DEFAULT);
+    window->setFrame(Rect(0, 0, 200, 200));
+    window->setOwnerInfo(gui::Pid{111}, gui::Uid{10131});
+
+    sp<FakeWindowHandle> spyWindow = sp<FakeWindowHandle>::make(application, mDispatcher, "Spy",
+                                                                ui::LogicalDisplayId::DEFAULT);
+    spyWindow->setFrame(Rect(0, 0, 200, 200));
+    spyWindow->setTrustedOverlay(true);
+    spyWindow->setSpy(true);
+    spyWindow->setOwnerInfo(gui::Pid{222}, gui::Uid{1000});
+
+    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+
+    MotionEvent event = MotionEventBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
+                                .pointer(PointerBuilder(0, ToolType::FINGER).x(100).y(100))
+                                .build();
+    ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
+              injectMotionEvent(*mDispatcher, event, INJECT_EVENT_TIMEOUT,
+                                InputEventInjectionSync::WAIT_FOR_RESULT, gui::Uid{10131}));
+
+    window->consumeMotionEvent(WithMotionAction(ACTION_DOWN));
+    spyWindow->assertNoEvents();
+}
+
+TEST_F(InputDispatcherTest, NonInjectedEventWithSpyWindow) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
+                                                             ui::LogicalDisplayId::DEFAULT);
+    window->setFrame(Rect(0, 0, 200, 200));
+    window->setOwnerInfo(gui::Pid{111}, gui::Uid{10131});
+
+    sp<FakeWindowHandle> spyWindow = sp<FakeWindowHandle>::make(application, mDispatcher, "Spy",
+                                                                ui::LogicalDisplayId::DEFAULT);
+    spyWindow->setFrame(Rect(0, 0, 200, 200));
+    spyWindow->setTrustedOverlay(true);
+    spyWindow->setSpy(true);
+    spyWindow->setOwnerInfo(gui::Pid{222}, gui::Uid{1000});
+
+    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+
+    mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
+                                      .deviceId(4)
+                                      .pointer(PointerBuilder(0, ToolType::FINGER).x(100).y(100))
+                                      .build());
+
+    window->consumeMotionEvent(WithMotionAction(ACTION_DOWN));
+    spyWindow->consumeMotionEvent(WithMotionAction(ACTION_DOWN));
+}
+
+TEST_F(InputDispatcherTest, TargetedInjectionMismatchWithSpyWindowGetsRejected) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
+                                                             ui::LogicalDisplayId::DEFAULT);
+    window->setFrame(Rect(0, 0, 200, 200));
+    window->setOwnerInfo(gui::Pid{111}, gui::Uid{10131});
+
+    sp<FakeWindowHandle> spyWindow = sp<FakeWindowHandle>::make(application, mDispatcher, "Spy",
+                                                                ui::LogicalDisplayId::DEFAULT);
+    spyWindow->setFrame(Rect(0, 0, 200, 200));
+    spyWindow->setTrustedOverlay(true);
+    spyWindow->setSpy(true);
+    spyWindow->setOwnerInfo(gui::Pid{222}, gui::Uid{1000});
+
+    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+
+    MotionEvent event = MotionEventBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
+                                .pointer(PointerBuilder(0, ToolType::FINGER).x(100).y(100))
+                                .build();
+    ASSERT_EQ(InputEventInjectionResult::TARGET_MISMATCH,
+              injectMotionEvent(*mDispatcher, event, INJECT_EVENT_TIMEOUT,
+                                InputEventInjectionSync::WAIT_FOR_RESULT, gui::Uid{9999}));
+
+    window->assertNoEvents();
+    spyWindow->assertNoEvents();
+}
+
 /**
  * Invalid events injected by input filter are rejected.
  */
