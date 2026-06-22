@@ -642,8 +642,6 @@ TEST_P(DisplayModeSwitchingTest, changeRefreshRateTriggersPacesetterChange) {
 }
 
 TEST_P(DisplayModeSwitchingTest, updateWorkDuration) {
-    SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
-
     gui::DisplayModeSpecs specs =
             mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId60, 60_Hz);
 
@@ -666,8 +664,6 @@ TEST_P(DisplayModeSwitchingTest, updateWorkDuration) {
 }
 
 TEST_P(DisplayModeSwitchingTest, sameSpecResultsInUnchanged) {
-    SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
-
     // set display for next part of test.
     EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(
                       mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId90,
@@ -689,8 +685,6 @@ TEST_P(DisplayModeSwitchingTest, sameSpecResultsInUnchanged) {
 }
 
 TEST_P(DisplayModeSwitchingTest, closeSpecResultsInUnchanged) {
-    SET_FLAG_FOR_TEST(flags::configure_work_duration, true);
-
     // set display for next part of test.
     EXPECT_EQ(mFlinger.setDesiredDisplayModeSpecs(
                       mock::createDisplayModeSpecs(mDisplay->getDisplayToken().promote(), kModeId90,
