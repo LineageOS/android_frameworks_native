@@ -86,7 +86,6 @@ protected:
                                         .includeMetadata = false,
                                         .displays = mFrontEndDisplayInfos,
                                         .globalShadowSettings = globalShadowSettings,
-                                        .supportsBlur = true,
                                         .supportedLayerGenericMetadata = {},
                                         .genericLayerMetadataKeyMap = {}};
         update(actualBuilder, args);
@@ -100,7 +99,6 @@ protected:
                                         .displays = mFrontEndDisplayInfos,
                                         .displayChanges = hasDisplayChanges,
                                         .globalShadowSettings = globalShadowSettings,
-                                        .supportsBlur = true,
                                         .supportedLayerGenericMetadata = {},
                                         .genericLayerMetadataKeyMap = {}};
         update(actualBuilder, args);
@@ -391,7 +389,6 @@ TEST_F(LayerSnapshotTest, UpdateMetadata) {
                                     .includeMetadata = true,
                                     .displays = mFrontEndDisplayInfos,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
     update(mSnapshotBuilder, args);
@@ -439,7 +436,6 @@ TEST_F(LayerSnapshotTest, UpdateMetadataOfHiddenLayers) {
                                     .includeMetadata = true,
                                     .displays = mFrontEndDisplayInfos,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
     update(mSnapshotBuilder, args);
@@ -1418,7 +1414,6 @@ TEST_F(LayerSnapshotTest, skipRoundCornersWhenProtected) {
                                     .displays = mFrontEndDisplayInfos,
                                     .displayChanges = false,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {},
                                     .skipRoundCornersWhenProtected = true};
@@ -2005,7 +2000,6 @@ TEST_F(LayerSnapshotTest, setSecureRootSnapshot) {
                                     .displays = mFrontEndDisplayInfos,
                                     .displayChanges = false,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
     args.rootSnapshot.isSecure = true;
@@ -2061,7 +2055,6 @@ TEST_F(LayerSnapshotTest, propagateDropInputMode) {
                                     .displays = mFrontEndDisplayInfos,
                                     .displayChanges = false,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
     args.rootSnapshot.isSecure = true;
@@ -2154,7 +2147,6 @@ TEST_F(LayerSnapshotTest, canOccludePresentation) {
                                     .displays = mFrontEndDisplayInfos,
                                     .displayChanges = false,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
@@ -2610,7 +2602,6 @@ TEST_F(LayerSnapshotTest, stopLayer_singleRoot) {
                                     .displays = mFrontEndDisplayInfos,
                                     .displayChanges = false,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
     mSnapshotBuilder.update(args);
@@ -2719,7 +2710,6 @@ TEST_F(LayerSnapshotTest, ExclusionMaskFiltersLayers) {
                                     .includeMetadata = false,
                                     .displays = mFrontEndDisplayInfos,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {},
                                     .exclusionMask = 1u << 2};
@@ -2758,7 +2748,6 @@ TEST_F(LayerSnapshotTest, ExclusionMaskInheritance) {
                                     .includeMetadata = false,
                                     .displays = mFrontEndDisplayInfos,
                                     .globalShadowSettings = globalShadowSettings,
-                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
     update(mSnapshotBuilder, args);

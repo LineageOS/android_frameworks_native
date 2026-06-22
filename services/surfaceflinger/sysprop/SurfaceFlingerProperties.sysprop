@@ -407,6 +407,10 @@ prop {
 }
 
 # Indicates whether background blurs are supported.
+#
+# While app-level blur APIs are standard and blurs should be supported,
+# this property is retained because components like System UI rely on
+# it to disable blur.
 prop {
     api_name: "supports_background_blur"
     type: Boolean
