@@ -33,14 +33,19 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use mockall::automock;
 
+/// Size of fixed byte arrays used to query device string properties (name, address).
+const HIDRAW_STRING_BUFFER_SIZE: usize = 256;
+/// Max buffer size in bytes for get_feature_report ioctls (256 payload + 1 byte ID).
+const FEATURE_REPORT_MAX_BUFFER_SIZE: usize = 257;
+
 /// Container for raw data returned by hidraw ioctls.
 pub struct RawHidData {
     pub info: raw_hid::HidrawDevinfo,
     pub report_desc: [u8; raw_hid::HID_MAX_DESCRIPTOR_SIZE],
     pub report_desc_size: i32,
-    pub name: [u8; 256],
-    pub phys: [u8; 256],
-    pub uniq: [u8; 256],
+    pub name: [u8; HIDRAW_STRING_BUFFER_SIZE],
+    pub phys: [u8; HIDRAW_STRING_BUFFER_SIZE],
+    pub uniq: [u8; HIDRAW_STRING_BUFFER_SIZE],
 }
 
 #[cfg_attr(test, automock)]
@@ -55,9 +60,9 @@ impl HidrawDataReader for IoctlHidrawReader {
     fn read_raw_data(&self, borrowed_fd: BorrowedFd) -> Result<RawHidData> {
         let mut report_desc_size = 0i32;
         let mut raw_device_info = raw_hid::HidrawDevinfo::default();
-        let mut name_buffer = [0u8; 256];
-        let mut physaddr_buffer = [0u8; 256];
-        let mut uniq_buffer = [0u8; 256];
+        let mut name_buffer = [0u8; HIDRAW_STRING_BUFFER_SIZE];
+        let mut physaddr_buffer = [0u8; HIDRAW_STRING_BUFFER_SIZE];
+        let mut uniq_buffer = [0u8; HIDRAW_STRING_BUFFER_SIZE];
 
         // SAFETY:
         // All buffers are initialized to their maximum expected sizes.
@@ -335,7 +340,7 @@ impl HidDeviceNative {
         self.with_active_session(calling_uid, |raw_fd| {
             // TODO: b/502947755 - allocate buffer size dynamically via report descriptor
             // buffer length is 256 + 1 byte for report id.
-            let mut report_buffer = vec![0u8; 257];
+            let mut report_buffer = vec![0u8; FEATURE_REPORT_MAX_BUFFER_SIZE];
             // first byte is report id
             report_buffer[0] = report_id;
 
