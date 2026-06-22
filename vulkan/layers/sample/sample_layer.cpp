@@ -248,6 +248,7 @@ vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physicalDevice,
             return VK_SUCCESS;
         }
         // otherwise call down.
+        PFN_vkEnumerateDeviceExtensionProperties pfn;
         {
             std::scoped_lock lock(g_lock);
             auto it = g_instance_data.find(GetKey(physicalDevice));
@@ -255,10 +256,11 @@ vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physicalDevice,
                 LOGI("Not a real instance!? No idea what to call");
                 return VK_SUCCESS;
             }
-            VkResult res = it->second.enumerateDeviceExtensionProperties(
-                physicalDevice, pLayerName, pPropertyCount, pProperties);
-            return res;
+            pfn = it->second.enumerateDeviceExtensionProperties;
         }
+        VkResult res =
+            pfn(physicalDevice, pLayerName, pPropertyCount, pProperties);
+        return res;
     }
     *pPropertyCount = 0u;
     return VK_SUCCESS;
@@ -309,13 +311,16 @@ vkGetInstanceProcAddr(VkInstance instance, const char* pName) {
     if (instance == VK_NULL_HANDLE)
         return nullptr;
 
+    PFN_vkGetInstanceProcAddr pfn = nullptr;
     {
         std::scoped_lock lock(g_lock);
         if (auto it = g_instance_data.find(GetKey(instance));
             it != g_instance_data.end()) {
-            return it->second.getInstanceProcAddr(instance, pName);
+            pfn = it->second.getInstanceProcAddr;
         }
     }
+    if (pfn)
+        return pfn(instance, pName);
 
     return nullptr;
 }
@@ -325,13 +330,16 @@ vkGetDeviceProcAddr(VkDevice device, const char* pName) {
     GETPROCADDR(GetDeviceProcAddr);
     GETLAYERPROCADDR(DestroyDevice);
 
+    PFN_vkGetDeviceProcAddr pfn = nullptr;
     {
         std::scoped_lock lock(g_lock);
         if (auto it = g_device_data.find(GetKey(device));
             it != g_device_data.end()) {
-            return it->second.getDeviceProcAddr(device, pName);
+            pfn = it->second.getDeviceProcAddr;
         }
     }
+    if (pfn)
+        return pfn(device, pName);
 
     return nullptr;
 }
