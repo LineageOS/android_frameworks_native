@@ -6388,6 +6388,50 @@ TEST_F(InputDispatcherTest, ActionOutsideForOwnedWindowHasValidCoordinatesWhenMu
 }
 
 /**
+ * Test that outside windows do not receive coordinate information when a new gesture
+ * is started by a POINTER_DOWN (due to the initial DOWN event being dropped or ignored).
+ */
+TEST_F(InputDispatcherTest, ActionOutsideZeroCoordsForPointerDown) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> foregroundWindow =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Foreground Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+    foregroundWindow->setFrame(Rect{0, 0, 100, 100});
+    foregroundWindow->setOwnerInfo(gui::Pid{1}, gui::Uid{101});
+
+    sp<FakeWindowHandle> outsideWindow =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Outside Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+    outsideWindow->setFrame(Rect{100, 100, 200, 200});
+    outsideWindow->setOwnerInfo(gui::Pid{2}, gui::Uid{202});
+    outsideWindow->setWatchOutsideTouch(true);
+
+    mDispatcher->onWindowInfosChanged(
+            {{*outsideWindow->getInfo(), *foregroundWindow->getInfo()}, {}, 0, 0});
+
+    // First pointer lands outside all windows, so no window is touched, and no touch state is
+    // saved.
+    mDispatcher->notifyMotion(
+            generateMotionArgs(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN,
+                               ui::LogicalDisplayId::DEFAULT, {PointF{-10, -10}}));
+    foregroundWindow->assertNoEvents();
+    outsideWindow->assertNoEvents();
+
+    // The second pointer (POINTER_1_DOWN) lands inside foregroundWindow.
+    // Since there was no previous active touch state, this is treated as a new down gesture
+    // (isDown is true), which generates ACTION_OUTSIDE.
+    // Because the foregroundWindow and outsideWindow have different UIDs, the outsideWindow
+    // should receive ACTION_OUTSIDE with zeroed coordinates.
+    mDispatcher->notifyMotion(generateMotionArgs(POINTER_1_DOWN, AINPUT_SOURCE_TOUCHSCREEN,
+                                                 ui::LogicalDisplayId::DEFAULT,
+                                                 {PointF{-10, -10}, PointF{50, 50}}));
+
+    foregroundWindow->consumeMotionDown();
+    outsideWindow->consumeMotionEvent(
+            AllOf(WithMotionAction(ACTION_OUTSIDE), WithCoords(0, 0)));
+}
+
+/**
  * This test documents the behavior of WATCH_OUTSIDE_TOUCH. The window will get ACTION_OUTSIDE when
  * a another pointer causes ACTION_DOWN to be sent to another window for the first time. Only one
  * ACTION_OUTSIDE event is sent per gesture.
