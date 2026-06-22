@@ -591,6 +591,9 @@ void DiscoverLayers() {
 
     // Temporarily workaround an issue by clearing any pre-populated knowledge
     // of OEM and Platform layers, done by Zygote (b/512640763).
+    //
+    // TODO: longer term, reuse the OPLs that Zygote pre-populated, and inherit
+    // them into this process.
     ClearKnownLayers();
 
     // Look in the original Android "implicit" layer (a.k.a. "debug layer") path
@@ -600,6 +603,7 @@ void DiscoverLayers() {
         DiscoverLayersInPathList(kSystemDebugLayerLibraryDir,
                                  LayerType::IMPLICIT);
     }
+
     // Look in the application's APK for "explicit" layers.  Also look for
     // "implicit" layers living in another APK(s), configured by all of the
     // per-app settings described above.  If configured, both APKs are returned
@@ -607,28 +611,29 @@ void DiscoverLayers() {
     //
     // TODO (b/455899446): Split treatment of IMPLICIT and EXPLICIT layers,
     // which are currently treated the same in the code below.
-    if (!android::GraphicsEnv::getInstance().getLayerPaths().empty())
+    if (!android::GraphicsEnv::getInstance().getLayerPaths().empty()) {
         DiscoverLayersInPathList(
             android::GraphicsEnv::getInstance().getLayerPaths(),
             LayerType::EXPLICIT);
-    // TODO: longer term, we may want to load/Open() OPLs in Zygote and
-    // inherit them into this process (i.e. not Open() and Close() them for each
-    // process).
-    if (flags::oem_and_platform_layers()) {
-        // The layer properties are colon-separated lists of layer filenames
-        std::string platformLayerLibraryNames =
-            VulkanProperties::platform_layers().value_or("");
-        if (!platformLayerLibraryNames.empty()) {
-            DiscoverLayersFromProperty(kSystemPlatformLayerLibraryDir,
-                                       platformLayerLibraryNames,
-                                       LayerType::PLATFORM);
-        }
-        std::string oemLayerLibraryNames =
-            VulkanProperties::oem_layers().value_or("");
-        if (!oemLayerLibraryNames.empty()) {
-            DiscoverLayersFromProperty(kSystemOEMLayerLibraryDir,
-                                       oemLayerLibraryNames, LayerType::OEM);
-        }
+    }
+
+    // Read the "platform" layer property for a colon-separated lists of layer
+    // filenames.  If non-empty, load those layers.
+    std::string platformLayerLibraryNames =
+        VulkanProperties::platform_layers().value_or("");
+    if (!platformLayerLibraryNames.empty()) {
+        DiscoverLayersFromProperty(kSystemPlatformLayerLibraryDir,
+                                   platformLayerLibraryNames,
+                                   LayerType::PLATFORM);
+    }
+
+    // Read the "OEM" layer property for a colon-separated lists of layer
+    // filenames.  If non-empty, load those layers.
+    std::string oemLayerLibraryNames =
+        VulkanProperties::oem_layers().value_or("");
+    if (!oemLayerLibraryNames.empty()) {
+        DiscoverLayersFromProperty(kSystemOEMLayerLibraryDir,
+                                   oemLayerLibraryNames, LayerType::OEM);
     }
 }
 
