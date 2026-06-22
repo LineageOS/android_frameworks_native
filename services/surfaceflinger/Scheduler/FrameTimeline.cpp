@@ -1009,10 +1009,10 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                         mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
                         mJankDebugMetadata = deltaFrameRatio;
                     } else {
-                        const auto delayRatio = static_cast<float>(std::abs(mPresentDelay)) /
+                        const auto delayRatio =
+                                static_cast<float>(std::abs(presentationConsistencyDelay)) /
                                 static_cast<float>(mExpectedPresentDelta);
-                        if (delayRatio > impl::FrameTimeline::kDeltaFramesRatioThreshold ||
-                            usesAnimationTime) {
+                        if (delayRatio > impl::FrameTimeline::kDeltaFramesRatioThreshold) {
                             mFramePresentMetadata.experimental() =
                                     (presentationConsistencyDelay > 0)
                                     ? FramePresentMetadata::LatePresent

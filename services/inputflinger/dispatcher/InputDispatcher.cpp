@@ -3011,7 +3011,7 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
 
     // Check whether windows listening for outside touches are owned by the same UID. If the owner
     // has a different UID, then we will not reveal coordinate information to this window.
-    if (maskedAction == AMOTION_EVENT_ACTION_DOWN) {
+    if (isDown) {
         sp<WindowInfoHandle> foregroundWindowHandle =
                 tempTouchState.getFirstForegroundWindowHandle(entry.deviceId);
         if (foregroundWindowHandle) {
