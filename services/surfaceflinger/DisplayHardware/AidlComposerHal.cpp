@@ -878,7 +878,7 @@ Error AidlComposer::setClientTargetSlotCount(Display display) {
 }
 
 Error AidlComposer::validateDisplay(Display display, nsecs_t expectedPresentTime,
-                                    int32_t frameIntervalNs, uint32_t* outNumTypes,
+                                    int32_t frameIntervalNs, int64_t vsyncId, uint32_t* outNumTypes,
                                     uint32_t* outNumRequests) {
     const auto displayId = translate<int64_t>(display);
     SFTRACE_FORMAT("HwcValidateDisplay %" PRId64, displayId);
@@ -889,7 +889,7 @@ Error AidlComposer::validateDisplay(Display display, nsecs_t expectedPresentTime
     auto reader = getReader(display);
     if (writer && reader) {
         writer->get().validateDisplay(displayId, ClockMonotonicTimestamp{expectedPresentTime},
-                                      frameIntervalNs);
+                                      frameIntervalNs, vsyncId);
         auto slice = panopticon::slice(panopticon::SliceType::CG_Hwc_Validate);
         error = execute(display);
     } else {
@@ -908,9 +908,9 @@ Error AidlComposer::validateDisplay(Display display, nsecs_t expectedPresentTime
 }
 
 Error AidlComposer::presentOrValidateDisplay(Display display, nsecs_t expectedPresentTime,
-                                             int32_t frameIntervalNs, uint32_t* outNumTypes,
-                                             uint32_t* outNumRequests, int* outPresentFence,
-                                             uint32_t* state) {
+                                             int32_t frameIntervalNs, int64_t vsyncId,
+                                             uint32_t* outNumTypes, uint32_t* outNumRequests,
+                                             int* outPresentFence, uint32_t* state) {
     const auto displayId = translate<int64_t>(display);
     SFTRACE_FORMAT("HwcPresentOrValidateDisplay %" PRId64, displayId);
 
@@ -921,7 +921,7 @@ Error AidlComposer::presentOrValidateDisplay(Display display, nsecs_t expectedPr
     if (writer && reader) {
         writer->get().presentOrvalidateDisplay(displayId,
                                                ClockMonotonicTimestamp{expectedPresentTime},
-                                               frameIntervalNs);
+                                               frameIntervalNs, vsyncId);
         auto slice = panopticon::slice(panopticon::SliceType::CG_Hwc_PresentOrValidate);
         error = execute(display);
     } else {
