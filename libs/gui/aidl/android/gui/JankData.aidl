@@ -19,14 +19,6 @@
  /** @hide */
 parcelable JankData {
   /**
-   * The presentation time is unknown.
-   *
-   * This value must be kept in sync with
-   * SurfaceControl.JankData.PRESENTATION_TIME_UNKNOWN.
-   */
-  const long PRESENTATION_TIME_UNKNOWN = -1;
-
-  /**
    * Identifier for the frame submitted with Transaction.setFrameTimelineVsyncId
    */
   long frameVsyncId;
@@ -70,14 +62,4 @@ parcelable JankData {
    * Jank severity score.
    */
   double jankScore;
-
-  /**
-   * The time that the frame was intended to be presented.
-   */
-  long desiredPresentTimeNs;
-
-  /**
-   * The time that the frame was actually presented.
-   */
-  long presentTimeNs;
 }
