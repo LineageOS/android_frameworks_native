@@ -69,7 +69,6 @@ public:
     bool enable_always_on_layer_tracing() const;
     bool enable_color_correction_bugfix() const;
     bool exempt_cursor_layer_caching() const;
-    bool extended_jank_api() const;
     bool fence_handling() const;
     bool force_sdr_invalid_hdr_type() const;
     bool frontend_caching_v0() const;
