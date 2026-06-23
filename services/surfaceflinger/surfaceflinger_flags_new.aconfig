@@ -92,13 +92,6 @@ flag {
 } # color_transform_translation
 
 flag {
-  name: "configure_work_duration"
-  namespace: "window_surfaces"
-  description: "Enable the work duration configuration via DisplayModeSpecs."
-  bug: "399491928"
-} # configure_work_duration
-
-flag {
   name: "connected_display_hdr_v2"
   namespace: "desktop_display"
   description: "enable connected display hdr selection"
@@ -160,6 +153,13 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 } # enable_color_correction_bugfix
+
+flag {
+  name: "enable_focus_navigator"
+  namespace: "window_surfaces"
+  description: "Enable the new component FocusNavigator"
+  bug: "523291899"
+} # enable_focus_navigator
 
 flag {
   name: "improve_color_correction_non_desktop"
