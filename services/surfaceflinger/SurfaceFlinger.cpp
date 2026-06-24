@@ -9112,23 +9112,6 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
 
 // ---------------------------------------------------------------------------
 
-ftl::Optional<scheduler::FrameRateMode> SurfaceFlinger::getPreferredDisplayMode(
-        PhysicalDisplayId displayId, DisplayModeId defaultModeId) const {
-    if (const auto schedulerMode = mScheduler->getPreferredDisplayMode();
-        schedulerMode.modePtr->getPhysicalDisplayId() == displayId) {
-        return schedulerMode;
-    }
-
-    return mPhysicalDisplays.get(displayId)
-            .transform(&PhysicalDisplay::snapshotRef)
-            .and_then([&](const display::DisplaySnapshot& snapshot) {
-                return snapshot.displayModes().get(defaultModeId);
-            })
-            .transform([](const DisplayModePtr& modePtr) {
-                return scheduler::FrameRateMode{modePtr->getPeakFps(), ftl::as_non_null(modePtr)};
-            });
-}
-
 std::pair<status_t, SurfaceFlinger::DesiredDisplayModeResult>
 SurfaceFlinger::setDesiredDisplayModeSpecsInternal(
         const sp<DisplayDevice>& display,
@@ -9168,6 +9151,7 @@ SurfaceFlinger::applyRefreshRateSelectorPolicy(PhysicalDisplayId displayId,
     const auto isPacesetter =
             mScheduler->updatePolicyContentRequirements(displayId, selector.getActiveMode(),
                                                         /*clearContentRequirements*/ true);
+    std::optional<scheduler::FrameRateMode> preferredModeOpt;
     if (isPacesetter) {
         mDisplayModeController.updateKernelIdleTimer(displayId);
         if (currentPolicy.workDuration.has_value()) {
@@ -9175,9 +9159,15 @@ SurfaceFlinger::applyRefreshRateSelectorPolicy(PhysicalDisplayId displayId,
         } else if (const auto activeModeOpt = mDisplayModeController.getActiveMode(displayId)) {
             mScheduler->resetPhaseConfiguration(*activeModeOpt);
         }
+        preferredModeOpt = mScheduler->getPreferredDisplayMode();
+    } else {
+        preferredModeOpt = selector.displayModes()
+                                   .get(currentPolicy.defaultMode)
+                                   .transform([](const DisplayModePtr& modePtr) {
+                                       return scheduler::FrameRateMode{modePtr->getPeakFps(),
+                                                                       ftl::as_non_null(modePtr)};
+                                   });
     }
-
-    auto preferredModeOpt = getPreferredDisplayMode(displayId, currentPolicy.defaultMode);
     if (!preferredModeOpt) {
         ALOGE("%s: Preferred mode is unknown", __func__);
         return {NAME_NOT_FOUND, DesiredDisplayModeResult::FAILURE};
