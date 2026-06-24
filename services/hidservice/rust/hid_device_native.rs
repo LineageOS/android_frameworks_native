@@ -22,7 +22,7 @@ use android_hardware_hid::aidl::android::hardware::hid::{
 };
 use binder::binder_impl::IBinderInternal;
 use binder::{DeathRecipient, IBinder, SpIBinder};
-use fmq::{MQDescriptor, SynchronizedReadWrite};
+use fmq::{MQDescriptor, MessageQueue, SynchronizedReadWrite};
 
 use crate::error::{HidError, HidResult};
 use anyhow::{Error, Result};
@@ -39,6 +39,14 @@ use mockall::automock;
 const HIDRAW_STRING_BUFFER_SIZE: usize = 256;
 /// Max buffer size in bytes for get_feature_report ioctls (256 payload + 1 byte ID).
 const FEATURE_REPORT_MAX_BUFFER_SIZE: usize = 257;
+/// Maximum number of input report packets buffered in the shared memory queue.
+const FMQ_QUEUE_SIZE: usize = 1024;
+/// Maximum payload chunk size in bytes per FMQ report packet.
+const FMQ_CHUNK_SIZE: usize = 64;
+/// Size of stack buffers used for draining and reading raw hidraw character nodes.
+const HIDRAW_BUFFER_SIZE: usize = 16384;
+/// Maximum number of iterations allowed when draining stale events upon initial device open.
+const STALE_FLUSH_MAX_ITERATIONS: usize = 64;
 
 /// Container for raw data returned by hidraw ioctls.
 pub struct RawHidData {
@@ -139,10 +147,16 @@ pub struct HidActiveSession {
     pub owner: HidDeviceOwner,
     pub token: SpIBinder,
     pub death_recipient: DeathRecipient,
+    pub fmq: Option<Arc<Mutex<MessageQueue<HidReportPacket>>>>,
+    pub fmq_cancel_tx: Option<tokio::sync::watch::Sender<bool>>,
+    pub fmq_terminating: bool,
 }
 
 impl Drop for HidActiveSession {
     fn drop(&mut self) {
+        if let Some(fmq_cancel_tx) = &self.fmq_cancel_tx {
+            let _ = fmq_cancel_tx.send(true);
+        }
         if self.token.is_binder_alive() {
             let _ = self.token.unlink_to_death(&mut self.death_recipient);
         }
@@ -238,6 +252,11 @@ impl HidDeviceNative {
             .open(&self.device_info.hidrawPath)
         {
             Ok(file) => {
+                log::debug!(
+                    "Successfully opened device {} for app ID {}",
+                    self.device_info.hidrawPath,
+                    calling_uid
+                );
                 let mut token_clone = token.clone();
                 let mut dr = death_recipient;
                 if let Err(e) = token_clone.link_to_death(&mut dr) {
@@ -264,6 +283,9 @@ impl HidDeviceNative {
                     owner,
                     token: token_clone,
                     death_recipient: dr,
+                    fmq: None,
+                    fmq_cancel_tx: None,
+                    fmq_terminating: false,
                 });
                 Ok(())
             }
@@ -312,15 +334,262 @@ impl HidDeviceNative {
 
     pub fn get_input_report_queue(
         &self,
-        _calling_uid: u32,
+        calling_uid: u32,
     ) -> HidResult<MQDescriptor<HidReportPacket, SynchronizedReadWrite>> {
-        // TODO(b/491170380): Implement native FMQ allocation and hidraw polling.
-        Err(HidError::InvalidState("Not implemented yet".to_string()))
+        log::debug!(
+            "Acquiring report streaming queue for device {} (app ID {})",
+            self.device_info.hidrawPath,
+            calling_uid
+        );
+        let mut session_guard = self.session.lock().unwrap();
+        let active_session = session_guard.as_mut().ok_or_else(|| {
+            HidError::InvalidState(
+                "Attempted to get input report queue for a device that was not open.".to_string(),
+            )
+        })?;
+        if active_session.owner.uid != calling_uid {
+            return Err(HidError::InvalidState(
+                "Caller is not the owner of the device.".to_string(),
+            ));
+        }
+
+        if active_session.fmq.is_some() || active_session.fmq_terminating {
+            return Err(HidError::InvalidState(
+                "Input report queue already acquired for this session.".to_string(),
+            ));
+        }
+
+        let mq = MessageQueue::<HidReportPacket>::new(FMQ_QUEUE_SIZE, true);
+        let desc = mq.dupe_desc();
+        let fmq_arc = Arc::new(Mutex::new(mq));
+        active_session.fmq = Some(fmq_arc.clone());
+
+        let (fmq_cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        active_session.fmq_cancel_tx = Some(fmq_cancel_tx);
+
+        let hidraw_path = self.device_info.hidrawPath.clone();
+        let fd_clone = active_session.fd.try_clone().map_err(HidError::IoError)?;
+        let mut file_clone = std::fs::File::from(fd_clone);
+
+        // Synchronously drain stale reports prior to spawning background polling.
+        // We intentionally ignore I/O errors during stale report draining because this
+        // is an optional best-effort flush prior to entering asynchronous polling.
+        if let Ok(drained) = Self::drain_stale_events(&mut file_clone) {
+            if drained > 0 {
+                log::debug!(
+                    "Drained {} stale bytes for device {} (app ID {})",
+                    drained,
+                    hidraw_path,
+                    calling_uid
+                );
+            }
+        }
+
+        let session_clone = self.session.clone();
+
+        tokio::spawn(Self::run_hidraw_polling_task(
+            hidraw_path,
+            calling_uid,
+            file_clone,
+            fmq_arc,
+            cancel_rx,
+            session_clone,
+        ));
+
+        Ok(desc)
     }
 
-    pub fn release_input_report_queue(&self, _calling_uid: u32) -> HidResult<()> {
-        // TODO(b/491170380): Implement native FMQ release.
+    pub fn release_input_report_queue(&self, calling_uid: u32) -> HidResult<()> {
+        let mut session_guard = self.session.lock().unwrap();
+        let active = session_guard.as_mut().ok_or_else(|| {
+            HidError::InvalidState(
+                "Attempted to release queue for a device that was not open.".to_string(),
+            )
+        })?;
+        if active.owner.uid != calling_uid {
+            return Err(HidError::InvalidState(
+                "Caller is not the owner of the device.".to_string(),
+            ));
+        }
+        active.fmq_terminating = true;
+        if let Some(fmq_cancel_tx) = active.fmq_cancel_tx.take() {
+            let _ = fmq_cancel_tx.send(true);
+        }
         Ok(())
+    }
+
+    // Frames raw variable-length hardware reports into fixed-size 64-byte FMQ packets,
+    // preserving multi-chunk sequence metadata for downstream consumer reassembly.
+    fn package_report_chunks(data: &[u8]) -> Vec<HidReportPacket> {
+        let chunks = data.chunks(FMQ_CHUNK_SIZE);
+        let total_chunks = chunks.len();
+        let mut packets = Vec::with_capacity(total_chunks);
+        for (i, chunk) in chunks.enumerate() {
+            let mut payload = [0u8; FMQ_CHUNK_SIZE];
+            payload[..chunk.len()].copy_from_slice(chunk);
+            packets.push(HidReportPacket {
+                payload,
+                payloadSize: chunk.len() as i32,
+                currentChunk: i as i32,
+                totalChunks: total_chunks as i32,
+            });
+        }
+        packets
+    }
+
+    // Prior to registering active asynchronous event polling, drain any pre-existing
+    // hardware reports buffered in kernel queues while the device was idle.
+    // We bound this drain loop to STALE_FLUSH_MAX_ITERATIONS to ensure prompt exit
+    // in environments where high-polling-rate devices (e.g. 1000Hz gaming mice) stream
+    // events continuously faster than a consumer loop can drain them.
+    fn drain_stale_events<R: std::io::Read>(mut reader: R) -> std::io::Result<usize> {
+        let mut discard_buf = [0u8; HIDRAW_BUFFER_SIZE];
+        let mut total_drained = 0;
+        for _ in 0..STALE_FLUSH_MAX_ITERATIONS {
+            match reader.read(&mut discard_buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    total_drained += n;
+                    continue;
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(total_drained)
+    }
+
+    async fn run_hidraw_polling_task(
+        hidraw_path: String,
+        calling_uid: u32,
+        fd_clone: std::fs::File,
+        fmq_arc: Arc<Mutex<MessageQueue<HidReportPacket>>>,
+        cancel_rx: tokio::sync::watch::Receiver<bool>,
+        session_arc: Arc<Mutex<Option<HidActiveSession>>>,
+    ) {
+        Self::run_hidraw_polling_loop(&hidraw_path, calling_uid, fd_clone, &fmq_arc, cancel_rx)
+            .await;
+
+        // Serves as consolidated cleanup upon worker termination or any initialization/I/O
+        // error happening in `run_hidraw_polling_loop()`.
+        if let Ok(mut session_guard) = session_arc.lock() {
+            if let Some(active) = session_guard.as_mut() {
+                let is_same = active.fmq.as_ref().is_some_and(|f| Arc::ptr_eq(f, &fmq_arc));
+                if is_same {
+                    active.fmq = None;
+                    active.fmq_cancel_tx = None;
+                    active.fmq_terminating = false;
+                }
+            }
+        }
+    }
+
+    async fn run_hidraw_polling_loop(
+        hidraw_path: &str,
+        calling_uid: u32,
+        fd_clone: std::fs::File,
+        fmq_arc: &Arc<Mutex<MessageQueue<HidReportPacket>>>,
+        mut cancel_rx: tokio::sync::watch::Receiver<bool>,
+    ) {
+        use std::io::Read;
+        log::debug!("Starting input polling for device {} (app ID {})", hidraw_path, calling_uid);
+
+        // The cloned character descriptor permanently shares the underlying OFD opened
+        // with `libc::O_NONBLOCK`, ensuring compatibility with `AsyncFd` epoll registration.
+        let async_fd = match tokio::io::unix::AsyncFd::new(fd_clone) {
+            Ok(fd) => fd,
+            Err(e) => {
+                log::error!("Failed to register asynchronous event polling: {}", e);
+                return;
+            }
+        };
+
+        let mut dropped_count: u64 = 0;
+        let mut read_buf = [0u8; HIDRAW_BUFFER_SIZE];
+        loop {
+            tokio::select! {
+                _ = cancel_rx.changed() => {
+                    log::debug!("Received cancellation signal for device {}", hidraw_path);
+                    break;
+                }
+                guard_res = async_fd.readable() => {
+                    match guard_res {
+                        Ok(mut guard) => {
+                            let n = match guard.try_io(|inner| inner.get_ref().read(&mut read_buf)) {
+                                Ok(Ok(0)) => {
+                                    log::info!("EOF detected on hidraw device {}", hidraw_path);
+                                    break;
+                                }
+                                Ok(Ok(n)) => n,
+                                Ok(Err(ref e)) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                                Ok(Err(e)) => {
+                                    log::error!("Read error on device {}: {}", hidraw_path, e);
+                                    break;
+                                }
+                                Err(_would_block) => continue,
+                            };
+
+                            let data = &read_buf[..n];
+                            let packets = Self::package_report_chunks(data);
+
+                            let mut queue_full = false;
+                            if let Ok(mut mq_guard) = fmq_arc.lock() {
+                                let n_packets = packets.len();
+                                // Use non-blocking multi-item API to write chunks atomically
+                                if let Some(mut writer) = mq_guard.write_many(n_packets) {
+                                    for p in packets {
+                                        if let Err(_unwritten) = writer.write(p) {
+                                            // If writing errors midway through a multi-chunk
+                                            // report, `break` leaves partial framing committed.
+                                            // Downstream clients can discard incomplete
+                                            // reports using multi-chunk sequence metadata.
+                                            log::error!(
+                                                "Delivery failure for device {} (app ID {})",
+                                                hidraw_path,
+                                                calling_uid
+                                            );
+                                            break;
+                                        }
+                                    }
+                                } else {
+                                    queue_full = true;
+                                }
+                            }
+                            if queue_full {
+                                Self::handle_full_queue(&mut dropped_count, calling_uid).await;
+                            }
+                        }
+                        Err(e) => {
+                            if e.kind() == std::io::ErrorKind::Interrupted {
+                                continue;
+                            }
+                            log::error!("Error reading report from device: {}", e);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    async fn handle_full_queue(dropped_count: &mut u64, calling_uid: u32) {
+        // Log on the 1st dropped report to notify immediately,
+        // then throttle subsequent warnings to every 1,000 drops
+        // to prevent logcat flooding when consumers stall.
+        *dropped_count += 1;
+        let is_interval = dropped_count.is_multiple_of(1000);
+        if *dropped_count == 1 || is_interval {
+            log::warn!(
+                "Queue full for app ID {}; dropped {} input reports.",
+                calling_uid,
+                dropped_count
+            );
+        }
+        // Given that `try_io` succeeded in reading from the kernel,
+        // reactor readiness remains ready. Sleep 1ms to prevent
+        // a tight CPU spinloop while waiting for queue draining.
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     }
 
     pub fn send_feature_report(&self, report: &AidlReport, calling_uid: u32) -> HidResult<()> {
@@ -564,6 +833,47 @@ mod tests {
         assert!(device.session.lock().unwrap().is_none());
     }
 
+    #[tokio::test]
+    async fn test_get_input_report_queue_success() {
+        if !android_hardware_input_flags::enable_hid_api_input_reports() {
+            return;
+        }
+        use std::os::unix::net::UnixStream;
+
+        let device = create_fake_device("test", "/dev/hidrawX");
+
+        // Test fails before open
+        assert!(device.get_input_report_queue(123).is_err());
+
+        // Test open (using UnixStream pair for epoll/AsyncFd compatibility)
+        let (_writer, reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+        let mock_recipient = DeathRecipient::new(move || {});
+        let session = HidActiveSession {
+            fd: OwnedFd::from(reader),
+            owner: HidDeviceOwner { uid: 123, package_name: "com.example.app".to_string() },
+            token,
+            death_recipient: mock_recipient,
+            fmq: None,
+            fmq_cancel_tx: None,
+            fmq_terminating: false,
+        };
+        *device.session.lock().unwrap() = Some(session);
+
+        // Test fails with wrong uid
+        assert!(device.get_input_report_queue(456).is_err());
+
+        // Test success with correct uid
+        let desc = device.get_input_report_queue(123).expect("Failed to get input report queue");
+        assert!(desc.quantum > 0);
+
+        // Test subsequent calls return error (single consumer enforcement)
+        assert!(device.get_input_report_queue(123).is_err());
+    }
+
     #[test]
     fn test_close_wrong_uid_fails() {
         let dir = tempdir().unwrap();
@@ -782,5 +1092,97 @@ mod tests {
             .expect("Second open failed");
 
         assert_eq!(device.session.lock().unwrap().as_ref().map(|s| s.token.clone()), Some(token2));
+    }
+
+    #[test]
+    fn test_package_report_chunks_empty() {
+        let packets = HidDeviceNative::package_report_chunks(&[]);
+        assert!(packets.is_empty());
+    }
+
+    #[test]
+    fn test_package_report_chunks_single() {
+        let data = [0x42u8; 50];
+        let packets = HidDeviceNative::package_report_chunks(&data);
+        assert_eq!(packets.len(), 1);
+        assert_eq!(packets[0].payloadSize, 50);
+        assert_eq!(packets[0].currentChunk, 0);
+        assert_eq!(packets[0].totalChunks, 1);
+        assert_eq!(&packets[0].payload[..50], &data[..]);
+    }
+
+    #[test]
+    fn test_package_report_chunks_multiple() {
+        let data = [0x99u8; 300];
+        let packets = HidDeviceNative::package_report_chunks(&data);
+        assert_eq!(packets.len(), 5);
+        assert_eq!(packets[0].payloadSize, 64);
+        assert_eq!(packets[0].currentChunk, 0);
+        assert_eq!(packets[0].totalChunks, 5);
+        assert_eq!(packets[1].payloadSize, 64);
+        assert_eq!(packets[1].currentChunk, 1);
+        assert_eq!(packets[1].totalChunks, 5);
+        assert_eq!(packets[2].payloadSize, 64);
+        assert_eq!(packets[2].currentChunk, 2);
+        assert_eq!(packets[2].totalChunks, 5);
+        assert_eq!(packets[3].payloadSize, 64);
+        assert_eq!(packets[3].currentChunk, 3);
+        assert_eq!(packets[3].totalChunks, 5);
+        assert_eq!(packets[4].payloadSize, 44);
+        assert_eq!(packets[4].currentChunk, 4);
+        assert_eq!(packets[4].totalChunks, 5);
+    }
+
+    #[test]
+    fn test_drain_stale_events() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixStream;
+
+        let (mut writer, mut reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let test_payload = [0x55u8; 1024];
+        writer.write_all(&test_payload).unwrap();
+
+        HidDeviceNative::drain_stale_events(&mut reader).unwrap();
+
+        let mut remaining = [0u8; 16];
+        let res = reader.read(&mut remaining);
+        assert!(res.is_err() && res.unwrap_err().kind() == std::io::ErrorKind::WouldBlock);
+    }
+
+    struct MockInfiniteReader;
+    impl std::io::Read for MockInfiniteReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            buf.fill(0x55);
+            Ok(buf.len())
+        }
+    }
+
+    #[test]
+    fn test_drain_stale_events_max_iterations() {
+        let res = HidDeviceNative::drain_stale_events(MockInfiniteReader);
+        assert_eq!(res.unwrap(), HIDRAW_BUFFER_SIZE * STALE_FLUSH_MAX_ITERATIONS);
+    }
+
+    struct MockEintrReader {
+        interrupted: bool,
+    }
+    impl std::io::Read for MockEintrReader {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            if !self.interrupted {
+                self.interrupted = true;
+                Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "EINTR"))
+            } else {
+                Ok(0)
+            }
+        }
+    }
+
+    #[test]
+    fn test_drain_stale_events_eintr_retry() {
+        let mut mock = MockEintrReader { interrupted: false };
+        let res = HidDeviceNative::drain_stale_events(&mut mock);
+        assert_eq!(res.unwrap(), 0);
+        assert!(mock.interrupted);
     }
 }

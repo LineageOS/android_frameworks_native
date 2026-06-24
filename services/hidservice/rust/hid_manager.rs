@@ -1438,6 +1438,9 @@ mod tests {
             },
             token,
             death_recipient: mock_death_recipient,
+            fmq: None,
+            fmq_cancel_tx: None,
+            fmq_terminating: false,
         };
         *device.session.lock().unwrap() = Some(session);
 
