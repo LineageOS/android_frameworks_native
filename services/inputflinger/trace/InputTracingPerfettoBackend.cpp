@@ -368,11 +368,10 @@ void PerfettoBackend::traceEvdevDeviceRemoval(RawDeviceId deviceId,
                                               const TracedEventMetadata& metadata) {
     InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
         auto dataSource = ctx.GetDataSourceLocked();
-        if (!dataSource.valid()) {
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
             return;
         }
         dataSource->initializeUidMap();
-        // TODO(b/394861376): check whether evdev tracing is enabled in the trace configuration.
         if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
             return;
         }
