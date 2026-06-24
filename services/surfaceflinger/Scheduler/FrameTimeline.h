@@ -24,7 +24,6 @@
 #include <optional>
 #include <string>
 
-#include <android-base/stringprintf.h>
 #include <android/gui/ISystemContentPriorityConstants.h>
 #include <common/FlagManager.h>
 #include <ftl/static_vector.h>
@@ -48,6 +47,12 @@
 namespace android::scheduler {
 
 class FrameTimelineTest;
+
+struct FrameTimelineDisplayState {
+    bool poweredOn = true;
+    bool modeChangeInProgress = false;
+    bool powerModeChangeInProgress = false;
+};
 
 using namespace std::chrono_literals;
 
@@ -221,7 +226,7 @@ public:
     std::optional<float> getJankSeverityScore() const;
 
     // Functions called by SF
-    int64_t getToken() const { return mToken.value; };
+    int64_t getToken() const { return mToken; };
     int32_t getInputEventId() const { return mInputEventId; };
     TimelineItem getPredictions() const { return mPredictions; };
     // Actual timestamps of the app are set individually at different functions.
@@ -233,11 +238,6 @@ public:
     void setAcquireFenceTime(nsecs_t acquireFenceTime);
     void setDesiredPresentTime(nsecs_t desiredPresentTime);
     void setDropTime(nsecs_t dropTime);
-
-    void setSynthesizedToken(int64_t token) {
-        mToken.value = token;
-        mToken.isSynthesized = true;
-    }
 
     struct LastFrameTimestamps {
         nsecs_t latchTime = 0;
@@ -265,9 +265,10 @@ public:
     void onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLegacy,
                    int32_t displayFrameJankTypeExperimental, Fps refreshRate,
                    Fps displayFrameRenderRate, nsecs_t displayDeadlineDelta,
-                   nsecs_t displayPresentJitter);
+                   nsecs_t displayPresentJitter, const FrameTimelineDisplayState& displayState);
     // Sets the frame as none janky as there was no real display frame.
-    void onCommitNotComposited(Fps refreshRate, Fps displayFrameRenderRate);
+    void onCommitNotComposited(Fps refreshRate, Fps displayFrameRenderRate,
+                               const FrameTimelineDisplayState& displayState);
     // All the timestamps are dumped relative to the baseTime
     template <typename Period>
     void dump(std::string& result, const std::string& indent, nsecs_t baseTime) const;
@@ -369,34 +370,14 @@ private:
                       bool filterFramesBeforeTraceStarts) const;
     void classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                             int32_t displayFrameJankTypeExperimental, const Fps& refreshRate,
-                            Fps displayFrameRenderRate, nsecs_t* outDeadlineDelta,
-                            nsecs_t* outPresentDelay) REQUIRES(mMutex);
+                            Fps displayFrameRenderRate,
+                            const FrameTimelineDisplayState& displayState,
+                            nsecs_t* outDeadlineDelta, nsecs_t* outPresentDelay) REQUIRES(mMutex);
     void classifyJankLegacyLocked(int32_t displayFrameJankTypeLegacy, const Fps& refreshRate,
                                   Fps displayFrameRenderRate, nsecs_t* outDeadlineDelta,
                                   nsecs_t* outPresentDelay) REQUIRES(mMutex);
 
-    void finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLegacy,
-                                       int32_t displayFrameJankTypeExperimental, Fps refreshRate,
-                                       Fps displayFrameRenderRate, nsecs_t displayDeadlineDelta,
-                                       nsecs_t displayPresentJitter,
-                                       bool allowTimelineIdJankReporting) REQUIRES(mMutex);
-
-    struct Token {
-        int64_t value = FrameTimelineInfo::INVALID_VSYNC_ID;
-        bool isSynthesized = false;
-
-        bool operator>(const Token& other) const { return value > other.value; }
-        bool operator==(int64_t otherValue) const { return value == otherValue; }
-        bool operator!=(int64_t otherValue) const { return value != otherValue; }
-
-        std::string toString() const {
-            std::string result;
-            android::base::StringAppendF(&result, "%" PRId64 " (synthesized: %d)", value,
-                                         isSynthesized);
-            return result;
-        }
-    };
-    Token mToken;
+    const int64_t mToken;
     const int32_t mInputEventId;
     const nsecs_t mVsyncResyncedJitter;
     const nsecs_t mDequeueBufferDuration;
@@ -459,12 +440,6 @@ private:
     JankSeverityType mJankSeverity GUARDED_BY(mMutex) = JankSeverityType::None;
     float mJankScore GUARDED_BY(mMutex) = 0.0f;
     const bool mNoMoreResync;
-};
-
-struct FrameTimelineDisplayState {
-    bool poweredOn = true;
-    bool modeChangeInProgress = false;
-    bool powerModeChangeInProgress = false;
 };
 
 /*

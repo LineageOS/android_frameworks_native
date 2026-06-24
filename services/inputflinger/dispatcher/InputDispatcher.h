@@ -457,7 +457,7 @@ private:
                 std::tuple<sp<gui::WindowInfoHandle>, DeviceId, std::vector<PointerProperties>,
                            std::list<CancellationOptions>, std::list<PointerDownArgs>>>
         transferTouchGesture(const sp<IBinder>& fromToken, const sp<IBinder>& toToken,
-                             bool transferEntireGesture,
+                             bool isDragDrop, bool transferEntireGesture,
                              const std::unique_ptr<trace::EventTrackerInterface>& traceTracker);
 
         base::Result<std::list<CancellationOptions>, status_t> pilferPointers(

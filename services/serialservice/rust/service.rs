@@ -16,11 +16,10 @@
 
 //! This is a Native Serial Service that can be used to list, listen to and open serial ports.
 
-use android_hardware_serial_flags::enable_wired_serial_api;
 use android_hardware_serialservice::aidl::android::hardware::serialservice::ISerialManager::BnSerialManager;
 use android_hardware_serialservice::binder;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use binder::BinderFeatures;
 use binder_tokio::TokioRuntime;
 use tokio::runtime::Handle;
@@ -42,11 +41,6 @@ async fn main() -> Result<()> {
         .with(AtraceSubscriber::new(atrace::AtraceTag::SystemServer).with_filter())
         .with(tracing_subscriber::fmt::layer())
         .init();
-
-    if !enable_wired_serial_api() {
-        log::debug!("Serial support isn't enabled. Skipping native serial service");
-        bail!("Native Serial Service is disabled");
-    }
 
     {
         let _span = tracing::span!(tracing::Level::TRACE, "create_native_serial");
