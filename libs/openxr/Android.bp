@@ -41,6 +41,11 @@ cc_aconfig_library {
     aconfig_declarations: "android.openxr.flags-aconfig",
 }
 
+java_aconfig_library {
+    name: "android.openxr.flags-aconfig-java",
+    aconfig_declarations: "android.openxr.flags-aconfig",
+}
+
 cc_library_shared {
     name: "libopenxr",
     cflags: [
