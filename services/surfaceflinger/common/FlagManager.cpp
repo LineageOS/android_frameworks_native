@@ -136,6 +136,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(enable_always_on_layer_tracing);
     DUMP_ACONFIG_FLAG(enable_color_correction_bugfix);
     DUMP_ACONFIG_FLAG(exempt_cursor_layer_caching);
+    DUMP_ACONFIG_FLAG(extended_jank_api);
     DUMP_ACONFIG_FLAG(force_sdr_invalid_hdr_type);
     DUMP_ACONFIG_FLAG(frontend_caching_v0);
     DUMP_ACONFIG_FLAG(get_display_known_vsync_sample_enabled);
@@ -364,6 +365,7 @@ FLAG_MANAGER_ACONFIG_FLAG(workload_hints_disabled, "");
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(debug_gpu_present_times, "",
                                    com::android::graphics::libgui::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(enable_user_preferred_hdr_mode, "", com::android::window::flags);
+FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(extended_jank_api, "", com::android::window::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(luts_api, "", android::hardware::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(no_more_resync, "", android::view::flags);
 

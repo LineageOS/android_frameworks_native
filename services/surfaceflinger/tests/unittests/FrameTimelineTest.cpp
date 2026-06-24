@@ -18,6 +18,7 @@
 #include "BackgroundExecutor.h"
 #include "Jank/JankTracker.h"
 #include "com_android_graphics_surfaceflinger_flags.h"
+#include "com_android_window_flags.h"
 #include "gmock/gmock-spec-builders.h"
 #include "mock/MockTimeStats.h"
 #undef LOG_TAG
@@ -31,9 +32,6 @@
 #include <unistd.h>
 #include <cinttypes>
 
-#include "com_android_graphics_surfaceflinger_flags.h"
-
-using namespace com::android::graphics::surfaceflinger;
 
 using namespace std::chrono_literals;
 using testing::_;
@@ -53,6 +51,9 @@ using ProtoJankSeverityType = perfetto::protos::FrameTimelineEvent_JankSeverityT
 using ProtoPredictionType = perfetto::protos::FrameTimelineEvent_PredictionType;
 
 namespace android::scheduler {
+
+namespace flags = com::android::graphics::surfaceflinger::flags;
+namespace window_flags = com::android::window::flags;
 
 static const std::string sLayerNameOne = "layer1";
 static const std::string sLayerNameTwo = "layer2";
@@ -2919,6 +2920,74 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_emitsValidTracePacket) {
     ASSERT_TRUE(event11.has_frame_end());
     const auto& actualSurfaceFrameEnd2 = event11.frame_end();
     validateTraceEvent(actualSurfaceFrameEnd2, protoPresentedSurfaceFrameActualEnd);
+}
+
+/*
+ * Tests that SurfaceFrame scheduled with desired present time (and no vsync ID)
+ * gets a synthesized vsync ID for Perfetto tracing, but still reports -1 to apps.
+ */
+TEST_F(FrameTimelineTest, traceSurfaceFrame_withSynthesizedVsyncId_emitsValidTracePacket) {
+    SET_FLAG_FOR_TEST(window_flags::extended_jank_api, true);
+
+    auto tracingSession = getTracingSessionForTest();
+    tracingSession->StartBlocking();
+
+    // Create a surface frame without vsync ID but with desired present time
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = FrameTimelineInfo::INVALID_VSYNC_ID;
+
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    surfaceFrame->setDesiredPresentTime(65);
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
+
+    // addSurfaceFrame should trigger synthesis of vsync ID because flag is enabled and
+    // desiredPresentTime is set
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+
+    int64_t sfToken = mTokenManager->generateTokenForPredictions({62, 70, 71});
+    mFrameTimeline->setSfWakeUp(sfToken, 62, RR_11, RR_11);
+
+    // Trigger presentation of the display frame
+    auto presentFence = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    mFrameTimeline->setSfPresent(70, presentFence);
+    presentFence->signalForTest(73);
+    addEmptyDisplayFrame();
+
+    flushTrace();
+    tracingSession->StopBlocking();
+
+    // Ensure we actually synthesized a token and didn't stick with INVALID_VSYNC_ID
+    int64_t synthesizedToken = surfaceFrame->getToken();
+    EXPECT_NE(synthesizedToken, FrameTimelineInfo::INVALID_VSYNC_ID);
+
+    // Trace packets should be emitted for the synthesized token
+    bool foundSynthesizedTokenInTrace = false;
+    for (const auto& packet : readFrameTimelinePacketsBlocking(tracingSession.get())) {
+        if (packet.has_frame_timeline_event()) {
+            const auto& event = packet.frame_timeline_event();
+            if (event.has_actual_surface_frame_start()) {
+                const auto& actualStart = event.actual_surface_frame_start();
+                if (actualStart.token() == synthesizedToken) {
+                    foundSynthesizedTokenInTrace = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Verify that the synthesized token was used in the trace
+    EXPECT_TRUE(foundSynthesizedTokenInTrace);
+
+    // Verify that the app-visible JankData has INVALID_VSYNC_ID (-1) to verify that the
+    // masking logic works
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 1u);
+    EXPECT_EQ(jankData[0].frameVsyncId, FrameTimelineInfo::INVALID_VSYNC_ID);
 }
 
 TEST_F(FrameTimelineTest, traceSurfaceFrame_crossProcess_emitsTracePacketsForBothPids) {
@@ -6161,6 +6230,205 @@ TEST_F(FrameTimelineTest, animationTimeDeltaLarge_classifiedAsNonAnimating) {
     // is true but delta 60ms >= 50ms, so we don't force it) -> NonAnimating.
     ASSERT_NE(surfaceFrame12->getJankType(), std::nullopt);
     EXPECT_EQ(*surfaceFrame12->getJankType(), JankType::NonAnimating);
+}
+
+TEST_F(FrameTimelineTest, classifyJank_desiredPresentTime_noPrediction) {
+    SET_FLAG_FOR_TEST(window_flags::extended_jank_api, true);
+
+    // Create a surface frame that has no vsync ID (prediction) but does have a desired present time
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne), sUidOne, sLayerIdOne,
+                                                       sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid(sPidOne));
+    surfaceFrame->setDesiredPresentTime(65);
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
+
+    int64_t sfToken = mTokenManager->generateTokenForPredictions({62, 70, 71});
+    mFrameTimeline->setSfWakeUp(sfToken, 62, RR_11, RR_11);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+
+    // Trigger presentation of the display frame
+    auto presentFence = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    mFrameTimeline->setSfPresent(70, presentFence);
+    presentFence->signalForTest(73);
+    addEmptyDisplayFrame();
+
+    // Verify that the JankData reported for this frame includes the correct desired and actual
+    // present time values
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 1u);
+    EXPECT_EQ(jankData[0].frameVsyncId, FrameTimelineInfo::INVALID_VSYNC_ID);
+    EXPECT_EQ(jankData[0].desiredPresentTimeNs, 65);
+    EXPECT_EQ(jankData[0].presentTimeNs, 73);
+}
+
+TEST_F(FrameTimelineTest, droppedFrame_withDesiredPresentTime_reportsJankData) {
+    SET_FLAG_FOR_TEST(window_flags::extended_jank_api, true);
+
+    // Create a surface frame scheduled with a desired present time
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne), sUidOne, sLayerIdOne,
+                                                       sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid(sPidOne));
+    surfaceFrame->setDesiredPresentTime(100);
+
+    // Simulate that the frame is dropped (skipped)
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Dropped);
+
+    int64_t sfToken = mTokenManager->generateTokenForPredictions({62, 70, 71});
+    mFrameTimeline->setSfWakeUp(sfToken, 62, RR_11, RR_11);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+
+    // Trigger presentation of the display frame
+    auto presentFence = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    mFrameTimeline->setSfPresent(70, presentFence);
+    presentFence->signalForTest(73);
+    addEmptyDisplayFrame();
+
+    // Verify that dropped (skipped) frames that use PTS still report JankData
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 1u);
+    EXPECT_EQ(jankData[0].frameVsyncId, FrameTimelineInfo::INVALID_VSYNC_ID);
+    EXPECT_EQ(jankData[0].desiredPresentTimeNs, 100);
+    EXPECT_EQ(jankData[0].presentTimeNs, 0);
+}
+
+TEST_F(FrameTimelineTest, droppedFrame_withoutSchedulingHint_doesNotReportJankData) {
+    SET_FLAG_FOR_TEST(window_flags::extended_jank_api, true);
+
+    // Create a surface frame without vsync ID or desired present time
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne), sUidOne, sLayerIdOne,
+                                                       sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid(sPidOne));
+
+    // Simulate that the frame is dropped (skipped)
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Dropped);
+
+    int64_t sfToken = mTokenManager->generateTokenForPredictions({62, 70, 71});
+    mFrameTimeline->setSfWakeUp(sfToken, 62, RR_11, RR_11);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+
+    // Trigger presentation of the display frame
+    auto presentFence = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    mFrameTimeline->setSfPresent(70, presentFence);
+    presentFence->signalForTest(73);
+    addEmptyDisplayFrame();
+
+    // Verify that no JankData is reported since it lacked any scheduling hint
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 0u);
+}
+
+TEST_F(FrameTimelineTest, droppedFrame_withExpiredPrediction_reportsJankData) {
+    SET_FLAG_FOR_TEST(window_flags::extended_jank_api, true);
+
+    int64_t token = mTokenManager->generateTokenForPredictions({0, 0, 0});
+    flushTokens();
+
+    // Create a surface frame with an expired vsync ID
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = token;
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid(sPidOne));
+
+    // Simulate that the frame is dropped (skipped)
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Dropped);
+
+    int64_t sfToken = mTokenManager->generateTokenForPredictions({62, 70, 71});
+    mFrameTimeline->setSfWakeUp(sfToken, 62, RR_11, RR_11);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+
+    // Trigger presentation of the display frame
+    auto presentFence = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    mFrameTimeline->setSfPresent(70, presentFence);
+    presentFence->signalForTest(73);
+    addEmptyDisplayFrame();
+
+    // Verify that dropped frames that use vsync ID scheduling (even expired) still report JankData
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 1u);
+    EXPECT_EQ(jankData[0].frameVsyncId, token);
+    EXPECT_EQ(jankData[0].presentTimeNs, 0);
+}
+
+TEST_F(FrameTimelineTest, droppedFrame_withValidPrediction_reportsJankData) {
+    SET_FLAG_FOR_TEST(window_flags::extended_jank_api, true);
+
+    int64_t token = mTokenManager->generateTokenForPredictions({10, 20, 30});
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = token;
+
+    // Create a surface frame with a valid vsync ID prediction
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid(sPidOne));
+    surfaceFrame->setAcquireFenceTime(15);
+
+    // Simulate that the frame is dropped (skipped)
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Dropped);
+
+    int64_t sfToken = mTokenManager->generateTokenForPredictions({62, 70, 71});
+    mFrameTimeline->setSfWakeUp(sfToken, 62, RR_11, RR_11);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+
+    // Trigger presentation of the display frame
+    auto presentFence = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    mFrameTimeline->setSfPresent(70, presentFence);
+    presentFence->signalForTest(73);
+    addEmptyDisplayFrame();
+
+    // Verify that dropped frames that use vsync ID scheduling still report JankData
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 1u);
+    EXPECT_EQ(jankData[0].frameVsyncId, token);
+    EXPECT_EQ(jankData[0].presentTimeNs, 0);
+}
+
+TEST_F(FrameTimelineTest, jankDataPresentTimes_invalidFence) {
+    SET_FLAG_FOR_TEST(window_flags::extended_jank_api, true);
+
+    // Create a surface frame scheduled with a desired present time
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken({}, gui::Pid(sPidOne), sUidOne, sLayerIdOne,
+                                                       sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid(sPidOne));
+    surfaceFrame->setDesiredPresentTime(65);
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
+
+    int64_t sfToken = mTokenManager->generateTokenForPredictions({62, 70, 71});
+    mFrameTimeline->setSfWakeUp(sfToken, 62, RR_11, RR_11);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+
+    // Pass null FenceTime to simulate invalid present fence
+    mFrameTimeline->setSfPresent(70, nullptr);
+
+    // Trigger flush with a signaled fence for the next frame
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    presentFence1->signalForTest(2500);
+    mFrameTimeline->setSfPresent(2500, presentFence1);
+
+    // Verify that the JankData reported has presentTimeNs =
+    // gui::JankData::PRESENTATION_TIME_UNKNOWN
+    auto jankData = getLayerOneJankData();
+    ASSERT_EQ(jankData.size(), 1u);
+    EXPECT_EQ(jankData[0].desiredPresentTimeNs, 65);
+    EXPECT_EQ(jankData[0].presentTimeNs, gui::JankData::PRESENTATION_TIME_UNKNOWN);
 }
 
 } // namespace android::scheduler
