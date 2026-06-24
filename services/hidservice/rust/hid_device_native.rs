@@ -17,10 +17,12 @@
 //! Representation of a connected human interface device (HID).
 use crate::raw_hid;
 use android_hardware_hid::aidl::android::hardware::hid::{
-    AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo, HidTransport::HidTransport,
+    AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo, HidReportPacket::HidReportPacket,
+    HidTransport::HidTransport,
 };
 use binder::binder_impl::IBinderInternal;
 use binder::{DeathRecipient, IBinder, SpIBinder};
+use fmq::{MQDescriptor, SynchronizedReadWrite};
 
 use crate::error::{HidError, HidResult};
 use anyhow::{Error, Result};
@@ -306,6 +308,19 @@ impl HidDeviceNative {
                 self.device_info.hidrawPath
             )))
         }
+    }
+
+    pub fn get_input_report_queue(
+        &self,
+        _calling_uid: u32,
+    ) -> HidResult<MQDescriptor<HidReportPacket, SynchronizedReadWrite>> {
+        // TODO(b/491170380): Implement native FMQ allocation and hidraw polling.
+        Err(HidError::InvalidState("Not implemented yet".to_string()))
+    }
+
+    pub fn release_input_report_queue(&self, _calling_uid: u32) -> HidResult<()> {
+        // TODO(b/491170380): Implement native FMQ release.
+        Ok(())
     }
 
     pub fn send_feature_report(&self, report: &AidlReport, calling_uid: u32) -> HidResult<()> {
