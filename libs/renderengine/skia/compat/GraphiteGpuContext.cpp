@@ -22,7 +22,7 @@
 #include <include/gpu/graphite/GraphiteTypes.h>
 #include <include/gpu/graphite/ContextOptions.h>
 #include <include/gpu/graphite/Surface.h>
-#include <include/gpu/graphite/vk/VulkanGraphiteUtils.h>
+#include <include/gpu/graphite/vk/VulkanGraphiteContext.h>
 
 #include "GpuTypes.h"
 #include "SkRefCnt.h"
