@@ -816,9 +816,10 @@ void InputPublisherAndConsumerNoResamplingTest::publishAndConsumeFocusEvent() {
     constexpr uint32_t seq = 15;
     int32_t eventId = InputEvent::nextId();
     constexpr bool hasFocus = true;
+    constexpr android::os::FocusDirection direction = android::os::FocusDirection::FORWARD;
     const nsecs_t publishTime = systemTime(SYSTEM_TIME_MONOTONIC);
 
-    status = mPublisher->publishFocusEvent(seq, eventId, hasFocus);
+    status = mPublisher->publishFocusEvent(seq, eventId, hasFocus, direction);
     ASSERT_EQ(OK, status) << "publisher publishFocusEvent should return OK";
 
     std::optional<std::unique_ptr<FocusEvent>> optFocusEvent = mFocusEvents.popWithTimeout(TIMEOUT);
@@ -826,6 +827,7 @@ void InputPublisherAndConsumerNoResamplingTest::publishAndConsumeFocusEvent() {
     std::unique_ptr<FocusEvent> focusEvent = std::move(*optFocusEvent);
     EXPECT_EQ(eventId, focusEvent->getId());
     EXPECT_EQ(hasFocus, focusEvent->getHasFocus());
+    EXPECT_EQ(direction, focusEvent->getDirection());
 
     verifyFinishedSignal(*mPublisher, seq, publishTime);
 }

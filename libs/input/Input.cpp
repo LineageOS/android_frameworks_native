@@ -1321,15 +1321,17 @@ std::ostream& operator<<(std::ostream& out, const MotionEvent& event) {
 
 // --- FocusEvent ---
 
-void FocusEvent::initialize(int32_t id, bool hasFocus) {
+void FocusEvent::initialize(int32_t id, bool hasFocus, android::os::FocusDirection direction) {
     InputEvent::initialize(id, ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID, AINPUT_SOURCE_UNKNOWN,
                            ui::LogicalDisplayId::INVALID, INVALID_HMAC);
     mHasFocus = hasFocus;
+    mDirection = direction;
 }
 
 void FocusEvent::initialize(const FocusEvent& from) {
     InputEvent::initialize(from);
     mHasFocus = from.mHasFocus;
+    mDirection = from.mDirection;
 }
 
 // --- CaptureEvent ---

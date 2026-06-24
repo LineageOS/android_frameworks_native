@@ -28,6 +28,7 @@
 #include <android/os/MotionEventFlag.h>
 #endif
 #include <android-base/result.h>
+#include <android/os/FocusDirection.h>
 #include <android/os/PointerCaptureMode.h>
 #include <android/os/PointerIconType.h>
 #include <ftl/flags.h>
@@ -1165,12 +1166,15 @@ public:
 
     inline bool getHasFocus() const { return mHasFocus; }
 
-    void initialize(int32_t id, bool hasFocus);
+    inline android::os::FocusDirection getDirection() const { return mDirection; }
+
+    void initialize(int32_t id, bool hasFocus, android::os::FocusDirection direction);
 
     void initialize(const FocusEvent& from);
 
 protected:
     bool mHasFocus;
+    android::os::FocusDirection mDirection;
 };
 
 /*

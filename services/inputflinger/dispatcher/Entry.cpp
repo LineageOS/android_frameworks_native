@@ -84,14 +84,16 @@ std::string DeviceResetEntry::getDescription() const {
 
 // Focus notifications always go to apps, so set the flag POLICY_FLAG_PASS_TO_USER for all entries
 FocusEntry::FocusEntry(int32_t id, nsecs_t eventTime, sp<IBinder> connectionToken, bool hasFocus,
-                       const std::string& reason)
+                       const std::string& reason, android::os::FocusDirection direction)
       : EventEntry(id, Type::FOCUS, eventTime, PolicyFlag::PASS_TO_USER),
         connectionToken(connectionToken),
         hasFocus(hasFocus),
-        reason(reason) {}
+        reason(reason),
+        direction(direction) {}
 
 std::string FocusEntry::getDescription() const {
-    return "FocusEvent(hasFocus=" + constToString(hasFocus) + ")";
+    return "FocusEvent(hasFocus=" + constToString(hasFocus) +
+            ", direction=" + android::os::toString(direction) + ")";
 }
 
 // --- PointerCaptureChangedEntry ---

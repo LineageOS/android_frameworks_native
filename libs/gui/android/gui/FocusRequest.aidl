@@ -16,6 +16,8 @@
 
 package android.gui;
 
+import android.os.FocusDirection;
+
 /** @hide */
 parcelable FocusRequest {
     /**
@@ -33,4 +35,8 @@ parcelable FocusRequest {
      * Display id associated with this request.
      */
      int displayId;
+    /**
+     * Focus direction if applicable.
+     */
+     FocusDirection direction;
 }
