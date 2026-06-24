@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <set>
 
 #include "InputTracingBackendInterface.h"
 #include "RawEvent.h"
@@ -40,6 +41,7 @@ void InputReaderTracer::traceRawEvent(const RawEvent& event) {
         std::scoped_lock lock(mLock);
         metadata.isSecure = mSecureWindowVisible;
         metadata.isImeConnectionActive = mImeConnectionActive;
+        metadata.targets = mInputWindowUids;
     }
     metadata.processingTimestamp = event.readTime;
     mBackend->traceRawEvent(event, metadata);
@@ -52,6 +54,7 @@ void InputReaderTracer::traceDeviceAddition(nsecs_t timestamp,
         std::scoped_lock lock(mLock);
         metadata.isSecure = mSecureWindowVisible;
         metadata.isImeConnectionActive = mImeConnectionActive;
+        metadata.targets = mInputWindowUids;
     }
     metadata.processingTimestamp = timestamp;
     mBackend->traceEvdevDeviceAddition(device, metadata);
@@ -63,14 +66,10 @@ void InputReaderTracer::traceDeviceRemoval(nsecs_t timestamp, RawDeviceId device
         std::scoped_lock lock(mLock);
         metadata.isSecure = mSecureWindowVisible;
         metadata.isImeConnectionActive = mImeConnectionActive;
+        metadata.targets = mInputWindowUids;
     }
     metadata.processingTimestamp = timestamp;
     mBackend->traceEvdevDeviceRemoval(deviceId, metadata);
-}
-
-void InputReaderTracer::setSecureWindowVisible(bool visible) {
-    std::scoped_lock lock(mLock);
-    mSecureWindowVisible = visible;
 }
 
 void InputReaderTracer::onWindowInfosChanged(const gui::WindowInfosUpdate& update) {
@@ -84,7 +83,18 @@ void InputReaderTracer::onWindowInfosChanged(const gui::WindowInfosUpdate& updat
                         !info.inputConfig.test(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL) &&
                         info.inputConfig.test(gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY);
             });
-    setSecureWindowVisible(secureWindowVisible);
+
+    std::set<gui::Uid> inputWindowUids;
+    for (const gui::WindowInfo& info : update.windowInfos) {
+        if (!info.inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE) &&
+            !info.inputConfig.test(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL)) {
+            inputWindowUids.insert(info.ownerUid);
+        }
+    }
+
+    std::scoped_lock lock(mLock);
+    mSecureWindowVisible = secureWindowVisible;
+    mInputWindowUids = std::move(inputWindowUids);
 }
 
 void InputReaderTracer::setImeConnectionActive(bool active) {
