@@ -867,6 +867,7 @@ void SurfaceFrame::classifyJankLegacyLocked(int32_t displayFrameJankType, const 
 void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                                       int32_t displayFrameJankTypeExperimental,
                                       const Fps& refreshRate, Fps displayFrameRenderRate,
+                                      const FrameTimelineDisplayState& displayState,
                                       nsecs_t* outDeadlineDelta, nsecs_t* outPresentDelay) {
     if (mActuals.presentTime == Fence::SIGNAL_TIME_INVALID) {
         // Cannot do any classification for invalid present time.
@@ -894,7 +895,7 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
         mJankType.experimental() = mJankType.legacy();
         if (displayFrameJankTypeExperimental & JankType::DisplayNotOn) {
             mJankType.experimental() = JankType::DisplayNotOn;
-        } else if (displayFrameJankTypeExperimental & JankType::DisplayPowerModeChangeInProgress) {
+        } else if (displayState.powerModeChangeInProgress) {
             mJankType.experimental() = JankType::DisplayPowerModeChangeInProgress;
         } else if (mSystemContentPriority < 0) {
             mJankType.experimental() = JankType::NonAnimating;
@@ -1036,13 +1037,10 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
         return;
     }
 
-    if (displayFrameJankTypeExperimental & JankType::DisplayPowerModeChangeInProgress) {
-        mJankType.experimental() = JankType::DisplayPowerModeChangeInProgress;
-        return;
-    }
-
     if (mSystemContentPriority < 0) {
-        mJankType.experimental() = JankType::NonAnimating;
+        mJankType.experimental() = displayState.powerModeChangeInProgress
+                ? JankType::DisplayPowerModeChangeInProgress
+                : JankType::NonAnimating;
         mJankDebugMetadata = static_cast<float>(mSystemContentPriority);
         return;
     }
@@ -1112,12 +1110,17 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
         // AppResyncedJitter
         mJankType.experimental() |= JankType::AppResyncedJitter;
     }
+
+    if (mJankType.experimental() != JankType::None && displayState.powerModeChangeInProgress) {
+        mJankType.experimental() = JankType::DisplayPowerModeChangeInProgress;
+    }
 }
 
 void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLegacy,
                              int32_t displayFrameJankTypeExperimental, Fps refreshRate,
                              Fps displayFrameRenderRate, nsecs_t displayDeadlineDelta,
-                             nsecs_t displayPresentJitter) {
+                             nsecs_t displayPresentJitter,
+                             const FrameTimelineDisplayState& displayState) {
     std::scoped_lock lock(mMutex);
 
     mDisplayFrameRenderRate = displayFrameRenderRate;
@@ -1126,7 +1129,7 @@ void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLe
     nsecs_t presentDelay = 0;
 
     classifyJankLocked(displayFrameJankTypeLegacy, displayFrameJankTypeExperimental, refreshRate,
-                       displayFrameRenderRate, &deadlineDelta, &presentDelay);
+                       displayFrameRenderRate, displayState, &deadlineDelta, &presentDelay);
     const bool animationTimeValid = mNoMoreResync &&
             mAnimationTime != SurfaceFrame::kUnspecifiedAnimationTime;
     const auto [score, severity] =
@@ -1172,13 +1175,14 @@ void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLe
     }
 }
 
-void SurfaceFrame::onCommitNotComposited(Fps refreshRate, Fps displayFrameRenderRate) {
+void SurfaceFrame::onCommitNotComposited(Fps refreshRate, Fps displayFrameRenderRate,
+                                         const FrameTimelineDisplayState& displayState) {
     std::scoped_lock lock(mMutex);
 
     mDisplayFrameRenderRate = displayFrameRenderRate;
     mActuals.presentTime = mPredictions.presentTime;
-    classifyJankLocked(JankType::None, JankType::None, refreshRate, displayFrameRenderRate, nullptr,
-                       nullptr);
+    classifyJankLocked(JankType::None, JankType::None, refreshRate, displayFrameRenderRate,
+                       displayState, nullptr, nullptr);
 }
 
 void SurfaceFrame::tracePredictions(int64_t displayFrameToken, bool useBootTimeClock,
@@ -1831,7 +1835,8 @@ void FrameTimeline::DisplayFrame::onPresent(nsecs_t signalTime,
 
     for (auto& surfaceFrame : mSurfaceFrames) {
         surfaceFrame->onPresent(signalTime, mJankType.legacy(), mJankType.experimental(),
-                                mRefreshRate, mRenderRate, deadlineDelta, displayPresentJitter);
+                                mRefreshRate, mRenderRate, deadlineDelta, displayPresentJitter,
+                                mDisplayState);
         if (surfaceFrame->getLatchedFenceState() == LatchedFenceState::LatchedUnsignaled &&
             mJankType.value() == JankType::None) {
             mLatchedUnsignaledCount++;
@@ -1848,7 +1853,7 @@ void FrameTimeline::DisplayFrame::onPresent(nsecs_t signalTime,
 
 void FrameTimeline::DisplayFrame::onCommitNotComposited() {
     for (auto& surfaceFrame : mSurfaceFrames) {
-        surfaceFrame->onCommitNotComposited(mRefreshRate, mRenderRate);
+        surfaceFrame->onCommitNotComposited(mRefreshRate, mRenderRate, mDisplayState);
     }
 }
 
