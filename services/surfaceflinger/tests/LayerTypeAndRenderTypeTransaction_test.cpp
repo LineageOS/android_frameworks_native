@@ -1022,6 +1022,14 @@ TEST_P(LayerTypeAndRenderTypeTransactionTest, SetBorderSettings) {
 
 TEST_P(LayerTypeAndRenderTypeTransactionTest, SetBoxShadowSettings) {
     const uint32_t parentSize = 720;
+    const auto resolution = mRenderPathHarness.getRotatedResolution();
+    if (resolution.width < static_cast<int32_t>(parentSize) ||
+        resolution.height < static_cast<int32_t>(parentSize)) {
+        GTEST_SKIP() << "Skipping test because display resolution (" << resolution.width << "x"
+                     << resolution.height << ") is smaller than test parent size (" << parentSize
+                     << ")";
+    }
+
     sp<SurfaceControl> parent;
     ASSERT_NO_FATAL_FAILURE(parent = createLayer("parent", parentSize, parentSize));
     ASSERT_NO_FATAL_FAILURE(fillLayerColor(parent, Color::WHITE, parentSize, parentSize));
