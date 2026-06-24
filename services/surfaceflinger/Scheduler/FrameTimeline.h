@@ -24,6 +24,7 @@
 #include <optional>
 #include <string>
 
+#include <android-base/stringprintf.h>
 #include <android/gui/ISystemContentPriorityConstants.h>
 #include <common/FlagManager.h>
 #include <ftl/static_vector.h>
@@ -226,7 +227,7 @@ public:
     std::optional<float> getJankSeverityScore() const;
 
     // Functions called by SF
-    int64_t getToken() const { return mToken; };
+    int64_t getToken() const { return mToken.value; };
     int32_t getInputEventId() const { return mInputEventId; };
     TimelineItem getPredictions() const { return mPredictions; };
     // Actual timestamps of the app are set individually at different functions.
@@ -238,6 +239,11 @@ public:
     void setAcquireFenceTime(nsecs_t acquireFenceTime);
     void setDesiredPresentTime(nsecs_t desiredPresentTime);
     void setDropTime(nsecs_t dropTime);
+
+    void setSynthesizedToken(int64_t token) {
+        mToken.value = token;
+        mToken.isSynthesized = true;
+    }
 
     struct LastFrameTimestamps {
         nsecs_t latchTime = 0;
@@ -377,7 +383,29 @@ private:
                                   Fps displayFrameRenderRate, nsecs_t* outDeadlineDelta,
                                   nsecs_t* outPresentDelay) REQUIRES(mMutex);
 
-    const int64_t mToken;
+    void finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLegacy,
+                                       int32_t displayFrameJankTypeExperimental, Fps refreshRate,
+                                       Fps displayFrameRenderRate, nsecs_t displayDeadlineDelta,
+                                       nsecs_t displayPresentJitter,
+                                       const FrameTimelineDisplayState& displayState,
+                                       bool allowTimelineIdJankReporting) REQUIRES(mMutex);
+
+    struct Token {
+        int64_t value = FrameTimelineInfo::INVALID_VSYNC_ID;
+        bool isSynthesized = false;
+
+        bool operator>(const Token& other) const { return value > other.value; }
+        bool operator==(int64_t otherValue) const { return value == otherValue; }
+        bool operator!=(int64_t otherValue) const { return value != otherValue; }
+
+        std::string toString() const {
+            std::string result;
+            android::base::StringAppendF(&result, "%" PRId64 " (synthesized: %d)", value,
+                                         isSynthesized);
+            return result;
+        }
+    };
+    Token mToken;
     const int32_t mInputEventId;
     const nsecs_t mVsyncResyncedJitter;
     const nsecs_t mDequeueBufferDuration;

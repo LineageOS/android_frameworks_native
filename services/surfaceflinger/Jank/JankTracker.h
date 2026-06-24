@@ -91,7 +91,7 @@ private:
     std::mutex mLock;
     std::unordered_multimap<int32_t, Listener> mJankListeners GUARDED_BY(mLock);
     std::mutex mJankDataLock;
-    std::unordered_multimap<int32_t, gui::JankData> mJankData GUARDED_BY(mJankDataLock);
+    std::unordered_map<int32_t, std::vector<gui::JankData>> mJankData GUARDED_BY(mJankDataLock);
 
     friend class JankTrackerTest;
 };

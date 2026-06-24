@@ -77,8 +77,8 @@ void JankTracker::onJankData(int32_t layerId, gui::JankData data) {
                 }
 
                 tracker.mJankDataLock.lock();
-                tracker.mJankData.emplace(layerId, data);
-                size_t count = tracker.mJankData.count(layerId);
+                tracker.mJankData[layerId].emplace_back(std::move(data));
+                size_t count = tracker.mJankData[layerId].size();
                 tracker.mJankDataLock.unlock();
 
                 if (count >= kJankDataBatchSize && !sCollectAllJankDataForTesting) {
@@ -148,11 +148,13 @@ int64_t JankTracker::transferAvailableJankData(int32_t layerId,
                                                std::vector<gui::JankData>& outJankData) {
     const std::lock_guard<std::mutex> _l(mJankDataLock);
     int64_t maxVsync = 0;
-    auto range = mJankData.equal_range(layerId);
-    for (auto it = range.first; it != range.second;) {
-        maxVsync = std::max(it->second.frameVsyncId, maxVsync);
-        outJankData.emplace_back(std::move(it->second));
-        it = mJankData.erase(it);
+    auto it = mJankData.find(layerId);
+    if (it != mJankData.end()) {
+        for (auto& jankData : it->second) {
+            maxVsync = std::max(jankData.frameVsyncId, maxVsync);
+            outJankData.emplace_back(std::move(jankData));
+        }
+        mJankData.erase(it);
     }
     return maxVsync;
 }
@@ -186,12 +188,11 @@ std::vector<gui::JankData> JankTracker::getCollectedJankDataForTesting(int32_t l
     JankTracker& tracker = getInstance();
     const std::lock_guard<std::mutex> _l(tracker.mJankDataLock);
 
-    auto range = tracker.mJankData.equal_range(layerId);
     std::vector<gui::JankData> result;
-    std::transform(range.first, range.second, std::back_inserter(result),
-                   [](std::pair<int32_t, gui::JankData> layerIdToJankData) {
-                       return layerIdToJankData.second;
-                   });
+    auto it = tracker.mJankData.find(layerId);
+    if (it != tracker.mJankData.end()) {
+        result = it->second;
+    }
 
     return result;
 }
