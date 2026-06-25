@@ -1599,7 +1599,9 @@ status_t SurfaceFlinger::setActiveModeFromBackdoor(const sp<display::DisplayToke
         const scheduler::RefreshRateSelector::DisplayManagerPolicy policy{modeId, ranges, ranges,
                                                                           allowGroupSwitching};
 
-        return setDesiredDisplayModeSpecsInternal(display, policy).first;
+        // Backdoor needs a token to ensure it's not converted into seamless.
+        sp<IBinder> token = sp<BBinder>::make();
+        return setDesiredDisplayModeSpecsInternal(display, policy, token).first;
     });
 
     return future.get();
