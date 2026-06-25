@@ -775,11 +775,6 @@ private:
     // be optimized for performance.
     void applyOptimizationPolicy(const char* whence) REQUIRES(kMainThreadContext);
 
-    // Returns the preferred mode for PhysicalDisplayId if the Scheduler has selected one for that
-    // display. Falls back to the display's defaultModeId otherwise.
-    ftl::Optional<scheduler::FrameRateMode> getPreferredDisplayMode(
-            PhysicalDisplayId, DisplayModeId defaultModeId) const REQUIRES(mStateLock);
-
     std::pair<status_t, DesiredDisplayModeResult> setDesiredDisplayModeSpecsInternal(
             const sp<DisplayDevice>&, const scheduler::RefreshRateSelector::PolicyVariant&,
             sp<IBinder> displaySyncToken = nullptr) EXCLUDES(mStateLock, mModeTransitionMutex)
