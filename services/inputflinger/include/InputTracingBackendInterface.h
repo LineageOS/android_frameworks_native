@@ -22,7 +22,7 @@
 #include <ui/Transform.h>
 
 #include <array>
-#include <set>
+#include <flat_set>
 #include <variant>
 #include <vector>
 
@@ -100,7 +100,7 @@ struct TracedEventMetadata {
     // True if the event is targeting at least one secure window.
     bool isSecure;
     // The list of possible UIDs that this event could be targeting.
-    std::set<gui::Uid> targets;
+    std::flat_set<gui::Uid> targets;
     // True if the there was an active input method connection while this event was processed.
     bool isImeConnectionActive;
     // The timestamp for when the dispatching decisions were made for the event by the system.

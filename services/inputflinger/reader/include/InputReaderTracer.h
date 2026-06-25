@@ -22,9 +22,9 @@
 #include <utils/RefBase.h>
 #include <utils/StrongPointer.h>
 
+#include <flat_set>
 #include <memory>
 #include <mutex>
-#include <set>
 
 #include "InputTracingBackendInterface.h"
 #include "RawEvent.h"
@@ -55,7 +55,7 @@ private:
     std::mutex mLock;
     bool mSecureWindowVisible GUARDED_BY(mLock) = false;
     bool mImeConnectionActive GUARDED_BY(mLock) = false;
-    std::set<gui::Uid> mInputWindowUids GUARDED_BY(mLock);
+    std::flat_set<gui::Uid> mInputWindowUids GUARDED_BY(mLock);
 
     void setSecureWindowVisible(bool visible);
 };

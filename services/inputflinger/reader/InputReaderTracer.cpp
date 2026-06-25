@@ -22,9 +22,9 @@
 #include <utils/StrongPointer.h>
 
 #include <algorithm>
+#include <flat_set>
 #include <memory>
 #include <mutex>
-#include <set>
 
 #include "InputTracingBackendInterface.h"
 #include "RawEvent.h"
@@ -84,7 +84,7 @@ void InputReaderTracer::onWindowInfosChanged(const gui::WindowInfosUpdate& updat
                         info.inputConfig.test(gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY);
             });
 
-    std::set<gui::Uid> inputWindowUids;
+    std::flat_set<gui::Uid> inputWindowUids;
     for (const gui::WindowInfo& info : update.windowInfos) {
         if (!info.inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE) &&
             !info.inputConfig.test(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL)) {
