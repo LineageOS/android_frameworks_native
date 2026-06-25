@@ -169,8 +169,7 @@ cc_defaults {
         "libtonemap",
     ],
     header_libs: [
-        // TODO(b/445511672): clean up command-buffer versioning.
-        "android.hardware.graphics.composer3-command-buffer-V5",
+        "android.hardware.graphics.composer3-command-buffer-latest",
         "android.hardware.graphics.composer@2.1-command-buffer",
         "android.hardware.graphics.composer@2.2-command-buffer",
         "android.hardware.graphics.composer@2.3-command-buffer",
