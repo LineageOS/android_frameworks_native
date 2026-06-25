@@ -44,34 +44,16 @@ public:
     // we don't provide copy-ctor and operator= on purpose
     // because we want the compiler generated versions
 
-    inline Rect() : Rect(INVALID_RECT) {}
+    inline constexpr Rect();
 
     template <typename T>
-    inline Rect(T w, T h) {
-        if (w > INT32_MAX) {
-            w = INT32_MAX;
-        }
-        if (h > INT32_MAX) {
-            h = INT32_MAX;
-        }
-        left = top = 0;
-        right = static_cast<int32_t>(w);
-        bottom = static_cast<int32_t>(h);
-    }
+    inline constexpr Rect(T w, T h)
+          : ARect{0, 0, static_cast<int32_t>(w > static_cast<T>(INT32_MAX) ? INT32_MAX : w),
+                  static_cast<int32_t>(h > static_cast<T>(INT32_MAX) ? INT32_MAX : h)} {}
 
-    inline Rect(int32_t l, int32_t t, int32_t r, int32_t b) {
-        left = l;
-        top = t;
-        right = r;
-        bottom = b;
-    }
+    inline constexpr Rect(int32_t l, int32_t t, int32_t r, int32_t b) : ARect{l, t, r, b} {}
 
-    inline Rect(const Point& lt, const Point& rb) {
-        left = lt.x;
-        top = lt.y;
-        right = rb.x;
-        bottom = rb.y;
-    }
+    inline constexpr Rect(const Point& lt, const Point& rb) : ARect{lt.x, lt.y, rb.x, rb.y} {}
 
     inline explicit Rect(const FloatRect& floatRect) {
         left = static_cast<int32_t>(std::round(floatRect.left));
@@ -80,12 +62,7 @@ public:
         bottom = static_cast<int32_t>(std::round(floatRect.bottom));
     }
 
-    inline explicit Rect(const ui::Size& size) {
-        left = 0;
-        top = 0;
-        right = size.width;
-        bottom = size.height;
-    }
+    inline constexpr explicit Rect(const ui::Size& size) : ARect{0, 0, size.width, size.height} {}
 
     void makeInvalid();
 
@@ -223,6 +200,11 @@ public:
                 static_cast<float>(right), static_cast<float>(bottom)};
     }
 };
+
+inline constexpr Rect Rect::INVALID_RECT{0, 0, -1, -1};
+inline constexpr Rect Rect::EMPTY_RECT{0, 0, 0, 0};
+
+inline constexpr Rect::Rect() : Rect(INVALID_RECT) {}
 
 std::string to_string(const android::Rect& rect);
 
