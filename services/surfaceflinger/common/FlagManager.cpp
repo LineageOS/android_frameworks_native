@@ -128,6 +128,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(bugfix_apply_selected_mode_on_hotplug);
     DUMP_ACONFIG_FLAG(bugfix_clear_content_requirements);
     DUMP_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off);
+    DUMP_ACONFIG_FLAG(bugfix_force_recompute_content_requirements);
     DUMP_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id);
     DUMP_ACONFIG_FLAG(color_transform_translation);
     DUMP_ACONFIG_FLAG(color_transform_box_shadows_and_border);
@@ -319,6 +320,7 @@ FLAG_MANAGER_ACONFIG_FLAG(wb_virtualdisplay2, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_apply_selected_mode_on_hotplug, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_content_requirements, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off, "");
+FLAG_MANAGER_ACONFIG_FLAG(bugfix_force_recompute_content_requirements, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_resize_virtual_display_surfaces, "");
 FLAG_MANAGER_ACONFIG_FLAG(color_transform_box_shadows_and_border, "");

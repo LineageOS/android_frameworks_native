@@ -59,6 +59,7 @@ public:
     bool bugfix_apply_selected_mode_on_hotplug() const;
     bool bugfix_clear_content_requirements() const;
     bool bugfix_clear_present_fence_when_display_off() const;
+    bool bugfix_force_recompute_content_requirements() const;
     bool bugfix_on_display_mode_changed_display_id() const;
     bool bugfix_resize_virtual_display_surfaces() const;
     bool color_transform_box_shadows_and_border() const;

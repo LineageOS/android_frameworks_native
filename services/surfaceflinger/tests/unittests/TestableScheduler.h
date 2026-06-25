@@ -193,7 +193,11 @@ public:
 
     void setContentRequirements(std::vector<RefreshRateSelector::LayerRequirement> layers) {
         std::lock_guard<std::mutex> lock(mPolicyLock);
-        mPolicy.contentRequirements = std::move(layers);
+        if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+            mPolicy.contentRequirementsWithFix = std::move(layers);
+        } else {
+            mPolicy.contentRequirementsBuggy = std::move(layers);
+        }
     }
 
     using Scheduler::DisplayModeChoice;
