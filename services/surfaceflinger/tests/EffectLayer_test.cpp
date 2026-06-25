@@ -114,6 +114,7 @@ TEST_F(EffectLayerTest, EffectLayerCanSetColor) {
 }
 
 TEST_F(EffectLayerTest, BlurEffectLayerIsVisible) {
+    if (!deviceSupportsBlurs()) GTEST_SKIP();
     if (!deviceUsesSkiaRenderEngine()) GTEST_SKIP();
 
     const auto canvasSize = 256;
