@@ -1737,6 +1737,7 @@ private:
     // registerGraphicBuffers AIDL calls, and is
     // used to resolve resources during layer snapshotting.
     sp<OoprServer> mOoprServer = sp<OoprServer>::make();
+    std::future<void> mPendingDrainFuture GUARDED_BY(kMainThreadContext);
 
     sp<ShaderRegistry> mShaderRegistry = sp<ShaderRegistry>::make();
 

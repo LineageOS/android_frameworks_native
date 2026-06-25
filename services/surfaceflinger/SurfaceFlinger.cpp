@@ -2881,8 +2881,8 @@ void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
 }
 
 namespace {
-void drainOOPRBuffers(renderengine::RenderEngine& renderEngine,
-                      frontend::LayerSnapshotBuilder& snapshotBuilder) {
+std::future<void> drainOOPRBuffers(renderengine::RenderEngine& renderEngine,
+                                   frontend::LayerSnapshotBuilder& snapshotBuilder) {
     std::vector<OoprLayer> ooprLayers;
     for (const auto& snapshot : snapshotBuilder.getSnapshots()) {
         if (snapshot && snapshot->renderCommandBufferFrameId > 0 &&
@@ -2892,8 +2892,11 @@ void drainOOPRBuffers(renderengine::RenderEngine& renderEngine,
         }
     }
     if (!ooprLayers.empty()) {
-        renderEngine.drainOOPRBuffers(ooprLayers);
+        return renderEngine.drainOOPRBuffers(ooprLayers);
     }
+    std::promise<void> promise;
+    promise.set_value();
+    return promise.get_future();
 }
 } // namespace
 
@@ -3010,7 +3013,7 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
     {
         SFTRACE_NAME("LayerSnapshotBuilder:update");
         mLayerSnapshotBuilder.update(args);
-        drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
+        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
     }
 
     if (mLayerLifecycleManager.getGlobalChanges().any(Changes::Geometry | Changes::Input |
@@ -3231,6 +3234,9 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
 
     // Must update resource caches before snapshots will try to resolve
     // render resource tokens.
+    if (mPendingDrainFuture.valid()) {
+        mPendingDrainFuture.get();
+    }
     mOoprServer->processPendingOperations();
 
     // Composite if transactions were committed, or if requested by HWC.
@@ -9941,12 +9947,12 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
             }
         }
         mLayerSnapshotBuilder.update(builderArgs);
-        drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
+        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
         layers = snapshotLambda(args);
 
         // Reset LayerSnapshotBuilder args after snapshots are obtained
         mLayerSnapshotBuilder.update(defaultArgs);
-        drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
+        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
 
     } else {
         layers = snapshotLambda(args);

@@ -263,7 +263,11 @@ public:
             const std::shared_ptr<ExternalTexture>& buffer, base::unique_fd&& bufferFence,
             const ftl::Flags<DrawingOptions> options = DrawingOptions::None);
 
-    virtual void drainOOPRBuffers(const std::vector<OoprLayer>&) {}
+    virtual std::future<void> drainOOPRBuffers(const std::vector<OoprLayer>&) {
+        std::promise<void> promise;
+        promise.set_value();
+        return promise.get_future();
+    }
 
     // Tonemaps an HDR input image and draws an SDR rendition, plus a gainmap
     // describing how to recover the HDR image.
