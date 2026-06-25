@@ -68,8 +68,6 @@ public:
         // Whether or not we switch mode groups to get the best frame rate.
         bool allowGroupSwitching = kAllowGroupSwitchingDefault;
         // The primary refresh rate ranges. @see DisplayModeSpecs.aidl for details.
-        // TODO(b/257072060): use the render range when selecting SF render rate
-        //  or the app override frame rate
         FpsRanges primaryRanges;
         // The app request refresh rate ranges. @see DisplayModeSpecs.aidl for details.
         FpsRanges appRequestRanges;
