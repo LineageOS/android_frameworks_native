@@ -2,7 +2,11 @@
   "extensions": [
     {
       "scope": "perfetto.protos.TrackEvent",
-      "ranges": [[2000, 2003], [2007, 2007], [2100, 2199]],
+      "ranges": [
+        [2000, 2003],
+        [2007, 2007],
+        [2100, 2199]
+      ],
       "allocations": [
         {
           "name": "unallocated",
@@ -12,7 +16,10 @@
         {
           "name": "frameworks_native",
           "comment": ["Existing fw/native TrackEvent extensions"],
-          "ranges": [[2001, 2003], [2007, 2007]],
+          "ranges": [
+            [2001, 2003],
+            [2007, 2007]
+          ],
           "proto": "frameworks/native/tracing/frameworks_native_track_event.proto"
         },
         {
@@ -24,12 +31,22 @@
     },
     {
       "scope": "perfetto.protos.TracePacket",
-      "ranges": [[93, 94], [104, 105], [112, 112], [121, 121]],
+      "ranges": [
+        [93, 94],
+        [104, 105],
+        [112, 112],
+        [121, 121],
+        [1100, 1199]
+      ],
       "allocations": [
         {
           "name": "frameworks_native_winscope",
           "comment": ["Native-owned Winscope direct fields on TracePacket"],
-          "ranges": [[93, 94], [104, 105], [112, 112]],
+          "ranges": [
+            [93, 94],
+            [104, 105],
+            [112, 112]
+          ],
           "proto": "frameworks/native/tracing/winscope/frameworks_native_winscope.proto"
         },
         {
@@ -37,6 +54,22 @@
           "comment": ["Native-owned Input direct fields on TracePacket"],
           "ranges": [[121, 121]],
           "proto": "frameworks/native/tracing/frameworks_native_trace_packet.proto"
+        },
+        {
+          "name": "unallocated",
+          "comment": ["Future fw/native extensions take from here."],
+          "range": [1100, 1199]
+        }
+      ]
+    },
+    {
+      "scope": "perfetto.protos.InternedData",
+      "ranges": [[1200, 1299]],
+      "allocations": [
+        {
+          "name": "unallocated",
+          "comment": ["Future fw/native extensions take from here."],
+          "range": [1200, 1299]
         }
       ]
     }
