@@ -225,6 +225,10 @@ void SkiaVkRenderEngine::appendBackendSpecificInfoToDump(
     }
 }
 
+bool SkiaVkRenderEngine::bufferDataspaceChangesRequireRemap() const {
+    return true;
+}
+
 } // namespace skia
 } // namespace renderengine
 } // namespace android

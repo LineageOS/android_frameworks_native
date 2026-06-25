@@ -315,6 +315,8 @@ public:
 
     virtual void rdocCaptureNextFrame() {};
 
+    virtual bool bufferDataspaceChangesRequireRemap() const { return false; }
+
 protected:
     RenderEngine() : RenderEngine(Threaded::No) {}
 
