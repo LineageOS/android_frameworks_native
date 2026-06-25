@@ -207,8 +207,8 @@ cc_library_static {
         libs: ["libgui_aidl_library"],
     },
 
-    include_dirs: [
-        "frameworks/native/include",
+    header_libs: [
+        "native_headers",
     ],
 
     target: {
@@ -294,9 +294,9 @@ cc_library_static {
         "include",
     ],
 
-    include_dirs: [
-        "frameworks/native/include",
-        "frameworks/native/opengl/include",
+    header_libs: [
+        "native_headers",
+        "gl_headers",
     ],
 
     export_shared_lib_headers: [
@@ -602,10 +602,7 @@ cc_defaults {
     header_libs: [
         "libgui_headers",
         "libnativebase_headers",
-    ],
-
-    include_dirs: [
-        "frameworks/native/include",
+        "native_headers",
     ],
 
     export_shared_lib_headers: [
