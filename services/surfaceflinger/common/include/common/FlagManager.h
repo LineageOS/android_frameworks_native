@@ -59,6 +59,7 @@ public:
     bool bugfix_apply_selected_mode_on_hotplug() const;
     bool bugfix_clear_content_requirements() const;
     bool bugfix_clear_present_fence_when_display_off() const;
+    bool bugfix_force_recompute_content_requirements() const;
     bool bugfix_on_display_mode_changed_display_id() const;
     bool bugfix_resize_virtual_display_surfaces() const;
     bool color_transform_box_shadows_and_border() const;
@@ -68,6 +69,7 @@ public:
     bool enable_always_on_layer_tracing() const;
     bool enable_color_correction_bugfix() const;
     bool exempt_cursor_layer_caching() const;
+    bool extended_jank_api() const;
     bool fence_handling() const;
     bool force_sdr_invalid_hdr_type() const;
     bool frontend_caching_v0() const;

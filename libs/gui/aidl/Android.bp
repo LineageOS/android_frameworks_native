@@ -51,6 +51,9 @@ filegroup {
 aidl_interface {
     name: "android.gui",
     unstable: true,
+    imports: [
+        "inputconstants",
+    ],
     srcs: [
         ":libgui_interface_aidl_files",
     ],

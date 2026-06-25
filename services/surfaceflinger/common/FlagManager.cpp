@@ -128,6 +128,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(bugfix_apply_selected_mode_on_hotplug);
     DUMP_ACONFIG_FLAG(bugfix_clear_content_requirements);
     DUMP_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off);
+    DUMP_ACONFIG_FLAG(bugfix_force_recompute_content_requirements);
     DUMP_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id);
     DUMP_ACONFIG_FLAG(color_transform_translation);
     DUMP_ACONFIG_FLAG(color_transform_box_shadows_and_border);
@@ -136,6 +137,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(enable_always_on_layer_tracing);
     DUMP_ACONFIG_FLAG(enable_color_correction_bugfix);
     DUMP_ACONFIG_FLAG(exempt_cursor_layer_caching);
+    DUMP_ACONFIG_FLAG(extended_jank_api);
     DUMP_ACONFIG_FLAG(force_sdr_invalid_hdr_type);
     DUMP_ACONFIG_FLAG(frontend_caching_v0);
     DUMP_ACONFIG_FLAG(get_display_known_vsync_sample_enabled);
@@ -318,6 +320,7 @@ FLAG_MANAGER_ACONFIG_FLAG(wb_virtualdisplay2, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_apply_selected_mode_on_hotplug, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_content_requirements, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off, "");
+FLAG_MANAGER_ACONFIG_FLAG(bugfix_force_recompute_content_requirements, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_resize_virtual_display_surfaces, "");
 FLAG_MANAGER_ACONFIG_FLAG(color_transform_box_shadows_and_border, "");
@@ -364,6 +367,7 @@ FLAG_MANAGER_ACONFIG_FLAG(workload_hints_disabled, "");
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(debug_gpu_present_times, "",
                                    com::android::graphics::libgui::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(enable_user_preferred_hdr_mode, "", com::android::window::flags);
+FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(extended_jank_api, "", com::android::window::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(luts_api, "", android::hardware::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(no_more_resync, "", android::view::flags);
 

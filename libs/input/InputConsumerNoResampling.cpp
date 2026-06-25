@@ -66,7 +66,8 @@ std::unique_ptr<KeyEvent> createKeyEvent(const InputMessage& msg) {
 
 std::unique_ptr<FocusEvent> createFocusEvent(const InputMessage& msg) {
     std::unique_ptr<FocusEvent> event = std::make_unique<FocusEvent>();
-    event->initialize(msg.body.focus.eventId, msg.body.focus.hasFocus);
+    event->initialize(msg.body.focus.eventId, msg.body.focus.hasFocus,
+                      static_cast<android::os::FocusDirection>(msg.body.focus.direction));
     return event;
 }
 

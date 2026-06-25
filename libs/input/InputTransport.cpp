@@ -299,6 +299,7 @@ void InputMessage::getSanitizedCopy(InputMessage* msg) const {
         case InputMessage::Type::FOCUS: {
             msg->body.focus.eventId = body.focus.eventId;
             msg->body.focus.hasFocus = body.focus.hasFocus;
+            msg->body.focus.direction = body.focus.direction;
             break;
         }
         case InputMessage::Type::CAPTURE: {
@@ -687,18 +688,23 @@ status_t InputPublisher::publishMotionEvent(
     return status;
 }
 
-status_t InputPublisher::publishFocusEvent(uint32_t seq, int32_t eventId, bool hasFocus) {
+status_t InputPublisher::publishFocusEvent(uint32_t seq, int32_t eventId, bool hasFocus,
+                                           android::os::FocusDirection direction) {
+    const int32_t directionInt = static_cast<int32_t>(direction);
     ATRACE_NAME_IF(ATRACE_ENABLED(),
-                   StringPrintf("publishFocusEvent(inputChannel=%s, hasFocus=%s)",
-                                mChannel->getName().c_str(), toString(hasFocus)));
-    ALOGD_IF(debugTransportPublisher(), "channel '%s' publisher ~ %s: seq=%u, id=%d, hasFocus=%s",
-             mChannel->getName().c_str(), __func__, seq, eventId, toString(hasFocus));
+                   StringPrintf("publishFocusEvent(inputChannel=%s, hasFocus=%s, direction=%" PRId32
+                                ")",
+                                mChannel->getName().c_str(), toString(hasFocus), directionInt));
+    ALOGD_IF(debugTransportPublisher(),
+             "channel '%s' publisher ~ %s: seq=%u, id=%d, hasFocus=%s, direction=%" PRId32,
+             mChannel->getName().c_str(), __func__, seq, eventId, toString(hasFocus), directionInt);
 
     InputMessage msg;
     msg.header.type = InputMessage::Type::FOCUS;
     msg.header.seq = seq;
     msg.body.focus.eventId = eventId;
     msg.body.focus.hasFocus = hasFocus;
+    msg.body.focus.direction = directionInt;
     return mChannel->sendMessage(&msg);
 }
 

@@ -574,7 +574,8 @@ private:
 
     // Enqueues a focus event.
     void enqueueFocusEventLocked(const sp<IBinder>& windowToken, bool hasFocus,
-                                 const std::string& reason) REQUIRES(mLock);
+                                 const std::string& reason, android::os::FocusDirection direction)
+            REQUIRES(mLock);
     // Enqueues a drag event.
     void enqueueDragEventLocked(const sp<android::gui::WindowInfoHandle>& windowToken,
                                 bool isExiting, const int32_t rawX, const int32_t rawY,

@@ -626,7 +626,7 @@ void Scheduler::onHdcpLevelsChanged(PhysicalDisplayId displayId, int32_t connect
 #pragma clang diagnostic ignored "-Wunused-value" // b/369277774
 bool Scheduler::updatePolicyContentRequirements(PhysicalDisplayId displayId,
                                                 const FrameRateMode& mode,
-                                                bool clearContentRequirements) {
+                                                bool forceRecomputeContentRequirements) {
     const bool isPacesetter =
             FTL_FAKE_GUARD(kMainThreadContext,
                            (std::scoped_lock(mDisplayLock), displayId == mPacesetterDisplayId));
@@ -637,10 +637,14 @@ bool Scheduler::updatePolicyContentRequirements(PhysicalDisplayId displayId,
         std::lock_guard<std::mutex> lock(mPolicyLock);
         mPolicy.emittedModeOpt[displayId] = mode;
 
-        if (clearContentRequirements) {
+        if (forceRecomputeContentRequirements) {
             // Invalidate content based refresh rate selection so it could be calculated
             // again for the new refresh rate.
-            mPolicy.contentRequirements.clear();
+            if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+                mPolicy.contentRequirementsWithFix.forceRecompute();
+            } else {
+                mPolicy.contentRequirementsBuggy.clear();
+            }
         }
     }
     return isPacesetter;
@@ -648,16 +652,17 @@ bool Scheduler::updatePolicyContentRequirements(PhysicalDisplayId displayId,
 #pragma clang diagnostic pop
 
 bool Scheduler::onDisplayModeChanged(PhysicalDisplayId displayId, const FrameRateMode& mode,
-                                     bool clearContentRequirements) {
-    updatePolicyContentRequirements(displayId, mode, clearContentRequirements);
-    return onDisplayModeAndFrameRateOverridesChanged(displayId, mode, clearContentRequirements);
+                                     bool forceRecomputeContentRequirements) {
+    updatePolicyContentRequirements(displayId, mode, forceRecomputeContentRequirements);
+    return onDisplayModeAndFrameRateOverridesChanged(displayId, mode,
+                                                     forceRecomputeContentRequirements);
 }
 
 bool Scheduler::onDisplayModeAndFrameRateOverridesChanged(PhysicalDisplayId displayId,
                                                           const FrameRateMode& mode,
-                                                          bool clearContentRequirements) {
+                                                          bool forceRecomputeContentRequirements) {
     const bool isPacesetter =
-            updatePolicyContentRequirements(displayId, mode, clearContentRequirements);
+            updatePolicyContentRequirements(displayId, mode, forceRecomputeContentRequirements);
     if (hasEventThreads()) {
         const auto [id, supportedFrameRates] =
                 [&]() -> std::pair<PhysicalDisplayId, std::vector<float>> {
@@ -1076,7 +1081,11 @@ void Scheduler::chooseRefreshRateForContent(
     SFTRACE_CALL();
 
     LayerHistory::Summary summary = mLayerHistory.summarize(systemTime());
-    applyPolicy(&Policy::contentRequirements, std::move(summary));
+    if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+        applyPolicy(&Policy::contentRequirementsWithFix, std::move(summary));
+    } else {
+        applyPolicy(&Policy::contentRequirementsBuggy, std::move(summary));
+    }
 
     if (updateAttachedChoreographer) {
         LOG_ALWAYS_FATAL_IF(!hierarchy);
@@ -1321,9 +1330,16 @@ bool Scheduler::updateFrameRateOverridesLocked(GlobalSignals consideredSignals,
                                                Fps displayRefreshRate) {
     if (consideredSignals.idle) return false;
 
-    const auto frameRateOverrides =
-            pacesetterSelectorPtr()->getFrameRateOverrides(mPolicy.contentRequirements,
-                                                           displayRefreshRate, consideredSignals);
+    const auto frameRateOverrides = [&] REQUIRES(mPolicyLock) {
+        if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+            return pacesetterSelectorPtr()
+                    ->getFrameRateOverrides(mPolicy.contentRequirementsWithFix, displayRefreshRate,
+                                            consideredSignals);
+        }
+        return pacesetterSelectorPtr()->getFrameRateOverrides(mPolicy.contentRequirementsBuggy,
+                                                              displayRefreshRate,
+                                                              consideredSignals);
+    }();
 
     // Note that RefreshRateSelector::supportsFrameRateOverrideByContent is checked when querying
     // the FrameRateOverrideMappings rather than here.
@@ -1440,7 +1456,11 @@ void Scheduler::demotePacesetterDisplay(PromotionParams params) {
     // Clear state that depends on the pacesetter's RefreshRateSelector.
     std::scoped_lock lock(mPolicyLock);
     if (FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined()) {
-        mPolicy.contentRequirements = {};
+        if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+            mPolicy.contentRequirementsWithFix = {};
+        } else {
+            mPolicy.contentRequirementsBuggy = {};
+        }
         mPolicy.touch = TouchState::Inactive;
     } else {
         mPolicy = {};
@@ -1658,13 +1678,13 @@ auto Scheduler::applyPolicy(S Policy::* statePtr, T&& newState,
         const auto mode = displayModeRequest.mode;
         const auto modePtr = mode.modePtr;
         bool const emitModeChangedEvent = refreshRateChanged && displayModeRequest.emitEvent;
-        bool clearContentRequirements =
-                FlagManager::getInstance().bugfix_clear_content_requirements()
+        bool forceRecomputeContentRequirements =
+                FlagManager::getInstance().bugfix_force_recompute_content_requirements()
                 ? emitModeChangedEvent
                 : true;
         if (emitModeChangedEvent || frameRateOverridesChanged) {
             onDisplayModeAndFrameRateOverridesChanged(modePtr->getPhysicalDisplayId(), mode,
-                                                      clearContentRequirements);
+                                                      forceRecomputeContentRequirements);
         }
     }
 
@@ -1677,10 +1697,17 @@ auto Scheduler::chooseDisplayModes() const -> DisplayModeChoiceMap {
     DisplayModeChoiceMap modeChoices;
 
     const Fps pacesetterFps = [&]() REQUIRES(mPolicyLock, mDisplayLock, kMainThreadContext) {
-        auto rankedFrameRates =
-                pacesetterSelectorPtrLocked()->getRankedFrameRates(mPolicy.contentRequirements,
-                                                                   makeGlobalSignals(
-                                                                           *mPacesetterDisplayId));
+        auto rankedFrameRates = [&]() REQUIRES(mPolicyLock, mDisplayLock, kMainThreadContext) {
+            if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+                return pacesetterSelectorPtrLocked()
+                        ->getRankedFrameRates(mPolicy.contentRequirementsWithFix,
+                                              makeGlobalSignals(*mPacesetterDisplayId));
+            } else {
+                return pacesetterSelectorPtrLocked()
+                        ->getRankedFrameRates(mPolicy.contentRequirementsBuggy,
+                                              makeGlobalSignals(*mPacesetterDisplayId));
+            }
+        }();
 
         const Fps pacesetterFps = rankedFrameRates.ranking.front().frameRateMode.fps;
 
@@ -1699,11 +1726,17 @@ auto Scheduler::chooseDisplayModes() const -> DisplayModeChoiceMap {
                 ? id
                 : *mPacesetterDisplayId;
 
-        auto rankedFrameRates =
-                display.selectorPtr->getRankedFrameRates(mPolicy.contentRequirements,
-                                                         makeGlobalSignals(globalSignalsId),
-                                                         pacesetterFps);
-
+        auto rankedFrameRates = [&]() REQUIRES(mPolicyLock, mDisplayLock, kMainThreadContext) {
+            if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+                return display.selectorPtr->getRankedFrameRates(mPolicy.contentRequirementsWithFix,
+                                                                makeGlobalSignals(globalSignalsId),
+                                                                pacesetterFps);
+            } else {
+                return display.selectorPtr->getRankedFrameRates(mPolicy.contentRequirementsBuggy,
+                                                                makeGlobalSignals(globalSignalsId),
+                                                                pacesetterFps);
+            };
+        }();
         modeChoices.try_emplace(id, DisplayModeChoice::from(std::move(rankedFrameRates)));
     }
 
@@ -1737,11 +1770,21 @@ GlobalSignals Scheduler::makeGlobalSignals(PhysicalDisplayId displayId) const {
 FrameRateMode Scheduler::getPreferredDisplayMode() {
     std::lock_guard<std::mutex> lock(mPolicyLock);
     const auto pacesetterId = FTL_FAKE_GUARD(mDisplayLock, *mPacesetterDisplayId);
-    const auto frameRateMode = pacesetterSelectorPtr()
-                                       ->getRankedFrameRates(mPolicy.contentRequirements,
-                                                             makeGlobalSignals(pacesetterId))
-                                       .ranking.front()
-                                       .frameRateMode;
+    const auto frameRateMode = [&]() REQUIRES(mPolicyLock) {
+        if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+            return pacesetterSelectorPtr()
+                    ->getRankedFrameRates(mPolicy.contentRequirementsWithFix,
+                                          makeGlobalSignals(pacesetterId))
+                    .ranking.front()
+                    .frameRateMode;
+        } else {
+            return pacesetterSelectorPtr()
+                    ->getRankedFrameRates(mPolicy.contentRequirementsBuggy,
+                                          makeGlobalSignals(pacesetterId))
+                    .ranking.front()
+                    .frameRateMode;
+        }
+    }();
 
     // Make sure the stored mode is up to date.
     mPolicy.modeOpt[pacesetterId] = frameRateMode;

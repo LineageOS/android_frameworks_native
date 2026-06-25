@@ -419,9 +419,10 @@ void InputPublisherAndConsumerTest::publishAndConsumeFocusEvent() {
     constexpr uint32_t seq = 15;
     int32_t eventId = InputEvent::nextId();
     constexpr bool hasFocus = true;
+    constexpr android::os::FocusDirection direction = android::os::FocusDirection::FORWARD;
     const nsecs_t publishTime = systemTime(SYSTEM_TIME_MONOTONIC);
 
-    status = mPublisher->publishFocusEvent(seq, eventId, hasFocus);
+    status = mPublisher->publishFocusEvent(seq, eventId, hasFocus, direction);
     ASSERT_EQ(OK, status) << "publisher publishFocusEvent should return OK";
 
     uint32_t consumeSeq;
@@ -438,6 +439,7 @@ void InputPublisherAndConsumerTest::publishAndConsumeFocusEvent() {
     EXPECT_EQ(seq, consumeSeq);
     EXPECT_EQ(eventId, focusEvent->getId());
     EXPECT_EQ(hasFocus, focusEvent->getHasFocus());
+    EXPECT_EQ(direction, focusEvent->getDirection());
 
     status = mConsumer->sendFinishedSignal(seq, true);
     ASSERT_EQ(OK, status) << "consumer sendFinishedSignal should return OK";
