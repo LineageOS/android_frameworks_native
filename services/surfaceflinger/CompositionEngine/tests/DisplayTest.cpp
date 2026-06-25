@@ -905,6 +905,8 @@ TEST_F(DisplayPresentAndGetFrameFencesTest, returnsPresentAndLayerFences) {
     sp<Fence> layer1Fence = sp<Fence>::make();
     sp<Fence> layer2Fence = sp<Fence>::make();
 
+    EXPECT_CALL(*mLayer1.layerFE, hasPreviousBuffer()).WillRepeatedly(Return(true));
+    EXPECT_CALL(*mLayer2.layerFE, hasPreviousBuffer()).WillRepeatedly(Return(true));
     EXPECT_CALL(mHwComposer, presentAndGetReleaseFences(HalDisplayId(DEFAULT_DISPLAY_ID), _))
             .Times(1);
     EXPECT_CALL(mHwComposer, getPresentFence(HalDisplayId(DEFAULT_DISPLAY_ID)))

@@ -206,6 +206,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     // This function tries to maintain parity with planner::Plan chars.
     char classifyCompositionForDebug(
             const compositionengine::LayerFE::HwcLayerDebugState& hwcState) const;
+    bool hasPreviousBuffer = false;
 };
 
 } // namespace android::surfaceflinger::frontend

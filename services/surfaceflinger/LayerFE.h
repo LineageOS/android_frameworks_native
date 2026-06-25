@@ -57,6 +57,7 @@ public:
             compositionengine::LayerFE::ClientCompositionTargetSettings&) const;
     CompositionResult stealCompositionResult();
     ftl::Future<FenceResult> createReleaseFenceFuture() override;
+    bool hasPreviousBuffer() const override;
     void setReleaseFence(const FenceResult& releaseFence) override;
     LayerFE::ReleaseFencePromiseStatus getReleaseFencePromiseStatus() override;
     void setReleasedBuffer(sp<GraphicBuffer> buffer) override;
