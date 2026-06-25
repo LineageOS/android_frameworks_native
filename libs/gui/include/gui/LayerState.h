@@ -184,6 +184,7 @@ struct layer_state_t {
         READ_FRAME_BUFFER = 0x8,
     };
 
+    // LINT.IfChange
     enum {
         eLayerHidden = 0x01,         // SURFACE_HIDDEN in SurfaceControl.java
         eLayerOpaque = 0x02,         // SURFACE_OPAQUE
@@ -212,6 +213,7 @@ struct layer_state_t {
         eRoundedCornerOptDisabled = 0x4000,
         eWouldBeOpaqueIfNotForClientRoundedCorners = 0x8000,
     };
+    // LINT.ThenChange(/platform_testing/libraries/flicker/utils/src/android/tools/traces/surfaceflinger/Flag.kt,/frameworks/native/tracing/winscope/surfaceflinger_transactions.proto)
 
     static constexpr auto ePositionChanged = LayerChangedSet{0};
     static constexpr auto eLayerChanged = LayerChangedSet{1};
