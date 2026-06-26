@@ -357,6 +357,15 @@ auto DisplayModeController::initiateModeChange(
     std::vector<std::pair<PhysicalDisplayId, hal::HWConfigId>> displayModes;
     ui::PhysicalDisplayVector<Display*> displayPtrs;
     bool seamlessRequired = true;
+
+    std::vector<std::pair<PhysicalDisplayId, DisplayModePtr>> currentModes;
+    std::vector<std::pair<PhysicalDisplayId, DisplayModePtr>> proposedModes;
+    if (CC_UNLIKELY(mDebugModeConstraintVerifier)) {
+        for (const auto& [id, disp] : mDisplays) {
+            currentModes.push_back({id, disp->selectorPtr->getActiveMode().modePtr.get()});
+        }
+    }
+
     for (auto& [displayId, desiredMode] : modeRequestMap) {
         const auto& displayPtr =
                 FTL_EXPECT(mDisplays.get(displayId).ok_or(ModeChangeResult::Aborted)).get();
@@ -366,9 +375,22 @@ auto DisplayModeController::initiateModeChange(
         displayPtr->pendingModeOpt = std::move(desiredMode);
 
         const auto& mode = *displayPtr->pendingModeOpt->mode.modePtr;
+        if (CC_UNLIKELY(mDebugModeConstraintVerifier)) {
+            proposedModes.push_back({displayId, displayPtr->pendingModeOpt->mode.modePtr.get()});
+        }
         // Either all display(s) are seamless or none of them are.
         seamlessRequired &= displayPtr->pendingModeOpt->seamless;
         displayModes.push_back({displayId, mode.getHwcId()});
+    }
+
+    if (CC_UNLIKELY(mDebugModeConstraintVerifier)) {
+        if (!mDebugModeConstraintVerifier->shouldAccept(currentModes, proposedModes)) {
+            ALOGW("Proposed modes rejected by debug constraints.");
+            for (auto displayPtr : displayPtrs) {
+                displayPtr->pendingModeOpt.reset();
+            }
+            return ModeChangeResult::Rejected;
+        }
     }
 
     const auto error = mComposerPtr->setDisplayModes(displayModes, seamlessRequired);
