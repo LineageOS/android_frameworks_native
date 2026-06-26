@@ -1566,6 +1566,9 @@ private:
 
     VsyncId mLastCommittedVsyncId;
 
+    // If blurs should be enabled on this device.
+    bool mSupportsBlur = false;
+
     TransactionCallbackInvoker mTransactionCallbackInvoker;
 
     std::atomic<size_t> mNumLayers = 0;

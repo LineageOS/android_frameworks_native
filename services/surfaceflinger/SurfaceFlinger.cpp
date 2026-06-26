@@ -579,6 +579,11 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
     mBackpressureGpuComposition = base::GetBoolProperty("debug.sf.enable_gl_backpressure"s, true);
     ALOGI_IF(mBackpressureGpuComposition, "Enabling backpressure for GPU composition");
 
+    property_get("ro.surface_flinger.supports_background_blur", value, "0");
+    bool supportsBlurs = atoi(value);
+    mSupportsBlur = supportsBlurs;
+    ALOGI_IF(!mSupportsBlur, "Disabling blur effects, they are not supported.");
+
     property_get("debug.sf.luma_sampling", value, "1");
     mLumaSampling = atoi(value);
 
@@ -984,10 +989,14 @@ void chooseRenderEngineType(renderengine::RenderEngineCreationArgs::Builder& bui
 }
 
 /**
- * Choose a suggested blurring algorithm. By default Kawase will be
+ * Choose a suggested blurring algorithm if supportsBlur is true. By default Kawase will be
  * suggested as it's faster than a full Gaussian blur and looks close enough.
  */
-renderengine::RenderEngine::BlurAlgorithm chooseBlurAlgorithm() {
+renderengine::RenderEngine::BlurAlgorithm chooseBlurAlgorithm(bool supportsBlur) {
+    if (!supportsBlur) {
+        return renderengine::RenderEngine::BlurAlgorithm::None;
+    }
+
     auto const algorithm = base::GetProperty(PROPERTY_DEBUG_RENDERENGINE_BLUR_ALGORITHM, "");
     if (algorithm == "gaussian") {
         return renderengine::RenderEngine::BlurAlgorithm::Gaussian;
@@ -1017,7 +1026,7 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
                     .setEnableProtectedContextRecovery(supportsProtectedContextRecovery)
                     .setPrecacheToneMapperShaderOnly(false)
                     .setAllowExternalFormatsInPrecompilation(allowExternalFormatsInPrecompilation)
-                    .setBlurAlgorithm(chooseBlurAlgorithm())
+                    .setBlurAlgorithm(chooseBlurAlgorithm(true))
                     .setContextPriority(
                             useContextPriority
                                     ? renderengine::RenderEngine::ContextPriority::Realtime
@@ -3010,6 +3019,7 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
                  .displays = mFrontEndDisplayInfos,
                  .displayChanges = mFrontEndDisplayInfosChanged,
                  .globalShadowSettings = mDrawingState.globalShadowSettings,
+                 .supportsBlur = mSupportsBlur,
                  .forceFullDamage = mForceFullDamage,
                  .supportedLayerGenericMetadata =
                          getHwComposer().getSupportedLayerGenericMetadata(),
@@ -10049,6 +10059,7 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
                             .displays = mFrontEndDisplayInfos,
                             .displayChanges = true,
                             .globalShadowSettings = mDrawingState.globalShadowSettings,
+                            .supportsBlur = mSupportsBlur,
                             .forceFullDamage = mForceFullDamage,
                             .supportedLayerGenericMetadata =
                                     getHwComposer().getSupportedLayerGenericMetadata(),
