@@ -587,6 +587,14 @@ const std::map<int, int> VirtualKeyboard::KEY_CODE_MAPPING = {
         {AKEYCODE_VOLUME_UP, KEY_VOLUMEUP},
         {AKEYCODE_MEDIA_PLAY_PAUSE, KEY_PLAYPAUSE},
         {AKEYCODE_ACCESSIBILITY, KEY_ACCESSIBILITY},
+        {AKEYCODE_MUHENKAN, KEY_MUHENKAN},
+        {AKEYCODE_HENKAN, KEY_HENKAN},
+        {AKEYCODE_KATAKANA_HIRAGANA, KEY_KATAKANAHIRAGANA},
+        {AKEYCODE_EISU, KEY_HANJA},
+        {AKEYCODE_YEN, KEY_YEN},
+        {AKEYCODE_RO, KEY_RO},
+        {AKEYCODE_KANA, KEY_HANGEUL},
+        {AKEYCODE_ZENKAKU_HANKAKU, KEY_ZENKAKUHANKAKU},
 };
 
 VirtualKeyboard::VirtualKeyboard(unique_fd fd) : VirtualInputDevice(std::move(fd)) {}
