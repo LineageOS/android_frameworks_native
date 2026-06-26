@@ -405,21 +405,31 @@ status_t InputChannel::sendMessage(const InputMessage* msg) {
 
     if (nWrite < 0) {
         int error = errno;
-        ALOGD_IF(DEBUG_CHANNEL_MESSAGES, "channel '%s' ~ error sending message of type %s, %s",
-                 name.c_str(), ftl::enum_string(msg->header.type).c_str(), strerror(error));
         if (error == EAGAIN || error == EWOULDBLOCK) {
+            LOG_IF(INFO, DEBUG_CHANNEL_MESSAGES)
+                    << "channel '" << name << "' ~ error sending message of type "
+                    << ftl::enum_string(msg->header.type) << ": " << strerror(error) << "(" << error
+                    << ")";
             return WOULD_BLOCK;
         }
         if (error == EPIPE || error == ENOTCONN || error == ECONNREFUSED || error == ECONNRESET) {
+            // Peer closed connection. This should happen at most once per channel.
+            LOG(INFO) << "channel '" << name << "' ~ Peer closed connection, got "
+                      << strerror(error) << "(" << error << ")"
+                      << "while sending message of type " << ftl::enum_string(msg->header.type);
             return DEAD_OBJECT;
         }
+
+        LOG(ERROR) << "channel '" << name << "' ~ unexpected error sending message of type "
+                   << ftl::enum_string(msg->header.type) << ": " << strerror(error)
+                   << " (errno=" << error << ")";
         return -error;
     }
 
     if (size_t(nWrite) != msgLength) {
-        ALOGD_IF(DEBUG_CHANNEL_MESSAGES,
-                 "channel '%s' ~ error sending message type %s, send was incomplete", name.c_str(),
-                 ftl::enum_string(msg->header.type).c_str());
+        LOG(WARNING) << "channel '" << name << "' ~ error sending message type "
+                     << ftl::enum_string(msg->header.type)
+                     << ", send was incomplete. nWrite=" << nWrite << ", msgLength=" << msgLength;
         return DEAD_OBJECT;
     }
 
