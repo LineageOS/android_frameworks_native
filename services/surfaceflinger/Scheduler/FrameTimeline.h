@@ -377,6 +377,8 @@ private:
                                        const FrameTimelineDisplayState& displayState,
                                        bool allowTimelineIdJankReporting) REQUIRES(mMutex);
 
+    static constexpr float kJankSeverityScoreCutOff = 0.1f;
+
     struct Token {
         int64_t value = FrameTimelineInfo::INVALID_VSYNC_ID;
         bool isSynthesized = false;

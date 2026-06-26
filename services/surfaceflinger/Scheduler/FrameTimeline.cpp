@@ -1157,6 +1157,12 @@ void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLeg
     mJankSeverity = severity;
     mJankScore = score;
 
+    if (mJankType.value() != JankType::None && mJankSeverity != JankSeverityType::None &&
+        mJankSeverity != JankSeverityType::Unknown &&
+        mJankScore < kJankSeverityScoreCutOff) {
+        mJankType.value() = JankType::NonAnimating;
+    }
+
     const bool isTimelineIdTransaction = (mPredictionState != PredictionState::None);
     const bool isDesiredPresentTimeTransaction = (mActuals.desiredPresentTime != 0);
     const bool extendedApi = FlagManager::getInstance().extended_jank_api();
