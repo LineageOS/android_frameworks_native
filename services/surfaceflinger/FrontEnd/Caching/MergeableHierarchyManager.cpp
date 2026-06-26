@@ -57,6 +57,7 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
         std::vector<HierarchyEntry>& dependentHierarchies) {
     nsecs_t lastUpdateTime = 0;
     int32_t numInterestingChildren = 0;
+    bool childrenContainCursor = false;
     std::vector<HierarchyEntry> descendentHierarchies;
     for (auto& [childHierarchy, _] : hierarchy->mChildren) {
         auto updatePayload = update(childHierarchy, descendentHierarchies, dependentHierarchies);
@@ -64,15 +65,26 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
         if (updatePayload.containsMergedHierarchy) {
             numInterestingChildren++;
         }
+        if (updatePayload.containsCursor) {
+            childrenContainCursor = true;
+        }
 
         lastUpdateTime = std::max(lastUpdateTime, updatePayload.lastUpdateTimeIncludingChilderen);
     }
 
+    bool isCursor = false;
     if (hierarchy->getLayer() != nullptr) {
         lastUpdateTime = std::max(lastUpdateTime, hierarchy->getLayer()->lastUpdateTime);
+        isCursor = hierarchy->getLayer()->getCompositionType() ==
+                aidl::android::hardware::graphics::composer3::Composition::CURSOR;
     }
 
-    if (lastUpdateTime > 0 && canAddNode(hierarchy, lastUpdateTime)) {
+    const bool containsCursor = childrenContainCursor || isCursor;
+
+    if (lastUpdateTime > 0 && !containsCursor && canAddNode(hierarchy, lastUpdateTime)) {
+        // Don't generate equivalent hierarchies that aren't interesting.
+        // So check that the root node actually has stuff to draw, or that there's multiple children
+        // that also can be updated.
         if (hierarchy->getLayer()->hasSomethingToDraw() || numInterestingChildren > 1) {
             auto newHierarchy =
                     createOrReuseHierarchy({hierarchy->getLayer()->id, hierarchy, lastUpdateTime});
@@ -86,7 +98,7 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
                                         std::make_move_iterator(descendentHierarchies.end()));
 
             topHierarchies.emplace_back(HierarchyEntry{std::move(newHierarchy), true});
-            return {lastUpdateTime, true};
+            return {lastUpdateTime, true, containsCursor};
         }
     }
 
@@ -94,7 +106,7 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
                           std::make_move_iterator(descendentHierarchies.begin()),
                           std::make_move_iterator(descendentHierarchies.end()));
 
-    return {lastUpdateTime, false};
+    return {lastUpdateTime, false, containsCursor};
 }
 
 TexturePool& MergeableHierarchyManager::getTexturePool(ui::LayerStack layerStack) {
