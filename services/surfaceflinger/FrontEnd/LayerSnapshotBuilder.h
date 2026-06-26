@@ -18,11 +18,14 @@
 
 #include <cstdint>
 
+#include <layerproto/LayerProtoHeader.h>
+
 #include "FrontEnd/DisplayInfo.h"
 #include "FrontEnd/LayerLifecycleManager.h"
 #include "LayerHierarchy.h"
 #include "LayerSnapshot.h"
 #include "RequestedLayerState.h"
+#include "Tracking/DirtyTracker.h"
 
 namespace android {
 class OoprServer;
@@ -124,6 +127,10 @@ public:
     uint32_t getPrimaryDisplayRotationFlags(
             const ui::DisplayMap<ui::LayerStack, frontend::DisplayInfo>& displays) const;
 
+    void writeSnapshotsToPatch(com::android::internal::pbzero::LayersPatchProto* msg);
+    void clearDirtyMasks();
+    bool hasDirtySnapshots() const;
+
 private:
     friend class LayerSnapshotTest;
 
@@ -180,6 +187,7 @@ private:
     int mNumInterestingSnapshots = 0;
     bool mHasMirrorRequests = false;
     bool mSnapshotsHaveMirrorCrop = false;
+    DirtyTracker mTracker;
 };
 
 } // namespace android::surfaceflinger::frontend

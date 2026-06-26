@@ -1131,6 +1131,7 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
                                 kMainThreadContext) {
                             auto patch = takeInitialLayersPatchProto(traceFlags, TimePoint::now(),
                                                                      mLastCommittedVsyncId, true);
+                            mLayerSnapshotBuilder.clearDirtyMasks();
                             onLayersPatch(std::move(patch));
                         }));
             });
@@ -3137,6 +3138,21 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
     {
         SFTRACE_NAME("LayerLifecycleManager:commitChanges");
         mLayerLifecycleManager.commitChanges();
+    }
+
+    if (mLayerTracing.isProtoVmTracingActive() && mLayerSnapshotBuilder.hasDirtySnapshots()) {
+        SFTRACE_NAME("LayersPatchSerialization");
+        protozero::HeapBuffered<com::android::internal::pbzero::LayersPatchProto> patchMsg;
+        patchMsg->set_vsync_id(ftl::to_underlying(vsyncId));
+        patchMsg->set_elapsed_realtime_nanos(frameTimeNs);
+        patchMsg->set_where(mVisibleRegionsDirty ? "visibleRegionsDirty" : "bufferLatched");
+
+        mLayerSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get());
+        const auto serializedData = patchMsg.SerializeAsArray();
+        if (!serializedData.empty()) {
+            mLayerTracing.writePatchBytesToPerfetto(serializedData.data(), serializedData.size(),
+                                                    frameTimeNs);
+        }
     }
 
     // enter boot animation on first buffer latch
@@ -10136,10 +10152,11 @@ com::android::internal::LayersPatchProto SurfaceFlinger::takeInitialLayersPatchP
 
     auto layersProto = LayerProtoFromSnapshotGenerator(mLayerSnapshotBuilder, mFrontEndDisplayInfos,
                                                        {}, traceFlags)
-                               .with(mLayerHierarchyBuilder.getHierarchy())
-                               .withOffscreenLayers(mLayerHierarchyBuilder.getOffscreenHierarchy())
-                               .generate();
-    patch.mutable_layers()->Swap(layersProto.mutable_layers());
+                               .with(mLayerHierarchyBuilder.getHierarchy());
+    if (traceFlags & LayerTracing::Flag::TRACE_EXTRA) {
+        layersProto.withOffscreenLayers(mLayerHierarchyBuilder.getOffscreenHierarchy());
+    }
+    patch.mutable_layers()->Swap(layersProto.generate().mutable_layers());
 
     auto displayProtos = LayerProtoHelper::writeDisplayInfoToProto(mFrontEndDisplayInfos);
     *patch.mutable_displays() = std::move(displayProtos);

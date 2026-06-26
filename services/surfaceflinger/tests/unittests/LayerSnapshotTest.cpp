@@ -2913,4 +2913,32 @@ TEST_F(LayerSnapshotTest, dropInputModeObscuredAllowParentCrop) {
             getSnapshot(11)->inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::DROP_INPUT));
 }
 
+TEST_F(LayerSnapshotTest, ProtoVMDirtyTracking) {
+    createRootLayer(999);
+    ResolvedComposerState state;
+    state.state.what = layer_state_t::ePositionChanged;
+    state.state.x = 10.f;
+    state.state.y = 20.f;
+    state.layerId = 999;
+    state.state.layerId = 999;
+
+    QueuedTransactionState transaction;
+    transaction.states.push_back(std::move(state));
+
+    std::vector<QueuedTransactionState> transactions;
+    transactions.push_back(std::move(transaction));
+    mLifecycleManager.applyTransactions(transactions);
+
+    update(mSnapshotBuilder);
+    mLifecycleManager.commitChanges();
+
+    EXPECT_TRUE(mSnapshotBuilder.hasDirtySnapshots());
+    EXPECT_TRUE(getSnapshot(999)->dirtyMask.test(static_cast<size_t>(TrackedField::Sequence)));
+
+    mSnapshotBuilder.clearDirtyMasks();
+    update(mSnapshotBuilder);
+    mLifecycleManager.commitChanges();
+    EXPECT_FALSE(mSnapshotBuilder.hasDirtySnapshots());
+}
+
 } // namespace android::surfaceflinger::frontend
