@@ -42,6 +42,23 @@
 #undef ATRACE_FORMAT_INSTANT
 
 #define SFTRACE_ENABLED() ::tracing_perfetto::isTagEnabled(ATRACE_TAG)
+
+#define SFTRACE_INSTANT_IF(cond, name)                                                             \
+    (CC_UNLIKELY(SFTRACE_ENABLED() && (cond)) ? ::tracing_perfetto::traceInstant(ATRACE_TAG, name) \
+                                              : void())
+#define SFTRACE_INSTANT_FOR_TRACK_IF(cond, trackName, name)                          \
+    (CC_UNLIKELY(SFTRACE_ENABLED() && (cond))                                        \
+             ? ::tracing_perfetto::traceInstantForTrack(ATRACE_TAG, trackName, name) \
+             : void())
+#define SFTRACE_INT_IF(cond, name, value)                                  \
+    (CC_UNLIKELY(SFTRACE_ENABLED() && (cond))                              \
+             ? ::tracing_perfetto::traceCounter32(ATRACE_TAG, name, value) \
+             : void())
+#define SFTRACE_INT64_IF(cond, name, value)                              \
+    (CC_UNLIKELY(SFTRACE_ENABLED() && (cond))                            \
+             ? ::tracing_perfetto::traceCounter(ATRACE_TAG, name, value) \
+             : void())
+
 #define SFTRACE_BEGIN(name) ::tracing_perfetto::traceBegin(ATRACE_TAG, name)
 #define SFTRACE_END() ::tracing_perfetto::traceEnd(ATRACE_TAG)
 #define SFTRACE_ASYNC_BEGIN(name, cookie) \
@@ -51,13 +68,13 @@
     ::tracing_perfetto::traceAsyncBeginForTrack(ATRACE_TAG, name, track_name, cookie)
 #define SFTRACE_ASYNC_FOR_TRACK_END(track_name, cookie) \
     ::tracing_perfetto::traceAsyncEndForTrack(ATRACE_TAG, track_name, cookie)
-#define SFTRACE_INSTANT(name) ::tracing_perfetto::traceInstant(ATRACE_TAG, name)
+#define SFTRACE_INSTANT(name) SFTRACE_INSTANT_IF(true, name)
 #define SFTRACE_FORMAT_INSTANT(fmt, ...) \
     ::tracing_perfetto::traceFormatInstant(ATRACE_TAG, fmt, ##__VA_ARGS__)
 #define SFTRACE_INSTANT_FOR_TRACK(trackName, name) \
-    ::tracing_perfetto::traceInstantForTrack(ATRACE_TAG, trackName, name)
-#define SFTRACE_INT(name, value) ::tracing_perfetto::traceCounter32(ATRACE_TAG, name, value)
-#define SFTRACE_INT64(name, value) ::tracing_perfetto::traceCounter(ATRACE_TAG, name, value)
+    SFTRACE_INSTANT_FOR_TRACK_IF(true, trackName, name)
+#define SFTRACE_INT(name, value) SFTRACE_INT_IF(true, name, value)
+#define SFTRACE_INT64(name, value) SFTRACE_INT64_IF(true, name, value)
 
 // SFTRACE_NAME traces from its location until the end of its enclosing scope.
 #define _PASTE(x, y) x##y
