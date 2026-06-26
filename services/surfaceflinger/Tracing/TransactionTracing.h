@@ -216,6 +216,24 @@ private:
 };
 
 class TransactionTraceWriter : public Singleton<TransactionTraceWriter> {
+public:
+    void setWriterFunction(
+            std::function<void(const std::string& filename, bool overwrite)> function) {
+        mWriterFunction = std::move(function);
+    }
+    void invoke(const std::string& prefix, bool overwrite) {
+        SFTRACE_FORMAT("%s prefix=%s", __func__, prefix.c_str());
+        doInvoke(TransactionTracing::getFilePath(prefix), overwrite);
+    }
+    /* pass in a complete file path for testing */
+    void invokeForTest(const std::string& filename, bool overwrite) {
+        doInvoke(filename, overwrite);
+    }
+    /* hacky way to avoid generating traces when converting transaction trace to layers trace. */
+    void disable() { mEnabled.store(false); }
+    void enable() { mEnabled.store(true); }
+
+private:
     friend class Singleton<TransactionTracing>;
     std::function<void(const std::string& prefix, bool overwrite)> mWriterFunction =
             [](const std::string&, bool) {};
@@ -226,22 +244,6 @@ class TransactionTraceWriter : public Singleton<TransactionTraceWriter> {
             mWriterFunction(filename, overwrite);
         }
     };
-
-public:
-    void setWriterFunction(
-            std::function<void(const std::string& filename, bool overwrite)> function) {
-        mWriterFunction = std::move(function);
-    }
-    void invoke(const std::string& prefix, bool overwrite) {
-        doInvoke(TransactionTracing::getFilePath(prefix), overwrite);
-    }
-    /* pass in a complete file path for testing */
-    void invokeForTest(const std::string& filename, bool overwrite) {
-        doInvoke(filename, overwrite);
-    }
-    /* hacky way to avoid generating traces when converting transaction trace to layers trace. */
-    void disable() { mEnabled.store(false); }
-    void enable() { mEnabled.store(true); }
 };
 
 } // namespace android
