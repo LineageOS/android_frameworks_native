@@ -187,6 +187,15 @@ inline auto asVirtualDisplayId(Variant variant) -> ftl::Optional<VirtualDisplayI
             [](auto) -> ftl::Optional<VirtualDisplayId> { return std::nullopt; });
 }
 
+inline auto asVirtualDisplayIdVariant(DisplayIdVariant variant)
+        -> ftl::Optional<VirtualDisplayIdVariant> {
+    return ftl::match(
+            variant,
+            [](GpuVirtualDisplayId id) -> ftl::Optional<VirtualDisplayIdVariant> { return id; },
+            [](HalVirtualDisplayId id) -> ftl::Optional<VirtualDisplayIdVariant> { return id; },
+            [](auto) -> ftl::Optional<VirtualDisplayIdVariant> { return std::nullopt; });
+}
+
 template <typename Variant>
 bool isVirtualDisplayId(Variant variant) {
     return ftl::match(
@@ -196,6 +205,20 @@ bool isVirtualDisplayId(Variant variant) {
 
 inline auto asDisplayId(DisplayIdVariant variant) -> DisplayId {
     return ftl::match(variant, [](auto id) -> DisplayId { return static_cast<DisplayId>(id); });
+}
+
+inline DisplayIdVariant makeDisplayIdVariant(DisplayId displayId) {
+    if (!(displayId.value & DisplayId::FLAG_VIRTUAL)) {
+        return DisplayIdVariant(PhysicalDisplayId::fromValue(displayId.value));
+    }
+    if (displayId.value & VirtualDisplayId::FLAG_GPU) {
+        return DisplayIdVariant(GpuVirtualDisplayId::fromValue(displayId.value));
+    }
+    return DisplayIdVariant(HalVirtualDisplayId::fromValue(displayId.value));
+}
+
+inline std::string to_string(DisplayIdVariant displayId) {
+    return ftl::match(displayId, [](auto id) { return to_string(id); });
 }
 
 static_assert(sizeof(DisplayId) == sizeof(uint64_t));

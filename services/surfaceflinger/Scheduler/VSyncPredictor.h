@@ -148,7 +148,7 @@ private:
     void clearTimestamps(bool clearTimelines) REQUIRES(mMutex);
 
     const std::unique_ptr<Clock> mClock;
-    const PhysicalDisplayId mId;
+    const DisplayIdVariant mId;
 
     inline void traceInt64If(const char* name, int64_t value) const;
     inline void traceInt64(const char* name, int64_t value) const;

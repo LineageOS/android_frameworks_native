@@ -52,7 +52,7 @@ public:
                       (FeatureFlags)Feature::kContentDetection |
                               Feature::kSmallDirtyContentDetection,
                       factory, selectorPtr->getActiveMode().fps, timeStats) {
-        const auto displayId = selectorPtr->getActiveMode().modePtr->getPhysicalDisplayId();
+        const auto displayId = selectorPtr->getActiveMode().modePtr->getDisplayIdVariant();
         registerDisplay(displayId, ui::DisplayConnectionType::Internal, std::move(selectorPtr),
                         std::move(controller), std::move(tracker));
 
@@ -80,14 +80,14 @@ public:
     auto refreshRateSelector() { return pacesetterSelectorPtr(); }
 
     void registerDisplay(
-            PhysicalDisplayId displayId, ui::DisplayConnectionType connectionType,
+            DisplayIdVariant displayId, ui::DisplayConnectionType connectionType,
             RefreshRateSelectorPtr selectorPtr,
             std::shared_ptr<VSyncTracker> vsyncTracker = std::make_shared<mock::VSyncTracker>()) {
         registerDisplay(displayId, connectionType, std::move(selectorPtr),
                         std::make_unique<mock::VsyncController>(), vsyncTracker);
     }
 
-    void registerDisplay(PhysicalDisplayId displayId, ui::DisplayConnectionType connectionType,
+    void registerDisplay(DisplayIdVariant displayId, ui::DisplayConnectionType connectionType,
                          RefreshRateSelectorPtr selectorPtr,
                          std::unique_ptr<VsyncController> controller,
                          std::shared_ptr<VSyncTracker> tracker) {
@@ -104,12 +104,12 @@ public:
 
     testing::MockFunction<void(PhysicalDisplayId, bool)> mockRequestHardwareVsync;
 
-    bool setDisplayPowerMode(PhysicalDisplayId displayId, hal::PowerMode powerMode) {
+    bool setDisplayPowerMode(DisplayIdVariant displayId, hal::PowerMode powerMode) {
         ftl::FakeGuard guard(kMainThreadContext);
         return Scheduler::setDisplayPowerMode(displayId, powerMode);
     }
 
-    std::optional<PhysicalDisplayId> pacesetterDisplayId() const NO_THREAD_SAFETY_ANALYSIS {
+    std::optional<DisplayIdVariant> pacesetterDisplayId() const NO_THREAD_SAFETY_ANALYSIS {
         return mPacesetterDisplayId;
     }
 
@@ -239,8 +239,8 @@ public:
 private:
     // ICompositor overrides:
     void configure() override {}
-    bool commit(PhysicalDisplayId, const scheduler::FrameTargets&) override { return false; }
-    CompositeResultsPerDisplay composite(PhysicalDisplayId,
+    bool commit(DisplayIdVariant, const scheduler::FrameTargets&) override { return false; }
+    CompositeResultsPerDisplay composite(DisplayIdVariant,
                                          const scheduler::FrameTargeters&) override {
         return {};
     }

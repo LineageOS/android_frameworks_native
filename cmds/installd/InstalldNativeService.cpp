@@ -3735,10 +3735,73 @@ binder::Status InstalldNativeService::destroyPccData(const std::optional<std::st
     return res;
 }
 
+/**
+ * @brief Safely clears the contents of a directory after performing security checks.
+ *
+ * This function verifies that the target path exists, is readable, and is a
+ * genuine directory (not a symbolic link) before proceeding with the deletion.
+ * This is a critical security measure to prevent symlink traversal attacks.
+ *
+ * @param path The absolute path of the directory to clear.
+ *
+ * @return binder::Status
+ *         - ok() if the contents were successfully deleted, if the directory
+ *           did not exist (ENOENT), or if the path was skipped for security reasons.
+ *         - error() if the target is a valid directory but the deletion operation failed.
+ */
+static binder::Status clearDirectorySecureLocked(const std::string& path) {
+    struct stat st;
+
+    // Does the path exist, and is it readable?
+    if (lstat(path.c_str(), &st) != 0) {
+        if (errno != ENOENT) {
+            PLOG(WARNING) << "Failed to stat " << path;
+        }
+
+        return ok(); // Skip deletion, but report success to the OS.
+    }
+
+    // Is it actually a directory?
+    if (!S_ISDIR(st.st_mode)) {
+        LOG(WARNING) << "Refusing to clear " << path
+                     << " because it is not a directory (possible symlink attack).";
+        return ok(); // Skip deletion, but report success to the OS.
+    }
+
+    if (delete_dir_contents(path) != 0) {
+        return error("Failed to delete contents of " + path);
+    }
+
+    return ok();
+}
+
+/**
+ * @brief Clears the contents of an app's Credential Encrypted (CE) directory.
+ *
+ * Depending on the provided flags, this will either clear the entire CE
+ * directory, or selectively clear the cache or code_cache directories. It uses
+ * extended attributes (xattrs) to quickly locate cache directories.
+ *
+ * @note This function includes security measures to prevent symlink traversal
+ * attacks. If the target path is found to be a symlink rather than a regular
+ * directory, the deletion is aborted, a warning is logged, and the function
+ * exits safely.
+ *
+ * @warning As indicated by the `Locked` suffix, the caller must hold the
+ * appropriate thread lock before invoking this method to prevent race conditions.
+ *
+ * @param path The root path of the app's Credential Encrypted (CE) directory.
+ * @param flags A bitmask determining the scope of the clearance
+ *              (e.g., FLAG_CLEAR_CACHE_ONLY, FLAG_CLEAR_CODE_CACHE_ONLY).
+ *              If no cache flags are set, a full directory clear is performed.
+ *
+ * @return binder::Status
+ *         - ok() if the contents were successfully deleted, if the directory
+ *           did not exist (ENOENT), or if the path was skipped for security reasons.
+ *         - error() if the target is a valid directory but the deletion operation failed.
+ */
 binder::Status InstalldNativeService::clearCeDirectoryLocked(const std::string& path,
                                                              int32_t flags) {
-    binder::Status res = ok();
-
     auto pathToClear = path;
     if (flags & FLAG_CLEAR_CACHE_ONLY) {
         pathToClear = read_path_inode(path, "cache", kXattrInodeCache);
@@ -3746,32 +3809,49 @@ binder::Status InstalldNativeService::clearCeDirectoryLocked(const std::string& 
         pathToClear = read_path_inode(path, "code_cache", kXattrInodeCodeCache);
     }
 
-    if (access(pathToClear.c_str(), F_OK) == 0) {
-        if (delete_dir_contents(pathToClear) != 0) {
-            res = error("Failed to delete contents of " + pathToClear);
-        } else if ((flags & (FLAG_CLEAR_CACHE_ONLY | FLAG_CLEAR_CODE_CACHE_ONLY)) == 0) {
-            // For a full clear, remove the remembered cache inodes.
-            remove_path_xattr(path, kXattrInodeCache);
-            remove_path_xattr(path, kXattrInodeCodeCache);
-        }
+    binder::Status res = clearDirectorySecureLocked(pathToClear);
+    if (!res.isOk()) {
+        return res;
     }
 
-    return res;
+    // Cleanup xattrs if it was a full clear
+    if ((flags & (FLAG_CLEAR_CACHE_ONLY | FLAG_CLEAR_CODE_CACHE_ONLY)) == 0) {
+        // For a full clear, remove the remembered cache inodes.
+        remove_path_xattr(path, kXattrInodeCache);
+        remove_path_xattr(path, kXattrInodeCodeCache);
+    }
+
+    return ok();
 }
 
-// Helper to clear Device Encrypted (DE) storage for a given base path and suffix.
+/**
+ * @brief Clears the contents of an app's Device Encrypted (DE) directory.
+ *
+ * This method constructs the target directory path by appending a suffix to
+ * the base path and deletes all of its contents. Device Encrypted storage
+ * is available during Direct Boot (before the user unlocks the device).
+ *
+ * @note This function includes security measures to prevent symlink traversal
+ * attacks. If the target path is found to be a symlink rather than a regular
+ * directory, the deletion is aborted, a warning is logged, and the function
+ * exits safely.
+ *
+ * @warning As indicated by the `Locked` suffix, the caller must hold the
+ * appropriate thread lock before invoking this method to prevent race conditions.
+ *
+ * @param path The base path of the app's Device Encrypted (DE) directory.
+ * @param suffix A string appended to the base path to specify the exact
+ *               directory to clear (e.g., "/cache"). If empty, the base
+ *               directory itself is cleared.
+ *
+ * @return binder::Status
+ *         - ok() if the contents were successfully deleted, if the directory
+ *           did not exist (ENOENT), or if the path was skipped for security reasons.
+ *         - error() if the target is a valid directory but the deletion operation failed.
+ */
 binder::Status InstalldNativeService::clearDeDirectoryLocked(const std::string& path,
                                                              const std::string& suffix) {
-    binder::Status res = ok();
-
-    auto pathToClear = path + suffix;
-    if (access(pathToClear.c_str(), F_OK) == 0) {
-        if (delete_dir_contents(pathToClear) != 0) {
-            res = error("Failed to delete contents of " + pathToClear);
-        }
-    }
-
-    return res;
+    return clearDirectorySecureLocked(path + suffix);
 }
 
 binder::Status InstalldNativeService::createOatDirs(const std::string& packageName,

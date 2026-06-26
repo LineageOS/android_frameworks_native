@@ -21,11 +21,13 @@
 #include <android/gui/ISystemContentPriorityConstants.h>
 #include <compositionengine/LayerFECompositionState.h>
 #include <gui/CornerRadii.h>
+#include <layerproto/LayerProtoHeader.h>
 #include <renderengine/LayerSettings.h>
 #include "DisplayHardware/ComposerHal.h"
 #include "LayerHierarchy.h"
 #include "RequestedLayerState.h"
 #include "Scheduler/LayerInfo.h"
+#include "Tracking/Trackers.h"
 #include "compositionengine/LayerFE.h"
 
 #include <cstdint>
@@ -80,6 +82,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     bool isHiddenByPolicyFromParent = false;
     bool isHiddenByPolicyFromRelativeParent = false;
     ftl::Flags<RequestedLayerState::Changes> changes;
+    DirtyMask dirtyMask = 0;
     layer_state_t::LayerChangedSet clientChanges;
     // Some consumers of this snapshot (input, layer traces) rely on each snapshot to be unique.
     // For mirrored layers, snapshots will have the same sequence so this unique id provides
@@ -87,7 +90,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     uint32_t uniqueSequence;
     // Layer id used to create this snapshot. Multiple snapshots will have the same sequence if they
     // generated from the same layer, for example when mirroring.
-    int32_t sequence;
+    TrackedPrimitive<int32_t, TrackedField::Sequence> sequence;
     std::string name;
     std::string debugName;
     bool contentOpaque;
@@ -206,6 +209,8 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     // This function tries to maintain parity with planner::Plan chars.
     char classifyCompositionForDebug(
             const compositionengine::LayerFE::HwcLayerDebugState& hwcState) const;
+    bool hasPreviousBuffer = false;
+    void writeToPatch(com::android::internal::pbzero::LayersPatchProto* root);
 };
 
 } // namespace android::surfaceflinger::frontend

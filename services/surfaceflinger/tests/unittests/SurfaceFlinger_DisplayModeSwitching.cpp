@@ -57,7 +57,8 @@ MATCHER_P2(HasDesiredMode, flinger, modeId, "") {
     }
 
     // VsyncModulator should react to mode switches on the pacesetter display.
-    if (displayId == flinger->scheduler()->pacesetterDisplayId() &&
+    if (flinger->scheduler()->pacesetterDisplayId() ==
+                std::make_optional<DisplayIdVariant>(displayId) &&
         !flinger->scheduler()->vsyncModulator().isVsyncConfigEarly()) {
         *result_listener << "VsyncModulator did not shift to early phase";
         return false;
@@ -626,7 +627,8 @@ TEST_P(DisplayModeSwitchingTest, changeRefreshRateTriggersPacesetterChange) {
 
     mFlinger.commit();
 
-    EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), innerDisplay->getPhysicalId());
+    EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(innerDisplay->getPhysicalId()));
 
     // Switch back
     setDesiredDisplayModeSpecs(innerDisplay, kModeId60, 120_Hz);
@@ -638,7 +640,8 @@ TEST_P(DisplayModeSwitchingTest, changeRefreshRateTriggersPacesetterChange) {
     EXPECT_THAT(innerDisplay, HasActiveMode(&dmc(), kModeId60));
     EXPECT_THAT(outerDisplay, HasActiveMode(&dmc(), kModeId90));
 
-    EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(), outerDisplay->getPhysicalId());
+    EXPECT_EQ(mFlinger.scheduler()->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(outerDisplay->getPhysicalId()));
 }
 
 TEST_P(DisplayModeSwitchingTest, updateWorkDuration) {

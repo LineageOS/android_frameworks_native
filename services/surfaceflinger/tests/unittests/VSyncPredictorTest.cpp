@@ -1352,6 +1352,27 @@ TEST_F(VSyncPredictorTest, filterBadVsyncWithSingleSample) {
     EXPECT_THAT(vrrTracker.nextAnticipatedVSyncTimeFrom(326'666'666),
                 Eq(310'000'000 + 2 * kNewPeriod));
 }
+TEST_F(VSyncPredictorTest, virtualDisplayIsSynthetic) {
+    const auto virtualId = GpuVirtualDisplayId(42);
+    auto const mode = ftl::as_non_null(
+            createDisplayMode(DisplayModeId(0), 60_Hz, 0, ui::Size(1920, 1080), virtualId));
+    auto predictor = std::make_unique<VSyncPredictor>(std::make_unique<ClockWrapper>(mClock), mode,
+                                                      kHistorySize, kMinimumSamplesForPrediction,
+                                                      kOutlierTolerancePercent);
+
+    // Because it is synthetic, it should instantly not need more samples.
+    EXPECT_FALSE(predictor->needsMoreSamples());
+
+    // Check if it can predict without any samples
+    const nsecs_t now = 1000000;
+    mClock->setNow(now);
+    const nsecs_t nextVsync = predictor->nextAnticipatedVSyncTimeFrom(now);
+    EXPECT_GE(nextVsync, now);
+    EXPECT_LE(nextVsync, now + mode->getVsyncRate().getPeriodNsecs());
+
+    EXPECT_FALSE(predictor->needsMoreSamples());
+}
+
 } // namespace android::scheduler
 
 // TODO(b/129481165): remove the #pragma below and fix conversion issues

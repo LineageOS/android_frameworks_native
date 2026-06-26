@@ -17,6 +17,7 @@
 #undef LOG_TAG
 #define LOG_TAG "LibSurfaceFlingerUnittests"
 
+#include <common/test/FlagUtils.h>
 #include <ftl/fake_guard.h>
 #include <gui/BufferItemConsumer.h>
 #include <gui/Surface.h>
@@ -198,6 +199,7 @@ public:
 
 template <typename Case>
 void SetupNewDisplayDeviceInternalTest::setupNewDisplayDeviceInternalTest() {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::vd_aware_scheduler, true);
     const sp<BBinder> displayToken = sp<BBinder>::make();
     const sp<compositionengine::mock::DisplaySurface> displaySurface =
             sp<compositionengine::mock::DisplaySurface>::make();
@@ -239,13 +241,14 @@ void SetupNewDisplayDeviceInternalTest::setupNewDisplayDeviceInternalTest() {
         ASSERT_TRUE(hwcDisplayId);
         const auto port = Case::Display::PORT::value;
         ASSERT_TRUE(port);
-        DisplayModePtr activeMode = DisplayMode::Builder(Case::Display::HWC_ACTIVE_CONFIG_ID)
-                                            .setResolution(Case::Display::RESOLUTION)
-                                            .setVsyncPeriod(DEFAULT_VSYNC_PERIOD)
-                                            .setDpiX(DEFAULT_DPI)
-                                            .setDpiY(DEFAULT_DPI)
-                                            .setGroup(0)
-                                            .build();
+        DisplayModePtr activeMode =
+                DisplayMode::Builder(*displayId, Case::Display::HWC_ACTIVE_CONFIG_ID)
+                        .setResolution(Case::Display::RESOLUTION)
+                        .setVsyncPeriod(DEFAULT_VSYNC_PERIOD)
+                        .setDpiX(DEFAULT_DPI)
+                        .setDpiY(DEFAULT_DPI)
+                        .setGroup(0)
+                        .build();
 
         stateOpt = DisplayDeviceState::createPhysical(*displayId, *hwcDisplayId, *port, activeMode);
 
@@ -281,6 +284,7 @@ void SetupNewDisplayDeviceInternalTest::setupNewDisplayDeviceInternalTest() {
     // Postconditions
 
     ASSERT_NE(nullptr, device);
+    EXPECT_NE(nullptr, device->holdRefreshRateSelector());
     EXPECT_EQ(Case::Display::DISPLAY_ID::get(), device->getDisplayIdVariant());
     EXPECT_EQ(static_cast<bool>(Case::Display::VIRTUAL), device->isVirtual());
     EXPECT_EQ(static_cast<bool>(Case::Display::SECURE), device->isSecure());

@@ -660,6 +660,7 @@ bool LayerSnapshotBuilder::tryFastUpdate(const Args& args) {
             const RequestedLayerState* requested =
                     args.layerLifecycleManager.getLayerFromId(snapshot->path.id);
             if (!requested) continue;
+            auto scope = mTracker.startScope(snapshot->dirtyMask);
             snapshot->merge(*requested, forceUpdate, args.displayChanges, args.forceFullDamage,
                             primaryDisplayRotationFlags, args.shaderRegistry);
         }
@@ -670,6 +671,7 @@ bool LayerSnapshotBuilder::tryFastUpdate(const Args& args) {
     for (const RequestedLayerState* requested : args.layerLifecycleManager.getChangedLayers()) {
         auto range = mIdToSnapshots.equal_range(requested->id);
         for (auto it = range.first; it != range.second; it++) {
+            auto scope = mTracker.startScope(it->second->dirtyMask);
             it->second->merge(*requested, forceUpdate, args.displayChanges, args.forceFullDamage,
                               primaryDisplayRotationFlags, args.shaderRegistry);
         }
@@ -821,6 +823,7 @@ void LayerSnapshotBuilder::updateSnapshots(const Args& args) {
 }
 
 void LayerSnapshotBuilder::update(const Args& args) {
+    mTracker.clear();
     for (auto& snapshot : mSnapshots) {
         clearChanges(*snapshot);
     }
@@ -842,9 +845,14 @@ const LayerSnapshot& LayerSnapshotBuilder::updateSnapshotsInHierarchy(
     const RequestedLayerState* layer = hierarchy.getLayer();
     LayerSnapshot* snapshot = getSnapshot(traversalPath);
     const bool newSnapshot = snapshot == nullptr;
-    uint32_t primaryDisplayRotationFlags = getPrimaryDisplayRotationFlags(args.displays);
     if (newSnapshot) {
         snapshot = createSnapshot(traversalPath, *layer, parentSnapshot);
+    }
+
+    auto scope = mTracker.startScope(snapshot->dirtyMask);
+
+    uint32_t primaryDisplayRotationFlags = getPrimaryDisplayRotationFlags(args.displays);
+    if (newSnapshot) {
         snapshot->merge(*layer, /*forceUpdate=*/true, /*displayChanges=*/true, args.forceFullDamage,
                         primaryDisplayRotationFlags, args.shaderRegistry);
         snapshot->changes |= RequestedLayerState::Changes::Created;
@@ -904,6 +912,8 @@ LayerSnapshot* LayerSnapshotBuilder::createSnapshot(const LayerHierarchy::Traver
     mSnapshots.emplace_back(std::make_unique<LayerSnapshot>(layer, path));
     LayerSnapshot* snapshot = mSnapshots.back().get();
     snapshot->outputFilter.filterUid = snapshot->uid;
+    snapshot->dirtyMask.set();
+    mTracker.markDirty();
     snapshot->globalZ = static_cast<size_t>(mSnapshots.size()) - 1;
     if (path.isClone() && !LayerHierarchy::isMirror(path.variant)) {
         snapshot->mirrorRootPath = parentSnapshot.mirrorRootPath;
@@ -1233,9 +1243,14 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
                  layer_state_t::eBackgroundBlurScaleChanged |
                  layer_state_t::eBlurRegionsChanged |
                  layer_state_t::eAlphaChanged)) {
-        snapshot.backgroundBlurRadius =
-                static_cast<int>(parentSnapshot.color.a * (float)requested.backgroundBlurRadius);
-        snapshot.backgroundBlurScale = requested.backgroundBlurScale;
+        snapshot.backgroundBlurRadius = args.supportsBlur
+                ? static_cast<int>(parentSnapshot.color.a * (float)requested.backgroundBlurRadius)
+                : 0;
+        snapshot.backgroundBlurScale = args.supportsBlur
+                ? requested.backgroundBlurScale
+                : 1.0f;
+        // args.supportsBlur can't be used here to remove blur region requests, because otherwise
+        // apps will break.
         snapshot.blurRegions = requested.blurRegions;
         for (auto& region : snapshot.blurRegions) {
             region.alpha = region.alpha * snapshot.color.a;
@@ -1703,6 +1718,8 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
             continue;
         }
 
+        auto scope = mTracker.startScope(snapshot->dirtyMask);
+
         if (snapshot->inputInfo.replaceTouchableRegionWithCrop) {
             Rect inputBoundsInDisplaySpace;
             if (!cropLayerSnapshot) {
@@ -1928,6 +1945,26 @@ bool LayerSnapshotBuilder::updateMirrorLayerCrops(const Args& args) {
     }
     mSnapshotsHaveMirrorCrop = newSnapshotsHaveMirrorCrop;
     return changed;
+}
+
+void LayerSnapshotBuilder::writeSnapshotsToPatch(
+        com::android::internal::pbzero::LayersPatchProto* msg) {
+    for (auto& snapshot : mSnapshots) {
+        if (snapshot->dirtyMask.any()) {
+            snapshot->writeToPatch(msg);
+            snapshot->dirtyMask.reset();
+        }
+    }
+}
+
+void LayerSnapshotBuilder::clearDirtyMasks() {
+    for (auto& snapshot : mSnapshots) {
+        snapshot->dirtyMask.reset();
+    }
+}
+
+bool LayerSnapshotBuilder::hasDirtySnapshots() const {
+    return mTracker.hasDirty();
 }
 
 } // namespace android::surfaceflinger::frontend

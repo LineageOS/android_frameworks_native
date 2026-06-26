@@ -768,8 +768,7 @@ TEST_F(EventThreadTest, postHotplugExternalConnect) {
 TEST_F(EventThreadTest, postConfigChangedPrimary) {
     setupEventThread();
 
-    const auto mode = DisplayMode::Builder(hal::HWConfigId(0))
-                              .setPhysicalDisplayId(INTERNAL_DISPLAY_ID)
+    const auto mode = DisplayMode::Builder(INTERNAL_DISPLAY_ID, hal::HWConfigId(0))
                               .setId(DisplayModeId(7))
                               .setVsyncPeriod(16666666)
                               .build();
@@ -786,8 +785,7 @@ TEST_F(EventThreadTest, postConfigChangedPrimary) {
 TEST_F(EventThreadTest, postConfigChangedExternal) {
     setupEventThread();
 
-    const auto mode = DisplayMode::Builder(hal::HWConfigId(0))
-                              .setPhysicalDisplayId(EXTERNAL_DISPLAY_ID)
+    const auto mode = DisplayMode::Builder(EXTERNAL_DISPLAY_ID, hal::HWConfigId(0))
                               .setId(DisplayModeId(5))
                               .setVsyncPeriod(16666666)
                               .build();
@@ -804,8 +802,7 @@ TEST_F(EventThreadTest, postConfigChangedExternal) {
 TEST_F(EventThreadTest, postConfigChangedPrimary64bit) {
     setupEventThread();
 
-    const auto mode = DisplayMode::Builder(hal::HWConfigId(0))
-                              .setPhysicalDisplayId(DISPLAY_ID_64BIT)
+    const auto mode = DisplayMode::Builder(DISPLAY_ID_64BIT, hal::HWConfigId(0))
                               .setId(DisplayModeId(7))
                               .setVsyncPeriod(16666666)
                               .build();
@@ -826,8 +823,7 @@ TEST_F(EventThreadTest, suppressConfigChanged) {
     sp<MockEventThreadConnection> suppressConnection =
             createConnection(suppressConnectionEventRecorder);
 
-    const auto mode = DisplayMode::Builder(hal::HWConfigId(0))
-                              .setPhysicalDisplayId(INTERNAL_DISPLAY_ID)
+    const auto mode = DisplayMode::Builder(INTERNAL_DISPLAY_ID, hal::HWConfigId(0))
                               .setId(DisplayModeId(9))
                               .setVsyncPeriod(16666666)
                               .build();
@@ -853,8 +849,7 @@ TEST_F(EventThreadTest, postUidFrameRateMapping) {
             {.uid = 5, .frameRateHz = 60},
     };
 
-    const auto mode = DisplayMode::Builder(hal::HWConfigId(0))
-                              .setPhysicalDisplayId(INTERNAL_DISPLAY_ID)
+    const auto mode = DisplayMode::Builder(INTERNAL_DISPLAY_ID, hal::HWConfigId(0))
                               .setId(DisplayModeId(9))
                               .setVsyncPeriod(16666666)
                               .build();
@@ -876,8 +871,7 @@ TEST_F(EventThreadTest, suppressUidFrameRateMapping) {
             {.uid = 5, .frameRateHz = 60},
     };
 
-    const auto mode = DisplayMode::Builder(hal::HWConfigId(0))
-                              .setPhysicalDisplayId(INTERNAL_DISPLAY_ID)
+    const auto mode = DisplayMode::Builder(INTERNAL_DISPLAY_ID, hal::HWConfigId(0))
                               .setId(DisplayModeId(9))
                               .setVsyncPeriod(16666666)
                               .build();
@@ -952,8 +946,7 @@ TEST_F(EventThreadTest, postOnModeChangedAndFrameRateOverride) {
             {.uid = 3, .frameRateHz = 40},
             {.uid = 5, .frameRateHz = 60},
     };
-    const auto mode = DisplayMode::Builder(hal::HWConfigId(0))
-                              .setPhysicalDisplayId(EXTERNAL_DISPLAY_ID)
+    const auto mode = DisplayMode::Builder(EXTERNAL_DISPLAY_ID, hal::HWConfigId(0))
                               .setId(DisplayModeId(5))
                               .setVsyncPeriod(16666666)
                               .build();

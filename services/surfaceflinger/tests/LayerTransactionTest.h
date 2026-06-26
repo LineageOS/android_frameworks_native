@@ -260,6 +260,12 @@ protected:
 
     sp<SurfaceComposerClient> mClient;
 
+    bool deviceSupportsBlurs() {
+        char value[PROPERTY_VALUE_MAX];
+        property_get("ro.surface_flinger.supports_background_blur", value, "0");
+        return atoi(value);
+    }
+
     bool deviceUsesSkiaRenderEngine() {
         char value[PROPERTY_VALUE_MAX];
         property_get("debug.renderengine.backend", value, "default");

@@ -234,14 +234,18 @@ bool RenderEngineThreaded::supportsProtectedContent() const {
     return mRenderEngine->supportsProtectedContent();
 }
 
-void RenderEngineThreaded::drainOOPRBuffers(const std::vector<OoprLayer>& layers) {
+std::future<void> RenderEngineThreaded::drainOOPRBuffers(const std::vector<OoprLayer>& layers) {
+    const auto resultPromise = std::make_shared<std::promise<void>>();
+    std::future<void> resultFuture = resultPromise->get_future();
     {
         std::lock_guard lock(mThreadMutex);
-        mFunctionCalls.push([layers](renderengine::RenderEngine& instance) {
+        mFunctionCalls.push([layers, resultPromise](renderengine::RenderEngine& instance) {
             instance.drainOOPRBuffers(layers);
+            resultPromise->set_value();
         });
     }
     mCondition.notify_one();
+    return resultFuture;
 }
 
 bool RenderEngineThreaded::supportsProtectedContextRecovery() const {

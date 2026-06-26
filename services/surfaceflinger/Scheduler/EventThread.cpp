@@ -140,11 +140,12 @@ DisplayEventReceiver::Event makeHotplugError(nsecs_t timestamp, int32_t connecti
     return event;
 }
 
-DisplayEventReceiver::Event makeVSync(PhysicalDisplayId displayId, nsecs_t timestamp,
-                                      uint32_t count, nsecs_t expectedPresentationTime,
-                                      nsecs_t deadlineTimestamp) {
+DisplayEventReceiver::Event makeVSync(DisplayIdVariant displayId, nsecs_t timestamp, uint32_t count,
+                                      nsecs_t expectedPresentationTime, nsecs_t deadlineTimestamp) {
     DisplayEventReceiver::Event event;
-    event.header = {DisplayEventType::DISPLAY_EVENT_VSYNC, displayId, timestamp};
+    const auto physicalIdOpt = asPhysicalDisplayId(displayId);
+    const auto physicalId = physicalIdOpt.value_or(PhysicalDisplayId::fromPort(0));
+    event.header = {DisplayEventType::DISPLAY_EVENT_VSYNC, physicalId, timestamp};
     event.vsync.count = count;
     event.vsync.vsyncData.preferredFrameTimelineIndex = 0;
     // Temporarily store the current vsync information in frameTimelines[0], marked as
@@ -160,8 +161,10 @@ DisplayEventReceiver::Event makeVSync(PhysicalDisplayId displayId, nsecs_t times
 DisplayEventReceiver::Event makeModeChanged(const scheduler::FrameRateMode& mode,
                                             scheduler::VsyncConfigSet config) {
     DisplayEventReceiver::Event event;
-    event.header = {DisplayEventType::DISPLAY_EVENT_MODE_AND_FRAME_RATE_CHANGE,
-                    mode.modePtr->getPhysicalDisplayId(), systemTime()};
+    const auto physicalIdOpt = asPhysicalDisplayId(mode.modePtr->getDisplayIdVariant());
+    const auto physicalId = physicalIdOpt.value_or(PhysicalDisplayId::fromPort(0));
+    event.header = {DisplayEventType::DISPLAY_EVENT_MODE_AND_FRAME_RATE_CHANGE, physicalId,
+                    systemTime()};
     event.modeChange.modeId = ftl::to_underlying(mode.modePtr->getId());
     event.modeChange.vsyncPeriod = mode.fps.getPeriodNsecs();
     event.modeChange.appVsyncOffset = config.late.appOffset;
@@ -475,7 +478,7 @@ void EventThread::onVsync(nsecs_t vsyncTime, nsecs_t wakeupTime, nsecs_t readyTi
 
     LOG_FATAL_IF(!mVSyncState);
     mVsyncTracer = (mVsyncTracer + 1) % 2;
-    mPendingEvents.push_back(makeVSync(mVsyncSchedule->getPhysicalDisplayId(), wakeupTime,
+    mPendingEvents.push_back(makeVSync(mVsyncSchedule->getDisplayId(), wakeupTime,
                                        ++mVSyncState->count, vsyncTime, readyTime));
     mCondition.notify_all();
 }
@@ -542,9 +545,15 @@ void EventThread::threadMain(std::unique_lock<std::mutex>& lock) {
                 if (event->hotplug.connectionError == 0) {
                     if (event->hotplug.connected && !mVSyncState) {
                         mVSyncState.emplace();
-                    } else if (!event->hotplug.connected &&
-                               mVsyncSchedule->getPhysicalDisplayId() == event->header.displayId) {
-                        mVSyncState.reset();
+                    } else if (!event->hotplug.connected) {
+                        const auto physicalId = asPhysicalDisplayId(mVsyncSchedule->getDisplayId());
+                        // Hotplug events are only for physical displays, so the current display
+                        // must be a physical display if it's the pacesetter.
+                        LOG_ALWAYS_FATAL_IF(!physicalId,
+                                            "Hotplug event received for non-physical display");
+                        if (*physicalId == event->header.displayId) {
+                            mVSyncState.reset();
+                        }
                     }
                 } else {
                     // Ignore vsync stuff on an error.
@@ -624,7 +633,7 @@ void EventThread::threadMain(std::unique_lock<std::mutex>& lock) {
                 const auto now = systemTime(SYSTEM_TIME_MONOTONIC);
                 const auto deadlineTimestamp = now + timeout.count();
                 const auto expectedVSyncTime = deadlineTimestamp + timeout.count();
-                mPendingEvents.push_back(makeVSync(mVsyncSchedule->getPhysicalDisplayId(), now,
+                mPendingEvents.push_back(makeVSync(mVsyncSchedule->getDisplayId(), now,
                                                    ++mVSyncState->count, expectedVSyncTime,
                                                    deadlineTimestamp));
             }
@@ -805,7 +814,7 @@ void EventThread::dump(std::string& result) const {
     StringAppendF(&result, "%s: state=%s VSyncState=", mThreadName, toCString(mState));
     if (mVSyncState) {
         StringAppendF(&result, "{displayId=%s, count=%u%s}\n",
-                      to_string(mVsyncSchedule->getPhysicalDisplayId()).c_str(), mVSyncState->count,
+                      to_string(mVsyncSchedule->getDisplayId()).c_str(), mVSyncState->count,
                       mVSyncState->synthetic ? ", synthetic" : "");
     } else {
         StringAppendF(&result, "none\n");

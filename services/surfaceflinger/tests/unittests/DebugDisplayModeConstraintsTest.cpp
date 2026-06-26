@@ -26,7 +26,7 @@ namespace {
 DisplayModePtr createMode(int32_t width, int32_t height, float refreshRate,
                           int32_t modeIdValue = 0) {
     auto modeId = DisplayModeId(modeIdValue);
-    return DisplayMode::Builder(hal::HWConfigId(modeIdValue))
+    return DisplayMode::Builder(PhysicalDisplayId::fromPort(0), hal::HWConfigId(modeIdValue))
             .setId(modeId)
             .setResolution({width, height})
             .setVsyncPeriod(static_cast<nsecs_t>(1e9f / refreshRate))

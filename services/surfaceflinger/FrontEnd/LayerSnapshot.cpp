@@ -25,6 +25,7 @@
 
 #include "Layer.h"
 #include "LayerSnapshot.h"
+#include "Tracking/DirtyTracker.h"
 
 namespace android::surfaceflinger::frontend {
 
@@ -433,6 +434,8 @@ Hwc2::IComposerClient::BlendMode LayerSnapshot::getBlendMode(
 void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate,
                           bool displayChanges, bool forceFullDamage, uint32_t displayRotationFlags,
                           ShaderRegistry* shaderRegistry) {
+    hasPreviousBuffer = externalTexture != nullptr;
+
     clientChanges = requested.what;
     changes = requested.changes;
     autoRefresh = requested.autoRefresh;
@@ -729,6 +732,15 @@ char LayerSnapshot::classifyCompositionForDebug(
         return static_cast<char>(std::toupper(code));
     } else {
         return code;
+    }
+}
+
+void LayerSnapshot::writeToPatch(com::android::internal::pbzero::LayersPatchProto* root) {
+    auto* msg = root->add_layers();
+    msg->set_id(static_cast<int32_t>(uniqueSequence));
+
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::Sequence))) {
+        msg->set_original_id(static_cast<uint32_t>(sequence));
     }
 }
 

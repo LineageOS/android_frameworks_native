@@ -143,7 +143,7 @@ protected:
                 .seamlessRequired = false,
         };
 
-        const hal::HWConfigId hwcModeId = request.mode.modePtr->getHwcId();
+        const hal::HWConfigId hwcModeId = request.mode.modePtr->getHwcId().value();
 
         if (modeSetHal != ModeSetHal::DisplayCommand) {
             if (!subsequent) {
@@ -347,7 +347,7 @@ REQUIRES(kMainThreadContext) {
     auto modeRequest = *desiredModeOpt;
 
     std::vector<std::pair<hal::HWDisplayId, hal::HWConfigId>> displayModes(
-            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId()}});
+            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId().value()}});
 
     EXPECT_CALL(*mComposerHal, setDisplayModes(displayModes, false))
             .WillOnce(Return(hal::Error::NONE));
@@ -385,8 +385,8 @@ REQUIRES(kMainThreadContext) {
     auto secondaryModeRequest = *secondaryDesiredModeOpt;
 
     std::vector<std::pair<hal::HWDisplayId, hal::HWConfigId>> displayModes(
-            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId()},
-             {kSecondaryHwcDisplayId, secondaryModeRequest.mode.modePtr->getHwcId()}});
+            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId().value()},
+             {kSecondaryHwcDisplayId, secondaryModeRequest.mode.modePtr->getHwcId().value()}});
 
     EXPECT_CALL(*mComposerHal, setDisplayModes(displayModes, false))
             .WillOnce(Return(hal::Error::NONE));
@@ -429,8 +429,8 @@ TEST_F(DisplayModeControllerTest, rejectMultiModeChange) REQUIRES(kMainThreadCon
     auto secondaryModeRequest = *secondaryDesiredModeOpt;
 
     std::vector<std::pair<hal::HWDisplayId, hal::HWConfigId>> displayModes(
-            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId()},
-             {kSecondaryHwcDisplayId, secondaryModeRequest.mode.modePtr->getHwcId()}});
+            {{kHwcDisplayId, modeRequest.mode.modePtr->getHwcId().value()},
+             {kSecondaryHwcDisplayId, secondaryModeRequest.mode.modePtr->getHwcId().value()}});
 
     EXPECT_CALL(*mComposerHal, setDisplayModes(displayModes, false))
             .WillOnce(Return(hal::Error::CONFIG_FAILED));

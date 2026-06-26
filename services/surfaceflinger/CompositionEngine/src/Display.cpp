@@ -444,7 +444,11 @@ compositionengine::Output::FrameFences Display::presentFrame() {
             continue;
         }
 
-        fences.layerFences.emplace(hwcLayer, hwc.getLayerReleaseFence(*halDisplayIdOpt, hwcLayer));
+        // If the layer has a previous buffer, add the layer fence to the list of fences.
+        if (layer->getLayerFE().hasPreviousBuffer()) {
+            fences.layerFences.emplace(hwcLayer,
+                                       hwc.getLayerReleaseFence(*halDisplayIdOpt, hwcLayer));
+        }
     }
 
     hwc.clearReleaseFences(*halDisplayIdOpt);

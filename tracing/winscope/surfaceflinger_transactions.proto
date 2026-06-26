@@ -200,6 +200,12 @@ message LayerState {
     eLayerSecure = 0x80;
     eEnableBackpressure = 0x100;
     eLayerIsDisplayDecoration = 0x200;
+    eIgnoreDestinationFrame = 0x400;
+    eLayerIsRefreshRateIndicator = 0x800;
+    eCanOccludePresentation = 0x1000;
+    eRecoverableFromBufferStuffing = 0x2000;
+    eRoundedCornerOptDisabled = 0x4000;
+    eWouldBeOpaqueIfNotForClientRoundedCorners = 0x8000;
   };
   optional uint32 flags = 9;
   optional uint32 mask = 10;

@@ -149,11 +149,12 @@ TEST_F(LayerSnapshotMirrorWithCropTest, noChangesEarlyReturn) {
     LayerSnapshotBuilder::Args args{.root = mHierarchyBuilder.getHierarchy(),
                                     .layerLifecycleManager = mLifecycleManager,
                                     .forceUpdate =
-                                            LayerSnapshotBuilder::ForceUpdateFlags::HIERARCHY,
+                                        LayerSnapshotBuilder::ForceUpdateFlags::HIERARCHY,
                                     .includeMetadata = false,
                                     .displays = mFrontEndDisplayInfos,
                                     .displayChanges = false,
                                     .globalShadowSettings = globalShadowSettings,
+                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
 
@@ -203,6 +204,7 @@ TEST_F(LayerSnapshotMirrorWithCropTest, updateWithRootLayerAndStopLayers) {
                                     .displays = mFrontEndDisplayInfos,
                                     .displayChanges = false,
                                     .globalShadowSettings = globalShadowSettings,
+                                    .supportsBlur = true,
                                     .supportedLayerGenericMetadata = {},
                                     .genericLayerMetadataKeyMap = {}};
     mSnapshotBuilder.update(args);
@@ -427,6 +429,7 @@ TEST_F(LayerSnapshotMirrorWithCropDisabledTest, flagDisabledEarlyReturn) {
                                             .displays = mFrontEndDisplayInfos,
                                             .displayChanges = true,
                                             .globalShadowSettings = globalShadowSettings,
+                                            .supportsBlur = true,
                                             .supportedLayerGenericMetadata = {},
                                             .genericLayerMetadataKeyMap = {}};
     mSnapshotBuilder.update(snapshotArgs);

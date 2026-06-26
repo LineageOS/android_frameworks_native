@@ -385,6 +385,13 @@ flag {
 } # monitor_buffer_fences
 
 flag {
+  name: "move_focus_resolver"
+  namespace: "window_surfaces"
+  description: "Move FocusResolver from input dispatcher to surface flinger"
+  bug: "523291899"
+} # move_focus_resolver
+
+flag {
   name: "no_vsyncs_on_screen_off"
   namespace: "core_graphics"
   description: "Stop vsync / Choreographer callbacks to apps when the screen is off"

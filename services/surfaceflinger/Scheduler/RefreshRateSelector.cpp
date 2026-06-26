@@ -1495,7 +1495,7 @@ bool RefreshRateSelector::isPolicyValidLocked(const Policy& policy) const {
 
 auto RefreshRateSelector::setPolicy(const PolicyVariant& policy) -> SetPolicyResult {
     Policy oldPolicy;
-    PhysicalDisplayId displayId;
+    DisplayId displayId;
     {
         std::lock_guard lock(mLock);
         oldPolicy = *getCurrentPolicyLocked();
@@ -1568,7 +1568,7 @@ auto RefreshRateSelector::setPolicy(const PolicyVariant& policy) -> SetPolicyRes
 
         constructAvailableRefreshRates();
 
-        displayId = getActiveModeLocked().modePtr->getPhysicalDisplayId();
+        displayId = asDisplayId(getActiveModeLocked().modePtr->getDisplayIdVariant());
     }
 
     const unsigned numModeChanges = std::exchange(mNumModeSwitchesInPolicy, 0u);

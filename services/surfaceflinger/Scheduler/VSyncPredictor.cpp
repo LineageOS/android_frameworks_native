@@ -59,7 +59,7 @@ VSyncPredictor::VSyncPredictor(std::unique_ptr<Clock> clock, ftl::NonNull<Displa
                                size_t historySize, size_t minimumSamplesForPrediction,
                                uint32_t outlierTolerancePercent)
       : mClock(std::move(clock)),
-        mId(modePtr->getPhysicalDisplayId()),
+        mId(modePtr->getDisplayIdVariant()),
         mTraceOn(property_get_bool("debug.sf.vsp_trace", false)),
         kHistorySize(historySize),
         kMinimumSamplesForPrediction(minimumSamplesForPrediction),
@@ -76,7 +76,8 @@ inline void VSyncPredictor::traceInt64If(const char* name, int64_t value) const 
 }
 
 inline void VSyncPredictor::traceInt64(const char* name, int64_t value) const {
-    SFTRACE_INT64(ftl::Concat(ftl::truncated<14>(name), " ", mId.value).c_str(), value);
+    SFTRACE_INT64(ftl::Concat(ftl::truncated<14>(name), " ", asDisplayId(mId).value).c_str(),
+                  value);
 }
 
 inline size_t VSyncPredictor::next(size_t i) const {
@@ -360,8 +361,8 @@ bool VSyncPredictor::updateRegressionModel(nsecs_t timestamp) {
 
     it->second = {anticipatedPeriod, intercept};
 
-    ALOGV("model update ts %" PRIu64 ": %" PRId64 " slope: %" PRId64 " intercept: %" PRId64,
-          mId.value, timestamp, anticipatedPeriod, intercept);
+    ALOGV("model update ts %s: %" PRId64 " slope: %" PRId64 " intercept: %" PRId64,
+          to_string(mId).c_str(), timestamp, anticipatedPeriod, intercept);
     return true;
 }
 
@@ -592,7 +593,7 @@ void VSyncPredictor::setRenderRate(Fps renderRate, bool applyImmediately,
 }
 
 void VSyncPredictor::setDisplayModePtr(ftl::NonNull<DisplayModePtr> modePtr) {
-    LOG_ALWAYS_FATAL_IF(mId != modePtr->getPhysicalDisplayId(),
+    LOG_ALWAYS_FATAL_IF(mId != modePtr->getDisplayIdVariant(),
                         "mode does not belong to the display");
     SFTRACE_FORMAT("%s %s", __func__, to_string(*modePtr).c_str());
     const auto timeout = modePtr->getVrrConfig()
@@ -776,6 +777,11 @@ void VSyncPredictor::clearTimestamps(bool clearTimelines) {
 
 bool VSyncPredictor::needsMoreSamples() const {
     std::lock_guard lock(mMutex);
+    // Virtual Displays are synthetic. They don't generate hardware interrupts,
+    // so we don't need to wait for samples to build a prediction model.
+    if (isVirtualDisplayId(mId)) {
+        return false;
+    }
     return mTimestamps.size() < getMinSamplesRequiredForPrediction();
 }
 
@@ -839,6 +845,13 @@ VSyncTracker::HwVsyncStability VSyncPredictor::calculateVsyncStability(nsecs_t t
 void VSyncPredictor::resetModel() {
     SFTRACE_CALL();
     std::lock_guard lock(mMutex);
+    const nsecs_t now = mClock->now();
+    if (isVirtualDisplayId(mId)) {
+        mKnownTimestamp = now;
+        mOldestVsync = now;
+        mLastTimestampIndex = 0;
+    }
+
     mRateMap[idealPeriod()] = {idealPeriod(), 0};
     clearTimestamps(/* clearTimelines */ true);
 }
