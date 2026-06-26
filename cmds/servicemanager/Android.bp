@@ -133,3 +133,12 @@ cc_fuzz {
         ],
     },
 }
+
+cc_binary {
+    name: "servicemanager_ota_recovery",
+    stem: "servicemanager",
+    ota_recovery_ramdisk: true,
+    defaults: ["servicemanager_defaults"],
+    init_rc: ["servicemanager.recovery.rc"],
+    srcs: ["main.cpp"],
+}
