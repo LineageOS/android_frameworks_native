@@ -1041,6 +1041,12 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
         mPowerAdvisor->onIdleTimeout();
         disableExpensiveRendering();
     });
+    mRegionSamplingIdleTimerHandler = sp<TimerHandler>::make([this]() {
+        ftl::FakeGuard guard(kMainThreadContext);
+        if (mRegionSamplingThread) {
+            mRegionSamplingThread->onIdleTimeout();
+        }
+    });
 
     mHWComposer = getFactory().createHWComposer(mHwcServiceName);
     mCompositionEngine->setHwComposer(mHWComposer.get());
@@ -9575,6 +9581,11 @@ void SurfaceFlinger::sample() {
         return;
     }
 
+    if (FlagManager::getInstance().optimize_region_sampling() &&
+        !mRegionSamplingThread->hasListeners()) {
+        return;
+    }
+
     const auto scheduledFrameResultOpt = mScheduler->getScheduledFrameResult();
     const auto scheduleFrameTimeOpt = scheduledFrameResultOpt
             ? std::optional{scheduledFrameResultOpt->callbackTime}
@@ -9672,6 +9683,9 @@ void SurfaceFlinger::resetIdleTimer() {
         SFTRACE_CALL();
         mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
         mScheduler->cancelMessage(mPowerIdleTimerHandler);
+        if (FlagManager::getInstance().optimize_region_sampling()) {
+            mScheduler->cancelMessage(mRegionSamplingIdleTimerHandler);
+        }
     }
 }
 
@@ -9682,6 +9696,13 @@ void SurfaceFlinger::startIdleTimer() {
                                        std::chrono::duration_cast<std::chrono::nanoseconds>(
                                                mPowerIdleTimeoutMs)
                                                .count());
+        if (FlagManager::getInstance().optimize_region_sampling()) {
+            if (mRegionSamplingThread) {
+                mScheduler->postMessageDelayed(sp<MessageHandler>(mRegionSamplingIdleTimerHandler),
+                                               mRegionSamplingThread->getSamplingTimerTimeout()
+                                                       .count());
+            }
+        }
     }
 }
 
