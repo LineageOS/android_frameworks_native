@@ -28,9 +28,18 @@ inline DisplayMode::Builder createDisplayModeBuilder(
         DisplayModeId modeId, Fps displayRefreshRate, int32_t group = 0,
         ui::Size resolution = kResolution1080p,
         PhysicalDisplayId displayId = PhysicalDisplayId::fromPort(0)) {
-    return DisplayMode::Builder(hal::HWConfigId(ftl::to_underlying(modeId)))
+    return DisplayMode::Builder(displayId, hal::HWConfigId(ftl::to_underlying(modeId)))
             .setId(modeId)
-            .setPhysicalDisplayId(displayId)
+            .setVsyncPeriod(displayRefreshRate.getPeriodNsecs())
+            .setGroup(group)
+            .setResolution(resolution);
+}
+
+inline DisplayMode::Builder createDisplayModeBuilder(DisplayModeId modeId, Fps displayRefreshRate,
+                                                     int32_t group, ui::Size resolution,
+                                                     VirtualDisplayIdVariant displayId) {
+    return DisplayMode::Builder(displayId)
+            .setId(modeId)
             .setVsyncPeriod(displayRefreshRate.getPeriodNsecs())
             .setGroup(group)
             .setResolution(resolution);
@@ -40,6 +49,11 @@ inline DisplayModePtr createDisplayMode(
         DisplayModeId modeId, Fps refreshRate, int32_t group = 0,
         ui::Size resolution = kResolution1080p,
         PhysicalDisplayId displayId = PhysicalDisplayId::fromPort(0)) {
+    return createDisplayModeBuilder(modeId, refreshRate, group, resolution, displayId).build();
+}
+
+inline DisplayModePtr createDisplayMode(DisplayModeId modeId, Fps refreshRate, int32_t group,
+                                        ui::Size resolution, VirtualDisplayIdVariant displayId) {
     return createDisplayModeBuilder(modeId, refreshRate, group, resolution, displayId).build();
 }
 
@@ -58,9 +72,8 @@ inline DisplayModePtr createVrrDisplayMode(
 }
 
 inline DisplayModePtr cloneForDisplay(PhysicalDisplayId displayId, const DisplayModePtr& modePtr) {
-    return DisplayMode::Builder(modePtr->getHwcId())
+    return DisplayMode::Builder(displayId, modePtr->getHwcId().value())
             .setId(modePtr->getId())
-            .setPhysicalDisplayId(displayId)
             .setVsyncPeriod(modePtr->getVsyncRate().getPeriodNsecs())
             .setGroup(modePtr->getGroup())
             .setResolution(modePtr->getResolution())

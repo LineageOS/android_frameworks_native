@@ -113,7 +113,7 @@ public:
 
     bool getPendingHardwareVsyncState() const REQUIRES(kMainThreadContext);
 
-    PhysicalDisplayId getPhysicalDisplayId() const { return mId; }
+    DisplayIdVariant getDisplayId() const { return mId; }
 
     bool isModeChangeInProgress() const;
 
@@ -123,7 +123,7 @@ protected:
     static void NoOpRequestHardwareVsync(PhysicalDisplayId, bool) {}
 
     // For tests.
-    VsyncSchedule(PhysicalDisplayId, TrackerPtr, DispatchPtr, ControllerPtr,
+    VsyncSchedule(DisplayIdVariant, TrackerPtr, DispatchPtr, ControllerPtr,
                   RequestHardwareVsync = NoOpRequestHardwareVsync);
 
 private:
@@ -134,7 +134,7 @@ private:
 
     static TrackerPtr createTracker(ftl::NonNull<DisplayModePtr> modePtr, FeatureFlags features);
     static DispatchPtr createDispatch(TrackerPtr);
-    static ControllerPtr createController(PhysicalDisplayId, VsyncTracker&, FeatureFlags);
+    static ControllerPtr createController(DisplayIdVariant, VsyncTracker&, FeatureFlags);
 
     void enableHardwareVsyncLocked() REQUIRES(mHwVsyncLock);
 
@@ -162,7 +162,7 @@ private:
     class PredictedVsyncTracer;
     using TracerPtr = std::unique_ptr<PredictedVsyncTracer>;
 
-    const PhysicalDisplayId mId;
+    const DisplayIdVariant mId;
     const RequestHardwareVsync mRequestHardwareVsync;
     const TrackerPtr mTracker;
     const DispatchPtr mDispatch;

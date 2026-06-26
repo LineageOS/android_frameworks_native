@@ -29,8 +29,8 @@ namespace scheduler {
 class FrameTarget;
 class FrameTargeter;
 
-using FrameTargets = ui::PhysicalDisplayMap<PhysicalDisplayId, const scheduler::FrameTarget*>;
-using FrameTargeters = ui::PhysicalDisplayMap<PhysicalDisplayId, scheduler::FrameTargeter*>;
+using FrameTargets = ui::DisplayMap<DisplayIdVariant, const scheduler::FrameTarget*>;
+using FrameTargeters = ui::DisplayMap<DisplayIdVariant, scheduler::FrameTargeter*>;
 
 } // namespace scheduler
 
@@ -40,11 +40,11 @@ struct ICompositor {
 
     // Commits transactions for layers and displays. Returns whether any state has been invalidated,
     // i.e. whether a frame should be composited for each display.
-    virtual bool commit(PhysicalDisplayId pacesetterId, const scheduler::FrameTargets&) = 0;
+    virtual bool commit(DisplayIdVariant pacesetterId, const scheduler::FrameTargets&) = 0;
 
     // Composites a frame for each display. CompositionEngine performs GPU and/or HAL composition
     // via RenderEngine and the Composer HAL, respectively.
-    virtual CompositeResultsPerDisplay composite(PhysicalDisplayId pacesetterId,
+    virtual CompositeResultsPerDisplay composite(DisplayIdVariant pacesetterId,
                                                  const scheduler::FrameTargeters&) = 0;
 
     // Sends a hint about the expected present time

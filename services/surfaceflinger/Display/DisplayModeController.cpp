@@ -325,10 +325,10 @@ auto DisplayModeController::initiateModeChange(PhysicalDisplayId displayId,
     }
 
     if (!mComposerPtr->getComposer()->isDisplayCommandModesetSupported()) {
-        error = mComposerPtr->setActiveModeWithConstraints(displayId, mode.getHwcId(), constraints,
-                                                           &outTimeline);
+        error = mComposerPtr->setActiveModeWithConstraints(displayId, mode.getHwcId().value(),
+                                                           constraints, &outTimeline);
     } else {
-        error = mComposerPtr->setDisplayMode(displayId, mode.getHwcId(),
+        error = mComposerPtr->setDisplayMode(displayId, mode.getHwcId().value(),
                                              constraints.seamlessRequired);
         // DisplayCommand modeset, when successful, is immediate and doesn't need a refresh.
         outTimeline.refreshRequired = false;
@@ -368,7 +368,7 @@ auto DisplayModeController::initiateModeChange(
         const auto& mode = *displayPtr->pendingModeOpt->mode.modePtr;
         // Either all display(s) are seamless or none of them are.
         seamlessRequired &= displayPtr->pendingModeOpt->seamless;
-        displayModes.push_back({displayId, mode.getHwcId()});
+        displayModes.push_back({displayId, mode.getHwcId().value()});
     }
 
     const auto error = mComposerPtr->setDisplayModes(displayModes, seamlessRequired);

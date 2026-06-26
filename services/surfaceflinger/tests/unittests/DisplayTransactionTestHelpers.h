@@ -285,13 +285,19 @@ struct DisplayVariant {
                 compositionengine::impl::createDisplay(test->mFlinger.getCompositionEngine(),
                                                        ceDisplayArgs.build());
 
+        sp<IBinder> existingToken = nullptr;
+        if (const auto physicalIdOpt = asPhysicalDisplayId(DISPLAY_ID::get())) {
+            existingToken = test->mFlinger.getPhysicalDisplayTokenLocked(*physicalIdOpt);
+        }
+
         auto injector =
                 TestableSurfaceFlinger::FakeDisplayDeviceInjector(test->mFlinger,
                                                                   compositionDisplay,
                                                                   CONNECTION_TYPE::value,
                                                                   PORT::value,
                                                                   HWC_DISPLAY_ID_OPT::value,
-                                                                  static_cast<bool>(PRIMARY));
+                                                                  static_cast<bool>(PRIMARY),
+                                                                  existingToken);
 
         injector.setSecure(static_cast<bool>(SECURE));
         injector.setNativeWindow(test->mNativeWindow);
@@ -769,9 +775,9 @@ using HwcVirtualDisplayCase =
 
 inline DisplayModePtr createDisplayMode(DisplayModeId modeId, Fps refreshRate, int32_t group = 0,
                                         ui::Size resolution = ui::Size(1920, 1080)) {
-    const auto physicalDisplayId = asPhysicalDisplayId(PrimaryDisplayVariant::DISPLAY_ID::get());
-    LOG_ALWAYS_FATAL_IF(!physicalDisplayId);
-    return mock::createDisplayMode(modeId, refreshRate, group, resolution, *physicalDisplayId);
+    const auto physicalDisplayIdOpt = asPhysicalDisplayId(PrimaryDisplayVariant::DISPLAY_ID::get());
+    LOG_ALWAYS_FATAL_IF(!physicalDisplayIdOpt);
+    return mock::createDisplayMode(modeId, refreshRate, group, resolution, *physicalDisplayIdOpt);
 }
 
 } // namespace android
