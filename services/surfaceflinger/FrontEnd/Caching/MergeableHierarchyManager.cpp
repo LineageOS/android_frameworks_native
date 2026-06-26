@@ -16,6 +16,8 @@
 
 #include <FrontEnd/LayerHierarchy.h>
 #include <android-base/properties.h>
+#include <common/FlagManager.h>
+#include "FrontEnd/Caching/MergeableHierarchy.h"
 
 #include "MergeableHierarchyManager.h"
 
@@ -42,8 +44,12 @@ MergeableHierarchyManager::MergeableHierarchyManager(
 void MergeableHierarchyManager::update(const LayerHierarchy& hierarchy) {
     std::vector<HierarchyEntry> topHierarchies;
     std::vector<HierarchyEntry> dependentHierarchies;
-    update(&hierarchy, topHierarchies, dependentHierarchies);
+    auto payload = update(&hierarchy, topHierarchies, dependentHierarchies);
     mMergeableHierarchies.clear();
+    if (payload.containsProtected &&
+        !FlagManager::getInstance().layer_caching_allow_excluded_protected_layers()) {
+        return;
+    }
     mMergeableHierarchies.insert(mMergeableHierarchies.end(),
                                  std::make_move_iterator(topHierarchies.begin()),
                                  std::make_move_iterator(topHierarchies.end()));
@@ -58,6 +64,7 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
     nsecs_t lastUpdateTime = 0;
     int32_t numInterestingChildren = 0;
     bool childrenContainCursor = false;
+    bool childrenContainProtected = false;
     std::vector<HierarchyEntry> descendentHierarchies;
     for (auto& [childHierarchy, _] : hierarchy->mChildren) {
         auto updatePayload = update(childHierarchy, descendentHierarchies, dependentHierarchies);
@@ -68,20 +75,26 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
         if (updatePayload.containsCursor) {
             childrenContainCursor = true;
         }
+        if (updatePayload.containsProtected) {
+            childrenContainProtected = true;
+        }
 
         lastUpdateTime = std::max(lastUpdateTime, updatePayload.lastUpdateTimeIncludingChilderen);
     }
 
     bool isCursor = false;
+    bool isProtected = false;
     if (hierarchy->getLayer() != nullptr) {
         lastUpdateTime = std::max(lastUpdateTime, hierarchy->getLayer()->lastUpdateTime);
         isCursor = hierarchy->getLayer()->getCompositionType() ==
                 aidl::android::hardware::graphics::composer3::Composition::CURSOR;
+        isProtected = hierarchy->getLayer()->isProtected();
     }
 
     const bool containsCursor = childrenContainCursor || isCursor;
+    const bool containsProtected = childrenContainProtected || isProtected;
 
-    if (lastUpdateTime > 0 && !containsCursor && canAddNode(hierarchy, lastUpdateTime)) {
+    if (lastUpdateTime > 0 && !containsCursor && !containsProtected && canAddNode(hierarchy, lastUpdateTime)) {
         // Don't generate equivalent hierarchies that aren't interesting.
         // So check that the root node actually has stuff to draw, or that there's multiple children
         // that also can be updated.
@@ -98,7 +111,7 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
                                         std::make_move_iterator(descendentHierarchies.end()));
 
             topHierarchies.emplace_back(HierarchyEntry{std::move(newHierarchy), true});
-            return {lastUpdateTime, true, containsCursor};
+            return {lastUpdateTime, true, containsCursor, containsProtected};
         }
     }
 
@@ -106,7 +119,7 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
                           std::make_move_iterator(descendentHierarchies.begin()),
                           std::make_move_iterator(descendentHierarchies.end()));
 
-    return {lastUpdateTime, false, containsCursor};
+    return {lastUpdateTime, false, containsCursor, containsProtected};
 }
 
 TexturePool& MergeableHierarchyManager::getTexturePool(ui::LayerStack layerStack) {
