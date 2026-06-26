@@ -76,8 +76,8 @@ cc_test {
     tidy_checks_as_errors: [
         "*",
     ],
-    include_dirs: [
-        "frameworks/native/include",
+    header_libs: [
+        "native_headers",
     ],
     local_include_dirs: ["."],
     shared_libs: [
