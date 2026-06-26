@@ -327,6 +327,7 @@ void PerfettoBackend::traceRawEvent(const RawEvent& event, const TracedEventMeta
         if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
             return;
         }
+        dataSource->initializeUidMap();
         if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
             return;
         }
@@ -348,6 +349,7 @@ void PerfettoBackend::traceEvdevDeviceAddition(const TracedEvdevDevice& device,
         if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
             return;
         }
+        dataSource->initializeUidMap();
         if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
             return;
         }
@@ -369,6 +371,7 @@ void PerfettoBackend::traceEvdevDeviceRemoval(RawDeviceId deviceId,
         if (!dataSource.valid()) {
             return;
         }
+        dataSource->initializeUidMap();
         // TODO(b/394861376): check whether evdev tracing is enabled in the trace configuration.
         if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
             return;
