@@ -610,28 +610,59 @@ int delete_dir_contents_and_dir(const std::string& pathname, bool ignore_if_miss
     return delete_dir_contents(pathname.c_str(), 1, nullptr, ignore_if_missing);
 }
 
-int delete_dir_contents(const char *pathname,
-                        int also_delete_dir,
+/**
+ * @brief Deletes the contents of a directory, and optionally the directory itself.
+ *
+ * This function safely opens the specified directory, iterates through its
+ * contents, and deletes them. It uses `open()` with `O_NOFOLLOW` and `O_DIRECTORY`
+ * to prevent Time-of-Check to Time-of-Use (TOCTOU) symlink traversal attacks,
+ * ensuring the target is a genuine directory at the exact moment it is accessed.
+ *
+ * @param pathname The absolute path to the directory to be cleared.
+ * @param also_delete_dir If non-zero, attempts to delete the directory itself
+ *                        (via `rmdir`) after successfully emptying its contents.
+ * @param exclusion_predicate A pointer to a callback function evaluated against
+ *                            each item in the directory. If the predicate returns
+ *                            a non-zero value for an item, that item is skipped.
+ *                            Pass `nullptr` to delete everything.
+ * @param ignore_if_missing If `true`, the function returns `0` (success)
+ *                          silently if the target directory does not exist.
+ *
+ * @return `0` on success. On failure, returns a negative `errno` value
+ *         (e.g., `-EACCES` for permission denied, `-ENOTDIR` if the target
+ *         is not a directory or is a symlink).
+ */
+int delete_dir_contents(const char* pathname, int also_delete_dir,
                         int (*exclusion_predicate)(const char*, const int),
-                        bool ignore_if_missing)
-{
-    auto trace_name = StringPrintf("delete_dir_contents path=%s",
-                                   pathname ? pathname : "null");
+                        bool ignore_if_missing) {
+    auto trace_name = StringPrintf("delete_dir_contents path=%s", pathname ? pathname : "null");
     ScopedTrace tracer(trace_name.c_str());
 
     int res = 0;
-    DIR *d;
+    DIR* d;
 
-    d = opendir(pathname);
+    // Protect against time-of-check to time-of-use by not following symlinks and enforcing
+    // directories.
+    int fd = open(pathname, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    d = (fd >= 0) ? fdopendir(fd) : nullptr;
+
     if (d == nullptr) {
-        if (ignore_if_missing && (errno == ENOENT)) {
+        // Immediately save errno before making any other system calls that might modify it.
+        int saved_errno = errno;
+
+        if (fd >= 0) {
+            close(fd); // Since fdopendir failed, close the original fd to avoid leaking it.
+        }
+
+        if (ignore_if_missing && (saved_errno == ENOENT)) {
             return 0;
         }
-        ALOGE("Couldn't opendir %s: %s\n", pathname, strerror(errno));
-        return -errno;
+        ALOGE("Couldn't opendir %s: %s\n", pathname, strerror(saved_errno));
+        return -saved_errno;
     }
     res = _delete_dir_contents(d, exclusion_predicate);
-    closedir(d);
+    closedir(d); // This also closes the consumed fd from the original open().
+
     if (also_delete_dir) {
         if (rmdir(pathname)) {
             ALOGE("Couldn't rmdir %s: %s\n", pathname, strerror(errno));
@@ -937,9 +968,30 @@ int write_path_inode(const std::string& parent, const char* name, const char* in
 }
 
 /**
- * Read the inode of a specific child file from the given xattr on the
- * parent directory. Returns a currently valid path for that child, which
- * might have an encrypted name.
+ * @brief Resolves the path of a specific child directory by reading its inode
+ *        from the parent directory's extended attributes (xattrs).
+ *
+ * This is primarily used to quickly locate directories like "cache" or "code_cache"
+ * whose actual filesystem names might be scrambled by File-Based Encryption (FBE).
+ * By storing the original inode in an xattr on the parent, the system can scan
+ * the parent directory and find the matching child regardless of its encrypted name.
+ *
+ * @note **Security Mitigation:** This function includes protections against
+ * inode-reuse symlink attacks. While iterating through the parent directory,
+ * it explicitly ignores symbolic links (`DT_LNK`). This ensures that if the
+ * original cache directory is deleted and an attacker immediately replaces it
+ * with a malicious symlink that happens to be assigned the same recycled inode
+ * by the filesystem, this function will safely ignore it and use the fallback.
+ *
+ * @param parent The absolute path of the parent directory.
+ * @param name The plaintext name of the target child directory (e.g., "cache").
+ *             This is used to construct a fallback path if inode resolution fails.
+ * @param inode_xattr The specific extended attribute key containing the target
+ *                    inode (e.g., kXattrInodeCache).
+ *
+ * @return std::string The successfully resolved path matching the inode. If the
+ *         inode cannot be read, the directory cannot be opened, or the inode
+ *         is not found, it returns a constructed fallback path ("parent/name").
  */
 std::string read_path_inode(const std::string& parent, const char* name, const char* inode_xattr) {
     ino_t inode = 0;
@@ -962,12 +1014,20 @@ std::string read_path_inode(const std::string& parent, const char* name, const c
 
         struct dirent* ent;
         while ((ent = readdir(dir))) {
+            // Always skip the current and parent directories
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+
+            // Defense in depth: we are looking for a directory, so skip symlinks.
+            // This prevents false positives if the filesystem reuses a freed inode
+            // for a newly created malicious symlink.
+            if (ent->d_type == DT_LNK) continue;
+
             if (ent->d_ino == inode) {
                 auto resolved = StringPrintf("%s/%s", parent.c_str(), ent->d_name);
 #if DEBUG_XATTRS
                 if (resolved != fallback) {
                     LOG(DEBUG) << "Resolved path " << resolved << " for inode " << inode
-                            << " instead of " << fallback;
+                               << " instead of " << fallback;
                 }
 #endif
                 closedir(dir);

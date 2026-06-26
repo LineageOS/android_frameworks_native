@@ -3235,5 +3235,56 @@ TEST_F(ServiceTest, MoveAppDataPath_Fail_PermissionDenied_SymlinkOwner) {
     unlink(targetPath.c_str());
 }
 
+TEST_F(ServiceTest, ClearAppData_CacheSymlinkAttackBlocked) {
+    LOG(INFO) << "ClearAppData_CacheSymlinkAttackBlocked";
+    android::os::CreateAppDataResult result;
+    android::os::CreateAppDataArgs args;
+    args.packageName = "com.foo";
+    args.uuid = testUuid;
+    args.userId = kTestUserId;
+    args.appId = kTestAppId;
+    args.seInfo = "default";
+    args.flags = FLAG_STORAGE_CE;
+
+    // 1. Create app data (creates /data/local/tmp/user/0/com.foo and the cache dir)
+    ASSERT_BINDER_SUCCESS(service->createAppData(args, &result));
+
+    std::string packagePath = "user/0/com.foo";
+    std::string cachePath = packagePath + "/cache";
+    ASSERT_TRUE(exists(cachePath));
+
+    // 2. Create a target directory outside the app data to protect
+    std::string targetPath = "target_dir";
+    mkdir(targetPath, kTestAppUid, kTestAppUid, 0700);
+    int fd = create(targetPath + "/safe_file", kTestAppUid, kTestAppUid, 0600);
+    ASSERT_GE(fd, 0);
+    close(fd);
+    ASSERT_TRUE(exists(targetPath + "/safe_file"));
+
+    // Setup scope guard for cleanup
+    auto deleter = [&]() {
+        struct stat st;
+        if (lstat(get_full_path(cachePath).c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {
+            unlink(get_full_path(cachePath).c_str());
+        }
+        delete_dir_contents_and_dir(get_full_path(targetPath), true);
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // 3. Simulate app replacing its cache directory with a symlink to the target
+    ASSERT_EQ(0, rmdir(get_full_path(cachePath).c_str()));
+    ASSERT_FALSE(exists(cachePath));
+    ASSERT_EQ(0, symlink(get_full_path(targetPath).c_str(), get_full_path(cachePath).c_str()));
+    ASSERT_TRUE(exists(cachePath));
+
+    // 4. Call clearAppData. It should return success (ok()) but skip deletion.
+    ASSERT_BINDER_SUCCESS(service->clearAppData(testUuid, "com.foo", kTestUserId,
+                                                FLAG_STORAGE_CE | FLAG_CLEAR_CACHE_ONLY,
+                                                result.ceDataInode, -1));
+
+    // 5. Verify that the target file was NOT deleted
+    EXPECT_TRUE(exists(targetPath + "/safe_file"));
+}
+
 }  // namespace installd
 }  // namespace android

@@ -580,5 +580,38 @@ TEST_F(UtilsTest, GetPccProjectId) {
               get_pcc_project_id(AID_PCC_COMPONENT_PROCESS_START, PROJECT_ID_PCC_CACHE_START));
 }
 
+TEST_F(UtilsTest, TestDeleteDirContents_SymlinkBlocked) {
+    // Ensure clean state before starting
+    delete_dir_contents_and_dir("/data/local/tmp/test_dir", true /* ignore_if_missing */);
+    delete_dir_contents_and_dir("/data/local/tmp/target_dir", true /* ignore_if_missing */);
+
+    auto deleter = [&]() {
+        delete_dir_contents_and_dir("/data/local/tmp/test_dir", true /* ignore_if_missing */);
+        delete_dir_contents_and_dir("/data/local/tmp/target_dir", true /* ignore_if_missing */);
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // Create a target directory and a dummy file in it
+    ASSERT_EQ(0, mkdir("/data/local/tmp/target_dir", 0700));
+    int fd = open("/data/local/tmp/target_dir/safe_file", O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC,
+                  0600);
+    ASSERT_GE(fd, 0);
+    close(fd);
+
+    // Create the directory containing the symlink
+    ASSERT_EQ(0, mkdir("/data/local/tmp/test_dir", 0700));
+    ASSERT_EQ(0, symlink("/data/local/tmp/target_dir", "/data/local/tmp/test_dir/symlink_dir"));
+
+    // Call delete_dir_contents on the symlink. It should fail due to O_NOFOLLOW.
+    int res = delete_dir_contents("/data/local/tmp/test_dir/symlink_dir", 1, nullptr);
+
+    // It should return -ELOOP or -ENOTDIR
+    EXPECT_TRUE(res == -ELOOP || res == -ENOTDIR);
+
+    // Verify the target file was NOT deleted
+    struct stat st;
+    EXPECT_EQ(0, stat("/data/local/tmp/target_dir/safe_file", &st));
+}
+
 }  // namespace installd
 }  // namespace android
