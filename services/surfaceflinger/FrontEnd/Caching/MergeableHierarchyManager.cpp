@@ -17,6 +17,7 @@
 #include <FrontEnd/LayerHierarchy.h>
 #include <android-base/properties.h>
 #include <common/FlagManager.h>
+#include <ui/HdrRenderTypeUtils.h>
 #include "FrontEnd/Caching/MergeableHierarchy.h"
 
 #include "MergeableHierarchyManager.h"
@@ -40,6 +41,46 @@ MergeableHierarchyManager::Tunables buildTuneables() {
 MergeableHierarchyManager::MergeableHierarchyManager(
         compositionengine::CompositionEngine& compositionEngine)
       : mCompositionEngine(compositionEngine), mTunables(buildTuneables()) {}
+
+namespace {
+bool isHdrOrColorShift(const RequestedLayerState* layer) {
+    auto dataspace = layer->dataspace;
+
+    ftl::Flags<HdrMetadataOptions> hdrOptions;
+    if (layer->hdrMetadata.validTypes != 0) {
+        hdrOptions |= HdrMetadataOptions::HasHdrMetadata;
+    }
+
+    if (layer->externalTexture) {
+        std::optional<std::vector<uint8_t>> smpte2094_50;
+        if (layer->externalTexture->getBuffer()->getSmpte2094_50(&smpte2094_50) == OK &&
+            smpte2094_50) {
+            hdrOptions |= HdrMetadataOptions::HasSmpte2094_50;
+        }
+    }
+
+    std::optional<ui::PixelFormat> pixelFormat = std::nullopt;
+    if (layer->externalTexture) {
+        pixelFormat = static_cast<ui::PixelFormat>(layer->externalTexture->getPixelFormat());
+    }
+
+    const auto hdrType =
+            getHdrRenderType(dataspace, pixelFormat, layer->currentHdrSdrRatio, hdrOptions);
+    if (hdrType != HdrRenderType::SDR) {
+        return true;
+    }
+
+    if (!layer->dimmingEnabled) {
+        return true;
+    }
+
+    if ((dataspace & HAL_DATASPACE_STANDARD_MASK) == HAL_DATASPACE_STANDARD_BT601_625) {
+        return true;
+    }
+
+    return false;
+}
+} // namespace
 
 void MergeableHierarchyManager::update(const LayerHierarchy& hierarchy) {
     std::vector<HierarchyEntry> topHierarchies;
@@ -65,6 +106,7 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
     int32_t numInterestingChildren = 0;
     bool childrenContainCursor = false;
     bool childrenContainProtected = false;
+    bool childrenContainHdr = false;
     std::vector<HierarchyEntry> descendentHierarchies;
     for (auto& [childHierarchy, _] : hierarchy->mChildren) {
         auto updatePayload = update(childHierarchy, descendentHierarchies, dependentHierarchies);
@@ -78,23 +120,30 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
         if (updatePayload.containsProtected) {
             childrenContainProtected = true;
         }
+        if (updatePayload.containsHdr) {
+            childrenContainHdr = true;
+        }
 
         lastUpdateTime = std::max(lastUpdateTime, updatePayload.lastUpdateTimeIncludingChilderen);
     }
 
     bool isCursor = false;
     bool isProtected = false;
+    bool isHdr = false;
     if (hierarchy->getLayer() != nullptr) {
         lastUpdateTime = std::max(lastUpdateTime, hierarchy->getLayer()->lastUpdateTime);
         isCursor = hierarchy->getLayer()->getCompositionType() ==
                 aidl::android::hardware::graphics::composer3::Composition::CURSOR;
         isProtected = hierarchy->getLayer()->isProtected();
+        isHdr = isHdrOrColorShift(hierarchy->getLayer());
     }
 
     const bool containsCursor = childrenContainCursor || isCursor;
     const bool containsProtected = childrenContainProtected || isProtected;
+    const bool containsHdr = childrenContainHdr || isHdr;
 
-    if (lastUpdateTime > 0 && !containsCursor && !containsProtected && canAddNode(hierarchy, lastUpdateTime)) {
+    if (lastUpdateTime > 0 && !containsCursor && !containsProtected && !containsHdr &&
+        canAddNode(hierarchy, lastUpdateTime)) {
         // Don't generate equivalent hierarchies that aren't interesting.
         // So check that the root node actually has stuff to draw, or that there's multiple children
         // that also can be updated.
@@ -111,7 +160,7 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
                                         std::make_move_iterator(descendentHierarchies.end()));
 
             topHierarchies.emplace_back(HierarchyEntry{std::move(newHierarchy), true});
-            return {lastUpdateTime, true, containsCursor, containsProtected};
+            return {lastUpdateTime, true, containsCursor, containsProtected, containsHdr};
         }
     }
 
@@ -119,7 +168,7 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
                           std::make_move_iterator(descendentHierarchies.begin()),
                           std::make_move_iterator(descendentHierarchies.end()));
 
-    return {lastUpdateTime, false, containsCursor, containsProtected};
+    return {lastUpdateTime, false, containsCursor, containsProtected, containsHdr};
 }
 
 TexturePool& MergeableHierarchyManager::getTexturePool(ui::LayerStack layerStack) {
