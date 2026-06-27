@@ -45,14 +45,13 @@ public:
     inline bool isTaskPressed() const { return isButtonPressed(CursorButton::TASK); }
 
     void setSwapLeftRightButtons(bool shouldSwap);
+    std::flat_set<CursorButton> clearButtons();
 
 private:
     std::flat_set<CursorButton> mButtons;
     inline bool isButtonPressed(CursorButton button) const { return mButtons.contains(button); }
 
     bool mSwapLeftRightButtons = false;
-
-    std::flat_set<CursorButton> clearButtons();
 };
 
 } // namespace android
