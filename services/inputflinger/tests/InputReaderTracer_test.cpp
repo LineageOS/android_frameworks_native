@@ -21,6 +21,7 @@
 #include <utils/StrongPointer.h>
 
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "FakeInputTracingBackend.h"
@@ -143,6 +144,37 @@ TEST_F(InputReaderTracerTest, ImeConnectionActiveChangesAfterInitialization) {
                                                          Field(&input_trace::TracedEventMetadata::
                                                                        isImeConnectionActive,
                                                                false));
+    mTrace->verifyExpectedEventsTraced();
+}
+
+TEST_F(InputReaderTracerTest, PopulatesTargetsFromVisibleWindows) {
+    mInitialWindow.ownerUid = gui::Uid{1000};
+    gui::WindowInfo window1;
+    window1.ownerUid = gui::Uid{1001};
+    gui::WindowInfo window2;
+    window2.ownerUid = gui::Uid{1002};
+    // A non-visible window should be ignored
+    gui::WindowInfo invisibleWindow;
+    invisibleWindow.ownerUid = gui::Uid{1003};
+    invisibleWindow.inputConfig |= gui::WindowInfo::InputConfig::NOT_VISIBLE;
+    // A window with no input channel should be ignored
+    gui::WindowInfo noInputChannelWindow;
+    noInputChannelWindow.ownerUid = gui::Uid{1004};
+    noInputChannelWindow.inputConfig |= gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL;
+    mTracer->onWindowInfosChanged(
+            {{mInitialWindow, window1, window2, invisibleWindow, noInputChannelWindow},
+             /*displayInfos=*/{},
+             /*vsyncId=*/0,
+             /*timestamp=*/0});
+
+    mTracer->traceRawEvent({.when = 123});
+
+    std::set<gui::Uid> expectedTargets = {gui::Uid{1000}, gui::Uid{1001}, gui::Uid{1002}};
+
+    mTrace->expectAllRawEventsAtTimestampToMatchMetadata(123,
+                                                         Field(&input_trace::TracedEventMetadata::
+                                                                       targets,
+                                                               expectedTargets));
     mTrace->verifyExpectedEventsTraced();
 }
 

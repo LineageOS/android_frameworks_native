@@ -106,14 +106,14 @@ void TransactionCallbackInvoker::addCallbackHandle(CallbackHandle&& handle) {
                                       handle.compositorTiming, handle.refreshStartTime,
                                       handle.dequeueReadyTime);
     if (FlagManager::getInstance().fence_handling()) {
+        transactionStats.surfaceStats.emplace_back(surfaceControl, handle.acquireTimeOrFence,
+                                                   Fence::NO_FENCE, handle.transformHint,
+                                                   handle.currentMaxAcquiredBufferCount,
+                                                   handle.cornerRadii, eventStats,
+                                                   handle.previousReleaseCallbackId);
         if (handle.previousReleaseCallbackId != ReleaseCallbackId::INVALID_ID) {
-            transactionStats.surfaceStats.emplace_back(surfaceControl, handle.acquireTimeOrFence,
-                                                       Fence::NO_FENCE, handle.transformHint,
-                                                       handle.currentMaxAcquiredBufferCount,
-                                                       handle.cornerRadii, eventStats,
-                                                       handle.previousReleaseCallbackId);
             mReleaseIdToFenceMerger.try_emplace(handle.previousReleaseCallbackId,
-                                                 std::move(handle.fenceMerger));
+                                                std::move(handle.fenceMerger));
             if (handle.bufferReleaseChannel) {
                 mBufferReleases.emplace_back(std::move(handle.name),
                                              std::move(handle.bufferReleaseChannel),
@@ -124,6 +124,10 @@ void TransactionCallbackInvoker::addCallbackHandle(CallbackHandle&& handle) {
                                                      ? handle.previousBuffer
                                                      : std::weak_ptr<renderengine::ExternalTexture>());
             }
+        } else {
+            LOG_ALWAYS_FATAL_IF(handle.fenceMerger.hasFences(), "[%s] Dropping release fence. "
+                                "Valid fence found but previousReleaseCallbackId is invalid.",
+                                handle.name.c_str());
         }
     } else {
         sp<Fence> previousReleaseFence =
