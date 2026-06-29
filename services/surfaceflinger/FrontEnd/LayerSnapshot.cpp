@@ -237,7 +237,49 @@ bool LayerSnapshot::isContentOpaque() const {
 }
 
 Region LayerSnapshot::getOpaqueRegion() const {
-    return isOpaque ? Region(Rect(geomLayerBounds)) : Region();
+    if (!FlagManager::getInstance().rounded_corner_opaque_optimization()) {
+        return isOpaque ? Region(Rect(geomLayerBounds)) : Region();
+    }
+
+    if (!contentOpaque && !(roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque)) {
+        return Region();
+    }
+
+    if (color.a != 1.f) {
+        return Region();
+    }
+
+    const bool hasRounding =
+            roundedCorner.hasSfDrawnRadius() || roundedCorner.hasClientDrawnRadius();
+    if (!hasRounding) {
+        return Region(Rect(geomLayerBounds));
+    }
+
+    const Rect bounds(geomLayerBounds);
+    const gui::CornerRadii& radii = roundedCorner.hasSfDrawnRadius()
+            ? roundedCorner.sfDrawnRadii
+            : roundedCorner.clientDrawnRadii;
+
+    const float maxRadiusX =
+            std::max({radii.topLeft.x, radii.topRight.x, radii.bottomLeft.x, radii.bottomRight.x});
+    const float maxRadiusY =
+            std::max({radii.topLeft.y, radii.topRight.y, radii.bottomLeft.y, radii.bottomRight.y});
+
+    const int32_t rX = static_cast<int32_t>(std::ceil(maxRadiusX));
+    const int32_t rY = static_cast<int32_t>(std::ceil(maxRadiusY));
+
+    if (2 * rX < bounds.getWidth() && 2 * rY < bounds.getHeight()) {
+        Rect innerRect = bounds;
+        innerRect.inset(rX, 0, rX, 0);
+        Region opaqueRegion(innerRect);
+
+        innerRect = bounds;
+        innerRect.inset(0, rY, 0, rY);
+        opaqueRegion.orSelf(innerRect);
+        return opaqueRegion;
+    }
+
+    return Region();
 }
 
 bool LayerSnapshot::isHiddenByPolicy() const {

@@ -277,6 +277,10 @@ public:
 
     void showLayer(uint32_t id) { setFlags(id, layer_state_t::eLayerHidden, 0); }
 
+    void setOpaque(uint32_t id, bool opaque) {
+        setFlags(id, layer_state_t::eLayerOpaque, opaque ? layer_state_t::eLayerOpaque : 0);
+    }
+
     void setColor(uint32_t id, half3 rgb = half3(1._hf, 1._hf, 1._hf)) {
         std::vector<QueuedTransactionState> transactions;
         transactions.emplace_back();
@@ -500,6 +504,15 @@ public:
                   std::make_shared<renderengine::mock::
                                            FakeExternalTexture>(1U /*width*/, 1U /*height*/,
                                                                 sBufferId++,
+                                                                HAL_PIXEL_FORMAT_RGBA_8888,
+                                                                GRALLOC_USAGE_PROTECTED /*usage*/));
+    }
+
+    void setBuffer(uint32_t id, uint32_t width, uint32_t height) {
+        static uint64_t sBufferId = 1;
+        setBuffer(id,
+                  std::make_shared<renderengine::mock::
+                                           FakeExternalTexture>(width, height, sBufferId++,
                                                                 HAL_PIXEL_FORMAT_RGBA_8888,
                                                                 GRALLOC_USAGE_PROTECTED /*usage*/));
     }
