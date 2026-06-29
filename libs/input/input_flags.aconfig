@@ -241,3 +241,10 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 }
+
+flag {
+  name: "swap_volume_keys"
+  namespace: "input"
+  description: "Enables swapping volume keys based on orientation."
+  bug: "500186640"
+}

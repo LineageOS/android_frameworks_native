@@ -51,8 +51,10 @@ public:
      * event - for pollfd
      *
      * Return:
-     *   true - time to read!
-     *   false - trigger happened
+     *   OK            - time to read!
+     *   DEAD_OBJECT   - trigger happened or POLLHUP
+     *   -errno        - poll() failed with errno
+     *   UNKNOWN_ERROR - unexpected revents from poll
      */
     [[nodiscard]] status_t triggerablePoll(const android::RpcTransportFd& transportFd,
                                            int16_t event);
