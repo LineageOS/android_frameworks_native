@@ -39,9 +39,11 @@ enum TraverseBuffersReturnValues {
 enum class LatchedFenceState {
     Unset,
     LatchedSignaled,           // The fence state was signaled when latched
-    LatchedUnsignaled,         // The fence state was unsignaled when latched (latched unsignaled)
+    LatchedUnsignaled,         // The fence state was unsignaled when latched
     DelayLatchFenceUnsignaled, // The fence was unsignaled which caused a delay in latching the
                                // buffer (latched signaled)
+    DelayLatchFenceLatchedUnsignaled, // The fence was unsignaled which caused a delay, and was
+                                      // eventually latched unsignaled
 };
 
 // Extends the client side composer state by resolving buffer.

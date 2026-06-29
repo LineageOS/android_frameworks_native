@@ -4646,19 +4646,37 @@ TEST_F(FrameTimelineTest, latchUnsignaledMetrics) {
     surfaceFrame2->setAcquireFenceTime(toNs(15ms));
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
 
+    // SurfaceFrame 4: Delayed, and eventually latched unsignaled, no jank
+    int64_t surfaceFrameToken4 =
+            mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(30ms)});
+    FrameTimelineInfo ftInfo4;
+    ftInfo4.vsyncId = surfaceFrameToken4;
+    auto surfaceFrame4 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo4, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdTwo, sLayerNameTwo, sLayerNameTwo,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority,
+                                                       LatchedFenceState::
+                                                               DelayLatchFenceLatchedUnsignaled,
+                                                       gui::Pid::INVALID);
+    surfaceFrame4->setAcquireFenceTime(toNs(25ms));
+    surfaceFrame4->setPresentState(SurfaceFrame::PresentState::Presented);
+
     mFrameTimeline->setSfWakeUp(sfToken1, toNs(22ms), refreshRate, refreshRate);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
     mFrameTimeline->addSurfaceFrame(surfaceFrame2);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame4);
 
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     presentFence1->signalForTest(toNs(30ms));
     mFrameTimeline->setSfPresent(toNs(26ms), presentFence1);
 
     auto displayFrame = getDisplayFrame(0);
-    EXPECT_EQ(displayFrame->getLatchedUnsignaledCount(), 1u);
+    EXPECT_EQ(displayFrame->getLatchedUnsignaledCount(), 2u);
     // surfaceFrame1: LatchedUnsignaled (Yes)
     // surfaceFrame2: 30 - 15 = 15 >= 11 (Yes)
-    EXPECT_EQ(displayFrame->getAddressableUnsignaledLatchCount(), 2u);
+    // surfaceFrame4: DelayLatchFenceLatchedUnsignaled (Yes)
+    EXPECT_EQ(displayFrame->getAddressableUnsignaledLatchCount(), 3u);
 
     // Case 2: Latched unsignaled, but janky
     int64_t surfaceFrameToken3 =

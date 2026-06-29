@@ -285,6 +285,7 @@ public:
     nsecs_t getDropTime() const;
     bool getIsBuffer() const;
     LatchedFenceState getLatchedFenceState() const { return mLatchedFenceState; }
+    bool isLatchedUnsignaled() const;
 
     void setPreviousSurfaceFrame(const std::weak_ptr<SurfaceFrame>&);
 

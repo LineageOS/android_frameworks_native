@@ -1,3 +1,4 @@
+
 /*
  * Copyright 2020 The Android Open Source Project
  *
@@ -250,6 +251,7 @@ FrameTimelineEvent::ActualSurfaceFrameStart::LatchedFenceState toProto(
         case LatchedFenceState::LatchedUnsignaled:
             return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_UNSIGNALED;
         case LatchedFenceState::DelayLatchFenceUnsignaled:
+        case LatchedFenceState::DelayLatchFenceLatchedUnsignaled:
             return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_DELAYED_LATCH_UNSIGNALED;
         case LatchedFenceState::Unset:
             return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_UNKNOWN;
@@ -705,6 +707,12 @@ void SurfaceFrame::promoteToBuffer() {
 bool SurfaceFrame::getIsBuffer() const {
     std::scoped_lock lock(mMutex);
     return mIsBuffer;
+}
+
+bool SurfaceFrame::isLatchedUnsignaled() const {
+    std::scoped_lock lock(mMutex);
+    return mLatchedFenceState == LatchedFenceState::LatchedUnsignaled ||
+            mLatchedFenceState == LatchedFenceState::DelayLatchFenceLatchedUnsignaled;
 }
 
 template <typename Period>
@@ -1912,8 +1920,7 @@ void FrameTimeline::DisplayFrame::onPresent(nsecs_t signalTime,
     for (auto& surfaceFrame : mSurfaceFrames) {
         surfaceFrame->onPresent(signalTime, mJankType.legacy(), mJankType.value(), mRefreshRate,
                                 mRenderRate, deadlineDelta, displayPresentJitter, mDisplayState);
-        if (surfaceFrame->getLatchedFenceState() == LatchedFenceState::LatchedUnsignaled &&
-            mJankType.value() == JankType::None) {
+        if (surfaceFrame->isLatchedUnsignaled() && mJankType.value() == JankType::None) {
             mLatchedUnsignaledCount++;
             mAddressableUnsignaledLatchCount++;
         } else if (surfaceFrame->getLatchedFenceState() ==
