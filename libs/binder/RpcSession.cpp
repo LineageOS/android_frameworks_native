@@ -845,14 +845,14 @@ sp<RpcSession::RpcConnection> RpcSession::assignIncomingConnectionToThisThread(
         return nullptr;
     }
 
-    sp<RpcConnection> session = sp<RpcConnection>::make();
-    session->rpcTransport = std::move(rpcTransport);
-    session->exclusiveTid = binder::os::GetThreadId();
+    sp<RpcConnection> connection = sp<RpcConnection>::make();
+    connection->rpcTransport = std::move(rpcTransport);
+    connection->exclusiveTid = binder::os::GetThreadId();
 
-    mConnections.mIncoming.push_back(session);
+    mConnections.mIncoming.push_back(connection);
     mConnections.mMaxIncoming = mConnections.mIncoming.size();
 
-    return session;
+    return connection;
 }
 
 bool RpcSession::removeIncomingConnection(const sp<RpcConnection>& connection) {
