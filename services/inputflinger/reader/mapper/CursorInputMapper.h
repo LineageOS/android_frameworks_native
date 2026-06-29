@@ -141,18 +141,19 @@ private:
     void configureOnChangeMouseSettings(const InputReaderConfiguration& config);
 
     [[nodiscard]] std::list<NotifyArgs> sync(nsecs_t when, nsecs_t readTime);
-    [[nodiscard]] std::list<NotifyArgs> produceButtonEvents(nsecs_t when, nsecs_t readTime,
-                                                            ftl::Flags<PolicyFlag> policyFlags,
-                                                            int32_t lastButtonState,
-                                                            int32_t currentButtonState,
-                                                            nsecs_t downTime, bool isCancellation,
-                                                            bool synthesizeKeyUps);
+    [[nodiscard]] std::list<NotifyArgs> produceButtonEvents(
+            nsecs_t when, nsecs_t readTime, ui::LogicalDisplayId displayId,
+            ftl::Flags<PolicyFlag> policyFlags, int32_t lastButtonState, int32_t currentButtonState,
+            nsecs_t downTime, bool isCancellation, bool synthesizeKeyUps);
 
-    NotifyMotionArgs makeMotionArgs(nsecs_t when, nsecs_t readTime,
+    NotifyMotionArgs makeMotionArgs(nsecs_t when, nsecs_t readTime, ui::LogicalDisplayId displayId,
                                     ftl::Flags<PolicyFlag> policyFlags, int32_t action,
                                     int32_t actionButton, int32_t metaState, int32_t buttonState,
                                     const PointerCoords& pointerCoords, nsecs_t downTime,
-                                    ftl::Flags<MotionFlag> flags = {});
+                                    ftl::Flags<MotionFlag> flags);
+
+    [[nodiscard]] std::list<NotifyArgs> reset(nsecs_t when,
+                                              std::optional<ui::LogicalDisplayId> displayId);
 
     static Parameters computeParameters(const InputDeviceContext& deviceContext);
 };
