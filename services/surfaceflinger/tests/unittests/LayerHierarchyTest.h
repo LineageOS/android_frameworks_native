@@ -33,7 +33,8 @@ namespace android::surfaceflinger::frontend {
 
 class LayerHierarchyTestBase : public testing::Test, public LayerLifecycleManagerHelper {
 protected:
-    LayerHierarchyTestBase() : LayerLifecycleManagerHelper(mLifecycleManager) {
+    LayerHierarchyTestBase(uint32_t rootFlags = 0)
+          : LayerLifecycleManagerHelper(mLifecycleManager) {
         // tree with 3 levels of children
         // ROOT
         // ├── 1
@@ -46,7 +47,7 @@ protected:
         // │   └── 13
         // └── 2
 
-        createRootLayer(1);
+        createRootLayer(1, rootFlags);
         createRootLayer(2);
         createLayer(11, 1);
         createLayer(12, 1);
@@ -98,7 +99,7 @@ protected:
 
 class LayerSnapshotTestBase : public LayerHierarchyTestBase {
 protected:
-    LayerSnapshotTestBase() : LayerHierarchyTestBase() {}
+    LayerSnapshotTestBase(uint32_t rootFlags = 0) : LayerHierarchyTestBase(rootFlags) {}
 
     void update(LayerSnapshotBuilder& snapshotBuilder) {
         mHierarchyBuilder.update(mLifecycleManager);

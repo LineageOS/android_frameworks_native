@@ -1370,6 +1370,8 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
             (snapshot.agtm.has_value() && FlagManager::getInstance().force_agtm_without_luts());
 
     snapshot.contentOpaque = snapshot.isContentOpaque();
+    snapshot.inputInfo.contentOpaque = snapshot.contentOpaque ||
+            (snapshot.roundedCorner.hasClientDrawnRadius() && snapshot.roundedCorner.wouldBeOpaque);
     snapshot.isOpaque = snapshot.contentOpaque &&
             !(snapshot.roundedCorner.hasSfDrawnRadius() ||
               snapshot.roundedCorner.hasClientDrawnRadius()) &&
@@ -1545,6 +1547,8 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     }
 
     snapshot.inputInfo.alpha = snapshot.color.a;
+    snapshot.inputInfo.contentOpaque = snapshot.contentOpaque ||
+            (snapshot.roundedCorner.hasClientDrawnRadius() && snapshot.roundedCorner.wouldBeOpaque);
 
     handleDropInputMode(snapshot, parentSnapshot);
 

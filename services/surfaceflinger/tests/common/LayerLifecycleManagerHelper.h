@@ -109,11 +109,12 @@ public:
         return transactions;
     }
 
-    void createRootLayer(uint32_t id) {
+    void createRootLayer(uint32_t id, uint32_t flags = 0) {
         std::vector<std::unique_ptr<RequestedLayerState>> layers;
-        layers.emplace_back(std::make_unique<RequestedLayerState>(
-                createArgs(/*id=*/id, /*canBeRoot=*/true, /*parent=*/UNASSIGNED_LAYER_ID,
-                           /*mirror=*/UNASSIGNED_LAYER_ID)));
+        auto args = createArgs(/*id=*/id, /*canBeRoot=*/true, /*parent=*/UNASSIGNED_LAYER_ID,
+                               /*mirror=*/UNASSIGNED_LAYER_ID);
+        args.flags |= flags;
+        layers.emplace_back(std::make_unique<RequestedLayerState>(args));
         mLifecycleManager.addLayers(std::move(layers));
     }
 
