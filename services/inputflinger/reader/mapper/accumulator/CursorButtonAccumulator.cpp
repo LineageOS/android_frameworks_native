@@ -16,6 +16,8 @@
 
 #include "CursorButtonAccumulator.h"
 
+#include <ftl/enum.h>
+#include <optional>
 #include "EventHub.h"
 #include "InputDevice.h"
 
@@ -26,25 +28,22 @@ CursorButtonAccumulator::CursorButtonAccumulator() {
 }
 
 void CursorButtonAccumulator::reset(const InputDeviceContext& deviceContext) {
-    mBtnLeft = deviceContext.isKeyPressed(BTN_LEFT);
-    mBtnRight = deviceContext.isKeyPressed(BTN_RIGHT);
-    mBtnMiddle = deviceContext.isKeyPressed(BTN_MIDDLE);
-    mBtnBack = deviceContext.isKeyPressed(BTN_BACK);
-    mBtnSide = deviceContext.isKeyPressed(BTN_SIDE);
-    mBtnForward = deviceContext.isKeyPressed(BTN_FORWARD);
-    mBtnExtra = deviceContext.isKeyPressed(BTN_EXTRA);
-    mBtnTask = deviceContext.isKeyPressed(BTN_TASK);
+    mButtons.clear();
+    for (CursorButton button : ftl::enum_range<CursorButton>()) {
+        // Double-check that this specific integer actually has a mapped enum name
+        // (This protects us if the enum ever has gaps in the future)
+        if (ftl::enum_name(button).has_value()) {
+            if (deviceContext.isKeyPressed(ftl::to_underlying(button))) {
+                mButtons.insert(button);
+            }
+        }
+    }
 }
 
-void CursorButtonAccumulator::clearButtons() {
-    mBtnLeft = 0;
-    mBtnRight = 0;
-    mBtnMiddle = 0;
-    mBtnBack = 0;
-    mBtnSide = 0;
-    mBtnForward = 0;
-    mBtnExtra = 0;
-    mBtnTask = 0;
+std::flat_set<CursorButton> CursorButtonAccumulator::clearButtons() {
+    std::flat_set<CursorButton> cleared = std::move(mButtons);
+    mButtons.clear();
+    return cleared;
 }
 
 void CursorButtonAccumulator::setSwapLeftRightButtons(bool shouldSwap) {
@@ -53,61 +52,44 @@ void CursorButtonAccumulator::setSwapLeftRightButtons(bool shouldSwap) {
 
 void CursorButtonAccumulator::process(const RawEvent& rawEvent) {
     if (rawEvent.type == EV_KEY) {
-        switch (rawEvent.code) {
-            case BTN_LEFT:
-                mBtnLeft = rawEvent.value;
-                break;
-            case BTN_RIGHT:
-                mBtnRight = rawEvent.value;
-                break;
-            case BTN_MIDDLE:
-                mBtnMiddle = rawEvent.value;
-                break;
-            case BTN_BACK:
-                mBtnBack = rawEvent.value;
-                break;
-            case BTN_SIDE:
-                mBtnSide = rawEvent.value;
-                break;
-            case BTN_FORWARD:
-                mBtnForward = rawEvent.value;
-                break;
-            case BTN_EXTRA:
-                mBtnExtra = rawEvent.value;
-                break;
-            case BTN_TASK:
-                mBtnTask = rawEvent.value;
-                break;
+        CursorButton button = static_cast<CursorButton>(rawEvent.code);
+        if (ftl::enum_name(button).has_value()) {
+            // This is a valid mouse button
+            if (rawEvent.value) {
+                mButtons.insert(button);
+            } else {
+                mButtons.erase(button);
+            }
         }
     }
 }
 
 uint32_t CursorButtonAccumulator::getButtonState() const {
     uint32_t result = 0;
-    if (mBtnLeft) {
+    if (isLeftPressed()) {
         result |= mSwapLeftRightButtons ? AMOTION_EVENT_BUTTON_SECONDARY
                                         : AMOTION_EVENT_BUTTON_PRIMARY;
     }
-    if (mBtnRight) {
+    if (isRightPressed()) {
         result |= mSwapLeftRightButtons ? AMOTION_EVENT_BUTTON_PRIMARY
                                         : AMOTION_EVENT_BUTTON_SECONDARY;
     }
-    if (mBtnMiddle) {
+    if (isMiddlePressed()) {
         result |= AMOTION_EVENT_BUTTON_TERTIARY;
     }
-    if (mBtnBack) {
+    if (isBackPressed()) {
         result |= AMOTION_EVENT_BUTTON_BACK;
     }
-    if (mBtnSide) {
+    if (isSidePressed()) {
         result |= AMOTION_EVENT_BUTTON_SIDE;
     }
-    if (mBtnForward) {
+    if (isForwardPressed()) {
         result |= AMOTION_EVENT_BUTTON_FORWARD;
     }
-    if (mBtnExtra) {
+    if (isExtraPressed()) {
         result |= AMOTION_EVENT_BUTTON_EXTRA;
     }
-    if (mBtnTask) {
+    if (isTaskPressed()) {
         result |= AMOTION_EVENT_BUTTON_TASK;
     }
     return result;

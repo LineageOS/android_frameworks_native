@@ -16,7 +16,9 @@
 
 #pragma once
 
+#include <input/Input.h>
 #include <stdint.h>
+#include <flat_set>
 
 namespace android {
 
@@ -32,30 +34,25 @@ public:
     void process(const RawEvent& rawEvent);
 
     uint32_t getButtonState() const;
-    inline bool isLeftPressed() const { return mBtnLeft; }
-    inline bool isRightPressed() const { return mBtnRight; }
-    inline bool isMiddlePressed() const { return mBtnMiddle; }
-    inline bool isBackPressed() const { return mBtnBack; }
-    inline bool isSidePressed() const { return mBtnSide; }
-    inline bool isForwardPressed() const { return mBtnForward; }
-    inline bool isExtraPressed() const { return mBtnExtra; }
-    inline bool isTaskPressed() const { return mBtnTask; }
+
+    inline bool isLeftPressed() const { return isButtonPressed(CursorButton::LEFT); }
+    inline bool isRightPressed() const { return isButtonPressed(CursorButton::RIGHT); }
+    inline bool isMiddlePressed() const { return isButtonPressed(CursorButton::MIDDLE); }
+    inline bool isBackPressed() const { return isButtonPressed(CursorButton::BACK); }
+    inline bool isSidePressed() const { return isButtonPressed(CursorButton::SIDE); }
+    inline bool isForwardPressed() const { return isButtonPressed(CursorButton::FORWARD); }
+    inline bool isExtraPressed() const { return isButtonPressed(CursorButton::EXTRA); }
+    inline bool isTaskPressed() const { return isButtonPressed(CursorButton::TASK); }
 
     void setSwapLeftRightButtons(bool shouldSwap);
 
 private:
-    bool mBtnLeft;
-    bool mBtnRight;
-    bool mBtnMiddle;
-    bool mBtnBack;
-    bool mBtnSide;
-    bool mBtnForward;
-    bool mBtnExtra;
-    bool mBtnTask;
+    std::flat_set<CursorButton> mButtons;
+    inline bool isButtonPressed(CursorButton button) const { return mButtons.contains(button); }
 
     bool mSwapLeftRightButtons = false;
 
-    void clearButtons();
+    std::flat_set<CursorButton> clearButtons();
 };
 
 } // namespace android
