@@ -41,13 +41,9 @@ cc_test {
         "libgtest",
     ],
 
-    include_dirs: [
-        "frameworks/native/opengl/libs",
-        "frameworks/native/opengl/libs/EGL",
-    ],
-
     header_libs: [
         "bionic_libc_platform_headers",
+        "libEGL_internal_headers",
         "libsurfaceflinger_headers",
     ],
 }
