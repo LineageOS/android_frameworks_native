@@ -19,6 +19,7 @@
 
 #include <stdint.h>
 #include <sys/cdefs.h>
+#include <android/looper.h>
 
 #if !defined(__INTRODUCED_IN)
 #define __INTRODUCED_IN(__api_level) /* nothing */
@@ -115,6 +116,149 @@ int AMemoryBudgetManager_getPackageMemoryEventsFd(void) __INTRODUCED_IN(38);
  *         underlying file is unavailable or any error that open(2) can return.
  */
 int AMemoryBudgetManager_getProcessMemoryEventsFd(void) __INTRODUCED_IN(38);
+
+/**
+ * Bitmask definitions for targeted memory.events monitoring scopes.
+ *
+ * See AMemoryBudgetManagerWatcher_onEventsCallback and AMemoryBudgetManagerWatcher_create
+ *
+ * Introduced in API 38.
+ */
+typedef enum __attribute__((flag_enum)) AMemoryBudgetWatcherEventMask : int32_t {
+    /** Monitor memory.events bound to the entire application package UID. */
+    AMEMORY_BUDGET_MANAGER_EVENT_PACKAGE = 1 << 0,
+    /** Monitor memory.events bound strictly to the calling process PID. */
+    AMEMORY_BUDGET_MANAGER_EVENT_PROCESS = 1 << 1
+} AMemoryBudgetWatcherEventMask;
+
+/**
+ * Container for parsed cgroup v2 memory.events.
+ *
+ * Introduced in API 38.
+ */
+typedef struct AMemoryBudgetEvent {
+    /**
+     * The number of times reclaim was triggered for the cgroup when usage
+     * was below the 'low' boundary.
+     */
+    int64_t low;
+    /**
+     * The number of times processes in the cgroup were throttled and forced
+     * to perform direct reclaim because the 'high' boundary was exceeded.
+     */
+    int64_t high;
+    /**
+     * The number of times the cgroup's memory usage reached the 'max' boundary,
+     * triggering direct reclaim.
+     */
+    int64_t max;
+    /**
+     * The number of times memory allocation was about to fail because the cgroup
+     * reached its limit.
+     */
+    int64_t oom;
+    /**
+     * The number of processes in this cgroup or its subtree killed by the OOM killer.
+     */
+    int64_t oom_kill;
+    /**
+     * The number of times the entire cgroup was terminated collectively by the
+     * OOM group killer.
+     */
+    int64_t oom_group_kill;
+} AMemoryBudgetEvent;
+
+/**
+ * Opaque handle representing an active memory event watching loop.
+ *
+ * Introduced in API 38.
+ */
+typedef struct AMemoryBudgetWatcher AMemoryBudgetWatcher;
+
+/**
+ *  User callback triggered upon encountering memory budget
+ *  pressures. See AMemoryBudgetWatcher_create.
+ *
+ * @param event_mask Bitmask indicating which cgroup boundaries breached
+ *                   (Package vs Process). Only one of AMEMORY_BUDGET_MANAGER_EVENT_PACKAGE
+ *                   or AMEMORY_BUDGET_MANAGER_EVENT_PROCESS will be set per callback
+ *                   invocation.
+ * @param events Pointer to parsed, immutable snapshot capturing event sequence
+ *               counters. Pointer is only valid for the duration of the callback.
+ * @param userdata Optional context pointer provided by the user during
+ *                 initialization.
+ *
+ * Introduced in API 38.
+ */
+typedef void (*AMemoryBudgetWatcher_onEventsCallback)(
+    int32_t event_mask,
+    const AMemoryBudgetEvent* _Nonnull event,
+    void* _Nullable userdata
+);
+
+/**
+ * Helper function to monitor memory.events. The user callback will be called
+ * at most once every debounce_millis MS. When done monitoring events, the user
+ * should call AMemoryBudgetWatcher_destroy.
+ *
+ * @param looper The looper which we will use to monitor memory.events.
+ * @param event_mask Combined mask of flags from AMemoryBudgetManagerWatcherEventMask.
+ * @param debounce_millis Minimum time window in milliseconds separating adjacent
+ *                        callback triggers. Events from different FDs are debounced
+ *                        separately. For example, if both package and process memory
+ *                        events are requested, you may receive callbacks for each of
+ *                        those events within debounce_millis but you will never
+ *                        receive a callback for the same memory event within
+ *                        debounce_millis.
+ * @param callback The executable function target to run on budget breaches.
+ * @param userdata User-supplied pointer passed back cleanly into the execution
+ *                 context.
+ * @return A configured context watcher instance handle, or NULL if initialization
+ *         fails.
+ *
+ * Introduced in API 38.
+ */
+AMemoryBudgetWatcher* _Nullable AMemoryBudgetWatcher_create(
+    ALooper* _Nonnull looper,
+    int32_t event_mask,
+    uint32_t debounce_millis,
+    AMemoryBudgetWatcher_onEventsCallback _Nonnull callback,
+    void* _Nullable userdata
+) __INTRODUCED_IN(38);
+
+/**
+ * Halts monitoring memory.events and reclaims allocated system structures.
+ *
+ * @param watcher Non-null tracker handle returned from an earlier call to
+ *                AMemoryBudgetWatcher_create.
+ *
+ * Introduced in API 38.
+ */
+void AMemoryBudgetWatcher_destroy(
+    AMemoryBudgetWatcher* _Nonnull watcher
+) __INTRODUCED_IN(38);
+
+/**
+ * Parses the contents of a memory.events file descriptor into AMemoryBudgetEvent
+ * structure.
+ *
+ * This function handles low-level processing for advanced engines integrated into custom
+ * memory.events monitoring architectures. It is not required if using
+ * AMemoryBudgetWatcher_create
+ *
+ * @param fd Open, readable native file descriptor bound to a cgroup v2
+ *           memory.events target.
+ * @param out_event Output struct filled with parsed sequence variables upon
+ *                  success.
+ * @return 0 on success, -EINVAL in case of an error parsing the fd contents, or a negative error
+ *         code mirroring standard Linux errno which can come from read(2).
+ *
+ * Introduced in API 38.
+ */
+int AMemoryBudgetEvent_parseEvents(
+    int fd,
+    AMemoryBudgetEvent* _Nonnull out_event
+) __INTRODUCED_IN(38);
 
 __END_DECLS
 
