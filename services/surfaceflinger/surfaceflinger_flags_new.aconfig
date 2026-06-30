@@ -353,7 +353,7 @@ flag {
   name: "main_thread_idle_timer"
   namespace: "core_graphics"
   description: "Consolidate the idle detection logic into the SurfaceFlinger main thread's event loop."
-  bug: "392095906"
+  bug: "498049795"
 } # main_thread_idle_timer
 
 flag {
