@@ -206,6 +206,9 @@ struct WindowInfo : public Parcelable {
     // The real size of the content, excluding any crop. If no buffer is rendered, this is 0,0
     ui::Size contentSize = ui::Size(0, 0);
 
+    // True if the window content is opaque.
+    bool contentOpaque = false;
+
     /*
      * SurfaceFlinger consumes this value to shrink the computed frame. This is
      * different from shrinking the touchable region in that it DOES shift the coordinate
