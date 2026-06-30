@@ -19,7 +19,7 @@
 namespace android {
 
 namespace {
-DirtyMask* g_current = nullptr;
+thread_local DirtyMask* g_current = nullptr;
 }
 
 void mark(TrackedField bit) {
