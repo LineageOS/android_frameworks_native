@@ -285,6 +285,7 @@ public:
     nsecs_t getDropTime() const;
     bool getIsBuffer() const;
     LatchedFenceState getLatchedFenceState() const { return mLatchedFenceState; }
+    bool isLatchedUnsignaled() const;
 
     void setPreviousSurfaceFrame(const std::weak_ptr<SurfaceFrame>&);
 
@@ -376,6 +377,8 @@ private:
                                        nsecs_t displayPresentJitter,
                                        const FrameTimelineDisplayState& displayState,
                                        bool allowTimelineIdJankReporting) REQUIRES(mMutex);
+
+    static constexpr float kJankSeverityScoreCutOff = 0.1f;
 
     struct Token {
         int64_t value = FrameTimelineInfo::INVALID_VSYNC_ID;

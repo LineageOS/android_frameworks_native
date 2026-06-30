@@ -4646,19 +4646,37 @@ TEST_F(FrameTimelineTest, latchUnsignaledMetrics) {
     surfaceFrame2->setAcquireFenceTime(toNs(15ms));
     surfaceFrame2->setPresentState(SurfaceFrame::PresentState::Presented);
 
+    // SurfaceFrame 4: Delayed, and eventually latched unsignaled, no jank
+    int64_t surfaceFrameToken4 =
+            mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(30ms)});
+    FrameTimelineInfo ftInfo4;
+    ftInfo4.vsyncId = surfaceFrameToken4;
+    auto surfaceFrame4 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo4, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdTwo, sLayerNameTwo, sLayerNameTwo,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority,
+                                                       LatchedFenceState::
+                                                               DelayLatchFenceLatchedUnsignaled,
+                                                       gui::Pid::INVALID);
+    surfaceFrame4->setAcquireFenceTime(toNs(25ms));
+    surfaceFrame4->setPresentState(SurfaceFrame::PresentState::Presented);
+
     mFrameTimeline->setSfWakeUp(sfToken1, toNs(22ms), refreshRate, refreshRate);
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
     mFrameTimeline->addSurfaceFrame(surfaceFrame2);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame4);
 
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     presentFence1->signalForTest(toNs(30ms));
     mFrameTimeline->setSfPresent(toNs(26ms), presentFence1);
 
     auto displayFrame = getDisplayFrame(0);
-    EXPECT_EQ(displayFrame->getLatchedUnsignaledCount(), 1u);
+    EXPECT_EQ(displayFrame->getLatchedUnsignaledCount(), 2u);
     // surfaceFrame1: LatchedUnsignaled (Yes)
     // surfaceFrame2: 30 - 15 = 15 >= 11 (Yes)
-    EXPECT_EQ(displayFrame->getAddressableUnsignaledLatchCount(), 2u);
+    // surfaceFrame4: DelayLatchFenceLatchedUnsignaled (Yes)
+    EXPECT_EQ(displayFrame->getAddressableUnsignaledLatchCount(), 3u);
 
     // Case 2: Latched unsignaled, but janky
     int64_t surfaceFrameToken3 =
@@ -5424,6 +5442,159 @@ TEST_F(FrameTimelineTest, jankDataPresentTimes_invalidFence) {
     ASSERT_EQ(jankData.size(), 1u);
     EXPECT_EQ(jankData[0].desiredPresentTimeNs, 65);
     EXPECT_EQ(jankData[0].presentTimeNs, gui::JankData::PRESENTATION_TIME_UNKNOWN);
+}
+
+
+TEST_F(FrameTimelineTest, jankSeverityCutOff_minorJank_demotesToNonAnimating) {
+    // 60Hz refresh rate (16.66ms period)
+    Fps refreshRate = Fps::fromPeriodNsecs(toNs(16666us));
+
+    // Add First Frame manually with animationTime
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceToken1 = mTokenManager->generateTokenForPredictions(
+            {toNs(10ms) - toNs(16ms) - toNs(666us), toNs(20ms) - toNs(16ms) - toNs(666us),
+             toNs(30ms) - toNs(16ms) - toNs(666us)});
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions(
+            {toNs(22ms) - toNs(16ms) - toNs(666us), toNs(26ms) - toNs(16ms) - toNs(666us),
+             toNs(30ms) - toNs(16ms) - toNs(666us)});
+    FrameTimelineInfo ftInfo1;
+    ftInfo1.vsyncId = surfaceToken1;
+    ftInfo1.animationTime = toNs(30ms) - toNs(16ms) - toNs(666us); // 13.33ms
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    mFrameTimeline->setSfWakeUp(sfToken1, toNs(22ms) - toNs(16ms) - toNs(666us), refreshRate,
+                                refreshRate);
+    surfaceFrame1->setAcquireFenceTime(toNs(20ms) - toNs(16ms) - toNs(666us));
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(toNs(30ms) - toNs(16ms) - toNs(666us));
+    mFrameTimeline->setSfPresent(toNs(26ms) - toNs(16ms) - toNs(666us), presentFence1);
+
+    EXPECT_CALL(*mTimeStats, incrementJankyFrames(_)).Times(AtLeast(0));
+
+    auto presentFence = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    // Frame 2 expected present: 30,000,000 ns (30ms).
+    // Expected present delta = 30ms - 13.33ms = 16.66ms >= 1ms.
+
+    int64_t surfaceToken =
+            mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(30ms)});
+    int64_t sfToken =
+            mTokenManager->generateTokenForPredictions({toNs(22ms), toNs(26ms), toNs(30ms)});
+
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceToken;
+    // Use a very negative jitter to force a low severity score (< 0.1) for a janky frame
+    ftInfo.vsyncResyncedJitterNanos = -toNs(1000ms); // -1s
+    ftInfo.animationTime = toNs(30ms);               // Make animationTimeValid true
+
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+
+    mFrameTimeline->setSfWakeUp(sfToken, toNs(22ms), refreshRate, refreshRate);
+    surfaceFrame->setAcquireFenceTime(toNs(20ms));
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+
+    // Actual present: 36,000,000 ns (36ms).
+    // Delay = 6.0ms. This is > 0.3 * 16.66ms (5ms), so it is NOT smooth (janky).
+    // Score should be ~0.0938 < 0.1 due to negative jitter.
+    presentFence->signalForTest(toNs(36ms));
+    mFrameTimeline->setSfPresent(toNs(26ms), presentFence);
+
+    addEmptyDisplayFrame(toNs(36ms) + toNs(100ms));
+
+    // Should be demoted to NonAnimating because of low severity score
+    ASSERT_NE(surfaceFrame->getJankType(), std::nullopt);
+    EXPECT_EQ(*surfaceFrame->getJankType(), JankType::NonAnimating);
+
+    // Severity score should still be available and correct (non-zero)
+    ASSERT_TRUE(surfaceFrame->getJankSeverityScore().has_value());
+    EXPECT_NEAR(*surfaceFrame->getJankSeverityScore(), 0.0938f, 0.001f);
+}
+
+TEST_F(FrameTimelineTest, jankSeverityCutOff_severeJank_retainsOriginalJankType) {
+    // 60Hz refresh rate (16.66ms period)
+    Fps refreshRate = Fps::fromPeriodNsecs(toNs(16666us));
+
+    // Add First Frame manually with animationTime
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceToken1 = mTokenManager->generateTokenForPredictions(
+            {toNs(10ms) - toNs(16ms) - toNs(666us), toNs(20ms) - toNs(16ms) - toNs(666us),
+             toNs(30ms) - toNs(16ms) - toNs(666us)});
+    int64_t sfToken1 = mTokenManager->generateTokenForPredictions(
+            {toNs(22ms) - toNs(16ms) - toNs(666us), toNs(26ms) - toNs(16ms) - toNs(666us),
+             toNs(30ms) - toNs(16ms) - toNs(666us)});
+    FrameTimelineInfo ftInfo1;
+    ftInfo1.vsyncId = surfaceToken1;
+    ftInfo1.animationTime = toNs(30ms) - toNs(16ms) - toNs(666us); // 13.33ms
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    mFrameTimeline->setSfWakeUp(sfToken1, toNs(22ms) - toNs(16ms) - toNs(666us), refreshRate,
+                                refreshRate);
+    surfaceFrame1->setAcquireFenceTime(toNs(20ms) - toNs(16ms) - toNs(666us));
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(toNs(30ms) - toNs(16ms) - toNs(666us));
+    mFrameTimeline->setSfPresent(toNs(26ms) - toNs(16ms) - toNs(666us), presentFence1);
+
+    EXPECT_CALL(*mTimeStats, incrementJankyFrames(_)).Times(AtLeast(0));
+
+    auto presentFence = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    // Frame 2 expected present: 30,000,000 ns (30ms).
+    // Expected present delta = 30ms - 13.33ms = 16.66ms >= 1ms.
+
+    int64_t surfaceToken =
+            mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(30ms)});
+    int64_t sfToken =
+            mTokenManager->generateTokenForPredictions({toNs(22ms), toNs(26ms), toNs(30ms)});
+
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceToken;
+    ftInfo.vsyncResyncedJitterNanos = 0;
+    ftInfo.animationTime = toNs(30ms); // Make animationTimeValid true
+
+    auto surfaceFrame =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+
+    mFrameTimeline->setSfWakeUp(sfToken, toNs(22ms), refreshRate, refreshRate);
+    surfaceFrame->setAcquireFenceTime(toNs(20ms));
+    surfaceFrame->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame);
+
+    // Actual present: 36,000,000 ns (36ms).
+    // Delay = 6.0ms. This is > 0.3 * 16.66ms (5ms), so it is NOT smooth (janky).
+    // Score should be ~0.6273 >= 0.1.
+    presentFence->signalForTest(toNs(36ms));
+    mFrameTimeline->setSfPresent(toNs(26ms), presentFence);
+
+    addEmptyDisplayFrame(toNs(36ms) + toNs(100ms));
+
+    // Should RETAIN original jank type (DisplayHAL in this case, since SF finished on time but
+    // display was late)
+    ASSERT_NE(surfaceFrame->getJankType(), std::nullopt);
+    EXPECT_NE(*surfaceFrame->getJankType(), JankType::NonAnimating);
+    EXPECT_TRUE(*surfaceFrame->getJankType() & JankType::DisplayHAL);
+
+    ASSERT_TRUE(surfaceFrame->getJankSeverityScore().has_value());
+    EXPECT_NEAR(*surfaceFrame->getJankSeverityScore(), 0.6273f, 0.01f);
 }
 
 } // namespace android::scheduler

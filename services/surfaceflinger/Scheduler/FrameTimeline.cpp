@@ -1,3 +1,4 @@
+
 /*
  * Copyright 2020 The Android Open Source Project
  *
@@ -250,6 +251,7 @@ FrameTimelineEvent::ActualSurfaceFrameStart::LatchedFenceState toProto(
         case LatchedFenceState::LatchedUnsignaled:
             return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_UNSIGNALED;
         case LatchedFenceState::DelayLatchFenceUnsignaled:
+        case LatchedFenceState::DelayLatchFenceLatchedUnsignaled:
             return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_DELAYED_LATCH_UNSIGNALED;
         case LatchedFenceState::Unset:
             return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_UNKNOWN;
@@ -707,6 +709,12 @@ bool SurfaceFrame::getIsBuffer() const {
     return mIsBuffer;
 }
 
+bool SurfaceFrame::isLatchedUnsignaled() const {
+    std::scoped_lock lock(mMutex);
+    return mLatchedFenceState == LatchedFenceState::LatchedUnsignaled ||
+            mLatchedFenceState == LatchedFenceState::DelayLatchFenceLatchedUnsignaled;
+}
+
 template <typename Period>
 void SurfaceFrame::dump(std::string& result, const std::string& indent, nsecs_t baseTime) const {
     std::scoped_lock lock(mMutex);
@@ -1156,6 +1164,12 @@ void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLeg
                                   mVsyncResyncedJitter, animationTimeValid);
     mJankSeverity = severity;
     mJankScore = score;
+
+    if (mJankType.value() != JankType::None && mJankSeverity != JankSeverityType::None &&
+        mJankSeverity != JankSeverityType::Unknown &&
+        mJankScore < kJankSeverityScoreCutOff) {
+        mJankType.value() = JankType::NonAnimating;
+    }
 
     const bool isTimelineIdTransaction = (mPredictionState != PredictionState::None);
     const bool isDesiredPresentTimeTransaction = (mActuals.desiredPresentTime != 0);
@@ -1906,8 +1920,7 @@ void FrameTimeline::DisplayFrame::onPresent(nsecs_t signalTime,
     for (auto& surfaceFrame : mSurfaceFrames) {
         surfaceFrame->onPresent(signalTime, mJankType.legacy(), mJankType.value(), mRefreshRate,
                                 mRenderRate, deadlineDelta, displayPresentJitter, mDisplayState);
-        if (surfaceFrame->getLatchedFenceState() == LatchedFenceState::LatchedUnsignaled &&
-            mJankType.value() == JankType::None) {
+        if (surfaceFrame->isLatchedUnsignaled() && mJankType.value() == JankType::None) {
             mLatchedUnsignaledCount++;
             mAddressableUnsignaledLatchCount++;
         } else if (surfaceFrame->getLatchedFenceState() ==

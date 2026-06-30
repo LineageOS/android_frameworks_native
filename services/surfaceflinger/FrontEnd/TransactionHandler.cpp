@@ -134,6 +134,8 @@ void TransactionHandler::applyUnsignaledBufferTransaction(
     auto& queue = it->second;
     if (queue.front().latchedFenceState == LatchedFenceState::Unset) {
         queue.front().latchedFenceState = LatchedFenceState::LatchedUnsignaled;
+    } else if (queue.front().latchedFenceState == LatchedFenceState::DelayLatchFenceUnsignaled) {
+        queue.front().latchedFenceState = LatchedFenceState::DelayLatchFenceLatchedUnsignaled;
     }
     popTransactionFromPending(transactions, flushState, queue);
     if (queue.empty()) {
