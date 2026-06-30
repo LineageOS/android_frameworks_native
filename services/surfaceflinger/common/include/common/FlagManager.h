@@ -93,7 +93,6 @@ public:
     bool renderengine_track_vulkan_gpu_memory() const;
     bool rounded_corner_opaque_optimization() const;
     bool set_power_mode_async() const;
-    bool use_experimental_jank_classification() const;
     bool use_last_vsync_predict() const;
     bool use_last_vsync_predict_v2() const;
     bool vd_aware_scheduler() const;

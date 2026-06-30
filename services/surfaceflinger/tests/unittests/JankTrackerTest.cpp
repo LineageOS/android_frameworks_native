@@ -53,11 +53,11 @@ public:
         JankTracker::removeJankListener(layerId, IInterface::asBinder(mListener), after);
     }
 
-    void addJankData(int32_t layerId, int jankTypeLegacy, int jankTypeExperimental) {
+    void addJankData(int32_t layerId, int jankTypeLegacy, int jankType) {
         gui::JankData data;
         data.frameVsyncId = mVsyncId++;
         data.jankTypeLegacy = jankTypeLegacy;
-        data.jankTypeExperimental = jankTypeExperimental;
+        data.jankType = jankType;
         data.frameIntervalNs = 8333333;
         JankTracker::onJankData(layerId, data);
     }
@@ -81,17 +81,17 @@ TEST_F(JankTrackerTest, jankDataIsTrackedAndPropagated) {
             .WillOnce([](const std::vector<gui::JankData>& jankData) {
                 EXPECT_EQ(jankData[0].frameVsyncId, 1000);
                 EXPECT_EQ(jankData[0].jankTypeLegacy, 1);
-                EXPECT_EQ(jankData[0].jankTypeExperimental, 10);
+                EXPECT_EQ(jankData[0].jankType, 10);
                 EXPECT_EQ(jankData[0].frameIntervalNs, 8333333);
 
                 EXPECT_EQ(jankData[1].frameVsyncId, 1001);
                 EXPECT_EQ(jankData[1].jankTypeLegacy, 2);
-                EXPECT_EQ(jankData[1].jankTypeExperimental, 20);
+                EXPECT_EQ(jankData[1].jankType, 20);
                 EXPECT_EQ(jankData[1].frameIntervalNs, 8333333);
 
                 EXPECT_EQ(jankData[2].frameVsyncId, 1002);
                 EXPECT_EQ(jankData[2].jankTypeLegacy, 3);
-                EXPECT_EQ(jankData[2].jankTypeExperimental, 30);
+                EXPECT_EQ(jankData[2].jankType, 30);
                 EXPECT_EQ(jankData[2].frameIntervalNs, 8333333);
                 return binder::Status::ok();
             });
@@ -99,12 +99,12 @@ TEST_F(JankTrackerTest, jankDataIsTrackedAndPropagated) {
             .WillOnce([](const std::vector<gui::JankData>& jankData) {
                 EXPECT_EQ(jankData[0].frameVsyncId, 1003);
                 EXPECT_EQ(jankData[0].jankTypeLegacy, 4);
-                EXPECT_EQ(jankData[0].jankTypeExperimental, 40);
+                EXPECT_EQ(jankData[0].jankType, 40);
                 EXPECT_EQ(jankData[0].frameIntervalNs, 8333333);
 
                 EXPECT_EQ(jankData[1].frameVsyncId, 1004);
                 EXPECT_EQ(jankData[1].jankTypeLegacy, 5);
-                EXPECT_EQ(jankData[1].jankTypeExperimental, 50);
+                EXPECT_EQ(jankData[1].jankType, 50);
                 EXPECT_EQ(jankData[1].frameIntervalNs, 8333333);
 
                 return binder::Status::ok();
