@@ -500,7 +500,7 @@ void LegacyResampler::resampleWithoutFrameTime(MotionEvent& motionEvent) {
             const uint32_t id = motionEvent.getPointerId(i);
             const auto previousPointer = mPreviousPrediction->pointerMap.find(
                     PointerMap::PointerId{static_cast<int32_t>(id)});
-            if (previousPointer.has_value()) {
+            if (previousPointer.has_value() && mResampleValidPointers.test(id)) {
                 LOG_IF(INFO, debugResampling()) << "Rewriting ACTION_UP pointer " << id << " to ("
                                                 << previousPointer->coords.getX() << ", "
                                                 << previousPointer->coords.getY() << ")";

@@ -16,8 +16,55 @@
 
 #include <gtest/gtest.h>
 #include <gui/LayerState.h>
+#include <gui/SurfaceComposerClient.h>
+#include <gui/SurfaceControl.h>
 
 namespace android {
+
+TEST(LayerStateTest, transparencyVerificationComparator) {
+    sp<SurfaceControl> surface1 =
+            sp<SurfaceControl>::make(nullptr, sp<BBinder>::make(), 1, "test1");
+    sp<SurfaceControl> surface2 =
+            sp<SurfaceControl>::make(nullptr, sp<BBinder>::make(), 2, "test2");
+
+    layer_state_t state1;
+    layer_state_t state2;
+
+    state1.surfaceControlsToVerifyTransparency = {{surface1, true}};
+    state2.surfaceControlsToVerifyTransparency = {{surface1, true}};
+
+    // Verify identical states are equal
+    EXPECT_TRUE(state1 == state2);
+
+    // Verify difference in dispatchInput triggers inequality
+    state2.surfaceControlsToVerifyTransparency = {{surface1, false}};
+    EXPECT_FALSE(state1 == state2);
+
+    // Verify difference in surfaceControl triggers inequality
+    state2.surfaceControlsToVerifyTransparency = {{surface2, true}};
+    EXPECT_FALSE(state1 == state2);
+
+    // Verify empty vs non-empty triggers inequality
+    state2.surfaceControlsToVerifyTransparency.clear();
+    EXPECT_FALSE(state1 == state2);
+}
+
+TEST(LayerStateTest, transparencyVerificationDiff) {
+    sp<SurfaceControl> surface = sp<SurfaceControl>::make(nullptr, sp<BBinder>::make(), 1, "test1");
+    layer_state_t state1;
+    layer_state_t state2;
+
+    state2.updateSurfaceControlsToVerifyTransparency({{surface, true}});
+
+    auto diff = state1.diff(state2);
+    EXPECT_TRUE((diff & layer_state_t::eSurfaceControlsToVerifyTransparencyChanged).any());
+}
+
+TEST(LayerStateTest, inputChangesMaskIncludesTransparency) {
+    EXPECT_TRUE((layer_state_t::INPUT_CHANGES &
+                 layer_state_t::eSurfaceControlsToVerifyTransparencyChanged)
+                        .any());
+}
 
 TEST(LayerStateTest, SanitizeCompositionFilterFlag) {
     layer_state_t state;

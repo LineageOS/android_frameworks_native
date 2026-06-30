@@ -598,6 +598,11 @@ public:
         Transaction& setRoundedCornerOpt(const sp<SurfaceControl>& sc, bool enable);
         Transaction& setTransparentRegionHint(const sp<SurfaceControl>& sc,
                 const Region& transparentRegion);
+        // Sets the list of surface controls whose transparent regions should be
+        // verified.
+        Transaction& setSurfaceControlsToVerifyTransparency(
+                const sp<SurfaceControl>& sc,
+                const std::vector<TransparencyVerificationRequest>& requests);
         Transaction& setDimmingEnabled(const sp<SurfaceControl>& sc, bool dimmingEnabled);
         Transaction& setAlpha(const sp<SurfaceControl>& sc,
                 float alpha);

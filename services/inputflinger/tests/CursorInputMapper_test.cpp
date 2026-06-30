@@ -253,6 +253,69 @@ TEST_F(CursorInputMapperUnitTest, HoverAndLeftButtonPress) {
     mFakeListener.expectMotion(WithMotionAction(HOVER_MOVE));
 }
 
+TEST_F(CursorInputMapperUnitTest, ChangeAssociatedDisplayIdWhenButtonIsPressed) {
+    // Set up the mDevice to be associated with primaryViewport first
+    DisplayViewport primaryViewport = createPrimaryViewport(ui::Rotation::Rotation0);
+    mReaderConfiguration.setDisplayViewports({primaryViewport});
+    EXPECT_CALL((*mDevice), getAssociatedViewport).WillRepeatedly(Return(primaryViewport));
+
+    createMapper();
+    // Move the cursor a little to start tracking. Since the device is associated with a display,
+    // mouse/cursor events use the associated display ID (DISPLAY_ID).
+    process(EV_REL, REL_X, 10);
+    process(EV_REL, REL_Y, 20);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(AllOf(WithMotionAction(HOVER_MOVE), WithDisplayId(DISPLAY_ID)));
+
+    // Press the mouse button
+    setScanCodeState(KeyState::DOWN, {BTN_LEFT});
+    process(EV_KEY, BTN_LEFT, 1);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(AllOf(WithMotionAction(ACTION_DOWN), WithDisplayId(DISPLAY_ID)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_PRESS),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                                     WithDisplayId(DISPLAY_ID)));
+
+    // Now change the associated viewport to SECONDARY_DISPLAY_ID
+    DisplayViewport secondaryViewport = createSecondaryViewport();
+    mReaderConfiguration.setDisplayViewports({primaryViewport, secondaryViewport});
+    EXPECT_CALL((*mDevice), getAssociatedViewport).WillRepeatedly(Return(secondaryViewport));
+    reconfigureMapper(ARBITRARY_TIME, mReaderConfiguration,
+                      InputReaderConfiguration::Change::DISPLAY_INFO);
+
+    // Consume the queued events from mFakeListener
+    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_RELEASE), WithDisplayId(DISPLAY_ID)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(AMOTION_EVENT_ACTION_CANCEL), WithDisplayId(DISPLAY_ID)));
+
+    // Move the cursor on the new display to start the new stream.
+    // CursorInputMapper produces a HOVER_MOVE first (relative move evaluation with
+    // lastButtonState == 0) followed by a transition to the DOWN
+    // stream because the hardware key state is still DOWN.
+    process(EV_REL, REL_X, 10);
+    process(EV_REL, REL_Y, 20);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(HOVER_MOVE), WithDisplayId(SECONDARY_DISPLAY_ID)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(ACTION_DOWN), WithDisplayId(SECONDARY_DISPLAY_ID)));
+    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_PRESS),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                                     WithDisplayId(SECONDARY_DISPLAY_ID)));
+
+    // Release the button. It should finally be lifted
+    setScanCodeState(KeyState::UP, {BTN_LEFT});
+    process(EV_KEY, BTN_LEFT, 0);
+    process(EV_SYN, SYN_REPORT, 0);
+    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_RELEASE),
+                                     WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
+                                     WithDisplayId(SECONDARY_DISPLAY_ID)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(ACTION_UP), WithDisplayId(SECONDARY_DISPLAY_ID)));
+    mFakeListener.expectMotion(
+            AllOf(WithMotionAction(HOVER_MOVE), WithDisplayId(SECONDARY_DISPLAY_ID)));
+}
+
 TEST_F(CursorInputMapperUnitTest, MoveAndButtonChangeInSameFrame) {
     createMapper();
 

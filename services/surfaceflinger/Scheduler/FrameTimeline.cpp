@@ -1,3 +1,4 @@
+
 /*
  * Copyright 2020 The Android Open Source Project
  *
@@ -250,6 +251,7 @@ FrameTimelineEvent::ActualSurfaceFrameStart::LatchedFenceState toProto(
         case LatchedFenceState::LatchedUnsignaled:
             return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_UNSIGNALED;
         case LatchedFenceState::DelayLatchFenceUnsignaled:
+        case LatchedFenceState::DelayLatchFenceLatchedUnsignaled:
             return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_DELAYED_LATCH_UNSIGNALED;
         case LatchedFenceState::Unset:
             return FrameTimelineEvent::ActualSurfaceFrameStart::LATCHED_UNKNOWN;
@@ -618,6 +620,18 @@ std::optional<int32_t> SurfaceFrame::getJankType() const {
     return mJankType.value();
 }
 
+std::optional<int32_t> SurfaceFrame::getJankTypeLegacy() const {
+    std::scoped_lock lock(mMutex);
+    if (mPresentState == PresentState::Dropped) {
+        return JankType::Dropped;
+    }
+    if (mActuals.presentTime == 0) {
+        // Frame hasn't been presented yet.
+        return std::nullopt;
+    }
+    return mJankType.legacy();
+}
+
 std::optional<JankSeverityType> SurfaceFrame::getJankSeverityType() const {
     std::scoped_lock lock(mMutex);
     if (mActuals.presentTime == 0) {
@@ -666,6 +680,16 @@ FrameReadyMetadata SurfaceFrame::getFrameReadyMetadata() const {
     return mFrameReadyMetadata.value();
 }
 
+FramePresentMetadata SurfaceFrame::getFramePresentMetadataLegacy() const {
+    std::scoped_lock lock(mMutex);
+    return mFramePresentMetadata.legacy();
+}
+
+FrameReadyMetadata SurfaceFrame::getFrameReadyMetadataLegacy() const {
+    std::scoped_lock lock(mMutex);
+    return mFrameReadyMetadata.legacy();
+}
+
 nsecs_t SurfaceFrame::getDropTime() const {
     std::scoped_lock lock(mMutex);
     return mDropTime;
@@ -683,6 +707,12 @@ void SurfaceFrame::promoteToBuffer() {
 bool SurfaceFrame::getIsBuffer() const {
     std::scoped_lock lock(mMutex);
     return mIsBuffer;
+}
+
+bool SurfaceFrame::isLatchedUnsignaled() const {
+    std::scoped_lock lock(mMutex);
+    return mLatchedFenceState == LatchedFenceState::LatchedUnsignaled ||
+            mLatchedFenceState == LatchedFenceState::DelayLatchFenceLatchedUnsignaled;
 }
 
 template <typename Period>
@@ -865,16 +895,16 @@ void SurfaceFrame::classifyJankLegacyLocked(int32_t displayFrameJankType, const 
 }
 
 void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
-                                      int32_t displayFrameJankTypeExperimental,
+                                      int32_t displayFrameJankType,
                                       const Fps& refreshRate, Fps displayFrameRenderRate,
                                       const FrameTimelineDisplayState& displayState,
                                       nsecs_t* outDeadlineDelta, nsecs_t* outPresentDelay) {
     if (mActuals.presentTime == Fence::SIGNAL_TIME_INVALID) {
         // Cannot do any classification for invalid present time.
         mJankType.legacy() = JankType::Unknown;
-        mJankType.experimental() = mJankType.legacy();
-        if (displayFrameJankTypeExperimental & JankType::DisplayNotOn) {
-            mJankType.experimental() = JankType::DisplayNotOn;
+        mJankType.value() = mJankType.legacy();
+        if (displayFrameJankType & JankType::DisplayNotOn) {
+            mJankType.value() = JankType::DisplayNotOn;
         }
         mJankSeverityTypeLegacy = JankSeverityType::Unknown;
         if (outDeadlineDelta) {
@@ -892,13 +922,13 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
         // reasonable app, so prediction expire would mean a huge scheduling delay.
         mJankType.legacy() = mPresentState != PresentState::Presented ? JankType::Dropped
                                                                       : JankType::AppDeadlineMissed;
-        mJankType.experimental() = mJankType.legacy();
-        if (displayFrameJankTypeExperimental & JankType::DisplayNotOn) {
-            mJankType.experimental() = JankType::DisplayNotOn;
+        mJankType.value() = mJankType.legacy();
+        if (displayFrameJankType & JankType::DisplayNotOn) {
+            mJankType.value() = JankType::DisplayNotOn;
         } else if (displayState.powerModeChangeInProgress) {
-            mJankType.experimental() = JankType::DisplayPowerModeChangeInProgress;
+            mJankType.value() = JankType::DisplayPowerModeChangeInProgress;
         } else if (mSystemContentPriority < 0) {
-            mJankType.experimental() = JankType::NonAnimating;
+            mJankType.value() = JankType::NonAnimating;
             mJankDebugMetadata = static_cast<float>(mSystemContentPriority);
         }
         mJankSeverityTypeLegacy = JankSeverityType::Unknown;
@@ -950,37 +980,37 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
 
     // Subtract the time spent in dequeueBuffer to avoid counting it in the app budget
     if (deadlineDelta - mDequeueBufferDuration > mJankClassificationThresholds.deadlineThreshold) {
-        mFrameReadyMetadata.experimental() = FrameReadyMetadata::LateFinish;
+        mFrameReadyMetadata.value() = FrameReadyMetadata::LateFinish;
     } else {
-        mFrameReadyMetadata.experimental() = FrameReadyMetadata::OnTimeFinish;
+        mFrameReadyMetadata.value() = FrameReadyMetadata::OnTimeFinish;
     }
 
     const nsecs_t presentThreshold = mJankClassificationThresholds.presentThreshold;
 
     if (isFirstAnimationFrame) {
-        mFramePresentMetadata.experimental() = FramePresentMetadata::UnknownPresent;
+        mFramePresentMetadata.value() = FramePresentMetadata::UnknownPresent;
         mJankDebugMetadata = static_cast<float>(mAnimationCounter);
     } else if (std::abs(mPresentDelay) <= presentThreshold && !usesAnimationTime) {
-        mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
+        mFramePresentMetadata.value() = FramePresentMetadata::OnTimePresent;
     } else {
         if (mPresentDelay > impl::FrameTimeline::kThresholdFpsForAnimation.getPeriodNsecs()) {
             // The frame is significantly delayed, so we have to mark it as late.
-            mFramePresentMetadata.experimental() = FramePresentMetadata::LatePresent;
+            mFramePresentMetadata.value() = FramePresentMetadata::LatePresent;
         } else {
             switch (previousFrameData.status) {
                 case PreviousFrameData::Status::Unknown:
                     // We can't do any classification if the previous frame is unknown
-                    mFramePresentMetadata.experimental() = FramePresentMetadata::UnknownPresent;
+                    mFramePresentMetadata.value() = FramePresentMetadata::UnknownPresent;
                     break;
                 case PreviousFrameData::Status::FrameHistoryTooLong:
                     // We can't do any classification if the history is too long
-                    mFramePresentMetadata.experimental() = FramePresentMetadata::UnknownPresent;
+                    mFramePresentMetadata.value() = FramePresentMetadata::UnknownPresent;
                     mJankDebugMetadata = -1.0f;
                     break;
                 case PreviousFrameData::Status::OutOfOrder:
                     // This can happen if the frame is significantly delayed on the UI thread,
                     // and RT is updating meanwhile.
-                    mFramePresentMetadata.experimental() = FramePresentMetadata::LatePresent;
+                    mFramePresentMetadata.value() = FramePresentMetadata::LatePresent;
                     break;
                 case PreviousFrameData::Status::Valid: {
                     nsecs_t thisExpectedPresentTime =
@@ -1007,23 +1037,21 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                                                             .getPeriodNsecs() &&
                             deltaFrameRatio <= impl::FrameTimeline::kDeltaFramesRatioThreshold;
                     if (smooth) {
-                        mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
+                        mFramePresentMetadata.value() = FramePresentMetadata::OnTimePresent;
                         mJankDebugMetadata = deltaFrameRatio;
                     } else {
                         const auto delayRatio =
                                 static_cast<float>(std::abs(presentationConsistencyDelay)) /
                                 static_cast<float>(mExpectedPresentDelta);
                         if (delayRatio > impl::FrameTimeline::kDeltaFramesRatioThreshold) {
-                            mFramePresentMetadata.experimental() =
-                                    (presentationConsistencyDelay > 0)
+                            mFramePresentMetadata.value() = (presentationConsistencyDelay > 0)
                                     ? FramePresentMetadata::LatePresent
                                     : FramePresentMetadata::EarlyPresent;
                         } else {
                             // frame is delayed, it doesn't match the frame pacing but it also
                             // pretty far from the previous frame. In that case, mark it as non
                             // animation.
-                            mFramePresentMetadata.experimental() =
-                                    FramePresentMetadata::UnknownPresent;
+                            mFramePresentMetadata.value() = FramePresentMetadata::UnknownPresent;
                         }
                         mJankDebugMetadata = delayRatio;
                     }
@@ -1032,74 +1060,74 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
         }
     }
 
-    if (displayFrameJankTypeExperimental & JankType::DisplayNotOn) {
-        mJankType.experimental() = JankType::DisplayNotOn;
+    if (displayFrameJankType & JankType::DisplayNotOn) {
+        mJankType.value() = JankType::DisplayNotOn;
         return;
     }
 
     if (mSystemContentPriority < 0) {
-        mJankType.experimental() = displayState.powerModeChangeInProgress
+        mJankType.value() = displayState.powerModeChangeInProgress
                 ? JankType::DisplayPowerModeChangeInProgress
                 : JankType::NonAnimating;
         mJankDebugMetadata = static_cast<float>(mSystemContentPriority);
         return;
     }
 
-    if (mFramePresentMetadata.experimental() == FramePresentMetadata::OnTimePresent) {
+    if (mFramePresentMetadata.value() == FramePresentMetadata::OnTimePresent) {
         // Frames presented on time are not janky, but might be buffer stuffed.
         if (std::abs(mPresentDelay) <= presentThreshold) {
-            mJankType.experimental() = JankType::None;
+            mJankType.value() = JankType::None;
         } else {
-            mJankType.experimental() = JankType::BufferStuffing;
+            mJankType.value() = JankType::BufferStuffing;
             // fixup the app deadline based on the present delay.
             if (mPresentDelay > 0) {
                 const nsecs_t adjustedDeadline = mPredictions.endTime + mPresentDelay;
                 if (adjustedDeadline > mActuals.endTime) {
-                    mFrameReadyMetadata.experimental() = FrameReadyMetadata::OnTimeFinish;
+                    mFrameReadyMetadata.value() = FrameReadyMetadata::OnTimeFinish;
                 }
             }
         }
-    } else if (mFramePresentMetadata.experimental() == FramePresentMetadata::EarlyPresent) {
+    } else if (mFramePresentMetadata.value() == FramePresentMetadata::EarlyPresent) {
         //  Finish on time, Present early
         if (delayMatchVsyncCadence(mPresentDelay, refreshRate, presentThreshold)) {
             // Delta factor of vsync
-            mJankType.experimental() = JankType::SurfaceFlingerScheduling;
+            mJankType.value() = JankType::SurfaceFlingerScheduling;
         } else {
             // Delta not a factor of vsync
-            mJankType.experimental() = JankType::PredictionError;
+            mJankType.value() = JankType::PredictionError;
         }
-    } else if (mFramePresentMetadata.experimental() == FramePresentMetadata::LatePresent) {
-        if (mFrameReadyMetadata.experimental() == FrameReadyMetadata::OnTimeFinish) {
+    } else if (mFramePresentMetadata.value() == FramePresentMetadata::LatePresent) {
+        if (mFrameReadyMetadata.value() == FrameReadyMetadata::OnTimeFinish) {
             // Finish on time, Present late
-            if (displayFrameJankTypeExperimental != JankType::None) {
+            if (displayFrameJankType != JankType::None) {
                 // Propagate displayFrame's jank if it exists
-                mJankType.experimental() |= displayFrameJankTypeExperimental;
+                mJankType.value() |= displayFrameJankType;
             } else {
-                if (!(mJankType.experimental() & JankType::BufferStuffing)) {
+                if (!(mJankType.value() & JankType::BufferStuffing)) {
                     // In a stuffed state, if the app finishes on time and there is no display frame
                     // jank, only buffer stuffing is the root cause of the jank.
                     if (delayMatchVsyncCadence(mPresentDelay, refreshRate, presentThreshold)) {
                         // Delta factor of vsync
-                        mJankType.experimental() |= JankType::SurfaceFlingerScheduling;
+                        mJankType.value() |= JankType::SurfaceFlingerScheduling;
                     } else {
                         // Delta not a factor of vsync
-                        mJankType.experimental() |= JankType::PredictionError;
+                        mJankType.value() |= JankType::PredictionError;
                     }
                 }
             }
-        } else if (mFrameReadyMetadata.experimental() == FrameReadyMetadata::LateFinish) {
+        } else if (mFrameReadyMetadata.value() == FrameReadyMetadata::LateFinish) {
             // Finish late, Present late
-            mJankType.experimental() |= JankType::AppDeadlineMissed;
+            mJankType.value() |= JankType::AppDeadlineMissed;
             // Propagate DisplayFrame's jankType if it is janky
-            mJankType.experimental() |= displayFrameJankTypeExperimental;
+            mJankType.value() |= displayFrameJankType;
         }
-    } else { // mFramePresentMetadata.experimental() == FramePresentMetadata::UnknownPresent
-        mJankType.experimental() |= JankType::NonAnimating;
+    } else { // mFramePresentMetadata.value() == FramePresentMetadata::UnknownPresent
+        mJankType.value() |= JankType::NonAnimating;
     }
 
     if (mPresentState != PresentState::Presented) {
         mJankType.legacy() = JankType::Dropped;
-        mJankType.experimental() = mJankType.legacy();
+        mJankType.value() = mJankType.legacy();
         // Since frame was not presented, lets drop any present value
         mActuals.presentTime = 0;
         mJankSeverityTypeLegacy = JankSeverityType::Unknown;
@@ -1108,16 +1136,16 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
     if (mVsyncResyncedJitter > 0) {
         // the app adjusted the vsync time due to a delay on the main thread - mark is as
         // AppResyncedJitter
-        mJankType.experimental() |= JankType::AppResyncedJitter;
+        mJankType.value() |= JankType::AppResyncedJitter;
     }
 
-    if (mJankType.experimental() != JankType::None && displayState.powerModeChangeInProgress) {
-        mJankType.experimental() = JankType::DisplayPowerModeChangeInProgress;
+    if (mJankType.value() != JankType::None && displayState.powerModeChangeInProgress) {
+        mJankType.value() = JankType::DisplayPowerModeChangeInProgress;
     }
 }
 
 void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLegacy,
-                                                 int32_t displayFrameJankTypeExperimental,
+                                                 int32_t displayFrameJankType,
                                                  Fps refreshRate, Fps displayFrameRenderRate,
                                                  nsecs_t displayDeadlineDelta,
                                                  nsecs_t displayPresentJitter,
@@ -1126,7 +1154,7 @@ void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLeg
     nsecs_t deadlineDelta = 0;
     nsecs_t presentDelay = 0;
 
-    classifyJankLocked(displayFrameJankTypeLegacy, displayFrameJankTypeExperimental, refreshRate,
+    classifyJankLocked(displayFrameJankTypeLegacy, displayFrameJankType, refreshRate,
                        displayFrameRenderRate, displayState, &deadlineDelta, &presentDelay);
     const bool animationTimeValid = mNoMoreResync &&
             mAnimationTime != SurfaceFrame::kUnspecifiedAnimationTime;
@@ -1136,6 +1164,12 @@ void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLeg
                                   mVsyncResyncedJitter, animationTimeValid);
     mJankSeverity = severity;
     mJankScore = score;
+
+    if (mJankType.value() != JankType::None && mJankSeverity != JankSeverityType::None &&
+        mJankSeverity != JankSeverityType::Unknown &&
+        mJankScore < kJankSeverityScoreCutOff) {
+        mJankType.value() = JankType::NonAnimating;
+    }
 
     const bool isTimelineIdTransaction = (mPredictionState != PredictionState::None);
     const bool isDesiredPresentTimeTransaction = (mActuals.desiredPresentTime != 0);
@@ -1157,7 +1191,7 @@ void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLeg
         gui::JankData jd;
         jd.frameVsyncId = mToken.isSynthesized ? FrameTimelineInfo::INVALID_VSYNC_ID : mToken.value;
         jd.jankTypeLegacy = mJankType.legacy();
-        jd.jankTypeExperimental = mJankType.experimental();
+        jd.jankType = mJankType.value();
         jd.frameIntervalNs =
                 (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getPeriodNsecs();
         jd.presentDelayNs = presentDelay;
@@ -1194,7 +1228,7 @@ void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLeg
 }
 
 void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLegacy,
-                             int32_t displayFrameJankTypeExperimental, Fps refreshRate,
+                             int32_t displayFrameJankType, Fps refreshRate,
                              Fps displayFrameRenderRate, nsecs_t displayDeadlineDelta,
                              nsecs_t displayPresentJitter,
                              const FrameTimelineDisplayState& displayState) {
@@ -1205,7 +1239,7 @@ void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLe
     // Regardless of whether the frame was scheduled with PTS or vsync ID, we always want to report
     // jank data, so we set allowTimelineIdJankReporting to true (jank data is always reported for
     // PTS-scheduled frames).
-    finalizeJankAndEmitDataLocked(displayFrameJankTypeLegacy, displayFrameJankTypeExperimental,
+    finalizeJankAndEmitDataLocked(displayFrameJankTypeLegacy, displayFrameJankType,
                                   refreshRate, displayFrameRenderRate, displayDeadlineDelta,
                                   displayPresentJitter, displayState,
                                   /*allowTimelineIdJankReporting*/ true);
@@ -1356,7 +1390,7 @@ void SurfaceFrame::traceActuals(gui::Pid pid, int64_t displayFrameToken, bool us
         } else {
             actualSurfaceFrameStartEvent->set_present_type(toProto(mFramePresentMetadata.value()));
             actualSurfaceFrameStartEvent->set_present_type_experimental(
-                    toProto(mFramePresentMetadata.altValue()));
+                    toProto(mFramePresentMetadata.legacy()));
         }
         actualSurfaceFrameStartEvent->set_on_time_finish(mFrameReadyMetadata.value() ==
                                                          FrameReadyMetadata::OnTimeFinish);
@@ -1366,7 +1400,7 @@ void SurfaceFrame::traceActuals(gui::Pid pid, int64_t displayFrameToken, bool us
         actualSurfaceFrameStartEvent->set_is_buffer(mIsBuffer);
         actualSurfaceFrameStartEvent->set_present_delay_millis(mPresentDelay / 1e6f);
         actualSurfaceFrameStartEvent->set_jank_type_experimental(
-                jankTypeBitmaskToProto(mJankType.altValue()));
+                jankTypeBitmaskToProto(mJankType.legacy()));
         actualSurfaceFrameStartEvent->set_jank_debug_metadata(mJankDebugMetadata);
         actualSurfaceFrameStartEvent->set_vsync_resynced_jitter_millis(mVsyncResyncedJitter / 1e6f);
         actualSurfaceFrameStartEvent->set_jank_severity_score(mJankScore);
@@ -1717,8 +1751,7 @@ void FrameTimeline::DisplayFrame::classifyJank(nsecs_t& deadlineDelta,
             mJankType.legacy() |= JankType::DisplayHAL;
         }
 
-        mJankType.experimental() =
-                mDisplayState.poweredOn ? mJankType.legacy() : JankType::DisplayNotOn;
+        mJankType.value() = mDisplayState.poweredOn ? mJankType.legacy() : JankType::DisplayNotOn;
         return;
     }
 
@@ -1761,7 +1794,7 @@ void FrameTimeline::DisplayFrame::classifyJank(nsecs_t& deadlineDelta,
     const nsecs_t presentThreshold = mJankClassificationThresholds.presentThreshold;
 
     if (std::abs(presentDelay) <= presentThreshold) {
-        mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
+        mFramePresentMetadata.value() = FramePresentMetadata::OnTimePresent;
     } else {
         const nsecs_t presentationConsistencyDelay = mActualPresentDelta - mExpectedPresentDelta;
         const float deltaFramesRatio = mExpectedPresentDelta == 0
@@ -1772,101 +1805,101 @@ void FrameTimeline::DisplayFrame::classifyJank(nsecs_t& deadlineDelta,
                 mExpectedPresentDelta < kThresholdFpsForAnimation.getPeriodNsecs() &&
                 deltaFramesRatio <= kDeltaFramesRatioThreshold;
         if (smoothAnimation) {
-            mFramePresentMetadata.experimental() = FramePresentMetadata::OnTimePresent;
+            mFramePresentMetadata.value() = FramePresentMetadata::OnTimePresent;
             mJankDebugMetadata = deltaFramesRatio;
         } else {
             const auto delayRatio = static_cast<float>(std::abs(presentDelay)) /
                     static_cast<float>(mExpectedPresentDelta);
             if (delayRatio > kDeltaFramesRatioThreshold) {
-                mFramePresentMetadata.experimental() = (presentationConsistencyDelay > 0)
+                mFramePresentMetadata.value() = (presentationConsistencyDelay > 0)
                         ? FramePresentMetadata::LatePresent
                         : FramePresentMetadata::EarlyPresent;
             } else {
                 // frame is delayed, it doesn't match the frame pacing but it also pretty far from
                 // the previous frame. In that case, mark it as non animation.
-                mFramePresentMetadata.experimental() = FramePresentMetadata::UnknownPresent;
+                mFramePresentMetadata.value() = FramePresentMetadata::UnknownPresent;
             }
             mJankDebugMetadata = delayRatio;
         }
     }
 
     if (!mDisplayState.poweredOn) {
-        mJankType.experimental() = JankType::DisplayNotOn;
+        mJankType.value() = JankType::DisplayNotOn;
         return;
     }
 
-    if (mFramePresentMetadata.experimental() == FramePresentMetadata::OnTimePresent) {
+    if (mFramePresentMetadata.value() == FramePresentMetadata::OnTimePresent) {
         // Frames presented on time are not janky, but might be buffer stuffed.
         if (std::abs(presentDelay) <= presentThreshold) {
-            mJankType.experimental() = JankType::None;
+            mJankType.value() = JankType::None;
         } else if (presentDelay > mRefreshRate.getPeriodNsecs() - presentThreshold) {
-            mJankType.experimental() = JankType::SurfaceFlingerStuffing;
+            mJankType.value() = JankType::SurfaceFlingerStuffing;
         }
-    } else if (mFramePresentMetadata.experimental() == FramePresentMetadata::EarlyPresent) {
+    } else if (mFramePresentMetadata.value() == FramePresentMetadata::EarlyPresent) {
         if (mFrameReadyMetadata == FrameReadyMetadata::OnTimeFinish) {
             // Finish on time, Present early
             if (delayMatchVsyncCadence(presentDelay, mRefreshRate, presentThreshold)) {
                 // Delta is a factor of vsync if its within the presentTheshold on either side
                 // of the vsyncPeriod. Example: 0-2ms and 9-11ms are both within the threshold
                 // of the vsyncPeriod if the threshold was 2ms and the vsyncPeriod was 11ms.
-                mJankType.experimental() = JankType::SurfaceFlingerScheduling;
+                mJankType.value() = JankType::SurfaceFlingerScheduling;
             } else {
                 // Delta is not a factor of vsync,
-                mJankType.experimental() = JankType::PredictionError;
+                mJankType.value() = JankType::PredictionError;
             }
         } else if (mFrameReadyMetadata == FrameReadyMetadata::LateFinish) {
             // Finish late, Present early
-            mJankType.experimental() = JankType::SurfaceFlingerScheduling;
+            mJankType.value() = JankType::SurfaceFlingerScheduling;
         } else {
             // Finish time unknown
-            mJankType.experimental() = JankType::Unknown;
+            mJankType.value() = JankType::Unknown;
         }
-    } else if (mFramePresentMetadata.experimental() == FramePresentMetadata::LatePresent) {
+    } else if (mFramePresentMetadata.value() == FramePresentMetadata::LatePresent) {
         if (mFrameReadyMetadata == FrameReadyMetadata::OnTimeFinish &&
-            !(mJankType.experimental() & JankType::SurfaceFlingerStuffing)) {
+            !(mJankType.value() & JankType::SurfaceFlingerStuffing)) {
             // Finish on time, Present late
             if (delayMatchVsyncCadence(presentDelay, mRefreshRate, presentThreshold)) {
                 // Delta is a factor of vsync if its within the presentTheshold on either side
                 // of the vsyncPeriod. Example: 0-2ms and 9-11ms are both within the threshold
                 // of the vsyncPeriod if the threshold was 2ms and the vsyncPeriod was 11ms.
-                mJankType.experimental() = JankType::DisplayHAL;
+                mJankType.value() = JankType::DisplayHAL;
             } else if (previousActualPresentTime != 0 &&
                        !delayMatchVsyncCadence(mActualPresentDelta, mRefreshRate,
                                                presentThreshold)) {
                 // HW vsync drifted
-                mJankType.experimental() = JankType::DisplayHAL;
+                mJankType.value() = JankType::DisplayHAL;
             } else {
                 // Delta is not a factor of vsync
-                mJankType.experimental() = JankType::PredictionError;
+                mJankType.value() = JankType::PredictionError;
             }
         } else if (mFrameReadyMetadata == FrameReadyMetadata::LateFinish) {
-            if (!(mJankType.experimental() & JankType::SurfaceFlingerStuffing) ||
+            if (!(mJankType.value() & JankType::SurfaceFlingerStuffing) ||
                 mSurfaceFlingerActuals.presentTime - previousActualPresentTime >
                         mRefreshRate.getPeriodNsecs() + presentThreshold) {
                 // Classify CPU vs GPU if SF wasn't stuffed or if SF was stuffed but this frame
                 // was presented more than a vsync late.
                 if (mGpuFence != FenceTime::NO_FENCE) {
                     // If SF was in GPU composition, classify it as GPU deadline missed.
-                    mJankType.experimental() = JankType::SurfaceFlingerGpuDeadlineMissed;
+                    mJankType.value() = JankType::SurfaceFlingerGpuDeadlineMissed;
                 } else {
-                    mJankType.experimental() = JankType::SurfaceFlingerCpuDeadlineMissed;
+                    mJankType.value() = JankType::SurfaceFlingerCpuDeadlineMissed;
                 }
             }
         } else {
             // Finish time unknown
-            mJankType.experimental() = JankType::Unknown;
+            mJankType.value() = JankType::Unknown;
         }
     } else {
         // present time unknown, mark the first as none animating
-        mJankType.experimental() = JankType::NonAnimating;
+        mJankType.value() = JankType::NonAnimating;
     }
 
-    if (mJankType.experimental() != JankType::None && mDisplayState.modeChangeInProgress) {
-        mJankType.experimental() |= JankType::DisplayModeChangeInProgress;
+    if (mJankType.value() != JankType::None && mDisplayState.modeChangeInProgress) {
+        mJankType.value() |= JankType::DisplayModeChangeInProgress;
     }
 
-    if (mJankType.experimental() != JankType::None && mDisplayState.powerModeChangeInProgress) {
-        mJankType.experimental() = JankType::DisplayPowerModeChangeInProgress;
+    if (mJankType.value() != JankType::None && mDisplayState.powerModeChangeInProgress) {
+        mJankType.value() = JankType::DisplayPowerModeChangeInProgress;
     }
 }
 
@@ -1885,11 +1918,9 @@ void FrameTimeline::DisplayFrame::onPresent(nsecs_t signalTime,
     mJankScore = score;
 
     for (auto& surfaceFrame : mSurfaceFrames) {
-        surfaceFrame->onPresent(signalTime, mJankType.legacy(), mJankType.experimental(),
-                                mRefreshRate, mRenderRate, deadlineDelta, displayPresentJitter,
-                                mDisplayState);
-        if (surfaceFrame->getLatchedFenceState() == LatchedFenceState::LatchedUnsignaled &&
-            mJankType.value() == JankType::None) {
+        surfaceFrame->onPresent(signalTime, mJankType.legacy(), mJankType.value(), mRefreshRate,
+                                mRenderRate, deadlineDelta, displayPresentJitter, mDisplayState);
+        if (surfaceFrame->isLatchedUnsignaled() && mJankType.value() == JankType::None) {
             mLatchedUnsignaledCount++;
             mAddressableUnsignaledLatchCount++;
         } else if (surfaceFrame->getLatchedFenceState() ==
@@ -2082,9 +2113,9 @@ void FrameTimeline::DisplayFrame::traceActuals(gui::Pid surfaceFlingerPid, bool 
         actualDisplayFrameStartEvent->set_jank_type(jankTypeBitmaskToProto(mJankType.value()));
         actualDisplayFrameStartEvent->set_prediction_type(toProto(mPredictionState));
         actualDisplayFrameStartEvent->set_present_type_experimental(
-                toProto(mFramePresentMetadata.altValue()));
+                toProto(mFramePresentMetadata.legacy()));
         actualDisplayFrameStartEvent->set_jank_type_experimental(
-                jankTypeBitmaskToProto(mJankType.altValue()));
+                jankTypeBitmaskToProto(mJankType.legacy()));
         actualDisplayFrameStartEvent->set_present_delay_millis(mPresentDelay / 1e6f);
         actualDisplayFrameStartEvent->set_jank_debug_metadata(mJankDebugMetadata);
         actualDisplayFrameStartEvent->set_jank_severity_score(mJankScore);

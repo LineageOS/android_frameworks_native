@@ -1494,6 +1494,7 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     using InputConfig = gui::WindowInfo::InputConfig;
 
     snapshot.inputInfo = requested.getWindowInfo();
+    snapshot.layerIdsToVerifyTransparency = requested.layerIdsToVerifyTransparency;
     snapshot.touchCropId = requested.touchCropId;
 
     snapshot.inputInfo.id = static_cast<int32_t>(snapshot.uniqueSequence);

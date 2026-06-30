@@ -17012,6 +17012,45 @@ TEST_F(InputDispatcherConnectedDisplayTest, TopologyChangeCancelsDrag) {
                                                  /*rawLocation=*/{0, 0}, AMETA_NONE);
 }
 
+TEST_F(InputDispatcherConnectedDisplayTest, InjectedMouseAcrossDisplays) {
+    mWindow->setDisplayTopologyAware(true);
+    updateWindowInfos();
+
+    const ftl::Flags<PolicyFlag> policyFlags = PolicyFlag::FILTERED | PolicyFlag::PASS_TO_USER;
+    const nsecs_t eventTime = systemTime(SYSTEM_TIME_MONOTONIC);
+    const MotionEvent eventDown = MotionEventBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_MOUSE)
+                                          .deviceId(5)
+                                          .displayId(DISPLAY_ID)
+                                          .buttonState(AMOTION_EVENT_BUTTON_PRIMARY)
+                                          .eventTime(eventTime)
+                                          .downTime(eventTime)
+                                          .pointer(PointerBuilder(0, ToolType::MOUSE).x(60).y(60))
+                                          .build();
+
+    ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
+              mDispatcher->injectInputEvent(&eventDown, /*targetUid=*/{},
+                                            InputEventInjectionSync::WAIT_FOR_RESULT, 100ms,
+                                            policyFlags.get()));
+    mWindow->consumeMotionEvent(
+            AllOf(WithMotionAction(ACTION_DOWN), WithDisplayId(DISPLAY_ID), WithRawCoords(60, 60)));
+
+    const MotionEvent eventMove = MotionEventBuilder(AMOTION_EVENT_ACTION_MOVE, AINPUT_SOURCE_MOUSE)
+                                          .deviceId(5)
+                                          .displayId(SECOND_DISPLAY_ID)
+                                          .buttonState(AMOTION_EVENT_BUTTON_PRIMARY)
+                                          .eventTime(eventTime + 10)
+                                          .downTime(eventTime)
+                                          .pointer(PointerBuilder(0, ToolType::MOUSE).x(70).y(70))
+                                          .build();
+
+    ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
+              mDispatcher->injectInputEvent(&eventMove, /*targetUid=*/{},
+                                            InputEventInjectionSync::WAIT_FOR_RESULT, 100ms,
+                                            policyFlags.get()));
+    mWindow->consumeMotionEvent(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_MOVE),
+                                      WithDisplayId(SECOND_DISPLAY_ID), WithRawCoords(70, 70)));
+}
+
 /**
  * Test that touch state is maintained across windowInfo updates on the non-primary display.
  *

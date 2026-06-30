@@ -155,6 +155,33 @@ TEST_F(LayerSnapshotTest, updateSnapshot) {
     builder.update(args);
 }
 
+TEST_F(LayerSnapshotTest, opaqueRegionWithRoundedCorners) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              rounded_corner_opaque_optimization,
+                      true);
+    // 1 is a root layer. Make it opaque with rounded corners.
+    setOpaque(1, true);
+    setAlpha(1, 1.0f);
+    setRoundedCorners(1, 2.0f);
+    setCrop(1, Rect(0, 0, 10, 10));
+    setBuffer(1, 10, 10);
+
+    LayerSnapshotBuilder builder;
+    update(builder);
+
+    const auto* snapshot = builder.getSnapshot(1);
+    ASSERT_NE(nullptr, snapshot);
+
+    // Opaque region should be the \"opaque cross\":
+    // Horizontal bar: [0, 2, 10, 8]
+    // Vertical bar: [2, 0, 8, 10]
+    Region expectedOpaqueRegion;
+    expectedOpaqueRegion.set(Rect(0, 2, 10, 8));
+    expectedOpaqueRegion.orSelf(Rect(2, 0, 8, 10));
+
+    EXPECT_TRUE(expectedOpaqueRegion.hasSameRects(snapshot->getOpaqueRegion()));
+}
+
 // update using parent snapshot data
 TEST_F(LayerSnapshotTest, croppedByParent) {
     /// MAKE ALL LAYERS VISIBLE BY DEFAULT
@@ -2950,6 +2977,26 @@ TEST_F(LayerSnapshotTest, ProtoVMDirtyTracking) {
     update(mSnapshotBuilder);
     mLifecycleManager.commitChanges();
     EXPECT_FALSE(mSnapshotBuilder.hasDirtySnapshots());
+}
+
+TEST_F(LayerSnapshotTest, updateLayerSurfaceControlsToVerifyTransparency) {
+    std::vector<QueuedTransactionState> transactions;
+    transactions.emplace_back();
+    transactions.back().states.push_back({});
+    transactions.back().states.front().state.what =
+            layer_state_t::eSurfaceControlsToVerifyTransparencyChanged;
+    transactions.back().states.front().layerId = 1;
+
+    std::vector<ResolvedTransparencyVerificationRequest> requests = {{2, true}};
+    transactions.back().states.front().layerIdsToVerifyTransparency = requests;
+
+    mLifecycleManager.applyTransactions(transactions);
+
+    update(mSnapshotBuilder);
+
+    EXPECT_EQ(getSnapshot(1)->layerIdsToVerifyTransparency.size(), 1u);
+    EXPECT_EQ(getSnapshot(1)->layerIdsToVerifyTransparency[0].layerId, 2u);
+    EXPECT_EQ(getSnapshot(1)->layerIdsToVerifyTransparency[0].dispatchInput, true);
 }
 
 } // namespace android::surfaceflinger::frontend

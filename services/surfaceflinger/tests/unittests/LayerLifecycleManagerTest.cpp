@@ -1170,4 +1170,31 @@ TEST_F(LayerLifecycleManagerTest, layerWithColorNeedsInputInfo) {
     EXPECT_TRUE(getRequestedLayerState(mLifecycleManager, 4)->needsInputInfo());
 }
 
+TEST_F(LayerLifecycleManagerTest, updateLayerSurfaceControlsToVerifyTransparency) {
+    LayerLifecycleManager lifecycleManager;
+    std::vector<std::unique_ptr<RequestedLayerState>> layers;
+    layers.emplace_back(rootLayer(1));
+    lifecycleManager.addLayers(std::move(layers));
+
+    std::vector<QueuedTransactionState> transactions;
+    transactions.emplace_back();
+    transactions.back().states.push_back({});
+    transactions.back().states.front().state.what =
+            layer_state_t::eSurfaceControlsToVerifyTransparencyChanged;
+    transactions.back().states.front().layerId = 1;
+
+    std::vector<ResolvedTransparencyVerificationRequest> requests = {{2, true}};
+    transactions.back().states.front().layerIdsToVerifyTransparency = requests;
+
+    lifecycleManager.applyTransactions(transactions);
+
+    auto& managedLayers = lifecycleManager.getLayers();
+    ASSERT_EQ(managedLayers.size(), 1u);
+
+    EXPECT_EQ(managedLayers.front()->layerIdsToVerifyTransparency.size(), 1u);
+    EXPECT_EQ(managedLayers.front()->layerIdsToVerifyTransparency[0].layerId, 2u);
+    EXPECT_EQ(managedLayers.front()->layerIdsToVerifyTransparency[0].dispatchInput, true);
+    EXPECT_TRUE(managedLayers.front()->changes.test(RequestedLayerState::Changes::Input));
+}
+
 } // namespace android::surfaceflinger::frontend

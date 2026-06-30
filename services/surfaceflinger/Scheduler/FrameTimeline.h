@@ -167,36 +167,20 @@ private:
 
 /*
  * Helper class to hold two values for a variable, and use one of them based on a flag.
- * This is used to experiment with new jank classification.
+ * Used during jank classification transitions.
  */
 template <typename T>
-class Experimental {
+class ValueWithLegacy {
 public:
-    explicit Experimental(T value) : mLegacyValue(value), mExperimentalValue(value) {}
+    explicit ValueWithLegacy(T value) : mLegacyValue(value), mValue(value) {}
     T& legacy() { return mLegacyValue; }
-    T& experimental() { return mExperimentalValue; }
-
-    T value() const {
-        const bool useExperimental =
-                FlagManager::getInstance().use_experimental_jank_classification();
-        if (useExperimental) {
-            return mExperimentalValue;
-        }
-        return mLegacyValue;
-    }
-
-    T altValue() const {
-        const bool useExperimental =
-                FlagManager::getInstance().use_experimental_jank_classification();
-        if (useExperimental) {
-            return mLegacyValue;
-        }
-        return mExperimentalValue;
-    }
+    T& value() { return mValue; }
+    const T& legacy() const { return mLegacyValue; }
+    const T& value() const { return mValue; }
 
 private:
     T mLegacyValue;
-    T mExperimentalValue;
+    T mValue;
 };
 
 class SurfaceFrame {
@@ -269,7 +253,7 @@ public:
     // displayRefreshRate, displayDeadlineDelta, and displayPresentDelta are propagated from the
     // display frame.
     void onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLegacy,
-                   int32_t displayFrameJankTypeExperimental, Fps refreshRate,
+                   int32_t displayFrameJankType, Fps refreshRate,
                    Fps displayFrameRenderRate, nsecs_t displayDeadlineDelta,
                    nsecs_t displayPresentJitter, const FrameTimelineDisplayState& displayState);
     // Sets the frame as none janky as there was no real display frame.
@@ -295,9 +279,13 @@ public:
     PresentState getPresentState() const;
     FrameReadyMetadata getFrameReadyMetadata() const;
     FramePresentMetadata getFramePresentMetadata() const;
+    std::optional<int32_t> getJankTypeLegacy() const;
+    FramePresentMetadata getFramePresentMetadataLegacy() const;
+    FrameReadyMetadata getFrameReadyMetadataLegacy() const;
     nsecs_t getDropTime() const;
     bool getIsBuffer() const;
     LatchedFenceState getLatchedFenceState() const { return mLatchedFenceState; }
+    bool isLatchedUnsignaled() const;
 
     void setPreviousSurfaceFrame(const std::weak_ptr<SurfaceFrame>&);
 
@@ -375,7 +363,7 @@ private:
     void traceActuals(gui::Pid pid, int64_t displayFrameToken, bool useBootTimeClock,
                       bool filterFramesBeforeTraceStarts) const;
     void classifyJankLocked(int32_t displayFrameJankTypeLegacy,
-                            int32_t displayFrameJankTypeExperimental, const Fps& refreshRate,
+                            int32_t displayFrameJankType, const Fps& refreshRate,
                             Fps displayFrameRenderRate,
                             const FrameTimelineDisplayState& displayState,
                             nsecs_t* outDeadlineDelta, nsecs_t* outPresentDelay) REQUIRES(mMutex);
@@ -384,11 +372,13 @@ private:
                                   nsecs_t* outPresentDelay) REQUIRES(mMutex);
 
     void finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLegacy,
-                                       int32_t displayFrameJankTypeExperimental, Fps refreshRate,
+                                       int32_t displayFrameJankType, Fps refreshRate,
                                        Fps displayFrameRenderRate, nsecs_t displayDeadlineDelta,
                                        nsecs_t displayPresentJitter,
                                        const FrameTimelineDisplayState& displayState,
                                        bool allowTimelineIdJankReporting) REQUIRES(mMutex);
+
+    static constexpr float kJankSeverityScoreCutOff = 0.1f;
 
     struct Token {
         int64_t value = FrameTimelineInfo::INVALID_VSYNC_ID;
@@ -427,7 +417,8 @@ private:
     nsecs_t mDropTime GUARDED_BY(mMutex) = 0;
     mutable std::mutex mMutex;
     // Bitmask for the type of jank
-    Experimental<int32_t> mJankType GUARDED_BY(mMutex) = Experimental<int32_t>{JankType::None};
+    ValueWithLegacy<int32_t> mJankType GUARDED_BY(mMutex) = ValueWithLegacy<int32_t>{
+            JankType::None};
     // Enum for the severity of jank
     JankSeverityType mJankSeverityTypeLegacy GUARDED_BY(mMutex) = JankSeverityType::None;
     // Indicates if this frame was composited by the GPU or not
@@ -437,11 +428,11 @@ private:
     // Rendering rate for this frame.
     std::optional<Fps> mRenderRate GUARDED_BY(mMutex);
     // Enum for the type of present
-    Experimental<FramePresentMetadata> mFramePresentMetadata GUARDED_BY(mMutex) =
-            Experimental<FramePresentMetadata>{FramePresentMetadata::UnknownPresent};
+    ValueWithLegacy<FramePresentMetadata> mFramePresentMetadata GUARDED_BY(mMutex) =
+            ValueWithLegacy<FramePresentMetadata>{FramePresentMetadata::UnknownPresent};
     // Enum for the type of finish
-    Experimental<FrameReadyMetadata> mFrameReadyMetadata GUARDED_BY(mMutex) =
-            Experimental<FrameReadyMetadata>{FrameReadyMetadata::UnknownFinish};
+    ValueWithLegacy<FrameReadyMetadata> mFrameReadyMetadata GUARDED_BY(mMutex) =
+            ValueWithLegacy<FrameReadyMetadata>{FrameReadyMetadata::UnknownFinish};
 
     // Time when the previous buffer from the same layer was latched by SF, togther with the
     // expected present time for that buffer. This is used in checking for BufferStuffing where
@@ -460,7 +451,7 @@ private:
 
     std::weak_ptr<SurfaceFrame> mPreviousSurfaceFrame GUARDED_BY(mMutex);
 
-    // Alternative jank classification, Experimental for now.
+    // Alternative jank classification, ValueWithLegacy for now.
     nsecs_t mPresentDelay GUARDED_BY(mMutex) = 0;
     float mJankDebugMetadata GUARDED_BY(mMutex) = 0.0f;
     nsecs_t mExpectedPresentDelta GUARDED_BY(mMutex) = 0;
@@ -623,8 +614,12 @@ public:
         FramePresentMetadata getFramePresentMetadata() const {
             return mFramePresentMetadata.value();
         };
+        FramePresentMetadata getFramePresentMetadataLegacy() const {
+            return mFramePresentMetadata.legacy();
+        };
         FrameReadyMetadata getFrameReadyMetadata() const { return mFrameReadyMetadata; };
         int32_t getJankType() const { return mJankType.value(); }
+        int32_t getJankTypeLegacy() const { return mJankType.legacy(); }
         JankSeverityType getJankSeverityType() const { return mJankSeverityTypeLegacy; }
         const std::vector<std::shared_ptr<SurfaceFrame>>& getSurfaceFrames() const {
             return mSurfaceFrames;
@@ -666,13 +661,13 @@ public:
 
         PredictionState mPredictionState = PredictionState::None;
         // Bitmask for the type of jank
-        Experimental<int32_t> mJankType{JankType::None};
+        ValueWithLegacy<int32_t> mJankType{JankType::None};
         // Enum for the severity of jank
         JankSeverityType mJankSeverityTypeLegacy = JankSeverityType::None;
         // A valid gpu fence indicates that the DisplayFrame was composited by the GPU
         std::shared_ptr<FenceTime> mGpuFence = FenceTime::NO_FENCE;
         // Enum for the type of present
-        Experimental<FramePresentMetadata> mFramePresentMetadata{
+        ValueWithLegacy<FramePresentMetadata> mFramePresentMetadata{
                 FramePresentMetadata::UnknownPresent};
         // Enum for the type of finish
         FrameReadyMetadata mFrameReadyMetadata = FrameReadyMetadata::UnknownFinish;
@@ -691,7 +686,7 @@ public:
         uint32_t mLatchedUnsignaledCount = 0;
         uint32_t mAddressableUnsignaledLatchCount = 0;
 
-        // Alternative jank classification, Experimental for now.
+        // Alternative jank classification, ValueWithLegacy for now.
         nsecs_t mPresentDelay = 0;
         float mJankDebugMetadata = 0.0f;
         FrameTimelineDisplayState mDisplayState = {};

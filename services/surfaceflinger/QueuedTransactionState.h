@@ -39,9 +39,18 @@ enum TraverseBuffersReturnValues {
 enum class LatchedFenceState {
     Unset,
     LatchedSignaled,           // The fence state was signaled when latched
-    LatchedUnsignaled,         // The fence state was unsignaled when latched (latched unsignaled)
+    LatchedUnsignaled,         // The fence state was unsignaled when latched
     DelayLatchFenceUnsignaled, // The fence was unsignaled which caused a delay in latching the
                                // buffer (latched signaled)
+    DelayLatchFenceLatchedUnsignaled, // The fence was unsignaled which caused a delay, and was
+                                      // eventually latched unsignaled
+};
+
+struct ResolvedTransparencyVerificationRequest {
+    uint32_t layerId = 0;
+    bool dispatchInput = false;
+
+    bool operator==(const ResolvedTransparencyVerificationRequest& rhs) const = default;
 };
 
 // Extends the client side composer state by resolving buffer.
@@ -55,6 +64,7 @@ public:
     uint32_t relativeParentId = UNASSIGNED_LAYER_ID;
     uint32_t touchCropId = UNASSIGNED_LAYER_ID;
     uint32_t stopLayerId = UNASSIGNED_LAYER_ID;
+    std::vector<ResolvedTransparencyVerificationRequest> layerIdsToVerifyTransparency;
 };
 
 struct QueuedTransactionState {

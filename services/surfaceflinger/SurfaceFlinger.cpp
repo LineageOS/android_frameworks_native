@@ -1635,7 +1635,9 @@ status_t SurfaceFlinger::setActiveModeFromBackdoor(const sp<display::DisplayToke
         const scheduler::RefreshRateSelector::DisplayManagerPolicy policy{modeId, ranges, ranges,
                                                                           allowGroupSwitching};
 
-        return setDesiredDisplayModeSpecsInternal(display, policy).first;
+        // Backdoor needs a token to ensure it's not converted into seamless.
+        sp<IBinder> token = sp<BBinder>::make();
+        return setDesiredDisplayModeSpecsInternal(display, policy, token).first;
     });
 
     return future.get();
@@ -5937,6 +5939,17 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
                     resolvedState.state.editWindowInfo()->touchableRegionCropHandle;
             resolvedState.touchCropId =
                     LayerHandle::getLayerId(touchableRegionCropHandle.promote());
+        }
+        if (resolvedState.state.what & layer_state_t::eSurfaceControlsToVerifyTransparencyChanged) {
+            for (const auto& request :
+                 resolvedState.state.surfaceControlsToVerifyTransparency) {
+                uint32_t resolvedId = getLayerIdFromSurfaceControl(request.surfaceControl);
+                if (resolvedId != UNASSIGNED_LAYER_ID) {
+                    resolvedState.layerIdsToVerifyTransparency.push_back(
+                            {resolvedId, request.dispatchInput});
+                }
+            }
+            resolvedState.state.surfaceControlsToVerifyTransparency.clear();
         }
     }
 

@@ -1463,6 +1463,20 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setTrans
     return *this;
 }
 
+SurfaceComposerClient::Transaction&
+SurfaceComposerClient::Transaction::setSurfaceControlsToVerifyTransparency(
+        const sp<SurfaceControl>& sc,
+        const std::vector<TransparencyVerificationRequest>& requests) {
+    layer_state_t* s = getLayerState(sc);
+    if (!s) {
+        mStatus = BAD_INDEX;
+        return *this;
+    }
+    s->updateSurfaceControlsToVerifyTransparency(requests);
+    registerSurfaceControlForCallback(sc);
+    return *this;
+}
+
 SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setDimmingEnabled(
         const sp<SurfaceControl>& sc, bool dimmingEnabled) {
     layer_state_t* s = getLayerState(sc);

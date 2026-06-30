@@ -294,7 +294,7 @@ TEST_F(TransactionApplicationTest, FromHandle) {
 }
 
 class FakeExternalTexture : public renderengine::ExternalTexture {
-    const sp<GraphicBuffer> mEmptyBuffer = nullptr;
+    sp<GraphicBuffer> mBuffer;
     uint32_t mWidth;
     uint32_t mHeight;
     uint64_t mId;
@@ -307,8 +307,16 @@ public:
             mHeight(bufferData.getHeight()),
             mId(bufferData.getId()),
             mPixelFormat(bufferData.getPixelFormat()),
-            mUsage(bufferData.getUsage()) {}
-    const sp<GraphicBuffer>& getBuffer() const { return mEmptyBuffer; }
+            mUsage(bufferData.getUsage()) {
+        if (bufferData.buffer != nullptr) {
+            mBuffer = bufferData.buffer;
+        } else {
+            PixelFormat format = mPixelFormat == 0 ? PIXEL_FORMAT_RGBA_8888 : mPixelFormat;
+            mBuffer = sp<GraphicBuffer>::make(mWidth > 0 ? mWidth : 1u, mHeight > 0 ? mHeight : 1u,
+                                              format, GraphicBuffer::USAGE_HW_TEXTURE);
+        }
+    }
+    const sp<GraphicBuffer>& getBuffer() const override { return mBuffer; }
     bool hasSameBuffer(const renderengine::ExternalTexture& other) const override {
         return getId() == other.getId();
     }
@@ -769,6 +777,44 @@ TEST_F(LatchUnsignaledAutoSingleLayerTest, UnsignaledNotAppliedWhenThereAreSigna
 
     setTransactionStates({signaledTransaction, signaledTransaction2, unsignaledTransaction},
                          kExpectedTransactionsPending);
+}
+
+TEST_F(LatchUnsignaledAutoSingleLayerTest, DelayLatchUnsignaledEventuallyLatchedUnsignaled) {
+    SET_FLAG_FOR_TEST(flags::optimize_signaled_fence, true);
+
+    const sp<IBinder> kApplyToken =
+            IInterface::asBinder(TransactionCompletedListener::getIInstance());
+    const auto kLayerId = 1;
+
+    // 1. Force delay by disabling latch unsignaled.
+    SurfaceFlinger::enableLatchUnsignaledConfig = LatchUnsignaledConfig::Disabled;
+
+    auto fenceVal = fence(Fence::Status::Unsignaled);
+    const auto unsignaledTransaction =
+            createTransactionInfo(kApplyToken,
+                                  {
+                                          createComposerState(kLayerId, fenceVal,
+                                                              layer_state_t::eBufferChanged),
+                                  });
+
+    // This will add the transaction and flush it.
+    // Since config is Disabled, it should be kept in queue (pending = 1).
+    setTransactionStates({unsignaledTransaction}, 1u);
+
+    // 2. Allow latch unsignaled by setting config to Always.
+    SurfaceFlinger::enableLatchUnsignaledConfig = LatchUnsignaledConfig::Always;
+
+    // Flush again. It should be popped and applied to FrontEnd.
+    bool unused;
+    mFlinger.updateLayerSnapshots(VsyncId{2}, /*frameTimeNs=*/0,
+                                  /*expectedPresentTimeNs=*/0,
+                                  /*transactionsFlushed=*/true, unused);
+    EXPECT_EQ(0u, mFlinger.getPendingTransactionCount());
+
+    auto& builder = mFlinger.mutableLayerSnapshotBuilder();
+    auto snapshot = builder.getSnapshot(kLayerId);
+    ASSERT_NE(nullptr, snapshot);
+    EXPECT_EQ(snapshot->acquireFence, fenceVal);
 }
 
 class LatchUnsignaledDisabledTest : public LatchUnsignaledTest {
@@ -1277,6 +1323,33 @@ TEST(TransactionHandlerTest, CanAddTransactionWithFullMergedIds) {
     auto mergedTransactionIds = transaction2.getMergedTransactionIds();
     EXPECT_TRUE(std::count(mergedTransactionIds.begin(), mergedTransactionIds.end(),
                            transaction1Id) > 0);
+}
+
+TEST_F(TransactionApplicationTest, setSurfaceControlsToVerifyTransparency) {
+    sp<BBinder> handle = sp<BBinder>::make();
+    layer_state_t state;
+    state.surface = handle;
+    state.what = layer_state_t::eSurfaceControlsToVerifyTransparencyChanged;
+
+    TransparencyVerificationRequest request;
+    request.dispatchInput = true;
+    sp<IBinder> layerHandle = sp<surfaceflinger::LayerHandle>::make(2u);
+    request.surfaceControl =
+            sp<SurfaceControl>::make(sp<SurfaceComposerClient>::make(), layerHandle, 2, "test");
+    state.updateSurfaceControlsToVerifyTransparency({request});
+
+    TransactionState transaction;
+    transaction.mComposerStates.push_back({});
+    transaction.mComposerStates.front().state = state;
+
+    mFlinger.setTransactionState(std::move(transaction), nullptr);
+
+    auto& resolvedTransactions = mFlinger.getTransactionQueue();
+    ASSERT_FALSE(resolvedTransactions.isEmpty());
+    auto queuedTransaction = resolvedTransactions.pop();
+    ASSERT_TRUE(queuedTransaction.has_value());
+    EXPECT_EQ(queuedTransaction->states.front().layerIdsToVerifyTransparency.size(), 1u);
+    EXPECT_EQ(queuedTransaction->states.front().layerIdsToVerifyTransparency[0].layerId, 2u);
 }
 
 } // namespace android

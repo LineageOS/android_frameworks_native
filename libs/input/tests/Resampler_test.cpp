@@ -473,6 +473,44 @@ TEST_F(ResamplerTest, ActionUpRewrittenToMatchLastPrediction) {
     EXPECT_NEAR(upEvent.getY(0), moveEvent.getY(0), EPSILON);
 }
 
+TEST_F(ResamplerTest, ActionUpNotRewrittenIfStalePrediction) {
+    SCOPED_FLAG_OVERRIDE(fix_action_up_resampling, true);
+
+    MotionEvent moveEvent =
+            InputStream{{InputSample{5ms, {{.id = 0, .x = 1.0f, .y = 2.0f, .isResampled = false}}},
+                         InputSample{10ms,
+                                     {{.id = 0, .x = 2.0f, .y = 3.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+
+    const InputMessage futureSample =
+            InputSample{15ms, {{.id = 0, .x = 3.0f, .y = 5.0f, .isResampled = false}}};
+
+    mResampler->resampleMotionEvent(16ms, moveEvent, &futureSample);
+
+    // Assert the generated prediction coordinates. These coordinates should become stale once
+    // intermediate movement occurs.
+    EXPECT_NEAR(moveEvent.getX(0), 2.2f, EPSILON);
+    EXPECT_NEAR(moveEvent.getY(0), 3.4f, EPSILON);
+
+    MotionEvent intermediateMoveEvent =
+            InputStream{{InputSample{17ms,
+                                     {{.id = 0, .x = 4.0f, .y = 6.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_MOVE};
+    // Processing a newer MOVE event without a frameTime (flush) invalidates the active prediction
+    // because the pointer has moved.
+    mResampler->resampleMotionEvent(std::nullopt, intermediateMoveEvent, nullptr);
+
+    MotionEvent upEvent =
+            InputStream{{InputSample{20ms,
+                                     {{.id = 0, .x = 5.0f, .y = 7.0f, .isResampled = false}}}},
+                        AMOTION_EVENT_ACTION_UP};
+
+    mResampler->resampleMotionEvent(std::nullopt, upEvent, nullptr);
+
+    EXPECT_NEAR(upEvent.getX(0), 5.0f, EPSILON);
+    EXPECT_NEAR(upEvent.getY(0), 7.0f, EPSILON);
+}
+
 TEST_F(ResamplerTest, SinglePointerSingleSampleInterpolation) {
     MotionEvent motionEvent =
             InputStream{{InputSample{10ms,

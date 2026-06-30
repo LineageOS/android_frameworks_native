@@ -84,6 +84,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     ftl::Flags<RequestedLayerState::Changes> changes;
     DirtyMask dirtyMask = 0;
     layer_state_t::LayerChangedSet clientChanges;
+    std::vector<ResolvedTransparencyVerificationRequest> layerIdsToVerifyTransparency;
     // Some consumers of this snapshot (input, layer traces) rely on each snapshot to be unique.
     // For mirrored layers, snapshots will have the same sequence so this unique id provides
     // an alternative identifier when needed.

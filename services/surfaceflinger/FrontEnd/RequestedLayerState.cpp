@@ -327,6 +327,10 @@ void RequestedLayerState::merge(const ResolvedComposerState& resolvedComposerSta
         touchCropId = resolvedComposerState.touchCropId;
         editWindowInfo()->touchableRegionCropHandle.clear();
     }
+    if (clientState.what & layer_state_t::eSurfaceControlsToVerifyTransparencyChanged) {
+        layerIdsToVerifyTransparency = resolvedComposerState.layerIdsToVerifyTransparency;
+        changes |= RequestedLayerState::Changes::Input;
+    }
     if (clientState.what & layer_state_t::eStretchChanged) {
         stretchEffect.sanitize();
     }
