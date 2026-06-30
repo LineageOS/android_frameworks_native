@@ -772,12 +772,39 @@ inline WithPointerIdMatcher WithPointerId(size_t index, int32_t pointerId) {
     return WithPointerIdMatcher(index, pointerId);
 }
 
-MATCHER_P2(WithCursorPosition, x, y, "InputEvent with specified cursor position") {
-    const auto argX = arg.xCursorPosition;
-    const auto argY = arg.yCursorPosition;
-    *result_listener << "expected cursor position (" << x << ", " << y << "), but got (" << argX
-                     << ", " << argY << ")";
-    return (isnan(x) ? isnan(argX) : x == argX) && (isnan(y) ? isnan(argY) : y == argY);
+class WithCursorPositionMatcher {
+public:
+    using is_gtest_matcher = void;
+    explicit WithCursorPositionMatcher(float x, float y) : mX(x), mY(y) {}
+
+    bool MatchAndExplain(const NotifyMotionArgs& args, std::ostream* os) const {
+        return matchAndExplainCoords(args.xCursorPosition, args.yCursorPosition, os);
+    }
+
+    bool MatchAndExplain(const MotionEvent& event, std::ostream* os) const {
+        return matchAndExplainCoords(event.getXCursorPosition(), event.getYCursorPosition(), os);
+    }
+
+    void DescribeTo(std::ostream* os) const {
+        *os << "with cursor position (" << mX << ", " << mY << ")";
+    }
+
+    void DescribeNegationTo(std::ostream* os) const { *os << "wrong cursor position"; }
+
+private:
+    const float mX;
+    const float mY;
+
+    bool matchAndExplainCoords(float argX, float argY, std::ostream* os) const {
+        *os << "expected cursor position (" << mX << ", " << mY << "), but got (" << argX << ", "
+            << argY << ")";
+        return (std::isnan(mX) ? std::isnan(argX) : mX == argX) &&
+                (std::isnan(mY) ? std::isnan(argY) : mY == argY);
+    }
+};
+
+inline WithCursorPositionMatcher WithCursorPosition(float x, float y) {
+    return WithCursorPositionMatcher(x, y);
 }
 
 /// Relative motion matcher
