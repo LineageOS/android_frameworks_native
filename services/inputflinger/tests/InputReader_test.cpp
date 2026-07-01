@@ -1493,8 +1493,6 @@ TEST_F(InputReaderTest, MergeableDevicesWithTouch) {
 }
 
 TEST_F(InputReaderTest, UnmergeableTouchDevices) {
-    SCOPED_FLAG_OVERRIDE(prevent_merging_input_pointer_devices, true);
-
     constexpr int32_t eventHubIds[3] = {END_RESERVED_ID, END_RESERVED_ID + 1, END_RESERVED_ID + 2};
 
     // By default, all of the default-created eventhub devices will have the same identifier
@@ -1509,8 +1507,6 @@ TEST_F(InputReaderTest, UnmergeableTouchDevices) {
 }
 
 TEST_F(InputReaderTest, MergeableMixedDevices) {
-    SCOPED_FLAG_OVERRIDE(prevent_merging_input_pointer_devices, true);
-
     constexpr int32_t eventHubIds[4] = {END_RESERVED_ID, END_RESERVED_ID + 1, END_RESERVED_ID + 2,
                                         END_RESERVED_ID + 3};
 

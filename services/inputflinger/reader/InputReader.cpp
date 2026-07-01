@@ -86,10 +86,6 @@ bool isSubDevice(const InputDeviceIdentifier& identifier1,
 
 bool isCompatibleSubDevice(ftl::Flags<InputDeviceClass> classes1,
                            ftl::Flags<InputDeviceClass> classes2) {
-    if (!com::android::input::flags::prevent_merging_input_pointer_devices()) {
-        return true;
-    }
-
     const ftl::Flags<InputDeviceClass> pointerFlags =
             ftl::Flags<InputDeviceClass>{InputDeviceClass::TOUCH, InputDeviceClass::TOUCH_MT,
                                          InputDeviceClass::CURSOR, InputDeviceClass::TOUCHPAD};
