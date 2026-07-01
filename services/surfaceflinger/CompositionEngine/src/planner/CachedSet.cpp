@@ -183,6 +183,11 @@ void CachedSet::render(renderengine::RenderEngine& renderEngine, TexturePool& te
             .deviceHandlesColorTransform = deviceHandlesColorTransform,
             .orientation = orientation,
             .targetLuminanceNits = outputState.displayBrightnessNits,
+            // Cached sets are rendered off-screen and cached for future frames.
+            // We must skip blur tracking to ensure the blur is rendered synchronously
+            // into the cache immediately, and to prevent these off-screen renders
+            // from interfering with the main display's active swap chain.
+            .skipBlurTracking = true,
     };
 
     LayerFE::ClientCompositionTargetSettings

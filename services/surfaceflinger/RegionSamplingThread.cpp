@@ -367,6 +367,10 @@ void RegionSamplingThread::captureSample() {
                            .size = sampledBounds.getSize(),
                            .dataspace = ui::Dataspace::V0_SRGB,
                            .disableBlur = true,
+                           // Region sampling renders to a separate temporary buffer.
+                           // We skip blur tracking to avoid polluting the main display's
+                           // blur swap chain.
+                           .skipBlurTracking = true,
                            .isGrayscale = false,
                            .isSecure = true,
                            .preserveDisplayColors = false,
