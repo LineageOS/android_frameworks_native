@@ -1180,51 +1180,57 @@ void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLeg
         shouldReportJankData |= isDesiredPresentTimeTransaction;
     }
 
-    if (shouldReportJankData) {
-        if (isTimelineIdTransaction) {
-            // Only update janky frames if the app used vsync predictions
-            mTimeStats->incrementJankyFrames({refreshRate, mRenderRate, mOwnerUid, mLayerName,
-                                              mGameMode, mJankType.value(), displayDeadlineDelta,
-                                              displayPresentJitter, deadlineDelta});
-        }
-
-        gui::JankData jd;
-        jd.frameVsyncId = mToken.isSynthesized ? FrameTimelineInfo::INVALID_VSYNC_ID : mToken.value;
-        jd.jankTypeLegacy = mJankType.legacy();
-        jd.jankType = mJankType.value();
-        jd.frameIntervalNs =
-                (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getPeriodNsecs();
-        jd.presentDelayNs = presentDelay;
-        jd.actualPresentDeltaNs = mActualPresentDelta;
-        jd.jankScore = mJankScore;
-
-        if (extendedApi) {
-            jd.desiredPresentTimeNs = mActuals.desiredPresentTime;
-            nsecs_t presentTime = mActuals.presentTime;
-            if (presentTime == Fence::SIGNAL_TIME_INVALID) {
-                presentTime = gui::JankData::PRESENTATION_TIME_UNKNOWN;
-            }
-            jd.presentTimeNs = mPresentState == PresentState::Dropped ? 0 : presentTime;
-        }
-
-        if (mPredictionState == PredictionState::Valid) {
-            jd.scheduledAppFrameTimeNs = mPredictions.endTime - mPredictions.startTime;
-
-            // Using expected start, rather than actual, to measure the entire frame time. That is
-            // if the application starts the frame later than scheduled, include that delay in the
-            // frame time, as it usually means main thread being busy with non-rendering work.
-            if (mPresentState == PresentState::Dropped) {
-                jd.actualAppFrameTimeNs = mDropTime - mPredictions.startTime;
-            } else {
-                jd.actualAppFrameTimeNs = mActuals.endTime - mPredictions.startTime;
-            }
-        } else {
-            jd.scheduledAppFrameTimeNs = 0;
-            jd.actualAppFrameTimeNs = 0;
-        }
-
-        JankTracker::onJankData(mLayerId, jd);
+    if (!shouldReportJankData) {
+        return;
     }
+
+    if (isTimelineIdTransaction) {
+        // Only update janky frames if the app used vsync predictions
+        mTimeStats->incrementJankyFrames({refreshRate, mRenderRate, mOwnerUid, mLayerName,
+                                          mGameMode, mJankType.value(), displayDeadlineDelta,
+                                          displayPresentJitter, deadlineDelta});
+    }
+
+    if (!JankTracker::isCollectingJankData(mLayerId)) {
+        return;
+    }
+
+    gui::JankData jd;
+    jd.frameVsyncId = mToken.isSynthesized ? FrameTimelineInfo::INVALID_VSYNC_ID : mToken.value;
+    jd.jankTypeLegacy = mJankType.legacy();
+    jd.jankType = mJankType.value();
+    jd.frameIntervalNs =
+            (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getPeriodNsecs();
+    jd.presentDelayNs = presentDelay;
+    jd.actualPresentDeltaNs = mActualPresentDelta;
+    jd.jankScore = mJankScore;
+
+    if (extendedApi) {
+        jd.desiredPresentTimeNs = mActuals.desiredPresentTime;
+        nsecs_t presentTime = mActuals.presentTime;
+        if (presentTime == Fence::SIGNAL_TIME_INVALID) {
+            presentTime = gui::JankData::PRESENTATION_TIME_UNKNOWN;
+        }
+        jd.presentTimeNs = mPresentState == PresentState::Dropped ? 0 : presentTime;
+    }
+
+    if (mPredictionState == PredictionState::Valid) {
+        jd.scheduledAppFrameTimeNs = mPredictions.endTime - mPredictions.startTime;
+
+        // Using expected start, rather than actual, to measure the entire frame time. That is
+        // if the application starts the frame later than scheduled, include that delay in the
+        // frame time, as it usually means main thread being busy with non-rendering work.
+        if (mPresentState == PresentState::Dropped) {
+            jd.actualAppFrameTimeNs = mDropTime - mPredictions.startTime;
+        } else {
+            jd.actualAppFrameTimeNs = mActuals.endTime - mPredictions.startTime;
+        }
+    } else {
+        jd.scheduledAppFrameTimeNs = 0;
+        jd.actualAppFrameTimeNs = 0;
+    }
+
+    JankTracker::onJankData(mLayerId, jd);
 }
 
 void SurfaceFrame::onPresent(nsecs_t presentTime, int32_t displayFrameJankTypeLegacy,
