@@ -13,4 +13,4 @@ per-file system_health.h = file:platform/frameworks/base:/ADPF_OWNERS
 per-file thermal.h = file:platform/frameworks/base:/ADPF_OWNERS
 
 # MemoryBudgetManager
-per-file memory_budget_manager.h = shayba@google.com, mfasheh@google.com, shombert@google.com, kevinjeon@google.com
+per-file *memory_budget_manager* = shayba@google.com, mfasheh@google.com, shombert@google.com, kevinjeon@google.com

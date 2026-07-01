@@ -449,6 +449,11 @@ impl IAiSealHostService for AiSealHostService {
         connect_with_cid_port_context(self.instance.cid() as u32, port, &vsock_new_context)
             .or_binder_exception(ExceptionCode::SECURITY)
     }
+
+    fn isMemoryDonationSupported(&self) -> binder::Result<bool> {
+        check_manage_permission()?;
+        Ok(hypervisor_props::is_dynamic_zero_copy_memshare_supported().unwrap_or(false))
+    }
 }
 
 /// Implementation of the `IAiSealInternalService` AIDL interface.

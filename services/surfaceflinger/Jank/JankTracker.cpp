@@ -59,6 +59,25 @@ void JankTracker::removeJankListener(int32_t layerId, sp<IBinder> listener, int6
             }});
 }
 
+bool JankTracker::isCollectingJankData(int32_t layerId) {
+    if (sCollectAllJankDataForTesting) {
+        return true;
+    }
+
+    if (sListenerCount == 0) {
+        return false;
+    }
+
+    JankTracker& tracker = getInstance();
+    if (tracker.mLock.try_lock()) {
+        bool hasListener = tracker.mJankListeners.contains(layerId);
+        tracker.mLock.unlock();
+        return hasListener;
+    }
+
+    return true;
+}
+
 void JankTracker::onJankData(int32_t layerId, gui::JankData data) {
     if (sListenerCount == 0) {
         return;
@@ -134,11 +153,11 @@ void JankTracker::doFlushJankData(int32_t layerId) {
 }
 
 void JankTracker::markJankListenerForRemovalLocked(int32_t layerId, sp<IBinder> listener,
-                                                   int64_t afterVysnc) {
+                                                   int64_t afterVsync) {
     auto range = mJankListeners.equal_range(layerId);
     for (auto it = range.first; it != range.second; it++) {
         if (it->second.mListener == listener) {
-            it->second.mRemoveAfter = std::max(static_cast<int64_t>(0), afterVysnc);
+            it->second.mRemoveAfter = std::max(static_cast<int64_t>(0), afterVsync);
             return;
         }
     }

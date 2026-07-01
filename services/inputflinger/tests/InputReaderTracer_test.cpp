@@ -20,8 +20,8 @@
 #include <gui/WindowInfosUpdate.h>
 #include <utils/StrongPointer.h>
 
+#include <flat_set>
 #include <memory>
-#include <set>
 #include <vector>
 
 #include "FakeInputTracingBackend.h"
@@ -169,7 +169,7 @@ TEST_F(InputReaderTracerTest, PopulatesTargetsFromVisibleWindows) {
 
     mTracer->traceRawEvent({.when = 123});
 
-    std::set<gui::Uid> expectedTargets = {gui::Uid{1000}, gui::Uid{1001}, gui::Uid{1002}};
+    std::flat_set<gui::Uid> expectedTargets = {gui::Uid{1000}, gui::Uid{1001}, gui::Uid{1002}};
 
     mTrace->expectAllRawEventsAtTimestampToMatchMetadata(123,
                                                          Field(&input_trace::TracedEventMetadata::

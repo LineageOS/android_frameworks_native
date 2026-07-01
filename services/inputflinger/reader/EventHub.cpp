@@ -41,7 +41,6 @@
 #include <android-base/parseint.h>
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
-#include <android_companion_virtualdevice_flags.h>
 #include <com_android_input_flags.h>
 #include <cutils/properties.h>
 #include <ftl/enum.h>
@@ -77,7 +76,6 @@ using android::base::StringPrintf;
 namespace android {
 
 namespace input_flags = com::android::input::flags;
-namespace vd_flags = android::companion::virtualdevice::flags;
 
 using namespace ftl::flag_operators;
 
@@ -2728,7 +2726,7 @@ void EventHub::openDeviceLocked(const std::string& devicePath) {
     }
 
     // See if the device is a rotary encoder with a single scroll axis and nothing else.
-    if (vd_flags::virtual_rotary() && device->classes == ftl::Flags<InputDeviceClass>(0) &&
+    if (device->classes == ftl::Flags<InputDeviceClass>(0) &&
         device->relBitmask.test(REL_WHEEL) && !device->relBitmask.test(REL_HWHEEL)) {
         device->classes |= InputDeviceClass::ROTARY_ENCODER;
     }

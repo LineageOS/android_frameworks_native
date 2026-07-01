@@ -444,11 +444,15 @@ std::unique_ptr<DispatchEntry> createDispatchEntry(const IdGenerator& idGenerato
     const MotionEntry& motionEntry = static_cast<const MotionEntry&>(*eventEntry);
 
     std::vector<PointerCoords> pointerCoords{motionEntry.getPointerCount()};
+    float xCursorPosition = motionEntry.xCursorPosition;
+    float yCursorPosition = motionEntry.yCursorPosition;
 
     const ui::Transform* transform = &kIdentityTransform;
     const ui::Transform* displayTransform = &kIdentityTransform;
     if (zeroCoords) {
         std::for_each(pointerCoords.begin(), pointerCoords.end(), [](auto& pc) { pc.clear(); });
+        xCursorPosition = AMOTION_EVENT_INVALID_CURSOR_POSITION;
+        yCursorPosition = AMOTION_EVENT_INVALID_CURSOR_POSITION;
     } else {
         // Use the first pointer information to normalize all other pointers. This could be any
         // pointer as long as all other pointers are normalized to the same value and the final
@@ -484,9 +488,9 @@ std::unique_ptr<DispatchEntry> createDispatchEntry(const IdGenerator& idGenerato
                                           motionEntry.actionButton, motionEntry.flags,
                                           motionEntry.metaState, motionEntry.buttonState,
                                           motionEntry.classification, motionEntry.xPrecision,
-                                          motionEntry.yPrecision, motionEntry.xCursorPosition,
-                                          motionEntry.yCursorPosition, motionEntry.downTime,
-                                          motionEntry.pointerProperties, pointerCoords);
+                                          motionEntry.yPrecision, xCursorPosition, yCursorPosition,
+                                          motionEntry.downTime, motionEntry.pointerProperties,
+                                          pointerCoords);
     if (tracer) {
         combinedMotionEntry->traceTracker =
                 tracer->traceDerivedEvent(*combinedMotionEntry, *motionEntry.traceTracker);

@@ -6434,6 +6434,49 @@ TEST_F(InputDispatcherTest, ActionOutsideZeroCoordsForPointerDown) {
 }
 
 /**
+ * Two windows:
+ * - Left Window (regular window, owned by UID 101)
+ * - Outside Window (unfocused window with WATCH_OUTSIDE_TOUCH, owned by UID 202)
+ * Click Left Window with a mouse event that has a valid cursor position.
+ * Make sure Outside Window receives ACTION_OUTSIDE with redacted (invalid) cursor position because
+ * they are owned by different UIDs.
+ */
+TEST_F(InputDispatcherTest, ActionOutsideForDifferentOwnerWindowRedactsCursorPosition) {
+    std::shared_ptr<FakeApplicationHandle> leftApp = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> leftWindow =
+            sp<FakeWindowHandle>::make(leftApp, mDispatcher, "Left Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+    leftWindow->setFrame(Rect{0, 0, 100, 100});
+    leftWindow->setOwnerInfo(gui::Pid{1}, gui::Uid{101});
+
+    std::shared_ptr<FakeApplicationHandle> outsideApp = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> outsideWindow =
+            sp<FakeWindowHandle>::make(outsideApp, mDispatcher, "Outside Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+    outsideWindow->setFrame(Rect{100, 100, 200, 200});
+    outsideWindow->setOwnerInfo(gui::Pid{2}, gui::Uid{202});
+    outsideWindow->setWatchOutsideTouch(true);
+
+    mDispatcher->onWindowInfosChanged(
+            {{*outsideWindow->getInfo(), *leftWindow->getInfo()}, {}, 0, 0});
+
+    // Click on Left Window with a mouse event.
+    mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_MOUSE)
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
+                                      .rawXCursorPosition(50)
+                                      .rawYCursorPosition(50)
+                                      .build());
+    leftWindow->consumeMotionDown();
+
+    // Outside Window should receive ACTION_OUTSIDE with zeroed coordinates and redacted cursor
+    // position.
+    outsideWindow->consumeMotionEvent(
+            AllOf(WithMotionAction(ACTION_OUTSIDE), WithCoords(0, 0),
+                  WithCursorPosition(AMOTION_EVENT_INVALID_CURSOR_POSITION,
+                                     AMOTION_EVENT_INVALID_CURSOR_POSITION)));
+}
+
+/**
  * This test documents the behavior of WATCH_OUTSIDE_TOUCH. The window will get ACTION_OUTSIDE when
  * a another pointer causes ACTION_DOWN to be sent to another window for the first time. Only one
  * ACTION_OUTSIDE event is sent per gesture.
