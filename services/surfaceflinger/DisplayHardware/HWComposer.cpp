@@ -1263,12 +1263,10 @@ std::optional<hal::HWDisplayId> HWComposer::fromPhysicalDisplayId(
 bool HWComposer::shouldUseStableEdidIdsForHwcDisplay(hal::HWDisplayId hwcDisplayId) const {
     const bool optInForExternalDisplays =
             FlagManager::getInstance().stable_edid_ids_for_external_displays_optin();
-    static const bool kVendorApiLevelSupportsStableEdidIds =
-            base::GetIntProperty("ro.vendor.api_level", -1) >= 202604;
     const bool isExternalDisplay =
             getHwcDisplayConnectionType(hwcDisplayId) == ui::DisplayConnectionType::External;
 
-    return isExternalDisplay && (optInForExternalDisplays || kVendorApiLevelSupportsStableEdidIds);
+    return isExternalDisplay && (optInForExternalDisplays || display::supportsEdidIds());
 }
 
 bool HWComposer::shouldIgnoreHotplugConnect(hal::HWDisplayId hwcDisplayId, uint8_t port,
