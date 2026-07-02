@@ -68,6 +68,7 @@ cc_test {
         "libflagtest",
         "trace_processor",
         "libz",
+        "libzstd",
         "sqlite_ext_percentile",
         "libaconfig_storage_read_api_cc",
         "libperfetto_c",
