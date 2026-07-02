@@ -25,10 +25,13 @@
 #define LOG_TAG "LibSurfaceFlingerUnittests"
 
 #include <Scheduler/FrameTimeline.h>
+#include <android/tracing/frameworks_native_trace_packet.pbzero.h>
 #include <common/include/common/test/FlagUtils.h>
+#include <frameworks/native/tracing/frameworks_native_trace_packet.pb.h>
 #include <gtest/gtest.h>
 #include <log/log.h>
-#include <perfetto/trace/trace.pb.h>
+#include <perfetto/trace/trace.pbzero.h>
+#include <perfetto/trace/trace_packet.pbzero.h>
 #include <unistd.h>
 #include <cinttypes>
 
@@ -42,18 +45,20 @@ constexpr nsecs_t toNs(std::chrono::duration<Rep, Period> d) {
 using testing::_;
 using testing::AtLeast;
 using testing::Contains;
-using FrameTimelineEvent = perfetto::protos::FrameTimelineEvent;
+using FrameTimelineEvent = com::android::internal::FrameTimelineEvent;
 using ProtoExpectedDisplayFrameStart =
-        perfetto::protos::FrameTimelineEvent_ExpectedDisplayFrameStart;
+        com::android::internal::FrameTimelineEvent_ExpectedDisplayFrameStart;
 using ProtoExpectedSurfaceFrameStart =
-        perfetto::protos::FrameTimelineEvent_ExpectedSurfaceFrameStart;
-using ProtoActualDisplayFrameStart = perfetto::protos::FrameTimelineEvent_ActualDisplayFrameStart;
-using ProtoActualSurfaceFrameStart = perfetto::protos::FrameTimelineEvent_ActualSurfaceFrameStart;
-using ProtoFrameEnd = perfetto::protos::FrameTimelineEvent_FrameEnd;
-using ProtoPresentType = perfetto::protos::FrameTimelineEvent_PresentType;
-using ProtoJankType = perfetto::protos::FrameTimelineEvent_JankType;
-using ProtoJankSeverityType = perfetto::protos::FrameTimelineEvent_JankSeverityType;
-using ProtoPredictionType = perfetto::protos::FrameTimelineEvent_PredictionType;
+        com::android::internal::FrameTimelineEvent_ExpectedSurfaceFrameStart;
+using ProtoActualDisplayFrameStart =
+        com::android::internal::FrameTimelineEvent_ActualDisplayFrameStart;
+using ProtoActualSurfaceFrameStart =
+        com::android::internal::FrameTimelineEvent_ActualSurfaceFrameStart;
+using ProtoFrameEnd = com::android::internal::FrameTimelineEvent_FrameEnd;
+using ProtoPresentType = com::android::internal::FrameTimelineEvent_PresentType;
+using ProtoJankType = com::android::internal::FrameTimelineEvent_JankType;
+using ProtoJankSeverityType = com::android::internal::FrameTimelineEvent_JankSeverityType;
+using ProtoPredictionType = com::android::internal::FrameTimelineEvent_PredictionType;
 
 namespace android::scheduler {
 
@@ -73,6 +78,12 @@ constexpr GameMode sGameMode = GameMode::Unsupported;
 constexpr int32_t sContentPriority = gui::ISystemContentPriorityConstants::Unset;
 constexpr Fps RR_11 = Fps::fromPeriodNsecs(toNs(11ms));
 constexpr Fps RR_30 = Fps::fromPeriodNsecs(toNs(30ms));
+
+struct PacketWithEvent {
+    uint64_t timestamp = 0;
+    bool hasTimestamp = false;
+    com::android::internal::FrameTimelineEvent event;
+};
 
 class FrameTimelineTest : public testing::Test {
 public:
@@ -141,18 +152,25 @@ public:
         return tracingSession;
     }
 
-    std::vector<perfetto::protos::TracePacket> readFrameTimelinePacketsBlocking(
+    std::vector<PacketWithEvent> readFrameTimelinePacketsBlocking(
             perfetto::TracingSession* tracingSession) {
         std::vector<char> raw_trace = tracingSession->ReadTraceBlocking();
-        perfetto::protos::Trace trace;
-        EXPECT_TRUE(trace.ParseFromArray(raw_trace.data(), int(raw_trace.size())));
+        const perfetto::protos::pbzero::Trace::Decoder
+                traceDecoder(reinterpret_cast<const uint8_t*>(raw_trace.data()), raw_trace.size());
 
-        std::vector<perfetto::protos::TracePacket> packets;
-        for (const auto& packet : trace.packet()) {
-            if (!packet.has_frame_timeline_event()) {
-                continue;
+        std::vector<PacketWithEvent> packets;
+        for (auto it = traceDecoder.packet(); it; ++it) {
+            perfetto::protos::pbzero::TracePacket::Decoder packetDecoder(*it);
+            protozero::Field field = packetDecoder.FindField(
+                    com::android::internal::pbzero::FrameworksNativeTracePacket::
+                            kFrameTimelineEventFieldNumber);
+            if (field.valid()) {
+                PacketWithEvent pwe;
+                pwe.timestamp = packetDecoder.timestamp();
+                pwe.hasTimestamp = packetDecoder.has_timestamp();
+                EXPECT_TRUE(pwe.event.ParseFromArray(field.data(), static_cast<int>(field.size())));
+                packets.push_back(std::move(pwe));
             }
-            packets.emplace_back(packet);
         }
         return packets;
     }
@@ -2175,22 +2193,20 @@ TEST_F(FrameTimelineTest, traceDisplayFrameSkipped) {
     // Packet - 16: Actual skipped Display Frame Start
     // the timestamp should be equal to the 2nd expected surface frame's end time
     const auto& packet16 = packets[16];
-    ASSERT_TRUE(packet16.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet16.timestamp()), 36ms);
-    ASSERT_TRUE(packet16.has_frame_timeline_event());
+    ASSERT_TRUE(packet16.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet16.timestamp), 36ms);
 
-    const auto& event16 = packet16.frame_timeline_event();
+    const auto& event16 = packet16.event;
     const auto& actualSkippedDisplayFrameStart = event16.actual_display_frame_start();
     validateTraceEvent(actualSkippedDisplayFrameStart, protoSkippedActualDisplayFrameStart);
 
     // Packet - 17: Actual skipped Display Frame End
     // the timestamp should be equal to the 2nd expected surface frame's present time
     const auto& packet17 = packets[17];
-    ASSERT_TRUE(packet17.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet17.timestamp()), 70ms);
-    ASSERT_TRUE(packet17.has_frame_timeline_event());
+    ASSERT_TRUE(packet17.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet17.timestamp), 70ms);
 
-    const auto& event17 = packet17.frame_timeline_event();
+    const auto& event17 = packet17.event;
     const auto& actualSkippedDisplayFrameEnd = event17.frame_end();
     validateTraceEvent(actualSkippedDisplayFrameEnd, protoSkippedActualDisplayFrameEnd);
 }
@@ -2234,44 +2250,40 @@ TEST_F(FrameTimelineTest, traceDisplayFrame_emitsValidTracePacket) {
 
     // Packet - 0 : ExpectedDisplayFrameStart
     const auto& packet0 = packets[0];
-    ASSERT_TRUE(packet0.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet0.timestamp()), 10ms);
-    ASSERT_TRUE(packet0.has_frame_timeline_event());
+    ASSERT_TRUE(packet0.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet0.timestamp), 10ms);
 
-    const auto& event0 = packet0.frame_timeline_event();
+    const auto& event0 = packet0.event;
     ASSERT_TRUE(event0.has_expected_display_frame_start());
     const auto& expectedDisplayFrameStart = event0.expected_display_frame_start();
     validateTraceEvent(expectedDisplayFrameStart, protoExpectedDisplayFrameStart);
 
     // Packet - 1 : FrameEnd (ExpectedDisplayFrame)
     const auto& packet1 = packets[1];
-    ASSERT_TRUE(packet1.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet1.timestamp()), 30ms);
-    ASSERT_TRUE(packet1.has_frame_timeline_event());
+    ASSERT_TRUE(packet1.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet1.timestamp), 30ms);
 
-    const auto& event1 = packet1.frame_timeline_event();
+    const auto& event1 = packet1.event;
     ASSERT_TRUE(event1.has_frame_end());
     const auto& expectedDisplayFrameEnd = event1.frame_end();
     validateTraceEvent(expectedDisplayFrameEnd, protoExpectedDisplayFrameEnd);
 
     // Packet - 2 : ActualDisplayFrameStart
     const auto& packet2 = packets[2];
-    ASSERT_TRUE(packet2.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet2.timestamp()), 20ms);
-    ASSERT_TRUE(packet2.has_frame_timeline_event());
+    ASSERT_TRUE(packet2.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet2.timestamp), 20ms);
 
-    const auto& event2 = packet2.frame_timeline_event();
+    const auto& event2 = packet2.event;
     ASSERT_TRUE(event2.has_actual_display_frame_start());
     const auto& actualDisplayFrameStart = event2.actual_display_frame_start();
     validateTraceEvent(actualDisplayFrameStart, protoActualDisplayFrameStart);
 
     // Packet - 3 : FrameEnd (ActualDisplayFrame)
     const auto& packet3 = packets[3];
-    ASSERT_TRUE(packet3.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet3.timestamp()), 31ms);
-    ASSERT_TRUE(packet3.has_frame_timeline_event());
+    ASSERT_TRUE(packet3.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet3.timestamp), 31ms);
 
-    const auto& event3 = packet3.frame_timeline_event();
+    const auto& event3 = packet3.event;
     ASSERT_TRUE(event3.has_frame_end());
     const auto& actualDisplayFrameEnd = event3.frame_end();
     validateTraceEvent(actualDisplayFrameEnd, protoActualDisplayFrameEnd);
@@ -2316,22 +2328,20 @@ TEST_F(FrameTimelineTest, traceDisplayFrame_predictionExpiredDoesNotTraceExpecte
 
     // Packet - 0 : ActualDisplayFrameStart
     const auto& packet0 = packets[0];
-    ASSERT_TRUE(packet0.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet0.timestamp()), 20ms);
-    ASSERT_TRUE(packet0.has_frame_timeline_event());
+    ASSERT_TRUE(packet0.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet0.timestamp), 20ms);
 
-    const auto& event0 = packet0.frame_timeline_event();
+    const auto& event0 = packet0.event;
     ASSERT_TRUE(event0.has_actual_display_frame_start());
     const auto& actualDisplayFrameStart = event0.actual_display_frame_start();
     validateTraceEvent(actualDisplayFrameStart, protoActualDisplayFrameStart);
 
     // Packet - 1 : FrameEnd (ActualDisplayFrame)
     const auto& packet1 = packets[1];
-    ASSERT_TRUE(packet1.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet1.timestamp()), 31ms);
-    ASSERT_TRUE(packet1.has_frame_timeline_event());
+    ASSERT_TRUE(packet1.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet1.timestamp), 31ms);
 
-    const auto& event1 = packet1.frame_timeline_event();
+    const auto& event1 = packet1.event;
     ASSERT_TRUE(event1.has_frame_end());
     const auto& actualDisplayFrameEnd = event1.frame_end();
     validateTraceEvent(actualDisplayFrameEnd, protoActualDisplayFrameEnd);
@@ -2388,9 +2398,8 @@ TEST_F(FrameTimelineTest, traceDisplayFrame_withLatchCounts_emitsValidTracePacke
 
     // Packet - 2 : ActualDisplayFrameStart
     const auto& packet2 = packets[2];
-    ASSERT_TRUE(packet2.has_frame_timeline_event());
 
-    const auto& event2 = packet2.frame_timeline_event();
+    const auto& event2 = packet2.event;
     ASSERT_TRUE(event2.has_actual_display_frame_start());
     const auto& actualDisplayFrameStart = event2.actual_display_frame_start();
     validateTraceEvent(actualDisplayFrameStart, protoActualDisplayFrameStart);
@@ -2447,9 +2456,8 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_withLatchedFenceState_emitsValidTrac
 
     // Packet - 6 : ActualSurfaceFrameStart
     const auto& packet6 = packets[6];
-    ASSERT_TRUE(packet6.has_frame_timeline_event());
 
-    const auto& event6 = packet6.frame_timeline_event();
+    const auto& event6 = packet6.event;
     ASSERT_TRUE(event6.has_actual_surface_frame_start());
     const auto& actualSurfaceFrameStart = event6.actual_surface_frame_start();
     validateTraceEvent(actualSurfaceFrameStart, protoActualSurfaceFrameStart);
@@ -2538,88 +2546,80 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_emitsValidTracePacket) {
 
     // Packet - 4 : ExpectedSurfaceFrameStart1
     const auto& packet4 = packets[4];
-    ASSERT_TRUE(packet4.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet4.timestamp()), 10ms);
-    ASSERT_TRUE(packet4.has_frame_timeline_event());
+    ASSERT_TRUE(packet4.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet4.timestamp), 10ms);
 
-    const auto& event4 = packet4.frame_timeline_event();
+    const auto& event4 = packet4.event;
     ASSERT_TRUE(event4.has_expected_surface_frame_start());
     const auto& expectedSurfaceFrameStart1 = event4.expected_surface_frame_start();
     validateTraceEvent(expectedSurfaceFrameStart1, protoDroppedSurfaceFrameExpectedStart);
 
     // Packet - 5 : FrameEnd (ExpectedSurfaceFrame1)
     const auto& packet5 = packets[5];
-    ASSERT_TRUE(packet5.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet5.timestamp()), 25ms);
-    ASSERT_TRUE(packet5.has_frame_timeline_event());
+    ASSERT_TRUE(packet5.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet5.timestamp), 25ms);
 
-    const auto& event5 = packet5.frame_timeline_event();
+    const auto& event5 = packet5.event;
     ASSERT_TRUE(event5.has_frame_end());
     const auto& expectedSurfaceFrameEnd1 = event5.frame_end();
     validateTraceEvent(expectedSurfaceFrameEnd1, protoDroppedSurfaceFrameExpectedEnd);
 
     // Packet - 6 : ActualSurfaceFrameStart1
     const auto& packet6 = packets[6];
-    ASSERT_TRUE(packet6.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet6.timestamp()), 10ms);
-    ASSERT_TRUE(packet6.has_frame_timeline_event());
+    ASSERT_TRUE(packet6.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet6.timestamp), 10ms);
 
-    const auto& event6 = packet6.frame_timeline_event();
+    const auto& event6 = packet6.event;
     ASSERT_TRUE(event6.has_actual_surface_frame_start());
     const auto& actualSurfaceFrameStart1 = event6.actual_surface_frame_start();
     validateTraceEvent(actualSurfaceFrameStart1, protoDroppedSurfaceFrameActualStart);
 
     // Packet - 7 : FrameEnd (ActualSurfaceFrame1)
     const auto& packet7 = packets[7];
-    ASSERT_TRUE(packet7.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet7.timestamp()), 15ms);
-    ASSERT_TRUE(packet7.has_frame_timeline_event());
+    ASSERT_TRUE(packet7.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet7.timestamp), 15ms);
 
-    const auto& event7 = packet7.frame_timeline_event();
+    const auto& event7 = packet7.event;
     ASSERT_TRUE(event7.has_frame_end());
     const auto& actualSurfaceFrameEnd1 = event7.frame_end();
     validateTraceEvent(actualSurfaceFrameEnd1, protoDroppedSurfaceFrameActualEnd);
 
     // Packet - 8 : ExpectedSurfaceFrameStart2
     const auto& packet8 = packets[8];
-    ASSERT_TRUE(packet8.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet8.timestamp()), 10ms);
-    ASSERT_TRUE(packet8.has_frame_timeline_event());
+    ASSERT_TRUE(packet8.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet8.timestamp), 10ms);
 
-    const auto& event8 = packet8.frame_timeline_event();
+    const auto& event8 = packet8.event;
     ASSERT_TRUE(event8.has_expected_surface_frame_start());
     const auto& expectedSurfaceFrameStart2 = event8.expected_surface_frame_start();
     validateTraceEvent(expectedSurfaceFrameStart2, protoPresentedSurfaceFrameExpectedStart);
 
     // Packet - 9 : FrameEnd (ExpectedSurfaceFrame2)
     const auto& packet9 = packets[9];
-    ASSERT_TRUE(packet9.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet9.timestamp()), 25ms);
-    ASSERT_TRUE(packet9.has_frame_timeline_event());
+    ASSERT_TRUE(packet9.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet9.timestamp), 25ms);
 
-    const auto& event9 = packet9.frame_timeline_event();
+    const auto& event9 = packet9.event;
     ASSERT_TRUE(event9.has_frame_end());
     const auto& expectedSurfaceFrameEnd2 = event9.frame_end();
     validateTraceEvent(expectedSurfaceFrameEnd2, protoPresentedSurfaceFrameExpectedEnd);
 
     // Packet - 10 : ActualSurfaceFrameStart2
     const auto& packet10 = packets[10];
-    ASSERT_TRUE(packet10.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet10.timestamp()), 10ms);
-    ASSERT_TRUE(packet10.has_frame_timeline_event());
+    ASSERT_TRUE(packet10.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet10.timestamp), 10ms);
 
-    const auto& event10 = packet10.frame_timeline_event();
+    const auto& event10 = packet10.event;
     ASSERT_TRUE(event10.has_actual_surface_frame_start());
     const auto& actualSurfaceFrameStart2 = event10.actual_surface_frame_start();
     validateTraceEvent(actualSurfaceFrameStart2, protoPresentedSurfaceFrameActualStart);
 
     // Packet - 11 : FrameEnd (ActualSurfaceFrame2)
     const auto& packet11 = packets[11];
-    ASSERT_TRUE(packet11.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet11.timestamp()), 20ms);
-    ASSERT_TRUE(packet11.has_frame_timeline_event());
+    ASSERT_TRUE(packet11.hasTimestamp);
+    EXPECT_EQ(std::chrono::nanoseconds(packet11.timestamp), 20ms);
 
-    const auto& event11 = packet11.frame_timeline_event();
+    const auto& event11 = packet11.event;
     ASSERT_TRUE(event11.has_frame_end());
     const auto& actualSurfaceFrameEnd2 = event11.frame_end();
     validateTraceEvent(actualSurfaceFrameEnd2, protoPresentedSurfaceFrameActualEnd);
@@ -2671,14 +2671,12 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_withSynthesizedVsyncId_emitsValidTra
     // Trace packets should be emitted for the synthesized token
     bool foundSynthesizedTokenInTrace = false;
     for (const auto& packet : readFrameTimelinePacketsBlocking(tracingSession.get())) {
-        if (packet.has_frame_timeline_event()) {
-            const auto& event = packet.frame_timeline_event();
-            if (event.has_actual_surface_frame_start()) {
-                const auto& actualStart = event.actual_surface_frame_start();
-                if (actualStart.token() == synthesizedToken) {
-                    foundSynthesizedTokenInTrace = true;
-                    break;
-                }
+        const auto& event = packet.event;
+        if (event.has_actual_surface_frame_start()) {
+            const auto& actualStart = event.actual_surface_frame_start();
+            if (actualStart.token() == synthesizedToken) {
+                foundSynthesizedTokenInTrace = true;
+                break;
             }
         }
     }
@@ -2794,24 +2792,21 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_predictionExpiredIsAppMissedDeadline
 
     // Packet - 4 : ActualSurfaceFrameStart
     const auto& packet4 = packets[4];
-    ASSERT_TRUE(packet4.has_timestamp());
-    const auto expectedExpiredStartTime =
-            std::chrono::nanoseconds(appEndTime - SurfaceFrame::kPredictionExpiredStartTimeDelta);
-    EXPECT_EQ(std::chrono::nanoseconds(packet4.timestamp()), expectedExpiredStartTime);
-    ASSERT_TRUE(packet4.has_frame_timeline_event());
+    ASSERT_TRUE(packet4.hasTimestamp);
+    EXPECT_EQ(packet4.timestamp,
+              static_cast<uint64_t>(appEndTime - SurfaceFrame::kPredictionExpiredStartTimeDelta));
 
-    const auto& event4 = packet4.frame_timeline_event();
+    const auto& event4 = packet4.event;
     ASSERT_TRUE(event4.has_actual_surface_frame_start());
     const auto& actualSurfaceFrameStart = event4.actual_surface_frame_start();
     validateTraceEvent(actualSurfaceFrameStart, protoActualSurfaceFrameStart);
 
     // Packet - 5 : FrameEnd (ActualSurfaceFrame)
     const auto& packet5 = packets[5];
-    ASSERT_TRUE(packet5.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet5.timestamp()), std::chrono::nanoseconds(appEndTime));
-    ASSERT_TRUE(packet5.has_frame_timeline_event());
+    ASSERT_TRUE(packet5.hasTimestamp);
+    EXPECT_EQ(packet5.timestamp, static_cast<uint64_t>(appEndTime));
 
-    const auto& event5 = packet5.frame_timeline_event();
+    const auto& event5 = packet5.event;
     ASSERT_TRUE(event5.has_frame_end());
     const auto& actualSurfaceFrameEnd = event5.frame_end();
     validateTraceEvent(actualSurfaceFrameEnd, protoActualSurfaceFrameEnd);
@@ -2876,24 +2871,21 @@ TEST_F(FrameTimelineTest, traceSurfaceFrame_predictionExpiredDroppedFramesTraced
 
     // Packet - 4 : ActualSurfaceFrameStart
     const auto& packet4 = packets[4];
-    ASSERT_TRUE(packet4.has_timestamp());
-    const auto expectedExpiredStartTime =
-            std::chrono::nanoseconds(sfStartTime - SurfaceFrame::kPredictionExpiredStartTimeDelta);
-    EXPECT_EQ(std::chrono::nanoseconds(packet4.timestamp()), expectedExpiredStartTime);
-    ASSERT_TRUE(packet4.has_frame_timeline_event());
+    ASSERT_TRUE(packet4.hasTimestamp);
+    EXPECT_EQ(packet4.timestamp,
+              static_cast<uint64_t>(sfStartTime - SurfaceFrame::kPredictionExpiredStartTimeDelta));
 
-    const auto& event4 = packet4.frame_timeline_event();
+    const auto& event4 = packet4.event;
     ASSERT_TRUE(event4.has_actual_surface_frame_start());
     const auto& actualSurfaceFrameStart = event4.actual_surface_frame_start();
     validateTraceEvent(actualSurfaceFrameStart, protoActualSurfaceFrameStart);
 
     // Packet - 5 : FrameEnd (ActualSurfaceFrame)
     const auto& packet5 = packets[5];
-    ASSERT_TRUE(packet5.has_timestamp());
-    EXPECT_EQ(std::chrono::nanoseconds(packet5.timestamp()), std::chrono::nanoseconds(sfStartTime));
-    ASSERT_TRUE(packet5.has_frame_timeline_event());
+    ASSERT_TRUE(packet5.hasTimestamp);
+    EXPECT_EQ(packet5.timestamp, static_cast<uint64_t>(sfStartTime));
 
-    const auto& event5 = packet5.frame_timeline_event();
+    const auto& event5 = packet5.event;
     ASSERT_TRUE(event5.has_frame_end());
     const auto& actualSurfaceFrameEnd = event5.frame_end();
     validateTraceEvent(actualSurfaceFrameEnd, protoActualSurfaceFrameEnd);

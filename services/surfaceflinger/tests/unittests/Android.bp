@@ -117,6 +117,7 @@ cc_defaults {
         "libaidlcommonsupport",
         "libcompositionengine",
         "libcompositionengine_mocks",
+        "frameworks-native-tracing-lite-cc-protos",
         "libgmock",
         "libgui_mocks",
         "libperfetto_client_experimental",
@@ -165,6 +166,7 @@ cc_defaults {
         "android.hardware.graphics.composer@2.4-command-buffer",
         "libscheduler_test_headers",
         "libsurfaceflinger_headers",
+        "frameworks-native-trace-packet-pbzero-cc-protos",
         "frameworks-native-tracing-winscope-pbzero-cc-protos",
     ],
 }

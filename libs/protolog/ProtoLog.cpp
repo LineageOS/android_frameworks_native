@@ -24,6 +24,7 @@
 #include <perfetto/public/producer.h>
 #include "DataSource.h"
 
+#include <android/tracing/frameworks_native_interned_data.pzc.h>
 #include <android/tracing/winscope/frameworks_native_winscope.pzc.h>
 #include <android/tracing/winscope/protolog.pzc.h>
 #include "protos/trace/profiling/profile_common.pzc.h"
@@ -167,12 +168,13 @@ static inline void internStringArgs(
     for (const auto& pair : strings) {
         if (pair.second.is_new) {
             struct perfetto_protos_InternedString internedString;
-            perfetto_protos_InternedData_begin_protolog_string_args(&interned_data,
-                                                                    &internedString);
+            com_android_internal_FrameworksNativeInternedData_begin_protolog_string_args(
+                    &interned_data, &internedString);
             perfetto_protos_InternedString_set_iid(&internedString, pair.second.id);
             perfetto_protos_InternedString_set_str(&internedString, pair.first.c_str(),
                                                    pair.first.length());
-            perfetto_protos_InternedData_end_protolog_string_args(&interned_data, &internedString);
+            com_android_internal_FrameworksNativeInternedData_end_protolog_string_args(
+                    &interned_data, &internedString);
         }
     }
     perfetto_protos_TracePacket_end_interned_data(&intern_packet.msg, &interned_data);

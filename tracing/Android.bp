@@ -25,7 +25,13 @@ filegroup {
         "frameworks_native_tracing_protos.json",
         "frameworks_native_track_event.proto",
         "frameworks_native_trace_packet.proto",
+        "frameworks_native_interned_data.proto",
     ],
+}
+
+filegroup {
+    name: "frameworks-native-tracing-interned-data-proto",
+    srcs: ["frameworks_native_interned_data.proto"],
 }
 
 // Shared leaf protos used by both native- and base-owned winscope schemas.
@@ -84,6 +90,26 @@ genrule {
         "  --proto_path=external/perfetto " +
         "  --proto_path=frameworks/native/tracing " +
         "  frameworks_native_track_event.proto",
+}
+
+genrule {
+    name: "frameworks-native-interned-data-pzc-h-gen",
+    tools: [
+        "protozero_c_plugin",
+        "aprotoc",
+    ],
+    srcs: [
+        "frameworks_native_interned_data.proto",
+        "//external/perfetto:perfetto_protos_perfetto_trace_non_minimal_protos",
+    ],
+    out: ["android/tracing/frameworks_native_interned_data.pzc.h"],
+    cmd: "mkdir -p $(genDir)/android/tracing && " +
+        "$(location aprotoc) " +
+        "  --plugin=protoc-gen-plugin=$(location protozero_c_plugin) " +
+        "  --plugin_out=guard_strip_prefix=FRAMEWORKS_NATIVE_,guard_add_prefix=ANDROID_TRACING_FRAMEWORKS_NATIVE_,path_strip_prefix=protos/perfetto/trace/profiling,path_add_prefix=protos/trace/profiling,path_strip_prefix_external=protos/perfetto,path_add_prefix_external=perfetto/public/protos:$(genDir)/android/tracing " +
+        "  --proto_path=external/perfetto " +
+        "  --proto_path=frameworks/native/tracing " +
+        "  frameworks_native_interned_data.proto",
 }
 
 genrule {
@@ -173,10 +199,12 @@ cc_library_headers {
     generated_headers: [
         "frameworks-native-track-event-pzc-h-gen",
         "frameworks-native-tracing-winscope-pzc-h-gen",
+        "frameworks-native-interned-data-pzc-h-gen",
     ],
     export_generated_headers: [
         "frameworks-native-track-event-pzc-h-gen",
         "frameworks-native-tracing-winscope-pzc-h-gen",
+        "frameworks-native-interned-data-pzc-h-gen",
     ],
 }
 
@@ -213,7 +241,7 @@ genrule {
         "  --plugin_out=wrapper_namespace=pbzero:$(genDir)/android/tracing " +
         "  --proto_path=external/perfetto " +
         "  --proto_path=frameworks/native/tracing " +
-        "  frameworks/native/tracing/frameworks_native_trace_packet.proto",
+        "  frameworks_native_trace_packet.proto",
 }
 
 cc_library_headers {
