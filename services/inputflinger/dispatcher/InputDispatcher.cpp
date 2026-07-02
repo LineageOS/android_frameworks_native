@@ -3009,6 +3009,9 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
     if (entry.injectionState != nullptr) {
         std::string errs;
         for (const TouchedWindow& touchedWindow : tempTouchState.windows) {
+            if (touchedWindow.windowHandle->getInfo()->isSpy()) {
+                continue;
+            }
             const auto err = verifyTargetedInjection(touchedWindow.windowHandle, entry);
             if (err) errs += "\n  - " + *err;
         }
