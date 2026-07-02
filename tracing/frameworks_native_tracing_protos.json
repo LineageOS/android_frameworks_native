@@ -32,6 +32,7 @@
     {
       "scope": "perfetto.protos.TracePacket",
       "ranges": [
+        [76, 76],
         [93, 94],
         [104, 105],
         [112, 112],
@@ -52,7 +53,10 @@
         {
           "name": "frameworks_native_input",
           "comment": ["Native-owned Input direct fields on TracePacket"],
-          "ranges": [[121, 121]],
+          "ranges": [
+            [76, 76],
+            [121, 121]
+          ],
           "proto": "frameworks/native/tracing/frameworks_native_trace_packet.proto"
         },
         {
@@ -64,8 +68,17 @@
     },
     {
       "scope": "perfetto.protos.InternedData",
-      "ranges": [[1200, 1299]],
+      "ranges": [
+        [36, 37],
+        [1200, 1299]
+      ],
       "allocations": [
+        {
+          "name": "frameworks_native",
+          "comment": ["fw/native InternedData extensions"],
+          "ranges": [[36, 37]],
+          "proto": "frameworks/native/tracing/frameworks_native_interned_data.proto"
+        },
         {
           "name": "unallocated",
           "comment": ["Future fw/native extensions take from here."],

@@ -55,6 +55,7 @@ cc_defaults {
         "android.hardware.graphics.composer@2.3-command-buffer",
         "android.hardware.graphics.composer@2.4-command-buffer",
         "android.hardware.graphics.composer3-command-buffer-latest",
+        "frameworks-native-trace-packet-pbzero-cc-protos",
         "libsurfaceflinger_backend_headers",
     ],
 }
