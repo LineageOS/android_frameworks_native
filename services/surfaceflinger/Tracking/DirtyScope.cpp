@@ -14,27 +14,29 @@
  * limitations under the License.
  */
 
-#include "Tracking/DirtyTracker.h"
+#include "Tracking/DirtyScope.h"
 
 namespace android {
 
 namespace {
-thread_local DirtyMask* g_current = nullptr;
-}
+thread_local std::bitset<64>* gCurrentDirtyMask = nullptr;
+} // namespace
 
 void mark(TrackedField bit) {
-    if (g_current) g_current->set(static_cast<size_t>(bit));
+    if (gCurrentDirtyMask != nullptr) {
+        gCurrentDirtyMask->set(static_cast<size_t>(bit));
+    }
 }
 
-DirtyTracker::Scope::Scope(DirtyTracker& tracker, DirtyMask& mask) noexcept
-      : mTracker(tracker), mMask(mask), mPrev(g_current) {
-    g_current = &mask;
+DirtyScope::DirtyScope(std::bitset<64>& mask, bool& globalDirtyFlag) noexcept
+      : mMask(mask), mPreviousActiveMask(gCurrentDirtyMask), mGlobalDirtyFlag(globalDirtyFlag) {
+    gCurrentDirtyMask = &mask;
 }
 
-DirtyTracker::Scope::~Scope() noexcept {
-    g_current = mPrev;
+DirtyScope::~DirtyScope() noexcept {
+    gCurrentDirtyMask = mPreviousActiveMask;
     if (mMask.any()) {
-        mTracker.markDirty();
+        mGlobalDirtyFlag = true;
     }
 }
 

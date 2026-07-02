@@ -17,7 +17,7 @@
 #include <com_android_graphics_surfaceflinger_flags.h>
 #include <common/test/FlagUtils.h>
 #include <gtest/gtest.h>
-#include "Tracking/DirtyTracker.h"
+#include "Tracking/DirtyScope.h"
 #include "Tracking/Trackers.h"
 
 namespace android {
@@ -25,29 +25,29 @@ namespace flags = com::android::graphics::surfaceflinger::flags;
 
 TEST(TrackingTest, DirtyTrackerScopeMarksDirty) {
     SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
-    DirtyTracker tracker;
-    DirtyMask mask;
-    EXPECT_FALSE(tracker.hasDirty());
+    bool hasDirty = false;
+    std::bitset<64> mask;
+    EXPECT_FALSE(hasDirty);
     {
-        DirtyTracker::Scope scope(tracker, mask);
-        mark(TrackedField::Sequence);
+        DirtyScope scope(mask, hasDirty);
+        mark(TrackedField::kSequence);
     }
-    EXPECT_TRUE(tracker.hasDirty());
-    EXPECT_TRUE(mask.test(static_cast<size_t>(TrackedField::Sequence)));
+    EXPECT_TRUE(hasDirty);
+    EXPECT_TRUE(mask.test(static_cast<size_t>(TrackedField::kSequence)));
 }
 
 TEST(TrackingTest, DirtyTrackerScopeRestoresPrev) {
     SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
-    DirtyTracker tracker;
-    DirtyMask mask1;
-    DirtyMask mask2;
+    bool hasDirty = false;
+    std::bitset<64> mask1;
+    std::bitset<64> mask2;
 
     {
-        DirtyTracker::Scope scope1(tracker, mask1);
-        mark(TrackedField::Sequence); // Marks mask1
+        DirtyScope scope1(mask1, hasDirty);
+        mark(TrackedField::kSequence); // Marks mask1
 
         {
-            DirtyTracker::Scope scope2(tracker, mask2);
+            DirtyScope scope2(mask2, hasDirty);
             // Use a bit not in enum for testing nested scopes
             mark(static_cast<TrackedField>(1)); // Marks mask2
 
@@ -62,24 +62,24 @@ TEST(TrackingTest, DirtyTrackerScopeRestoresPrev) {
 
 TEST(TrackingTest, TrackedPrimitiveMarksDirtyOnChange) {
     SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
-    DirtyTracker tracker;
-    DirtyMask mask;
-    TrackedPrimitive<int32_t, TrackedField::Sequence> seq(1);
+    bool hasDirty = false;
+    std::bitset<64> mask;
+    TrackedPrimitive<int32_t, TrackedField::kSequence> seq(1);
 
     {
-        DirtyTracker::Scope scope(tracker, mask);
+        DirtyScope scope(mask, hasDirty);
         seq = 2; // should mark dirty
     }
-    EXPECT_TRUE(mask.test(static_cast<size_t>(TrackedField::Sequence)));
+    EXPECT_TRUE(mask.test(static_cast<size_t>(TrackedField::kSequence)));
 
     mask.reset();
-    tracker.clear();
+    hasDirty = false;
 
     {
-        DirtyTracker::Scope scope(tracker, mask);
+        DirtyScope scope(mask, hasDirty);
         seq = 2; // same value, should NOT mark dirty
     }
-    EXPECT_FALSE(mask.test(static_cast<size_t>(TrackedField::Sequence)));
+    EXPECT_FALSE(mask.test(static_cast<size_t>(TrackedField::kSequence)));
 }
 
 } // namespace android

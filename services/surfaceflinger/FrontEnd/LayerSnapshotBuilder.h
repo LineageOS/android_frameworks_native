@@ -25,7 +25,6 @@
 #include "LayerHierarchy.h"
 #include "LayerSnapshot.h"
 #include "RequestedLayerState.h"
-#include "Tracking/DirtyTracker.h"
 
 namespace android {
 class OoprServer;
@@ -188,7 +187,7 @@ private:
     int mNumInterestingSnapshots = 0;
     bool mHasMirrorRequests = false;
     bool mSnapshotsHaveMirrorCrop = false;
-    DirtyTracker mTracker;
+    bool mHasDirtySnapshots = false;
 };
 
 } // namespace android::surfaceflinger::frontend

@@ -16,28 +16,56 @@
 
 #pragma once
 
+#include <concepts>
 #include <cstddef>
+#include <type_traits>
+#include <utility>
 
-#include "Tracking/DirtyTracker.h"
+#include "Tracking/DirtyScope.h"
 
 namespace android {
 
+/**
+ * TrackedPrimitive is a wrapper around a value of type T that automatically
+ * tracks changes to it. When the value is modified (via assignment or bitwise
+ * operations), if the new value is different from the old one, the associated
+ * TrackedField Bit is marked as dirty in the current thread's active DirtyScope.
+ */
 template <typename T, TrackedField Bit>
+    requires std::equality_comparable<T> && std::is_copy_assignable_v<T>
 class TrackedPrimitive {
 public:
     TrackedPrimitive() = default;
-    explicit TrackedPrimitive(T v) : mValue(v) {}
-    TrackedPrimitive& operator=(const TrackedPrimitive& o) { return *this = o.mValue; }
-    TrackedPrimitive& operator=(T v) { return update(v); }
+    explicit TrackedPrimitive(T v) : mValue(std::move(v)) {}
+    TrackedPrimitive(const TrackedPrimitive&) = default;
+    TrackedPrimitive(TrackedPrimitive&&) = default;
+    ~TrackedPrimitive() = default;
+
+    TrackedPrimitive& operator=(const TrackedPrimitive& o) {
+        if (this != &o) {
+            update(o.mValue);
+        }
+        return *this;
+    }
+
+    TrackedPrimitive& operator=(TrackedPrimitive&& o) {
+        if (this != &o) {
+            update(std::move(o.mValue));
+        }
+        return *this;
+    }
+
+    TrackedPrimitive& operator=(T v) { return update(std::move(v)); }
     TrackedPrimitive& operator|=(T v) { return update(mValue | v); }
     TrackedPrimitive& operator&=(T v) { return update(mValue & v); }
 
     operator T() const { return mValue; }
+    bool operator==(const T& other) const { return mValue == other; }
 
 private:
     TrackedPrimitive& update(T v) {
         if (mValue != v) {
-            mValue = v;
+            mValue = std::move(v);
             mark(Bit);
         }
         return *this;
