@@ -46,12 +46,14 @@
 #include <SkPath.h>
 #include <SkPathBuilder.h>
 #include <SkPngEncoder.h>
+#include <SkPngRustEncoder.h>
 #include <SkRuntimeEffect.h>
 #include <SkStream.h>
 #include <SkString.h>
 #include <SkSurface.h>
 #include <SkTextBlob.h>
 #include <SkTypeface.h>
+#include <com_android_graphics_hwui_flags.h>
 
 #include "src/ports/SkFontMgr_custom.h"
 
@@ -133,8 +135,13 @@ sk_sp<SkData> surfaceToPNGData(const sk_sp<SkSurface>& surface) {
         return nullptr;
     }
 
-    SkPngEncoder::Options options;
-    return SkPngEncoder::Encode(nullptr, image.get(), options);
+    if (com::android::graphics::hwui::flags::enable_rust_png()) {
+        SkPngRustEncoder::Options options;
+        return SkPngRustEncoder::Encode(nullptr, image.get(), options);
+    } else {
+        SkPngEncoder::Options options;
+        return SkPngEncoder::Encode(nullptr, image.get(), options);
+    }
 }
 
 bool compareSurfaces(const sk_sp<SkSurface>& a, const sk_sp<SkSurface>& b, const char* testName) {
