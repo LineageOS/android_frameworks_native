@@ -21,12 +21,14 @@
 #include <android/input.h>
 #include <android/keycodes.h>
 #include <fcntl.h>
+#include <ftl/enum.h>
 #include <input/Input.h>
 #include <input/InputEventLabels.h>
 #include <input/VirtualInputDevice.h>
 #include <linux/uinput.h>
 
 #include <algorithm>
+#include <cmath>
 
 using android::base::unique_fd;
 
@@ -35,12 +37,36 @@ namespace {
 using android::base::Error;
 using android::base::Result;
 
+static constexpr size_t MAX_TRACKING_IDS = 65536;
 static constexpr int GAMEPAD_AXIS_MAX_VALUE = 32767;
+static constexpr float MM_PER_INCH = 25.4f;
 // The percentage of the axis range for the 'fuzz' and 'flat' values of a gamepad stick.
 // 'fuzz' is used to filter out noise from the axis value.
 static constexpr float GAMEPAD_AXIS_FUZZ_FRACTION = 1.0f / 128.0f;
 // 'flat' is the size of the deadzone in the center of the axis.
 static constexpr float GAMEPAD_AXIS_FLAT_FRACTION = 1.0f / 8.0f;
+
+const std::map<int, android::UinputAction> TOUCH_ACTION_MAPPING = {
+        {AMOTION_EVENT_ACTION_DOWN, android::UinputAction::PRESS},
+        {AMOTION_EVENT_ACTION_UP, android::UinputAction::RELEASE},
+        {AMOTION_EVENT_ACTION_MOVE, android::UinputAction::MOVE},
+        {AMOTION_EVENT_ACTION_CANCEL, android::UinputAction::CANCEL},
+};
+
+const std::map<int, int> TOOL_TYPE_MAPPING = {
+        {AMOTION_EVENT_TOOL_TYPE_FINGER, MT_TOOL_FINGER},
+        {AMOTION_EVENT_TOOL_TYPE_PALM, MT_TOOL_PALM},
+};
+
+const std::array<uint16_t, 6> BTN_TOOL_FOR_FINGER_COUNT =
+        {0, // Index 0 is never used. 0 fingers isn't a tool.
+         BTN_TOOL_FINGER,
+         BTN_TOOL_DOUBLETAP,
+         BTN_TOOL_TRIPLETAP,
+         BTN_TOOL_QUADTAP,
+         BTN_TOOL_QUINTTAP};
+
+constexpr int32_t TRACKING_ID_INVALID = -1;
 
 #define RETURN_IF_ERROR(expr)                \
     do {                                     \
@@ -59,6 +85,44 @@ bool isDebug() {
 
 unique_fd invalidFd() {
     return unique_fd(-1);
+}
+
+std::vector<uinput_abs_setup> getTouchpadAxes(
+        const android::ui::Size& size, const std::optional<android::PhysicalDensity>& densityDpi) {
+    android::PhysicalDensity density = densityDpi.value_or(android::PhysicalDensity{0, 0});
+    const int32_t resolutionX = std::round(static_cast<float>(density.dpiX) / MM_PER_INCH);
+    const int32_t resolutionY = std::round(static_cast<float>(density.dpiY) / MM_PER_INCH);
+    const int32_t resolutionMax = std::max(resolutionX, resolutionY);
+
+    auto createAbsSetup = [](uint16_t code, int32_t maximum, int32_t resolution) {
+        uinput_abs_setup setup = {};
+        setup.code = code;
+        setup.absinfo.maximum = maximum;
+        setup.absinfo.resolution = resolution;
+        return setup;
+    };
+
+    return {
+            createAbsSetup(ABS_MT_POSITION_X, size.width - 1, resolutionX),
+            createAbsSetup(ABS_MT_POSITION_Y, size.height - 1, resolutionY),
+            createAbsSetup(ABS_MT_TOUCH_MAJOR, std::max(size.width, size.height) - 1,
+                           resolutionMax),
+            createAbsSetup(ABS_MT_PRESSURE, 255, 0),
+            createAbsSetup(ABS_MT_SLOT, MAX_POINTERS - 1, 0),
+            createAbsSetup(ABS_MT_TRACKING_ID, MAX_TRACKING_IDS - 1, 0),
+    };
+}
+
+Result<void> setupTouchpadAxes(const unique_fd& fd, const android::ui::Size& size,
+                               const std::optional<android::PhysicalDensity>& densityDpi) {
+    for (const auto& setup : getTouchpadAxes(size, densityDpi)) {
+        if (ioctl(fd, UI_ABS_SETUP, &setup) != 0) {
+            return Error() << "Could not create touchpad uinput axis "
+                           << android::InputEventLookup::getLinuxEvdevCodeLabel(EV_ABS, setup.code)
+                           << ": " << strerror(errno);
+        }
+    }
+    return {};
 }
 
 Result<void> setupTouchscreenAxes(const unique_fd& fd, const android::ui::Size& screenSize) {
@@ -99,7 +163,7 @@ Result<void> setupTouchscreenAxes(const unique_fd& fd, const android::ui::Size& 
     }
     uinput_abs_setup trackingIdAbsSetup;
     trackingIdAbsSetup.code = ABS_MT_TRACKING_ID;
-    trackingIdAbsSetup.absinfo.maximum = MAX_POINTERS - 1;
+    trackingIdAbsSetup.absinfo.maximum = MAX_TRACKING_IDS - 1;
     trackingIdAbsSetup.absinfo.minimum = 0;
     if (ioctl(fd, UI_ABS_SETUP, &trackingIdAbsSetup) != 0) {
         return Error() << "Could not create uinput tracking ids: " << strerror(errno);
@@ -234,7 +298,7 @@ namespace android {
 /** Creates a new uinput device and assigns a file descriptor. */
 unique_fd openUinput(const char* readableName, int32_t vendorId, int32_t productId,
                      const char* phys, DeviceType deviceType, std::optional<ui::Size> screenSize,
-                     bool registerTriggerAxes) {
+                     bool registerTriggerAxes, std::optional<PhysicalDensity> densityDpi) {
     LOG_IF(FATAL, registerTriggerAxes && deviceType != DeviceType::GAMEPAD)
             << "Only gamepads can register trigger axes.";
     unique_fd fd(TEMP_FAILURE_RETRY(::open("/dev/uinput", O_WRONLY | O_NONBLOCK)));
@@ -300,6 +364,25 @@ unique_fd openUinput(const char* readableName, int32_t vendorId, int32_t product
             ioctl(fd, UI_SET_ABSBIT, ABS_MT_PRESSURE);
             ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_DIRECT);
             break;
+        case DeviceType::TOUCHPAD:
+            ioctl(fd, UI_SET_EVBIT, EV_ABS);
+            ioctl(fd, UI_SET_KEYBIT, BTN_TOUCH);
+            ioctl(fd, UI_SET_KEYBIT, BTN_LEFT);
+            ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_FINGER);
+            ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_DOUBLETAP);
+            ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_TRIPLETAP);
+            ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_QUADTAP);
+            ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_QUINTTAP);
+            ioctl(fd, UI_SET_ABSBIT, ABS_MT_SLOT);
+            ioctl(fd, UI_SET_ABSBIT, ABS_MT_POSITION_X);
+            ioctl(fd, UI_SET_ABSBIT, ABS_MT_POSITION_Y);
+            ioctl(fd, UI_SET_ABSBIT, ABS_MT_TRACKING_ID);
+            ioctl(fd, UI_SET_ABSBIT, ABS_MT_TOOL_TYPE);
+            ioctl(fd, UI_SET_ABSBIT, ABS_MT_TOUCH_MAJOR);
+            ioctl(fd, UI_SET_ABSBIT, ABS_MT_PRESSURE);
+            ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_POINTER);
+            ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_BUTTONPAD);
+            break;
         case DeviceType::STYLUS:
             ioctl(fd, UI_SET_EVBIT, EV_ABS);
             ioctl(fd, UI_SET_KEYBIT, BTN_TOUCH);
@@ -355,6 +438,14 @@ unique_fd openUinput(const char* readableName, int32_t vendorId, int32_t product
                 LOG(ERROR) << "Could not set up gamepad: " << result.error();
                 return invalidFd();
             }
+        } else if (deviceType == DeviceType::TOUCHPAD) {
+            LOG_IF(FATAL, screenSize == std::nullopt)
+                    << __func__ << ": screenSize must be provided";
+            base::Result<void> result = setupTouchpadAxes(fd, screenSize.value(), densityDpi);
+            if (!result) {
+                LOG(ERROR) << "Could not set up touchpad: " << result.error();
+                return invalidFd();
+            }
         }
         if (ioctl(fd, UI_DEV_SETUP, &setup) != 0) {
             ALOGE("Error creating uinput device: %s", strerror(errno));
@@ -394,6 +485,13 @@ unique_fd openUinput(const char* readableName, int32_t vendorId, int32_t product
             fallback.absmax[ABS_TILT_Y] = 90;
             fallback.absmin[ABS_PRESSURE] = 0;
             fallback.absmax[ABS_PRESSURE] = 255;
+        } else if (deviceType == DeviceType::TOUCHPAD) {
+            LOG_IF(FATAL, screenSize == std::nullopt)
+                    << "" << __func__ << ": screenSize must be provided (legacy version)";
+            for (const auto& setup : getTouchpadAxes(*screenSize, densityDpi)) {
+                fallback.absmin[setup.code] = setup.absinfo.minimum;
+                fallback.absmax[setup.code] = setup.absinfo.maximum;
+            }
         }
         if (TEMP_FAILURE_RETRY(write(fd, &fallback, sizeof(fallback))) != sizeof(fallback)) {
             ALOGE("Error creating uinput device: %s", strerror(errno));
@@ -791,18 +889,6 @@ bool VirtualMouse::writeScrollEvent(float xAxisMovement, float yAxisMovement,
 }
 
 // --- VirtualTouchscreen ---
-const std::map<int, UinputAction> VirtualTouchscreen::TOUCH_ACTION_MAPPING = {
-        {AMOTION_EVENT_ACTION_DOWN, UinputAction::PRESS},
-        {AMOTION_EVENT_ACTION_UP, UinputAction::RELEASE},
-        {AMOTION_EVENT_ACTION_MOVE, UinputAction::MOVE},
-        {AMOTION_EVENT_ACTION_CANCEL, UinputAction::CANCEL},
-};
-
-// Tool type mapping from https://source.android.com/devices/input/touch-devices
-const std::map<int, int> VirtualTouchscreen::TOOL_TYPE_MAPPING = {
-        {AMOTION_EVENT_TOOL_TYPE_FINGER, MT_TOOL_FINGER},
-        {AMOTION_EVENT_TOOL_TYPE_PALM, MT_TOOL_PALM},
-};
 
 VirtualTouchscreen::VirtualTouchscreen(unique_fd fd) : VirtualInputDevice(std::move(fd)) {}
 
@@ -919,6 +1005,183 @@ bool VirtualTouchscreen::handleTouchDown(int32_t pointerId, std::chrono::nanosec
     return true;
 }
 
+// --- VirtualTouchpad ---
+
+VirtualTouchpad::VirtualTouchpad(unique_fd fd)
+      : VirtualInputDevice(std::move(fd)), mNextTrackingId(0) {}
+
+VirtualTouchpad::~VirtualTouchpad() {}
+
+bool VirtualTouchpad::isValidPointerId(int32_t pointerId, android::UinputAction uinputAction) {
+    if (pointerId < 0 || pointerId >= static_cast<int32_t>(MAX_POINTERS)) {
+        LOG(ERROR) << "Virtual touch event has invalid pointer id " << pointerId
+                   << "; value must be between 0 and " << (MAX_POINTERS - 1);
+        return false;
+    }
+
+    if (uinputAction == UinputAction::PRESS && mActivePointers.test(pointerId)) {
+        LOG(ERROR) << "Repetitive action DOWN event received on a pointer " << pointerId
+                   << " that is already down.";
+        return false;
+    }
+    if (uinputAction != UinputAction::PRESS && !mActivePointers.test(pointerId)) {
+        LOG(ERROR) << "PointerId " << pointerId << " action " << ftl::enum_string(uinputAction)
+                   << " received with no prior action DOWN on touchpad " << mFd.get() << ".";
+        return false;
+    }
+    return true;
+}
+
+bool VirtualTouchpad::writeTouchEvent(int32_t pointerId, int32_t toolType, int32_t action,
+                                      float locationX, float locationY, float pressure,
+                                      float majorAxisSize, std::chrono::nanoseconds eventTime) {
+    auto actionIterator = TOUCH_ACTION_MAPPING.find(action);
+    if (actionIterator == TOUCH_ACTION_MAPPING.end()) {
+        LOG(ERROR) << "writeTouchEvent: can't map action=" << action;
+        return false;
+    }
+    UinputAction uinputAction = actionIterator->second;
+    LOG_IF(INFO, isDebug()) << "writeTouchEvent: uinputAction=" << ftl::enum_string(uinputAction)
+                            << " pointerId=" << pointerId << " majorAxisSize=" << majorAxisSize;
+    if (!isValidPointerId(pointerId, uinputAction)) {
+        return false;
+    }
+
+    auto toolTypeIterator = TOOL_TYPE_MAPPING.find(toolType);
+    if (toolTypeIterator == TOOL_TYPE_MAPPING.end()) {
+        LOG(ERROR) << "writeTouchEvent: unsupported toolType=" << toolType;
+        return false;
+    }
+
+    if (!writeInputEvent(EV_ABS, ABS_MT_SLOT, pointerId, eventTime)) {
+        return false;
+    }
+
+    switch (uinputAction) {
+        case UinputAction::PRESS:
+            if (!writeInputEvent(EV_ABS, ABS_MT_TRACKING_ID, mNextTrackingId, eventTime)) {
+                return false;
+            }
+            mNextTrackingId = (mNextTrackingId + 1) % MAX_TRACKING_IDS;
+            if (!handleTouchDown(pointerId, eventTime)) {
+                return false;
+            }
+            break;
+        case UinputAction::RELEASE:
+        case UinputAction::CANCEL:
+            if (!handleTouchUp(pointerId, eventTime)) {
+                return false;
+            }
+            if (!writeInputEvent(EV_ABS, ABS_MT_TRACKING_ID, TRACKING_ID_INVALID, eventTime)) {
+                return false;
+            }
+            return true;
+        case UinputAction::MOVE:
+            break;
+    }
+
+    if (!writeInputEvent(EV_ABS, ABS_MT_TOOL_TYPE, static_cast<int32_t>(toolTypeIterator->second),
+                         eventTime)) {
+        return false;
+    }
+    if (!writeInputEvent(EV_ABS, ABS_MT_POSITION_X, locationX, eventTime) ||
+        !writeInputEvent(EV_ABS, ABS_MT_POSITION_Y, locationY, eventTime)) {
+        return false;
+    }
+    if (!std::isnan(pressure)) {
+        if (!writeInputEvent(EV_ABS, ABS_MT_PRESSURE, pressure, eventTime)) {
+            return false;
+        }
+    }
+    if (!std::isnan(majorAxisSize)) {
+        if (!writeInputEvent(EV_ABS, ABS_MT_TOUCH_MAJOR, majorAxisSize, eventTime)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool VirtualTouchpad::writeSync(std::chrono::nanoseconds eventTime) {
+    bool res = writeInputEvent(EV_SYN, SYN_REPORT, 0, eventTime);
+    LOG_IF(DEBUG, isDebug()) << "writeSync touchpad fd=" << mFd.get() << " res=" << res << ".";
+    return res;
+}
+
+bool VirtualTouchpad::handleTouchUp(int32_t pointerId, std::chrono::nanoseconds eventTime) {
+    const size_t currentPointerCount = mActivePointers.count();
+    // Evdev only defines tool types up to 5 fingers (BTN_TOOL_QUINTTAP).
+    // So we cap the index at 5 to prevent out of bounds reads if the user places 6+ fingers.
+    const size_t currentToolCount =
+            std::min(currentPointerCount, BTN_TOOL_FOR_FINGER_COUNT.size() - 1);
+
+    mActivePointers.reset(pointerId);
+    const size_t newPointerCount = mActivePointers.count();
+    const size_t newToolCount = std::min(newPointerCount, BTN_TOOL_FOR_FINGER_COUNT.size() - 1);
+
+    // Only emit BTN_TOOL_* events if the clamped tool count actually changes.
+    // This avoids emitting redundant evdev events (e.g. 1 -> 0 -> 1)
+    // when the clamped finger count remains the same (e.g. going from 6 to 5 fingers).
+    if (currentToolCount != newToolCount) {
+        if (!writeInputEvent(EV_KEY, BTN_TOOL_FOR_FINGER_COUNT[currentToolCount], 0, eventTime)) {
+            return false;
+        }
+
+        if (newToolCount > 0) {
+            if (!writeInputEvent(EV_KEY, BTN_TOOL_FOR_FINGER_COUNT[newToolCount], 1, eventTime)) {
+                return false;
+            }
+        }
+    }
+
+    if (newPointerCount == 0) {
+        if (!writeInputEvent(EV_KEY, BTN_TOUCH, 0, eventTime)) {
+            return false;
+        }
+    }
+
+    LOG_IF(DEBUG, isDebug()) << "Pointer " << pointerId << " erased from the touchpad "
+                             << mFd.get();
+
+    return true;
+}
+
+bool VirtualTouchpad::handleTouchDown(int32_t pointerId, std::chrono::nanoseconds eventTime) {
+    const size_t currentPointerCount = mActivePointers.count();
+    // Evdev only defines tool types up to 5 fingers (BTN_TOOL_QUINTTAP).
+    // So we cap the index at 5 to prevent out of bounds reads if the user places 6+ fingers.
+    const size_t currentToolCount =
+            std::min(currentPointerCount, BTN_TOOL_FOR_FINGER_COUNT.size() - 1);
+
+    mActivePointers.set(pointerId);
+    const size_t newPointerCount = mActivePointers.count();
+    const size_t newToolCount = std::min(newPointerCount, BTN_TOOL_FOR_FINGER_COUNT.size() - 1);
+
+    if (currentPointerCount == 0) {
+        if (!writeInputEvent(EV_KEY, BTN_TOUCH, 1, eventTime)) {
+            return false;
+        }
+    }
+
+    // Only emit BTN_TOOL_* events if the clamped tool count actually changes.
+    // This avoids emitting redundant evdev events (e.g. 1 -> 0 -> 1)
+    // when the clamped finger count remains the same (e.g. going from 5 to 6 fingers).
+    if (currentToolCount != newToolCount) {
+        if (currentToolCount > 0) {
+            if (!writeInputEvent(EV_KEY, BTN_TOOL_FOR_FINGER_COUNT[currentToolCount], 0,
+                                 eventTime)) {
+                return false;
+            }
+        }
+        if (!writeInputEvent(EV_KEY, BTN_TOOL_FOR_FINGER_COUNT[newToolCount], 1, eventTime)) {
+            return false;
+        }
+    }
+
+    LOG_IF(DEBUG, isDebug()) << "Added pointer " << pointerId << " under touchpad " << mFd.get()
+                             << " in the map";
+    return true;
+}
+
 // --- VirtualStylus ---
 const std::map<int, int> VirtualStylus::TOOL_TYPE_MAPPING = {
         {AMOTION_EVENT_TOOL_TYPE_STYLUS, BTN_TOOL_PEN},
@@ -939,8 +1202,8 @@ VirtualStylus::~VirtualStylus() {}
 bool VirtualStylus::writeMotionEvent(int32_t toolType, int32_t action, int32_t locationX,
                                      int32_t locationY, int32_t pressure, int32_t tiltX,
                                      int32_t tiltY, std::chrono::nanoseconds eventTime) {
-    auto actionIterator = VirtualTouchscreen::TOUCH_ACTION_MAPPING.find(action);
-    if (actionIterator == VirtualTouchscreen::TOUCH_ACTION_MAPPING.end()) {
+    auto actionIterator = TOUCH_ACTION_MAPPING.find(action);
+    if (actionIterator == TOUCH_ACTION_MAPPING.end()) {
         ALOGE("Unsupported action passed for stylus: %d.", action);
         return false;
     }

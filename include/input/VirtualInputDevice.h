@@ -19,7 +19,10 @@
 #include <android-base/unique_fd.h>
 #include <input/Input.h>
 #include <ui/Size.h>
+#include <chrono>
 #include <map>
+#include <optional>
+#include <vector>
 
 namespace android {
 
@@ -31,12 +34,18 @@ enum class DeviceType {
     STYLUS,
     ROTARY_ENCODER,
     GAMEPAD,
+    TOUCHPAD,
+};
+
+struct PhysicalDensity {
+    int32_t dpiX;
+    int32_t dpiY;
 };
 
 android::base::unique_fd openUinput(const char* readableName, int32_t vendorId, int32_t productId,
                                     const char* phys, DeviceType deviceType,
-                                    std::optional<ui::Size> screenSize,
-                                    bool registerTriggerAxes = false);
+                                    std::optional<ui::Size> screenSize, bool registerTriggerAxes,
+                                    std::optional<PhysicalDensity> densityDpi);
 
 enum class UinputAction {
     RELEASE = 0,
@@ -112,8 +121,6 @@ private:
 
 class VirtualTouchscreen : public VirtualInputDevice {
 public:
-    // Expose to share with VirtualStylus.
-    static const std::map<int, UinputAction> TOUCH_ACTION_MAPPING;
     VirtualTouchscreen(android::base::unique_fd fd);
     virtual ~VirtualTouchscreen() override;
     // TODO(b/259554911): changing float parameters to int32_t.
@@ -122,13 +129,35 @@ public:
                          std::chrono::nanoseconds eventTime);
 
 private:
-    static const std::map<int, int> TOOL_TYPE_MAPPING;
     /* The set of active touch pointers on this device.
      * We only allow pointer id to go up to MAX_POINTERS because the maximum slots of virtual
      * touchscreen is set up with MAX_POINTERS. Note that in other cases Android allows pointer id
      * to go up to MAX_POINTERS_ID.
      */
     std::bitset<MAX_POINTERS> mActivePointers{};
+    bool isValidPointerId(int32_t pointerId, UinputAction uinputAction);
+    bool handleTouchDown(int32_t pointerId, std::chrono::nanoseconds eventTime);
+    bool handleTouchUp(int32_t pointerId, std::chrono::nanoseconds eventTime);
+};
+
+class VirtualTouchpad : public VirtualInputDevice {
+public:
+    VirtualTouchpad(android::base::unique_fd fd);
+    virtual ~VirtualTouchpad() override;
+    // TODO(b/259554911): changing float parameters to int32_t.
+    bool writeTouchEvent(int32_t pointerId, int32_t toolType, int32_t action, float locationX,
+                         float locationY, float pressure, float majorAxisSize,
+                         std::chrono::nanoseconds eventTime);
+    bool writeSync(std::chrono::nanoseconds eventTime);
+
+private:
+    /* The set of active touch pointers on this device.
+     * We only allow pointer id to go up to MAX_POINTERS because the maximum slots of
+     * virtual touchpad is set up with MAX_POINTERS. Note that in other cases Android
+     * allows pointer id to go up to MAX_POINTERS_ID.
+     */
+    std::bitset<MAX_POINTERS> mActivePointers{};
+    int32_t mNextTrackingId;
     bool isValidPointerId(int32_t pointerId, UinputAction uinputAction);
     bool handleTouchDown(int32_t pointerId, std::chrono::nanoseconds eventTime);
     bool handleTouchUp(int32_t pointerId, std::chrono::nanoseconds eventTime);
