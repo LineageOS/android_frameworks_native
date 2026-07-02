@@ -71,9 +71,11 @@ using namespace ftl::flag_operators;
 using android::WithDragCoords;
 using android::WithDragExiting;
 using android::WithDragMetaState;
+using android::WithSensorEvent;
 using android::WithSource;
 using testing::AllOf;
 using testing::Not;
+using testing::Optional;
 using testing::Pointee;
 using testing::UnorderedElementsAre;
 
@@ -17694,6 +17696,65 @@ TEST_F(InputDispatcherTest, TaskButtonDropped) {
 
     // Window should not receive any event for TASK button release
     window->assertNoEvents();
+}
+
+TEST_F(InputDispatcherTest, FlushSensor_EraseTailElement) {
+    std::shared_ptr<FakeApplicationHandle> application = std::make_shared<FakeApplicationHandle>();
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(application, mDispatcher, "Test Window",
+                                       ui::LogicalDisplayId::DEFAULT);
+    mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
+    window->setFocusable(true);
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    setFocusedWindow(window);
+    window->consumeFocusEvent(true);
+
+    // Notify key event at head of queue
+    mDispatcher->notifyKey(
+            KeyArgsBuilder(AKEY_EVENT_ACTION_DOWN, AINPUT_SOURCE_KEYBOARD).deviceId(1).build());
+    // Notify sensor event at tail of queue
+    NotifySensorArgs sensorArgs(/*id=*/2, /*eventTime=*/20, /*deviceId=*/1, AINPUT_SOURCE_SENSOR,
+                                InputDeviceSensorType::ACCELEROMETER,
+                                InputDeviceSensorAccuracy::HIGH, /*accuracyChanged=*/false,
+                                /*hwTimestamp=*/20, {1.0f, 2.0f, 3.0f});
+    mDispatcher->notifySensor(sensorArgs);
+    // Erasing the tail sensor element
+    mDispatcher->flushSensor(/*deviceId=*/1, InputDeviceSensorType::ACCELEROMETER);
+    mDispatcher->waitForIdle();
+
+    // Verify the sensor event was flushed and NOT dispatched to policy
+    std::optional<FakeInputDispatcherPolicy::SensorEvent> sensorEvent =
+            mFakePolicy->getSensorEvent(10ms);
+    ASSERT_THAT(sensorEvent,
+                Not(Optional(
+                        WithSensorEvent(/*deviceId=*/1, InputDeviceSensorType::ACCELEROMETER))));
+    // Verify the key event was preserved and dispatched to the window
+    window->consumeKeyDown(ui::LogicalDisplayId::DEFAULT);
+}
+
+TEST_F(InputDispatcherTest, FlushSensor_OnlyErasesMatchingDeviceIdAndSensorType) {
+    // Device 1, GYROSCOPE (Different sensorType)
+    NotifySensorArgs args3(/*id=*/3, /*eventTime=*/30, /*deviceId=*/1, AINPUT_SOURCE_SENSOR,
+                           InputDeviceSensorType::GYROSCOPE, InputDeviceSensorAccuracy::HIGH,
+                           /*accuracyChanged=*/false,
+                           /*hwTimestamp=*/30, {1.0f, 2.0f, 3.0f});
+    mDispatcher->notifySensor(args3);
+    mDispatcher->flushSensor(/*deviceId=*/1, InputDeviceSensorType::ACCELEROMETER);
+    mDispatcher->waitForIdle();
+    std::optional<FakeInputDispatcherPolicy::SensorEvent> sensorEvent =
+            mFakePolicy->getSensorEvent(5s);
+    ASSERT_THAT(sensorEvent, Optional(WithSensorEvent(1, InputDeviceSensorType::GYROSCOPE)));
+
+    // Device 2, ACCELEROMETER (Different deviceId)
+    NotifySensorArgs args2(/*id=*/2, /*eventTime=*/20, /*deviceId=*/2, AINPUT_SOURCE_SENSOR,
+                           InputDeviceSensorType::ACCELEROMETER, InputDeviceSensorAccuracy::HIGH,
+                           /*accuracyChanged=*/false,
+                           /*hwTimestamp=*/20, {1.0f, 2.0f, 3.0f});
+    mDispatcher->notifySensor(args2);
+    mDispatcher->flushSensor(/*deviceId=*/1, InputDeviceSensorType::ACCELEROMETER);
+    mDispatcher->waitForIdle();
+    sensorEvent = mFakePolicy->getSensorEvent(5s);
+    ASSERT_THAT(sensorEvent, Optional(WithSensorEvent(2, InputDeviceSensorType::ACCELEROMETER)));
 }
 
 } // namespace android::inputdispatcher
