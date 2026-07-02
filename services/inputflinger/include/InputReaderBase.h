@@ -117,6 +117,10 @@ struct InputReaderConfiguration {
 
         // The axis remapping has changed.
         AXIS_REMAPPING = 1u << 17,
+
+        // The tablet mode has changed. To determine whether the device is currently in tablet
+        // mode, check the state of the SW_TABLET_MODE switch.
+        TABLET_MODE = 1u << 18,
     };
 
     // Gets the amount of time to disable virtual keys after the screen is touched
