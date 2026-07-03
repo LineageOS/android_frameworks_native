@@ -2081,6 +2081,29 @@ static int rollbackAppDeDataForPackage(const char* to_uuid, userid_t userId,
     return res;
 }
 
+/**
+ * @brief Moves a complete application package and its associated private data from a source
+ * location to a target storage volume.
+ *
+ * This method copies the application code from `fromCodePath` into the target app directory
+ * and migrates CE, DE, and SDK sandbox data across all known users. If any failure occurs
+ * during the migration, all copied code and data on the target storage volume are rolled back.
+ *
+ * @param fromUuid The storage volume UUID of the source location (null for internal storage).
+ * @param toUuid The storage volume UUID of the target location (null for internal storage).
+ * @param packageName The package name of the application being moved.
+ * @param appId The application ID (UID offset) associated with the package.
+ * @param pccId The Private Compute Core ID associated with the package, or 0 if none.
+ * @param seInfo The SELinux label information used to restore security contexts.
+ * @param targetSdkVersion The target SDK version of the application.
+ * @param fromCodePath The absolute filesystem path to the source application code directory or APK.
+ *
+ * @return binder::Status
+ *         - ok() if the application code and data were successfully moved and relabeled.
+ *         - exception() with EX_ILLEGAL_ARGUMENT if any input argument fails validation
+ *           (e.g., malformed UUIDs, package names, SELinux info, or unauthorized code paths).
+ *         - error() if filesystem operations (copying, directory creation, or restorecon) fail.
+ */
 binder::Status InstalldNativeService::moveCompleteApp(const std::optional<std::string>& fromUuid,
                                                       const std::optional<std::string>& toUuid,
                                                       const std::string& packageName, int32_t appId,
@@ -2091,6 +2114,15 @@ binder::Status InstalldNativeService::moveCompleteApp(const std::optional<std::s
     CHECK_ARGUMENT_UUID(fromUuid);
     CHECK_ARGUMENT_UUID(toUuid);
     CHECK_ARGUMENT_PACKAGE_NAME(packageName);
+    CHECK_ARGUMENT_PATH(fromCodePath);
+    if (!is_valid_filename(seInfo)) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("seInfo %s is malformed", seInfo.c_str()));
+    }
+    if (validate_apk_path(fromCodePath.c_str()) != 0) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Invalid fromCodePath %s", fromCodePath.c_str()));
+    }
     LOCK_PACKAGE();
 
     const char* from_uuid = fromUuid ? fromUuid->c_str() : nullptr;
@@ -2101,8 +2133,19 @@ binder::Status InstalldNativeService::moveCompleteApp(const std::optional<std::s
     std::vector<userid_t> users = get_known_users(from_uuid);
 
     auto to_app_package_path_parent = create_data_app_path(to_uuid);
-    auto to_app_package_path = StringPrintf("%s/%s", to_app_package_path_parent.c_str(),
-                                            android::base::Basename(fromCodePath).c_str());
+    std::string from_code_basename = android::base::Basename(fromCodePath);
+    if (from_code_basename == "." || from_code_basename == "..") {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Invalid fromCodePath basename %s",
+                                      from_code_basename.c_str()));
+    }
+    auto to_app_package_path =
+            StringPrintf("%s/%s", to_app_package_path_parent.c_str(), from_code_basename.c_str());
+    if (validate_apk_path(to_app_package_path.c_str()) != 0) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Invalid to_app_package_path %s",
+                                      to_app_package_path.c_str()));
+    }
 
     // Copy app
     {

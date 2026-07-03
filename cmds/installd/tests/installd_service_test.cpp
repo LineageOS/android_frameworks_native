@@ -2414,6 +2414,33 @@ TEST_F(MoveCompleteAppTest, Move_Fail_RollsBackPreCreatedPcc) {
     EXPECT_FALSE(ExistsAbsolute(toPccCePath));
 }
 
+TEST_F(MoveCompleteAppTest, Move_Fail_PathTraversal) {
+    auto status =
+            service->moveCompleteApp(std::make_optional(fromUuid), std::make_optional(toUuid),
+                                     packageName, kTestAppId, pccId, "default", 30, "/dev/null/..");
+
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(status.exceptionCode(), binder::Status::EX_ILLEGAL_ARGUMENT);
+}
+
+TEST_F(MoveCompleteAppTest, Move_Fail_InvalidSeInfo) {
+    auto status = service->moveCompleteApp(std::make_optional(fromUuid), std::make_optional(toUuid),
+                                           packageName, kTestAppId, pccId, "../bad_seinfo", 30,
+                                           fromCodePath);
+
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(status.exceptionCode(), binder::Status::EX_ILLEGAL_ARGUMENT);
+}
+
+TEST_F(MoveCompleteAppTest, Move_Fail_UnauthorizedCodePath) {
+    auto status = service->moveCompleteApp(std::make_optional(fromUuid), std::make_optional(toUuid),
+                                           packageName, kTestAppId, pccId, "default", 30,
+                                           "/data/data/com.example.bad");
+
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(status.exceptionCode(), binder::Status::EX_ILLEGAL_ARGUMENT);
+}
+
 class DestroyPccDirectoriesTest : public ServiceTest {
 protected:
     std::string ce_pcc_path;

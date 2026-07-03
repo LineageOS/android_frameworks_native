@@ -141,6 +141,30 @@ public:
     binder::Status setAppQuota(const std::optional<std::string>& uuid,
             int32_t userId, int32_t appId, int64_t cacheQuota);
 
+    /**
+     * @brief Moves a complete application package and its associated private data from a source
+     * location to a target storage volume.
+     *
+     * This method copies the application code from `fromCodePath` into the target app directory
+     * and migrates CE, DE, and SDK sandbox data across all known users. If any failure occurs
+     * during the migration, all copied code and data on the target storage volume are rolled back.
+     *
+     * @param fromUuid The storage volume UUID of the source location (null for internal storage).
+     * @param toUuid The storage volume UUID of the target location (null for internal storage).
+     * @param packageName The package name of the application being moved.
+     * @param appId The application ID (UID offset) associated with the package.
+     * @param pccId The Private Compute Core ID associated with the package, or 0 if none.
+     * @param seInfo The SELinux label information used to restore security contexts.
+     * @param targetSdkVersion The target SDK version of the application.
+     * @param fromCodePath The absolute filesystem path to the source application code directory or
+     * APK.
+     *
+     * @return binder::Status
+     *         - ok() if the application code and data were successfully moved and relabeled.
+     *         - exception() with EX_ILLEGAL_ARGUMENT if any input argument fails validation
+     *           (e.g., malformed UUIDs, package names, SELinux info, or unauthorized code paths).
+     *         - error() if filesystem operations (copying, directory creation, or restorecon) fail.
+     */
     binder::Status moveCompleteApp(const std::optional<std::string>& fromUuid,
                                    const std::optional<std::string>& toUuid,
                                    const std::string& packageName, int32_t appId, int32_t pccId,

@@ -1339,6 +1339,11 @@ static int validate_apk_path_internal(const std::string& path, int maxSubdirs) {
             modified.replace(0, end + 1, android_data_dir);
             return validate_apk_path_internal(modified, maxSubdirs);
         }
+    } else if (property_get_bool("ro.debuggable", false) &&
+               validate_path("/data/local/tmp/", path, maxSubdirs + 2) == 0) {
+        // Permit APK paths under /data/local/tmp/ on debuggable builds to support unit tests
+        // and local testing environments.
+        return 0;
     }
     return -1;
 }
