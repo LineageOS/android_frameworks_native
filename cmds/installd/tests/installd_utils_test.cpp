@@ -19,6 +19,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/vfs.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <android-base/logging.h>
@@ -820,6 +821,32 @@ TEST_F(UtilsTest, TestIsTmpfs) {
     if (statfs("/dev", &st) == 0 && st.f_type == 0x01021994) {
         EXPECT_TRUE(is_tmpfs("/dev"));
     }
+}
+
+TEST_F(UtilsTest, RestoreconInProgress_Lifecycle) {
+    std::string testPath = "/data/local/tmp/test_restorecon_in_progress";
+    unlink(testPath.c_str());
+    rmdir(testPath.c_str());
+    ASSERT_EQ(0, mkdir(testPath.c_str(), 0700));
+    auto guard = android::base::make_scope_guard([&]() { rmdir(testPath.c_str()); });
+
+    EXPECT_FALSE(getRestoreconInProgress(testPath));
+
+    {
+        RestoreconInProgress fence(testPath);
+        bool inProgress = false;
+        if (getxattr(testPath.c_str(), kXattrRestoreconInProgress, &inProgress,
+                     sizeof(inProgress)) != static_cast<ssize_t>(sizeof(inProgress))) {
+            if (errno == ENOTSUP || errno == EPERM || errno == EACCES) {
+                GTEST_SKIP() << "Filesystem or permissions do not support trusted.* xattrs";
+            } else {
+                FAIL() << "Unexpected getxattr failure: " << strerror(errno);
+            }
+        } else {
+            EXPECT_TRUE(getRestoreconInProgress(testPath));
+        }
+    }
+    EXPECT_FALSE(getRestoreconInProgress(testPath));
 }
 
 }  // namespace installd

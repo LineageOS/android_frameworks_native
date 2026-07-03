@@ -478,8 +478,6 @@ status_t InstalldNativeService::dump(int fd, const Vector<String16>& /* args */)
     return NO_ERROR;
 }
 
-constexpr const char kXattrRestoreconInProgress[] = "user.restorecon_in_progress";
-
 static std::string lgetfilecon(const std::string& path) {
     char* context;
     if (::lgetfilecon(path.c_str(), &context) < 0) {
@@ -490,36 +488,6 @@ static std::string lgetfilecon(const std::string& path) {
     free(context);
     return result;
 }
-
-static bool getRestoreconInProgress(const std::string& path) {
-    bool inProgress = false;
-    if (getxattr(path.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress)) !=
-        sizeof(inProgress)) {
-        if (errno != ENODATA) {
-            PLOG(ERROR) << "Failed to check in-progress restorecon for " << path;
-        }
-        return false;
-    }
-    return inProgress;
-}
-
-struct RestoreconInProgress {
-    explicit RestoreconInProgress(const std::string& path) : mPath(path) {
-        bool inProgress = true;
-        if (setxattr(mPath.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress),
-                     0) != 0) {
-            PLOG(ERROR) << "Failed to set in-progress restorecon for " << path;
-        }
-    }
-    ~RestoreconInProgress() {
-        if (removexattr(mPath.c_str(), kXattrRestoreconInProgress) < 0) {
-            PLOG(ERROR) << "Failed to clear in-progress restorecon for " << mPath;
-        }
-    }
-
-private:
-    const std::string& mPath;
-};
 
 /**
  * Perform restorecon of the given path, but only perform recursive restorecon

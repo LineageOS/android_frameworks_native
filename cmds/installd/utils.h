@@ -48,6 +48,21 @@ constexpr const char* kXattrInodeCache = "user.inode_cache";
 constexpr const char* kXattrInodeCodeCache = "user.inode_code_cache";
 constexpr const char* kXattrCacheGroup = "user.cache_group";
 constexpr const char* kXattrCacheTombstone = "user.cache_tombstone";
+constexpr const char* kXattrRestoreconInProgress = "trusted.restorecon_in_progress";
+
+bool getRestoreconInProgress(const std::string& path);
+
+struct RestoreconInProgress {
+    explicit RestoreconInProgress(const std::string& path);
+    ~RestoreconInProgress();
+
+    RestoreconInProgress(const RestoreconInProgress&) = delete;
+    RestoreconInProgress& operator=(const RestoreconInProgress&) = delete;
+
+private:
+    // Stored by value to prevent dangling references if constructed with a temporary string.
+    const std::string mPath;
+};
 
 std::string create_data_path(const char* volume_uuid);
 

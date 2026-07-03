@@ -1238,6 +1238,36 @@ void remove_path_xattr(const std::string& path, const char* inode_xattr) {
     }
 }
 
+bool getRestoreconInProgress(const std::string& path) {
+    bool inProgress = false;
+    // getxattr returns signed ssize_t; cast sizeof to ssize_t to prevent -Wsign-compare warnings.
+    ssize_t size =
+            getxattr(path.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress));
+    if (size != static_cast<ssize_t>(sizeof(inProgress))) {
+        if (size < 0 && errno != ENODATA) {
+            PLOG(ERROR) << "Failed to check in-progress restorecon for " << path;
+        } else if (size >= 0) {
+            LOG(ERROR) << "Unexpected size for in-progress restorecon flag on " << path;
+        }
+        return false;
+    }
+    return inProgress;
+}
+
+RestoreconInProgress::RestoreconInProgress(const std::string& path) : mPath(path) {
+    bool inProgress = true;
+    if (setxattr(mPath.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress), 0) !=
+        0) {
+        PLOG(ERROR) << "Failed to set in-progress restorecon for " << path;
+    }
+}
+
+RestoreconInProgress::~RestoreconInProgress() {
+    if (removexattr(mPath.c_str(), kXattrRestoreconInProgress) < 0 && errno != ENODATA) {
+        PLOG(ERROR) << "Failed to clear in-progress restorecon for " << mPath;
+    }
+}
+
 /**
  * Validate that the path is valid in the context of the provided directory.
  * The path is allowed to have at most one subdirectory and no indirections
