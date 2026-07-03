@@ -17,6 +17,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <unistd.h>
 
 #include <android-base/logging.h>
@@ -611,6 +612,194 @@ TEST_F(UtilsTest, TestDeleteDirContents_SymlinkBlocked) {
     // Verify the target file was NOT deleted
     struct stat st;
     EXPECT_EQ(0, stat("/data/local/tmp/target_dir/safe_file", &st));
+}
+
+TEST_F(UtilsTest, CalculateTreeSize_SymlinkNotFollowed) {
+    std::string test_dir = "/data/local/tmp/test_calc_size_symlink";
+    std::string target_dir = "/data/local/tmp/test_calc_size_target";
+
+    // Clean up first
+    delete_dir_contents_and_dir(test_dir, true);
+    delete_dir_contents_and_dir(target_dir, true);
+
+    auto deleter = [&]() {
+        delete_dir_contents_and_dir(test_dir, true);
+        delete_dir_contents_and_dir(target_dir, true);
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // Create target dir and a large-ish file inside it
+    ASSERT_EQ(0, mkdir(target_dir.c_str(), 0700));
+    std::string target_file = target_dir + "/large_file.txt";
+    int fd = open(target_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    ASSERT_GE(fd, 0);
+
+    // Write 10KB of data
+    std::string data(10240, 'a');
+    ASSERT_EQ(static_cast<ssize_t>(data.size()), write(fd, data.data(), data.size()));
+    close(fd);
+
+    // Create test dir
+    ASSERT_EQ(0, mkdir(test_dir.c_str(), 0700));
+
+    // Create a symlink inside test dir pointing to target dir
+    std::string symlink_path = test_dir + "/symlink_subdir";
+    ASSERT_EQ(0, symlink(target_dir.c_str(), symlink_path.c_str()));
+
+    // Measure size of target dir directly (should be at least 10KB)
+    int64_t target_size = 0;
+    ASSERT_EQ(0, calculate_tree_size(target_dir, &target_size));
+    EXPECT_GE(target_size, 10240);
+
+    // Measure size of test dir (should NOT follow the symlink, so size should be very small, e.g. <
+    // 8192)
+    int64_t test_size = 0;
+    ASSERT_EQ(0, calculate_tree_size(test_dir, &test_size));
+    EXPECT_LT(test_size, 8192);
+}
+
+TEST_F(UtilsTest, PrepareAppCacheDir_SymlinkNotFollowed) {
+    std::string test_dir = "/data/local/tmp/test_prepare_cache";
+    std::string target_file = "/data/local/tmp/test_prepare_target.txt";
+
+    // Clean up first
+    delete_dir_contents_and_dir(test_dir, true);
+    unlink(target_file.c_str());
+
+    auto deleter = [&]() {
+        delete_dir_contents_and_dir(test_dir, true);
+        unlink(target_file.c_str());
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // Create target file with restrictive permissions (0000)
+    int fd = open(target_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0000);
+    ASSERT_GE(fd, 0);
+    close(fd);
+
+    // Verify initial permissions of target file are indeed 0000
+    struct stat st_target;
+    ASSERT_EQ(0, stat(target_file.c_str(), &st_target));
+    ASSERT_EQ(0, st_target.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO));
+
+    // Create test dir (the cache dir to prepare)
+    uid_t uid = getuid();
+    gid_t gid = getgid();
+    std::string parent = "/data/local/tmp";
+    std::string name = "test_prepare_cache";
+
+    // Create the directory first with wrong mode (0777) so prepare_app_cache_dir triggers the
+    // update walk
+    ASSERT_EQ(0, mkdir(test_dir.c_str(), 0777));
+
+    // Create symlink inside test_dir pointing to target_file
+    std::string symlink_path = test_dir + "/symlink_file";
+    ASSERT_EQ(0, symlink(target_file.c_str(), symlink_path.c_str()));
+
+    // Run prepare_app_cache_dir. It should walk the directory to fix permissions,
+    // but it should NOT follow the symlink to target_file.
+    ASSERT_EQ(0, prepare_app_cache_dir(parent, name.c_str(), 0700, uid, gid));
+
+    // Verify that target_file's permissions are STILL 0000 (not changed to 0700)
+    ASSERT_EQ(0, stat(target_file.c_str(), &st_target));
+    EXPECT_EQ(0, st_target.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO))
+            << "Target file permissions were modified! Symlink was followed.";
+}
+
+TEST_F(UtilsTest, CalculateTreeSize_XDev) {
+    std::string test_dir = "/data/local/tmp/test_calc_size_xdev";
+    std::string mount_point = test_dir + "/mount_point";
+
+    // Clean up first
+    umount2(mount_point.c_str(), MNT_FORCE); // Just in case it was left mounted
+    delete_dir_contents_and_dir(test_dir, true);
+
+    auto deleter = [&]() {
+        umount2(mount_point.c_str(), MNT_FORCE);
+        delete_dir_contents_and_dir(test_dir, true);
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // Create test dir and the mount point subdirectory
+    ASSERT_EQ(0, mkdir(test_dir.c_str(), 0700));
+    ASSERT_EQ(0, mkdir(mount_point.c_str(), 0700));
+
+    // Mount a tmpfs on the mount point. This creates a different filesystem (device boundary).
+    ASSERT_EQ(0, mount("tmpfs", mount_point.c_str(), "tmpfs", 0, nullptr))
+            << "Failed to mount tmpfs. Test must run as root.";
+
+    // Create a file inside the mounted tmpfs (different device)
+    std::string file_in_mount = mount_point + "/file_in_tmpfs.txt";
+    int fd = open(file_in_mount.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    ASSERT_GE(fd, 0);
+    std::string data(10240, 'a'); // 10KB
+    ASSERT_EQ(static_cast<ssize_t>(data.size()), write(fd, data.data(), data.size()));
+    close(fd);
+
+    // Create a file in the base directory (same device as root)
+    std::string file_in_base = test_dir + "/file_in_base.txt";
+    fd = open(file_in_base.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    ASSERT_GE(fd, 0);
+    ASSERT_EQ(static_cast<ssize_t>(data.size()), write(fd, data.data(), data.size()));
+    close(fd);
+
+    // Measure size of test dir.
+    // It should count file_in_base.txt (10KB), but should NOT descend into mount_point
+    // and therefore should NOT count file_in_tmpfs.txt (another 10KB).
+    int64_t size = 0;
+    ASSERT_EQ(0, calculate_tree_size(test_dir, &size));
+
+    // We expect the size to be roughly 10KB (from file_in_base.txt) + directory overhead,
+    // but strictly less than 20KB (which would happen if we descended into tmpfs).
+    EXPECT_GE(size, 10240);
+    EXPECT_LT(size, 20480);
+}
+
+TEST_F(UtilsTest, PrepareAppCacheDir_XDev) {
+    std::string test_dir = "/data/local/tmp/test_prepare_xdev";
+    std::string mount_point = test_dir + "/mount_point";
+    std::string file_in_mount = mount_point + "/file_in_tmpfs.txt";
+
+    // Clean up first
+    umount2(mount_point.c_str(), MNT_FORCE);
+    delete_dir_contents_and_dir(test_dir, true);
+
+    auto deleter = [&]() {
+        umount2(mount_point.c_str(), MNT_FORCE);
+        delete_dir_contents_and_dir(test_dir, true);
+    };
+    auto scope_guard = android::base::make_scope_guard(deleter);
+
+    // Create test dir (cache dir) with wrong mode to force fixup walk
+    uid_t uid = getuid();
+    gid_t gid = getgid();
+    std::string parent = "/data/local/tmp";
+    std::string name = "test_prepare_xdev";
+
+    ASSERT_EQ(0, mkdir(test_dir.c_str(), 0777));
+    ASSERT_EQ(0, mkdir(mount_point.c_str(), 0777));
+
+    // Mount tmpfs on the mount point
+    ASSERT_EQ(0, mount("tmpfs", mount_point.c_str(), "tmpfs", 0, nullptr))
+            << "Failed to mount tmpfs. Test must run as root.";
+
+    // Create a file in the mount with restrictive permissions (0000)
+    int fd = open(file_in_mount.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0000);
+    ASSERT_GE(fd, 0);
+    close(fd);
+
+    struct stat st_file;
+    ASSERT_EQ(0, stat(file_in_mount.c_str(), &st_file));
+    ASSERT_EQ(0, st_file.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO));
+
+    // Run prepare_app_cache_dir. It should fix test_dir and mount_point (the directory itself),
+    // but should NOT descend into mount_point to fix file_in_mount!
+    ASSERT_EQ(0, prepare_app_cache_dir(parent, name.c_str(), 0700, uid, gid));
+
+    // Verify that the file inside the mount point STILL has 0000 permissions (not changed to 0700)
+    ASSERT_EQ(0, stat(file_in_mount.c_str(), &st_file));
+    EXPECT_EQ(0, st_file.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO))
+            << "File inside the mount was modified! XDEV boundary was violated.";
 }
 
 }  // namespace installd
