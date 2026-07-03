@@ -107,6 +107,21 @@ std::string create_primary_reference_profile_package_dir_path(const std::string&
 
 std::vector<userid_t> get_known_users(const char* volume_uuid);
 
+/**
+ * Recursively calculates the size of a directory tree or a single file.
+ *
+ * This function safely traverses the directory tree using file-descriptor-based
+ * operations (mitigating TOCTOU symlink swapping attacks). It aggregates the
+ * disk space occupied by files (in bytes, based on block allocation).
+ *
+ * @param path The root path of the tree or file to measure.
+ * @param size Pointer to accumulate the calculated size (in bytes).
+ * @param include_gid If not -1, only files matching this GID are counted.
+ * @param exclude_gid If not -1, files matching this GID are excluded from counting.
+ * @param exclude_apps If true, skips traversing and measuring any directories
+ *                     owned by application UIDs or cache/shared GIDs.
+ * @return 0 on success, or -1 on error.
+ */
 int calculate_tree_size(const std::string& path, int64_t* size,
         int32_t include_gid = -1, int32_t exclude_gid = -1, bool exclude_apps = false);
 
@@ -151,6 +166,22 @@ int validate_apk_path_subdirs(const char *path);
 
 int ensure_config_user_dirs(userid_t userid);
 
+/**
+ * Prepares an app cache directory, creating it if missing or fixing its
+ * ownership (GID) and permissions (mode) if they mismatch (e.g., during a platform upgrade).
+ *
+ * This function secures the directory against TOCTOU (Time-of-Check to Time-of-Use)
+ * symlink swapping attacks by using file-descriptor-based recursive traversal. It
+ * ensures that permission and ownership changes are only applied to actual files and
+ * directories owned by the app, never following attacker-controlled symlinks.
+ *
+ * @param parent The parent directory path.
+ * @param name The name of the cache directory to prepare (path will be parent/name).
+ * @param target_mode The target directory permissions mode.
+ * @param uid The expected owner UID. Mismatched UID on an existing directory is fatal.
+ * @param gid The target GID to apply to the directory and its contents.
+ * @return 0 on success, or -1 on error.
+ */
 int prepare_app_cache_dir(const std::string& parent, const char* name, mode_t target_mode,
         uid_t uid, gid_t gid);
 
