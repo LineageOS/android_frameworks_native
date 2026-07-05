@@ -342,3 +342,22 @@ cc_library_static {
         "libprotobuf-cpp-lite",
     ],
 }
+
+// Python protos for host tests that build traces with the fw/native OOT
+// extensions (frame_timeline_event, protolog interned data). Compiles only the
+// fw/native protos; perfetto core comes from perfetto_trace_python_protos via
+// `libs`.
+python_library_host {
+    name: "frameworks-native-tracing-python-protos",
+    srcs: [
+        "frameworks_native_trace_packet.proto",
+        "frameworks_native_interned_data.proto",
+    ],
+    proto: {
+        canonical_path_from_root: false,
+        include_dirs: ["external/perfetto"],
+    },
+    libs: [
+        "perfetto_trace_python_protos",
+    ],
+}
