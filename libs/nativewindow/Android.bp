@@ -51,6 +51,7 @@ cc_library_headers {
     apex_available: [
         "//apex_available:platform",
         "com.android.media.swcodec",
+        "com.android.virt",
         "test_com.android.media.swcodec",
     ],
     host_supported: true,
