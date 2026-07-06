@@ -254,6 +254,7 @@ TEST_F(CursorInputMapperUnitTest, HoverAndLeftButtonPress) {
 }
 
 TEST_F(CursorInputMapperUnitTest, ChangeAssociatedDisplayIdWhenButtonIsPressed) {
+    SCOPED_FLAG_OVERRIDE(fix_mouse_pointer_capture_consistency, true);
     // Set up the mDevice to be associated with primaryViewport first
     DisplayViewport primaryViewport = createPrimaryViewport(ui::Rotation::Rotation0);
     mReaderConfiguration.setDisplayViewports({primaryViewport});
@@ -288,32 +289,20 @@ TEST_F(CursorInputMapperUnitTest, ChangeAssociatedDisplayIdWhenButtonIsPressed) 
     mFakeListener.expectMotion(
             AllOf(WithMotionAction(AMOTION_EVENT_ACTION_CANCEL), WithDisplayId(DISPLAY_ID)));
 
-    // Move the cursor on the new display to start the new stream.
-    // CursorInputMapper produces a HOVER_MOVE first (relative move evaluation with
-    // lastButtonState == 0) followed by a transition to the DOWN
-    // stream because the hardware key state is still DOWN.
+    // Move the cursor on the new display. Since the button state was cleared during the
+    // reconfigure's reset, we expect a HOVER_MOVE event on the new display even though
+    // the physical button is still held down.
     process(EV_REL, REL_X, 10);
     process(EV_REL, REL_Y, 20);
     process(EV_SYN, SYN_REPORT, 0);
     mFakeListener.expectMotion(
             AllOf(WithMotionAction(HOVER_MOVE), WithDisplayId(SECONDARY_DISPLAY_ID)));
-    mFakeListener.expectMotion(
-            AllOf(WithMotionAction(ACTION_DOWN), WithDisplayId(SECONDARY_DISPLAY_ID)));
-    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_PRESS),
-                                     WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
-                                     WithDisplayId(SECONDARY_DISPLAY_ID)));
 
-    // Release the button. It should finally be lifted
+    // Release the button. Since the button state was cleared on reset, this has no effect.
     setScanCodeState(KeyState::UP, {BTN_LEFT});
     process(EV_KEY, BTN_LEFT, 0);
     process(EV_SYN, SYN_REPORT, 0);
-    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_RELEASE),
-                                     WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
-                                     WithDisplayId(SECONDARY_DISPLAY_ID)));
-    mFakeListener.expectMotion(
-            AllOf(WithMotionAction(ACTION_UP), WithDisplayId(SECONDARY_DISPLAY_ID)));
-    mFakeListener.expectMotion(
-            AllOf(WithMotionAction(HOVER_MOVE), WithDisplayId(SECONDARY_DISPLAY_ID)));
+    mFakeListener.assertNoEvents();
 }
 
 TEST_F(CursorInputMapperUnitTest, MoveAndButtonChangeInSameFrame) {
@@ -508,48 +497,25 @@ TEST_F(CursorInputMapperUnitTest, ProcessPointerCaptureWithButtonsPressed) {
                                      WithButtonState(0), WithSource(AINPUT_SOURCE_MOUSE)));
     mFakeListener.expectDeviceReset(AllOf(WithDeviceId(DEVICE_ID), WithEventTime(ARBITRARY_TIME)));
 
-    // Move the mouse.
+    // Move the mouse. Since the buttons were cleared on reset, we only expect an ACTION_MOVE
+    // event with no button state.
     process(EV_REL, REL_X, 10);
     process(EV_REL, REL_Y, 20);
     process(EV_SYN, SYN_REPORT, 0);
 
-    // Check that DOWN and BUTTON_PRESS events are emitted immediately after the first MOVE after
-    // the mouse is captured. The MOVE comes first due to the way that ::sync is arranged.
-    // Technically it should some after the BUTTON_PRESS, but it's not enough of an issue at the
-    // moment to justify addressing.
     mFakeListener.expectMotion(AllOf(WithMotionAction(ACTION_MOVE),
                                      WithSource(AINPUT_SOURCE_MOUSE_RELATIVE), WithButtonState(0)));
-    mFakeListener.expectMotion(
-            AllOf(WithMotionAction(ACTION_DOWN), WithSource(AINPUT_SOURCE_MOUSE_RELATIVE),
-                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_SECONDARY)));
-    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_PRESS),
-                                     WithSource(AINPUT_SOURCE_MOUSE_RELATIVE),
-                                     WithActionButton(AMOTION_EVENT_BUTTON_SECONDARY),
-                                     WithButtonState(AMOTION_EVENT_BUTTON_SECONDARY)));
-    mFakeListener.expectMotion(
-            AllOf(WithMotionAction(BUTTON_PRESS), WithSource(AINPUT_SOURCE_MOUSE_RELATIVE),
-                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY),
-                  WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY | AMOTION_EVENT_BUTTON_SECONDARY)));
 
-    // Release the buttons and check the releases are reported properly.
+    // Release the buttons. Since the button state was cleared, these have no effect.
     setScanCodeState(KeyState::UP, {BTN_RIGHT});
     process(EV_KEY, BTN_RIGHT, 0);
     process(EV_SYN, SYN_REPORT, 0);
-
-    mFakeListener.expectMotion(AllOf(WithMotionAction(BUTTON_RELEASE),
-                                     WithSource(AINPUT_SOURCE_MOUSE_RELATIVE),
-                                     WithActionButton(AMOTION_EVENT_BUTTON_SECONDARY),
-                                     WithButtonState(AMOTION_EVENT_BUTTON_PRIMARY)));
 
     setScanCodeState(KeyState::UP, {BTN_LEFT});
     process(EV_KEY, BTN_LEFT, 0);
     process(EV_SYN, SYN_REPORT, 0);
 
-    mFakeListener.expectMotion(
-            AllOf(WithMotionAction(BUTTON_RELEASE), WithSource(AINPUT_SOURCE_MOUSE_RELATIVE),
-                  WithActionButton(AMOTION_EVENT_BUTTON_PRIMARY), WithButtonState(0)));
-    mFakeListener.expectMotion(AllOf(WithMotionAction(ACTION_UP),
-                                     WithSource(AINPUT_SOURCE_MOUSE_RELATIVE), WithButtonState(0)));
+    mFakeListener.assertNoEvents();
 }
 
 TEST_F(CursorInputMapperUnitTest, ProcessPointerCaptureWithButtonKeyPressed) {
