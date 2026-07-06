@@ -409,6 +409,9 @@ public:
 
     void setLastKeyDownTimestamp(nsecs_t when) { mLastKeyDownTimestamp = when; };
     nsecs_t getLastKeyDownTimestamp() { return mLastKeyDownTimestamp; };
+    int32_t getSwitchState(int32_t switchCode) const override {
+        return mFdp->ConsumeIntegral<int32_t>();
+    }
     KeyboardClassifier& getKeyboardClassifier() override { return *mClassifier; }
 
 private:

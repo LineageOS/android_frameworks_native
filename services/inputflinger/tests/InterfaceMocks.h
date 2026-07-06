@@ -85,6 +85,8 @@ public:
     MOCK_METHOD(void, setLastKeyDownTimestamp, (nsecs_t when));
     MOCK_METHOD(nsecs_t, getLastKeyDownTimestamp, ());
 
+    MOCK_METHOD(int32_t, getSwitchState, (int32_t switchCode), (const, override));
+
     KeyboardClassifier& getKeyboardClassifier() override { return *mClassifier; };
 
 private:
