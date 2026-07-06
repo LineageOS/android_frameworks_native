@@ -1386,7 +1386,9 @@ void Layer::gatherBufferInfo() {
             if (const auto format =
                         static_cast<aidl::android::hardware::graphics::common::PixelFormat>(
                                 mBufferInfo.mBuffer->getPixelFormat());
-                err == OK && kVendorVersion < __ANDROID_API_U__ &&
+                err == OK &&
+                (mFlinger->getRenderEngine().bufferDataspaceChangesRequireRemap() ||
+                 kVendorVersion < __ANDROID_API_U__) &&
                 (format ==
                          aidl::android::hardware::graphics::common::PixelFormat::
                                  IMPLEMENTATION_DEFINED ||
