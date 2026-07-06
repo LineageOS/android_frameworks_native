@@ -36,7 +36,13 @@ namespace installd {
  */
 class CacheItem {
 public:
-    CacheItem(FTSENT* p);
+    /**
+     * Constructs a CacheItem.
+     * @param p The FTS entry representing the item.
+     * @param root The trusted root path (e.g. package directory) used to safely
+     *             resolve paths and prevent symlink traversal attacks.
+     */
+    CacheItem(FTSENT* p, const std::string& root);
     ~CacheItem();
 
     std::string toString();
@@ -54,6 +60,7 @@ public:
 private:
     CacheItem* mParent;
     std::string mName;
+    std::string mRoot;
 
     DISALLOW_COPY_AND_ASSIGN(CacheItem);
 };
