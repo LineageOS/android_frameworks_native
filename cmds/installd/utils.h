@@ -128,6 +128,7 @@ int calculate_tree_size(const std::string& path, int64_t* size,
 int create_user_config_path(char path[PKG_PATH_MAX], userid_t userid);
 
 bool is_valid_filename(const std::string& name);
+bool is_tmpfs(const std::string& path);
 bool is_valid_package_name(const std::string& packageName);
 
 int create_dir_if_needed(const std::string& pathname, mode_t mode);

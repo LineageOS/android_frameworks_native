@@ -3286,5 +3286,26 @@ TEST_F(ServiceTest, ClearAppData_CacheSymlinkAttackBlocked) {
     EXPECT_TRUE(exists(targetPath + "/safe_file"));
 }
 
+TEST_F(ServiceTest, RejectNullUuid) {
+    // 1. Exact "null" UUID must be rejected
+    std::optional<std::string> nullUuid = "null";
+    binder::Status status = service->onPrivateVolumeRemoved(nullUuid);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode());
+
+    // 2. "null" with embedded null byte (e.g., "null\0") must be rejected to prevent
+    // bypass of the "null" check.
+    std::optional<std::string> nullByteUuid = std::string("null\0", 5);
+    status = service->onPrivateVolumeRemoved(nullByteUuid);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode());
+
+    // 3. Directory traversal with embedded null byte (e.g., "..\0something") must be rejected.
+    std::optional<std::string> traversalUuid = std::string("..\0something", 12);
+    status = service->onPrivateVolumeRemoved(traversalUuid);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode());
+}
+
 }  // namespace installd
 }  // namespace android

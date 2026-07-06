@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 #include <android-base/logging.h>
@@ -800,6 +801,25 @@ TEST_F(UtilsTest, PrepareAppCacheDir_XDev) {
     ASSERT_EQ(0, stat(file_in_mount.c_str(), &st_file));
     EXPECT_EQ(0, st_file.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO))
             << "File inside the mount was modified! XDEV boundary was violated.";
+}
+
+TEST_F(UtilsTest, TestIsTmpfs) {
+    // Invalid path should return false
+    EXPECT_FALSE(is_tmpfs("/path/does/not/exist"));
+
+    // /data/local/tmp is typically ext4/f2fs, not tmpfs
+    EXPECT_FALSE(is_tmpfs("/data/local/tmp"));
+
+    // /proc is procfs, not tmpfs
+    EXPECT_FALSE(is_tmpfs("/proc"));
+
+    // /dev is usually tmpfs on Android. We check if it is indeed tmpfs
+    // in this environment before asserting, to avoid test flakiness in weird environments.
+    struct statfs st;
+    // 0x01021994 is TMPFS_MAGIC from <linux/magic.h>
+    if (statfs("/dev", &st) == 0 && st.f_type == 0x01021994) {
+        EXPECT_TRUE(is_tmpfs("/dev"));
+    }
 }
 
 }  // namespace installd
