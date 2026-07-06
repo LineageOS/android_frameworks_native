@@ -1153,6 +1153,11 @@ nsecs_t InputReader::ContextImpl::getLastKeyDownTimestamp() {
     return mReader->mLastKeyDownTimestamp;
 }
 
+int32_t InputReader::ContextImpl::getSwitchState(int32_t switchCode) const {
+    return mReader->getStateLocked(/*deviceId=*/-1, AINPUT_SOURCE_ANY, switchCode,
+                                   &InputDevice::getSwitchState);
+}
+
 void InputReader::ContextImpl::disableVirtualKeysUntil(nsecs_t time) {
     // lock is already held by the input loop
     mReader->disableVirtualKeysUntilLocked(time);

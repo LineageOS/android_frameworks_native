@@ -960,6 +960,59 @@ TEST_F(InputReaderTest, GetSwitchState_ForwardsRequestsToMappers) {
             << "Should return value provided by mapper when device id is < 0 and one of the devices supports some of the sources.";
 }
 
+TEST_F(InputReaderTest, ContextImpl_GetSwitchState_ZeroDevices) {
+    ASSERT_EQ(AKEY_STATE_UNKNOWN, mReader->getContext()->getSwitchState(SW_LID));
+    ASSERT_EQ(AKEY_STATE_UNKNOWN, mReader->getContext()->getSwitchState(SW_TABLET_MODE));
+}
+
+TEST_F(InputReaderTest, ContextImpl_GetSwitchState_SingleDevice) {
+    constexpr int32_t deviceId = END_RESERVED_ID + 1000;
+    constexpr ftl::Flags<InputDeviceClass> deviceClass = InputDeviceClass::KEYBOARD;
+    constexpr int32_t eventHubId = 1;
+
+    FakeInputMapper& mapper = addDeviceWithFakeInputMapper(deviceId, eventHubId, "fake",
+                                                           deviceClass, AINPUT_SOURCE_KEYBOARD);
+
+    ASSERT_EQ(AKEY_STATE_UNKNOWN, mReader->getContext()->getSwitchState(SW_LID));
+    ASSERT_EQ(AKEY_STATE_UNKNOWN, mReader->getContext()->getSwitchState(SW_TABLET_MODE));
+
+    mapper.setSwitchState(SW_LID, AKEY_STATE_UP);
+    mapper.setSwitchState(SW_TABLET_MODE, AKEY_STATE_DOWN);
+
+    ASSERT_EQ(AKEY_STATE_UP, mReader->getContext()->getSwitchState(SW_LID));
+    ASSERT_EQ(AKEY_STATE_DOWN, mReader->getContext()->getSwitchState(SW_TABLET_MODE));
+}
+
+TEST_F(InputReaderTest, ContextImpl_GetSwitchState_MultipleDevices) {
+    constexpr int32_t deviceId1 = END_RESERVED_ID + 1000;
+    constexpr int32_t deviceId2 = END_RESERVED_ID + 1001;
+    constexpr ftl::Flags<InputDeviceClass> deviceClass = InputDeviceClass::KEYBOARD;
+    constexpr int32_t eventHubId1 = 1;
+    constexpr int32_t eventHubId2 = 2;
+
+    FakeInputMapper& mapper1 = addDeviceWithFakeInputMapper(deviceId1, eventHubId1, "fake1",
+                                                            deviceClass, AINPUT_SOURCE_KEYBOARD);
+    FakeInputMapper& mapper2 = addDeviceWithFakeInputMapper(deviceId2, eventHubId2, "fake2",
+                                                            deviceClass, AINPUT_SOURCE_KEYBOARD);
+
+    mapper1.setSwitchState(SW_LID, AKEY_STATE_UP);
+    mapper1.setSwitchState(SW_TABLET_MODE, AKEY_STATE_DOWN);
+
+    // mapper2 reports UNKNOWN, mapper1 reports UP/DOWN.
+    ASSERT_EQ(AKEY_STATE_UP, mReader->getContext()->getSwitchState(SW_LID));
+    ASSERT_EQ(AKEY_STATE_DOWN, mReader->getContext()->getSwitchState(SW_TABLET_MODE));
+
+    // When multiple devices report conflicting UP and DOWN states, DOWN should be returned.
+    mapper2.setSwitchState(SW_LID, AKEY_STATE_DOWN);
+    ASSERT_EQ(AKEY_STATE_DOWN, mReader->getContext()->getSwitchState(SW_LID));
+
+    // When all devices reporting known states report UP, UP should be returned.
+    mapper1.setSwitchState(SW_LID, AKEY_STATE_UP);
+    mapper2.setSwitchState(SW_LID, AKEY_STATE_UP);
+    ASSERT_EQ(AKEY_STATE_UP, mReader->getContext()->getSwitchState(SW_LID));
+}
+
+
 TEST_F(InputReaderTest, MarkSupportedKeyCodes_ForwardsRequestsToMappers) {
     constexpr int32_t deviceId = END_RESERVED_ID + 1000;
     constexpr ftl::Flags<InputDeviceClass> deviceClass = InputDeviceClass::KEYBOARD;
