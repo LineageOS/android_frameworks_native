@@ -32,6 +32,7 @@
 #include <android/os/PointerCaptureMode.h>
 #include <android/os/PointerIconType.h>
 #include <ftl/flags.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdint.h>
 #include <ui/LogicalDisplayId.h>
@@ -335,6 +336,25 @@ enum class KeyboardType {
     ALPHABETIC = AINPUT_KEYBOARD_TYPE_ALPHABETIC,
     ftl_first = NONE,
     ftl_last = ALPHABETIC,
+};
+
+/**
+ * Mouse / Cursor buttons. Values match standard Linux input event codes (e.g. BTN_LEFT, BTN_RIGHT).
+ * The values here must match the definitions in linux headers, because we are relying on these
+ * to be able to cast from raw linux values when processing input_event streams.
+ */
+enum class CursorButton {
+    LEFT = BTN_LEFT,       // 0x110
+    RIGHT = BTN_RIGHT,     // 0x111
+    MIDDLE = BTN_MIDDLE,   // 0x112
+    SIDE = BTN_SIDE,       // 0x113
+    EXTRA = BTN_EXTRA,     // 0x114
+    FORWARD = BTN_FORWARD, // 0x115
+    BACK = BTN_BACK,       // 0x116
+    TASK = BTN_TASK,       // 0x117
+
+    ftl_first = LEFT,
+    ftl_last = TASK,
 };
 
 bool isStylusToolType(ToolType toolType);
