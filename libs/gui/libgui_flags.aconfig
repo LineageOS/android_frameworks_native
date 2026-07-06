@@ -49,14 +49,6 @@ flag {
 } # wb_ring_buffer
 
 flag {
-  name: "wb_libcameraservice"
-  namespace: "core_graphics"
-  description: "Remove usage of IGBPs in the libcameraservice."
-  bug: "342197849"
-  is_fixed_read_only: true
-} # wb_libcameraservice
-
-flag {
   name: "wb_surfacetexture"
   namespace: "core_graphics"
   description: "Updates the implementation of SurfaceTexture to avoid a ConsumerBase override."
