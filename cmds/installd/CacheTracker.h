@@ -67,7 +67,7 @@ private:
     std::vector<std::string> mDataPaths;
 
     bool loadQuotaStats();
-    void loadItemsFrom(const std::string& path);
+    void loadItemsFrom(const std::string& path, const std::string& root);
 
     DISALLOW_COPY_AND_ASSIGN(CacheTracker);
 };

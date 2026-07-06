@@ -2414,6 +2414,33 @@ TEST_F(MoveCompleteAppTest, Move_Fail_RollsBackPreCreatedPcc) {
     EXPECT_FALSE(ExistsAbsolute(toPccCePath));
 }
 
+TEST_F(MoveCompleteAppTest, Move_Fail_PathTraversal) {
+    auto status =
+            service->moveCompleteApp(std::make_optional(fromUuid), std::make_optional(toUuid),
+                                     packageName, kTestAppId, pccId, "default", 30, "/dev/null/..");
+
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(status.exceptionCode(), binder::Status::EX_ILLEGAL_ARGUMENT);
+}
+
+TEST_F(MoveCompleteAppTest, Move_Fail_InvalidSeInfo) {
+    auto status = service->moveCompleteApp(std::make_optional(fromUuid), std::make_optional(toUuid),
+                                           packageName, kTestAppId, pccId, "../bad_seinfo", 30,
+                                           fromCodePath);
+
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(status.exceptionCode(), binder::Status::EX_ILLEGAL_ARGUMENT);
+}
+
+TEST_F(MoveCompleteAppTest, Move_Fail_UnauthorizedCodePath) {
+    auto status = service->moveCompleteApp(std::make_optional(fromUuid), std::make_optional(toUuid),
+                                           packageName, kTestAppId, pccId, "default", 30,
+                                           "/data/data/com.example.bad");
+
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(status.exceptionCode(), binder::Status::EX_ILLEGAL_ARGUMENT);
+}
+
 class DestroyPccDirectoriesTest : public ServiceTest {
 protected:
     std::string ce_pcc_path;
@@ -3284,6 +3311,27 @@ TEST_F(ServiceTest, ClearAppData_CacheSymlinkAttackBlocked) {
 
     // 5. Verify that the target file was NOT deleted
     EXPECT_TRUE(exists(targetPath + "/safe_file"));
+}
+
+TEST_F(ServiceTest, RejectNullUuid) {
+    // 1. Exact "null" UUID must be rejected
+    std::optional<std::string> nullUuid = "null";
+    binder::Status status = service->onPrivateVolumeRemoved(nullUuid);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode());
+
+    // 2. "null" with embedded null byte (e.g., "null\0") must be rejected to prevent
+    // bypass of the "null" check.
+    std::optional<std::string> nullByteUuid = std::string("null\0", 5);
+    status = service->onPrivateVolumeRemoved(nullByteUuid);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode());
+
+    // 3. Directory traversal with embedded null byte (e.g., "..\0something") must be rejected.
+    std::optional<std::string> traversalUuid = std::string("..\0something", 12);
+    status = service->onPrivateVolumeRemoved(traversalUuid);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode());
 }
 
 }  // namespace installd

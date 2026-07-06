@@ -259,6 +259,20 @@ std::list<NotifyArgs> CursorInputMapper::reset(nsecs_t when,
     mCursorMotionAccumulator.reset(getDeviceContext());
     mCursorScrollAccumulator.reset(getDeviceContext());
 
+    // The accumulator just successfully queried the hardware via ioctl to restore its physical
+    // state. However, if the physical buttons are currently held down during a reset, we must
+    // intentionally discard that physical state (by forcefully clearing the accumulator). This
+    // ensures that we do not synthesize a spurious ACTION_DOWN in the new stream, and instead
+    // require the user to physically release and click again to start a new stream.
+    if (input_flags::fix_mouse_pointer_capture_consistency()) {
+        const std::flat_set<CursorButton> clearedButtons = mCursorButtonAccumulator.clearButtons();
+        if (!clearedButtons.empty()) {
+            // The buttons must be released before the next click can be processed.
+            LOG(WARNING) << "Clearing active buttons due to reset: "
+                         << dumpContainer(clearedButtons, ftl::enum_string);
+        }
+    }
+
     out += InputMapper::reset(when);
     return out;
 }

@@ -166,16 +166,34 @@ binder::Status checkUid(uid_t expectedUid) {
 }
 
 binder::Status checkArgumentUuid(const std::optional<std::string>& uuid) {
-    if (!uuid || is_valid_filename(*uuid)) {
+    if (!uuid) {
         return ok();
-    } else {
+    }
+    if (uuid->find('\0') != std::string::npos) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "UUID cannot contain null bytes");
+    }
+    // Reject "null" UUID explicitly. "null" is a reserved name used by the system
+    // to mount the primary storage mirror (/data_mirror/.../null). A compromised
+    // system_server could pass "null" to trigger operations on the primary storage,
+    // exploiting the fact that it is a bind mount to the live /data/user directory.
+    if (*uuid == "null") {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "UUID cannot be \"null\"");
+    }
+    if (!is_valid_filename(*uuid)) {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
                 StringPrintf("UUID %s is malformed", uuid->c_str()));
     }
+    return ok();
 }
 
 binder::Status checkArgumentUuidTestOrNull(const std::optional<std::string>& uuid) {
-    if (!uuid || strcmp(uuid->c_str(), kTestUuid) == 0) {
+    if (!uuid) {
+        return ok();
+    }
+    if (uuid->find('\0') != std::string::npos) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "UUID cannot contain null bytes");
+    }
+    if (*uuid == kTestUuid) {
         return ok();
     } else {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
@@ -196,6 +214,9 @@ binder::Status checkArgumentPath(const std::string& path) {
     if (path.empty()) {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "Missing path");
     }
+    if (path.find('\0') != std::string::npos) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "Path cannot contain null bytes");
+    }
     if (path[0] != '/') {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
                 StringPrintf("Path %s is relative", path.c_str()));
@@ -204,11 +225,9 @@ binder::Status checkArgumentPath(const std::string& path) {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
                 StringPrintf("Path %s is shady", path.c_str()));
     }
-    for (const char& c : path) {
-        if (c == '\0' || c == '\n') {
-            return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
-                    StringPrintf("Path %s is malformed", path.c_str()));
-        }
+    if (path.find('\n') != std::string::npos) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Path %s is malformed", path.c_str()));
     }
     return ok();
 }
@@ -459,8 +478,6 @@ status_t InstalldNativeService::dump(int fd, const Vector<String16>& /* args */)
     return NO_ERROR;
 }
 
-constexpr const char kXattrRestoreconInProgress[] = "user.restorecon_in_progress";
-
 static std::string lgetfilecon(const std::string& path) {
     char* context;
     if (::lgetfilecon(path.c_str(), &context) < 0) {
@@ -471,36 +488,6 @@ static std::string lgetfilecon(const std::string& path) {
     free(context);
     return result;
 }
-
-static bool getRestoreconInProgress(const std::string& path) {
-    bool inProgress = false;
-    if (getxattr(path.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress)) !=
-        sizeof(inProgress)) {
-        if (errno != ENODATA) {
-            PLOG(ERROR) << "Failed to check in-progress restorecon for " << path;
-        }
-        return false;
-    }
-    return inProgress;
-}
-
-struct RestoreconInProgress {
-    explicit RestoreconInProgress(const std::string& path) : mPath(path) {
-        bool inProgress = true;
-        if (setxattr(mPath.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress),
-                     0) != 0) {
-            PLOG(ERROR) << "Failed to set in-progress restorecon for " << path;
-        }
-    }
-    ~RestoreconInProgress() {
-        if (removexattr(mPath.c_str(), kXattrRestoreconInProgress) < 0) {
-            PLOG(ERROR) << "Failed to clear in-progress restorecon for " << mPath;
-        }
-    }
-
-private:
-    const std::string& mPath;
-};
 
 /**
  * Perform restorecon of the given path, but only perform recursive restorecon
@@ -2094,6 +2081,29 @@ static int rollbackAppDeDataForPackage(const char* to_uuid, userid_t userId,
     return res;
 }
 
+/**
+ * @brief Moves a complete application package and its associated private data from a source
+ * location to a target storage volume.
+ *
+ * This method copies the application code from `fromCodePath` into the target app directory
+ * and migrates CE, DE, and SDK sandbox data across all known users. If any failure occurs
+ * during the migration, all copied code and data on the target storage volume are rolled back.
+ *
+ * @param fromUuid The storage volume UUID of the source location (null for internal storage).
+ * @param toUuid The storage volume UUID of the target location (null for internal storage).
+ * @param packageName The package name of the application being moved.
+ * @param appId The application ID (UID offset) associated with the package.
+ * @param pccId The Private Compute Core ID associated with the package, or 0 if none.
+ * @param seInfo The SELinux label information used to restore security contexts.
+ * @param targetSdkVersion The target SDK version of the application.
+ * @param fromCodePath The absolute filesystem path to the source application code directory or APK.
+ *
+ * @return binder::Status
+ *         - ok() if the application code and data were successfully moved and relabeled.
+ *         - exception() with EX_ILLEGAL_ARGUMENT if any input argument fails validation
+ *           (e.g., malformed UUIDs, package names, SELinux info, or unauthorized code paths).
+ *         - error() if filesystem operations (copying, directory creation, or restorecon) fail.
+ */
 binder::Status InstalldNativeService::moveCompleteApp(const std::optional<std::string>& fromUuid,
                                                       const std::optional<std::string>& toUuid,
                                                       const std::string& packageName, int32_t appId,
@@ -2104,6 +2114,15 @@ binder::Status InstalldNativeService::moveCompleteApp(const std::optional<std::s
     CHECK_ARGUMENT_UUID(fromUuid);
     CHECK_ARGUMENT_UUID(toUuid);
     CHECK_ARGUMENT_PACKAGE_NAME(packageName);
+    CHECK_ARGUMENT_PATH(fromCodePath);
+    if (!is_valid_filename(seInfo)) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("seInfo %s is malformed", seInfo.c_str()));
+    }
+    if (validate_apk_path(fromCodePath.c_str()) != 0) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Invalid fromCodePath %s", fromCodePath.c_str()));
+    }
     LOCK_PACKAGE();
 
     const char* from_uuid = fromUuid ? fromUuid->c_str() : nullptr;
@@ -2114,8 +2133,19 @@ binder::Status InstalldNativeService::moveCompleteApp(const std::optional<std::s
     std::vector<userid_t> users = get_known_users(from_uuid);
 
     auto to_app_package_path_parent = create_data_app_path(to_uuid);
-    auto to_app_package_path = StringPrintf("%s/%s", to_app_package_path_parent.c_str(),
-                                            android::base::Basename(fromCodePath).c_str());
+    std::string from_code_basename = android::base::Basename(fromCodePath);
+    if (from_code_basename == "." || from_code_basename == "..") {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Invalid fromCodePath basename %s",
+                                      from_code_basename.c_str()));
+    }
+    auto to_app_package_path =
+            StringPrintf("%s/%s", to_app_package_path_parent.c_str(), from_code_basename.c_str());
+    if (validate_apk_path(to_app_package_path.c_str()) != 0) {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("Invalid to_app_package_path %s",
+                                      to_app_package_path.c_str()));
+    }
 
     // Copy app
     {
@@ -4132,6 +4162,7 @@ binder::Status InstalldNativeService::onPrivateVolumeRemoved(
     const char* uuid_ = uuid->c_str();
 
     binder::Status res = ok();
+    int umount_res = 0;
 
     std::string mirrorCeVolPath(StringPrintf("%s/%s", kDataMirrorCePath, uuid_));
     std::string mirrorDeVolPath(StringPrintf("%s/%s", kDataMirrorDePath, uuid_));
@@ -4141,47 +4172,85 @@ binder::Status InstalldNativeService::onPrivateVolumeRemoved(
     std::lock_guard<std::recursive_mutex> lock(mMountsLock);
 
     // Unmount CE storage
-    if (TEMP_FAILURE_RETRY(umount(mirrorCeVolPath.c_str())) != 0) {
-        if (errno != ENOENT) {
-            res = error(StringPrintf("Failed to umount %s %s", mirrorCeVolPath.c_str(),
-                                strerror(errno)));
+    // We use MNT_DETACH (lazy unmount) to safely detach the mount point even if it is busy.
+    // This prevents the path from pointing to the active volume.
+    // We then verify that the path is indeed on tmpfs (meaning it was successfully
+    // unmounted/detached and we are looking at the underlying tmpfs directory)
+    // before attempting to delete it. This prevents recursive deletion of live data
+    // if the unmount failed.
+    //
+    // We only perform the tmpfs safety check and deletion if the unmount succeeded (0)
+    // or if the path was not a mount point (EINVAL). If the path doesn't exist (ENOENT),
+    // we silently skip it to avoid spurious statfs/safety-check errors.
+    umount_res = TEMP_FAILURE_RETRY(umount2(mirrorCeVolPath.c_str(), MNT_DETACH));
+    if (umount_res != 0 && errno != ENOENT && errno != EINVAL) {
+        res = error(
+                StringPrintf("Failed to umount %s %s", mirrorCeVolPath.c_str(), strerror(errno)));
+    } else if (umount_res == 0 || errno == EINVAL) {
+        if (is_tmpfs(mirrorCeVolPath)) {
+            if (delete_dir_contents_and_dir(mirrorCeVolPath, true) != 0) {
+                res = error("Failed to delete " + mirrorCeVolPath);
+            }
+        } else {
+            LOG(ERROR) << "Safety check failed: " << mirrorCeVolPath
+                       << " is not on tmpfs after umount. Skipping deletion to prevent data loss.";
+            res = error(StringPrintf("Safety check failed: %s is not on tmpfs after umount",
+                                     mirrorCeVolPath.c_str()));
         }
-    }
-    if (delete_dir_contents_and_dir(mirrorCeVolPath, true) != 0) {
-        res = error("Failed to delete " + mirrorCeVolPath);
     }
 
     // Unmount DE storage
-    if (TEMP_FAILURE_RETRY(umount(mirrorDeVolPath.c_str())) != 0) {
-        if (errno != ENOENT) {
-            res = error(StringPrintf("Failed to umount %s %s", mirrorDeVolPath.c_str(),
-                                strerror(errno)));
+    umount_res = TEMP_FAILURE_RETRY(umount2(mirrorDeVolPath.c_str(), MNT_DETACH));
+    if (umount_res != 0 && errno != ENOENT && errno != EINVAL) {
+        res = error(
+                StringPrintf("Failed to umount %s %s", mirrorDeVolPath.c_str(), strerror(errno)));
+    } else if (umount_res == 0 || errno == EINVAL) {
+        if (is_tmpfs(mirrorDeVolPath)) {
+            if (delete_dir_contents_and_dir(mirrorDeVolPath, true) != 0) {
+                res = error("Failed to delete " + mirrorDeVolPath);
+            }
+        } else {
+            LOG(ERROR) << "Safety check failed: " << mirrorDeVolPath
+                       << " is not on tmpfs after umount. Skipping deletion to prevent data loss.";
+            res = error(StringPrintf("Safety check failed: %s is not on tmpfs after umount",
+                                     mirrorDeVolPath.c_str()));
         }
-    }
-    if (delete_dir_contents_and_dir(mirrorDeVolPath, true) != 0) {
-        res = error("Failed to delete " + mirrorDeVolPath);
     }
 
     // Unmount misc CE storage
-    if (TEMP_FAILURE_RETRY(umount(mirrorMiscCeVolPath.c_str())) != 0) {
-        if (errno != ENOENT) {
-            res = error(StringPrintf("Failed to umount %s %s", mirrorMiscCeVolPath.c_str(),
-                                     strerror(errno)));
+    umount_res = TEMP_FAILURE_RETRY(umount2(mirrorMiscCeVolPath.c_str(), MNT_DETACH));
+    if (umount_res != 0 && errno != ENOENT && errno != EINVAL) {
+        res = error(StringPrintf("Failed to umount %s %s", mirrorMiscCeVolPath.c_str(),
+                                 strerror(errno)));
+    } else if (umount_res == 0 || errno == EINVAL) {
+        if (is_tmpfs(mirrorMiscCeVolPath)) {
+            if (delete_dir_contents_and_dir(mirrorMiscCeVolPath, true) != 0) {
+                res = error("Failed to delete " + mirrorMiscCeVolPath);
+            }
+        } else {
+            LOG(ERROR) << "Safety check failed: " << mirrorMiscCeVolPath
+                       << " is not on tmpfs after umount. Skipping deletion to prevent data loss.";
+            res = error(StringPrintf("Safety check failed: %s is not on tmpfs after umount",
+                                     mirrorMiscCeVolPath.c_str()));
         }
-    }
-    if (delete_dir_contents_and_dir(mirrorMiscCeVolPath, true) != 0) {
-        res = error("Failed to delete " + mirrorMiscCeVolPath);
     }
 
     // Unmount misc DE storage
-    if (TEMP_FAILURE_RETRY(umount(mirrorMiscDeVolPath.c_str())) != 0) {
-        if (errno != ENOENT) {
-            res = error(StringPrintf("Failed to umount %s %s", mirrorMiscDeVolPath.c_str(),
-                                     strerror(errno)));
+    umount_res = TEMP_FAILURE_RETRY(umount2(mirrorMiscDeVolPath.c_str(), MNT_DETACH));
+    if (umount_res != 0 && errno != ENOENT && errno != EINVAL) {
+        res = error(StringPrintf("Failed to umount %s %s", mirrorMiscDeVolPath.c_str(),
+                                 strerror(errno)));
+    } else if (umount_res == 0 || errno == EINVAL) {
+        if (is_tmpfs(mirrorMiscDeVolPath)) {
+            if (delete_dir_contents_and_dir(mirrorMiscDeVolPath, true) != 0) {
+                res = error("Failed to delete " + mirrorMiscDeVolPath);
+            }
+        } else {
+            LOG(ERROR) << "Safety check failed: " << mirrorMiscDeVolPath
+                       << " is not on tmpfs after umount. Skipping deletion to prevent data loss.";
+            res = error(StringPrintf("Safety check failed: %s is not on tmpfs after umount",
+                                     mirrorMiscDeVolPath.c_str()));
         }
-    }
-    if (delete_dir_contents_and_dir(mirrorMiscDeVolPath, true) != 0) {
-        res = error("Failed to delete " + mirrorMiscDeVolPath);
     }
 
     return res;

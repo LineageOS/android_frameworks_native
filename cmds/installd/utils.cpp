@@ -46,6 +46,16 @@
 #define LOG_TAG "installd"
 #endif
 
+/**
+ * Redefining TMPFS_MAGIC.
+ * Redefined here instead of solely relying on <linux/magic.h> to ensure
+ * compilation safety when backporting this security fix to older Android
+ * branches, which may have different kernel headers.
+ */
+#ifndef TMPFS_MAGIC
+#define TMPFS_MAGIC 0x01021994
+#endif
+
 #define DEBUG_XATTRS 0
 
 using android::base::Dirname;
@@ -67,12 +77,38 @@ static constexpr auto deletedSuffix = "==deleted=="sv;
  * parent or child directory traversal.
  */
 bool is_valid_filename(const std::string& name) {
-    if (name.empty() || (name == ".") || (name == "..")
-            || (name.find('/') != std::string::npos)) {
+    if (name.empty() || (name == ".") || (name == "..") || (name.find('/') != std::string::npos) ||
+        (name.find('\0') != std::string::npos)) {
         return false;
     } else {
         return true;
     }
+}
+
+/**
+ * Checks if the given path resides on a tmpfs filesystem.
+ *
+ * This is used as a safety check before recursively deleting directories in
+ * areas that are expected to be tmpfs mount points (like /data_mirror).
+ * If the path is still mounted to a persistent filesystem (like ext4 or f2fs)
+ * due to a failed unmount, this check will return false, preventing accidental
+ * data destruction on the persistent volume.
+ */
+bool is_tmpfs(const std::string& path) {
+    unique_fd fd(TEMP_FAILURE_RETRY(
+            open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
+    if (fd.get() < 0) {
+        // If we can't open it, it might not exist or we don't have permission.
+        // In either case, we cannot safely assume it is tmpfs.
+        PLOG(ERROR) << "Failed to open " << path << " for tmpfs check";
+        return false;
+    }
+    struct statfs st;
+    if (fstatfs(fd.get(), &st) != 0) {
+        PLOG(ERROR) << "Failed to fstatfs " << path;
+        return false;
+    }
+    return (st.f_type == TMPFS_MAGIC);
 }
 
 static void check_package_name(const char* package_name) {
@@ -1202,6 +1238,36 @@ void remove_path_xattr(const std::string& path, const char* inode_xattr) {
     }
 }
 
+bool getRestoreconInProgress(const std::string& path) {
+    bool inProgress = false;
+    // getxattr returns signed ssize_t; cast sizeof to ssize_t to prevent -Wsign-compare warnings.
+    ssize_t size =
+            getxattr(path.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress));
+    if (size != static_cast<ssize_t>(sizeof(inProgress))) {
+        if (size < 0 && errno != ENODATA) {
+            PLOG(ERROR) << "Failed to check in-progress restorecon for " << path;
+        } else if (size >= 0) {
+            LOG(ERROR) << "Unexpected size for in-progress restorecon flag on " << path;
+        }
+        return false;
+    }
+    return inProgress;
+}
+
+RestoreconInProgress::RestoreconInProgress(const std::string& path) : mPath(path) {
+    bool inProgress = true;
+    if (setxattr(mPath.c_str(), kXattrRestoreconInProgress, &inProgress, sizeof(inProgress), 0) !=
+        0) {
+        PLOG(ERROR) << "Failed to set in-progress restorecon for " << path;
+    }
+}
+
+RestoreconInProgress::~RestoreconInProgress() {
+    if (removexattr(mPath.c_str(), kXattrRestoreconInProgress) < 0 && errno != ENODATA) {
+        PLOG(ERROR) << "Failed to clear in-progress restorecon for " << mPath;
+    }
+}
+
 /**
  * Validate that the path is valid in the context of the provided directory.
  * The path is allowed to have at most one subdirectory and no indirections
@@ -1273,6 +1339,11 @@ static int validate_apk_path_internal(const std::string& path, int maxSubdirs) {
             modified.replace(0, end + 1, android_data_dir);
             return validate_apk_path_internal(modified, maxSubdirs);
         }
+    } else if (property_get_bool("ro.debuggable", false) &&
+               validate_path("/data/local/tmp/", path, maxSubdirs + 2) == 0) {
+        // Permit APK paths under /data/local/tmp/ on debuggable builds to support unit tests
+        // and local testing environments.
+        return 0;
     }
     return -1;
 }

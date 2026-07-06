@@ -2611,6 +2611,10 @@ TEST_F(SurfaceTest, ViewSurface_toString) {
 }
 
 TEST_F(SurfaceTest, TestRemoteSurfaceDied_CallbackCalled) {
+    // Start the binder thread pool to ensure death notifications are processed if this
+    // test is run in isolation. Otherwise the wait_for() (or wait()) below might hang
+    // or produce false results.
+    ProcessState::self()->startThreadPool();
     sp<TestServerClient> testServer = TestServerClient::Create();
     sp<IGraphicBufferProducer> producer = testServer->CreateProducer();
     EXPECT_NE(nullptr, producer);
@@ -2627,6 +2631,10 @@ TEST_F(SurfaceTest, TestRemoteSurfaceDied_CallbackCalled) {
 }
 
 TEST_F(SurfaceTest, TestRemoteSurfaceDied_Disconnect_CallbackNotCalled) {
+    // Start the binder thread pool to ensure death notifications are processed if this
+    // test is run in isolation. Otherwise the wait_for() (or wait()) below might hang
+    // or produce false results.
+    ProcessState::self()->startThreadPool();
     sp<TestServerClient> testServer = TestServerClient::Create();
     sp<IGraphicBufferProducer> producer = testServer->CreateProducer();
     EXPECT_NE(nullptr, producer);

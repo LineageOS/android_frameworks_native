@@ -75,8 +75,7 @@ const bool DEBUG_MODEL =
  * blocks touch, but hovering stylus doesn't interact with touch), we should just disable the entire
  * multi-device input feature.
  */
-const bool ENABLE_MULTI_DEVICE_INPUT = input_flags::enable_multi_device_input() &&
-        !input_flags::disable_reject_touch_on_stylus_hover();
+const bool ENABLE_MULTI_DEVICE_INPUT = !input_flags::disable_reject_touch_on_stylus_hover();
 
 // Category (=namespace) name for the input settings that are applied at boot time
 static const char* INPUT_NATIVE_BOOT = "input_native_boot";

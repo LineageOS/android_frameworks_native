@@ -96,7 +96,7 @@ bool CacheTracker::loadQuotaStats() {
     }
 }
 
-void CacheTracker::loadItemsFrom(const std::string& path) {
+void CacheTracker::loadItemsFrom(const std::string& path, const std::string& root) {
     FTS *fts;
     FTSENT *p;
     char *argv[] = { (char*) path.c_str(), nullptr };
@@ -114,7 +114,7 @@ void CacheTracker::loadItemsFrom(const std::string& path) {
         case FTS_F:
         case FTS_SL:
         case FTS_SLNONE: {
-            auto item = std::shared_ptr<CacheItem>(new CacheItem(p));
+            auto item = std::shared_ptr<CacheItem>(new CacheItem(p, root));
             p->fts_pointer = static_cast<void*>(item.get());
             items.push_back(item);
         }
@@ -168,8 +168,8 @@ void CacheTracker::loadItems() {
 
     ATRACE_BEGIN("loadItems");
     for (const auto& path : mDataPaths) {
-        loadItemsFrom(read_path_inode(path, "cache", kXattrInodeCache));
-        loadItemsFrom(read_path_inode(path, "code_cache", kXattrInodeCodeCache));
+        loadItemsFrom(read_path_inode(path, "cache", kXattrInodeCache), path);
+        loadItemsFrom(read_path_inode(path, "code_cache", kXattrInodeCodeCache), path);
     }
     ATRACE_END();
 

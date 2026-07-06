@@ -48,6 +48,21 @@ constexpr const char* kXattrInodeCache = "user.inode_cache";
 constexpr const char* kXattrInodeCodeCache = "user.inode_code_cache";
 constexpr const char* kXattrCacheGroup = "user.cache_group";
 constexpr const char* kXattrCacheTombstone = "user.cache_tombstone";
+constexpr const char* kXattrRestoreconInProgress = "trusted.restorecon_in_progress";
+
+bool getRestoreconInProgress(const std::string& path);
+
+struct RestoreconInProgress {
+    explicit RestoreconInProgress(const std::string& path);
+    ~RestoreconInProgress();
+
+    RestoreconInProgress(const RestoreconInProgress&) = delete;
+    RestoreconInProgress& operator=(const RestoreconInProgress&) = delete;
+
+private:
+    // Stored by value to prevent dangling references if constructed with a temporary string.
+    const std::string mPath;
+};
 
 std::string create_data_path(const char* volume_uuid);
 
@@ -128,6 +143,7 @@ int calculate_tree_size(const std::string& path, int64_t* size,
 int create_user_config_path(char path[PKG_PATH_MAX], userid_t userid);
 
 bool is_valid_filename(const std::string& name);
+bool is_tmpfs(const std::string& path);
 bool is_valid_package_name(const std::string& packageName);
 
 int create_dir_if_needed(const std::string& pathname, mode_t mode);

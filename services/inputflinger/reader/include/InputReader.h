@@ -196,6 +196,7 @@ protected:
         void setLastKeyDownTimestamp(nsecs_t when) REQUIRES(mReader->mLock)
                 REQUIRES(mLock) override;
         nsecs_t getLastKeyDownTimestamp() REQUIRES(mReader->mLock) REQUIRES(mLock) override;
+        int32_t getSwitchState(int32_t switchCode) const REQUIRES(mReader->mLock) override;
         KeyboardClassifier& getKeyboardClassifier() override;
     } mContext;
 

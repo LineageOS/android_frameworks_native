@@ -70,6 +70,8 @@ public:
     virtual void setLastKeyDownTimestamp(nsecs_t when) = 0;
     virtual nsecs_t getLastKeyDownTimestamp() = 0;
 
+    virtual int32_t getSwitchState(int32_t switchCode) const = 0;
+
     virtual KeyboardClassifier& getKeyboardClassifier() = 0;
 };
 
