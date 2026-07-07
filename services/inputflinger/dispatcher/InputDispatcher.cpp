@@ -2356,6 +2356,32 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
     InputEventInjectionResult injectionResult;
     if (isPointerEvent) {
         // Pointer event.  (eg. touchscreen)
+        const int32_t maskedAction = MotionEvent::getActionMasked(entry->action);
+        const ui::LogicalDisplayId displayId = entry->displayId;
+
+        // Track the latest hover event on each display.
+        switch (maskedAction) {
+            case AMOTION_EVENT_ACTION_HOVER_ENTER:
+            case AMOTION_EVENT_ACTION_HOVER_MOVE: {
+                auto displayIt = mLastHoverEvents.find(displayId);
+                if (displayIt != mLastHoverEvents.end() &&
+                    displayIt->second->deviceId != entry->deviceId) {
+                    LOG(WARNING) << "Hovering device changed unexpectedly on display "
+                                 << displayId.val() << ". Expected " << displayIt->second->deviceId
+                                 << ", got " << entry->deviceId;
+                }
+                mLastHoverEvents[displayId] = entry;
+                break;
+            }
+            case AMOTION_EVENT_ACTION_HOVER_EXIT: {
+                auto displayIt = mLastHoverEvents.find(displayId);
+                if (displayIt != mLastHoverEvents.end() &&
+                    displayIt->second->deviceId == entry->deviceId) {
+                    mLastHoverEvents.erase(displayIt);
+                }
+                break;
+            }
+        }
 
         if (mDragState &&
             (entry->action & AMOTION_EVENT_ACTION_MASK) == AMOTION_EVENT_ACTION_POINTER_DOWN) {
@@ -7565,6 +7591,9 @@ void InputDispatcher::displayRemoved(ui::LogicalDisplayId displayId) {
         std::erase(mIneligibleDisplaysForPointerCapture, displayId);
         // Remove the associated touch mode state.
         mTouchModePerDisplay.erase(displayId);
+        // When windows are removed they will receive hover exit events if applicable.
+        // At this point its safe to clear out the last hover events for the display.
+        mLastHoverEvents.erase(displayId);
         if (auto it = mVerifiersByDisplay.find(displayId); it != mVerifiersByDisplay.end()) {
             if (it->second.isEmpty()) {
                 mVerifiersByDisplay.erase(it);
