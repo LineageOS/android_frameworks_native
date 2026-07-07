@@ -999,7 +999,8 @@ bool VirtualTouchscreen::handleTouchDown(int32_t pointerId, std::chrono::nanosec
 
     mActivePointers.set(pointerId);
     ALOGD_IF(isDebug(), "Added pointer %d under touchscreen %d in the map", pointerId, mFd.get());
-    if (!writeInputEvent(EV_ABS, ABS_MT_TRACKING_ID, static_cast<int32_t>(pointerId), eventTime)) {
+    mNextTrackingId = (mNextTrackingId + 1) % MAX_TRACKING_IDS;
+    if (!writeInputEvent(EV_ABS, ABS_MT_TRACKING_ID, mNextTrackingId, eventTime)) {
         return false;
     }
     return true;
