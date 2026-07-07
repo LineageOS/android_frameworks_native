@@ -18,6 +18,7 @@
 // Do not add libraries that are used by early processes.
 cc_library_bundle {
     name: "libzygote_bundle",
+    compile_multilib: "64",
     bundled_libs: [
         "framework-permission-aidl-cpp",
     ],
