@@ -63,8 +63,8 @@ std::list<NotifyArgs> RelativeModeGestureConverter::reset(nsecs_t when) {
         mButtonState = 0;
         if (pointerDown) {
             coords.setAxisValue(AMOTION_EVENT_AXIS_PRESSURE, 0.0f);
-            out.push_back(makeMotionArgs(when, when, AMOTION_EVENT_ACTION_UP, /*actionButton=*/0,
-                                         mButtonState, &coords));
+            out.push_back(makeMotionArgs(when, when, AMOTION_EVENT_ACTION_CANCEL,
+                                         /*actionButton=*/0, mButtonState, &coords));
         }
     }
     mDownTime = 0;

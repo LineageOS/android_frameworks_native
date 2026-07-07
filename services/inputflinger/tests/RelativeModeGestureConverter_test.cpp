@@ -249,7 +249,7 @@ TEST_F(RelativeModeGestureConverterTest, ResetWithButtonPressed) {
                                           WithActionButton(AMOTION_EVENT_BUTTON_SECONDARY),
                                           WithButtonState(0), WithPressure(1.0f))),
                             VariantWith<NotifyMotionArgs>(
-                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_UP),
+                                    AllOf(WithMotionAction(AMOTION_EVENT_ACTION_CANCEL),
                                           WithButtonState(0), WithPressure(0.0f)))));
     ASSERT_THAT(args,
                 Each(VariantWith<NotifyMotionArgs>(

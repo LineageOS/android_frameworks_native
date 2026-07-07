@@ -43,6 +43,7 @@ using testing::VariantWith;
 constexpr auto ACTION_DOWN = AMOTION_EVENT_ACTION_DOWN;
 constexpr auto ACTION_MOVE = AMOTION_EVENT_ACTION_MOVE;
 constexpr auto ACTION_UP = AMOTION_EVENT_ACTION_UP;
+constexpr auto ACTION_CANCEL = AMOTION_EVENT_ACTION_CANCEL;
 constexpr auto BUTTON_PRESS = AMOTION_EVENT_ACTION_BUTTON_PRESS;
 constexpr auto BUTTON_RELEASE = AMOTION_EVENT_ACTION_BUTTON_RELEASE;
 constexpr auto HOVER_MOVE = AMOTION_EVENT_ACTION_HOVER_MOVE;
@@ -466,9 +467,8 @@ TEST_F(TouchpadInputMapperTest, ExitingAbsoluteCaptureCancelsFingers) {
     reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
                       InputReaderConfiguration::Change::POINTER_CAPTURE);
 
-    mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_CANCEL),
-                                     WithPointerCount(2), WithPointerCoords(0, 500, 500),
-                                     WithPointerCoords(1, 800, 500),
+    mFakeListener.expectMotion(AllOf(WithMotionAction(ACTION_CANCEL), WithPointerCount(2),
+                                     WithPointerCoords(0, 500, 500), WithPointerCoords(1, 800, 500),
                                      WithPointerToolType(0, ToolType::FINGER),
                                      WithPointerToolType(1, ToolType::FINGER)));
     mFakeListener.expectDeviceReset(WithDeviceId(DEVICE_ID));
@@ -476,7 +476,7 @@ TEST_F(TouchpadInputMapperTest, ExitingAbsoluteCaptureCancelsFingers) {
 
 /**
  * Enter relative pointer capture mode, press a button, and then exit pointer capture. Check that
- * ACTION_UP is produced whenever we exit pointer capture.
+ * ACTION_CANCEL is produced whenever we exit pointer capture.
  * This test attempts to reproduce a crash caused by inconsistent event stream.
  */
 TEST_F(TouchpadInputMapperTest, ExitingRelativeCaptureCancelsActiveButtons) {
@@ -527,12 +527,12 @@ TEST_F(TouchpadInputMapperTest, ExitingRelativeCaptureCancelsActiveButtons) {
     reconfigureMapper(systemTime(SYSTEM_TIME_MONOTONIC), mReaderConfiguration,
                       InputReaderConfiguration::Change::POINTER_CAPTURE);
 
-    // Expect BUTTON_RELEASE and ACTION_UP to be emitted to abort the active stream on
+    // Expect BUTTON_RELEASE and ACTION_CANCEL to be emitted to abort the active stream on
     // capture change.
     mFakeListener.expectMotion(AllOf(WithMotionAction(AMOTION_EVENT_ACTION_BUTTON_RELEASE),
                                      WithPointerToolType(0, ToolType::MOUSE)));
     mFakeListener.expectMotion(
-            AllOf(WithMotionAction(ACTION_UP), WithPointerToolType(0, ToolType::MOUSE)));
+            AllOf(WithMotionAction(ACTION_CANCEL), WithPointerToolType(0, ToolType::MOUSE)));
     mFakeListener.expectDeviceReset(WithDeviceId(DEVICE_ID));
 
     // Physically release the button and lift the finger.
