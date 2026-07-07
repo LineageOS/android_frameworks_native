@@ -28,6 +28,7 @@
 #endif // BINDER_RPC_SINGLE_THREADED
 
 #include <binder/Common.h>
+#include <log/log.h>
 
 namespace android {
 
