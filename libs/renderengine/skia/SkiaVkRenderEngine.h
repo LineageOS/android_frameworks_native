@@ -31,6 +31,8 @@ public:
 
     int getContextPriority() override;
 
+    bool bufferDataspaceChangesRequireRemap() const override;
+
     class DestroySemaphoreInfo {
     public:
         DestroySemaphoreInfo() = delete;

@@ -135,6 +135,7 @@ private:
      * to go up to MAX_POINTERS_ID.
      */
     std::bitset<MAX_POINTERS> mActivePointers{};
+    int32_t mNextTrackingId = 0;
     bool isValidPointerId(int32_t pointerId, UinputAction uinputAction);
     bool handleTouchDown(int32_t pointerId, std::chrono::nanoseconds eventTime);
     bool handleTouchUp(int32_t pointerId, std::chrono::nanoseconds eventTime);

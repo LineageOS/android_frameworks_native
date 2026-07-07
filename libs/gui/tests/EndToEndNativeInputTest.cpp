@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <memory>
@@ -328,7 +329,7 @@ private:
     PreallocatedInputEventFactory mInputEventFactory;
     std::unique_ptr<InputConsumer> mInputConsumer;
 
-    InputEvent* consumeEvent(std::chrono::milliseconds timeout = 3000ms) {
+    InputEvent* consumeEvent(std::chrono::milliseconds timeout = 5000ms) {
         InputEvent* ev;
         uint32_t seqId;
         const auto start = std::chrono::steady_clock::now();
@@ -448,14 +449,38 @@ public:
     int32_t mBufferPostDelay;
 };
 
-void injectTapOnDisplay(int x, int y, ui::LogicalDisplayId displayId) {
-    char *buf1, *buf2, *bufDisplayId;
-    asprintf(&buf1, "%d", x);
-    asprintf(&buf2, "%d", y);
-    asprintf(&bufDisplayId, "%d", displayId.val());
-    if (fork() == 0) {
-        execlp("input", "input", "-d", bufDisplayId, "tap", buf1, buf2, NULL);
+void runInputCmd(const std::vector<std::string>& args) {
+    // We use a double-fork pattern to execute the 'input' command in a daemonized
+    // child process. The first child forks a second child and exits immediately.
+    // The second child (which performs the actual execution) is adopted by 'init'
+    // when the first child exits. This allows the second child to be reaped by 'init'
+    // upon completion, preventing zombie processes, while allowing the test process
+    // (parent) to continue immediately without blocking on 'waitpid' for the
+    // potentially slow 'input' command execution.
+    pid_t pid = fork();
+    if (pid == 0) {        // First child
+        if (fork() == 0) { // Second child
+            std::vector<char*> c_args;
+            c_args.push_back(const_cast<char*>("cmd"));
+            c_args.push_back(const_cast<char*>("input"));
+            for (const auto& arg : args) {
+                c_args.push_back(const_cast<char*>(arg.c_str()));
+            }
+            c_args.push_back(nullptr);
+
+            execvp("cmd", c_args.data());
+            exit(1);
+        }
+        exit(0);
+    } else if (pid > 0) {
+        int status;
+        waitpid(pid, &status, 0);
     }
+}
+
+void injectTapOnDisplay(int x, int y, ui::LogicalDisplayId displayId) {
+    runInputCmd(
+            {"-d", std::to_string(displayId.val()), "tap", std::to_string(x), std::to_string(y)});
 }
 
 void injectTap(int x, int y) {
@@ -463,12 +488,7 @@ void injectTap(int x, int y) {
 }
 
 void injectKeyOnDisplay(uint32_t keycode, ui::LogicalDisplayId displayId) {
-    char *buf1, *bufDisplayId;
-    asprintf(&buf1, "%d", keycode);
-    asprintf(&bufDisplayId, "%d", displayId.val());
-    if (fork() == 0) {
-        execlp("input", "input", "-d", bufDisplayId, "keyevent", buf1, NULL);
-    }
+    runInputCmd({"-d", std::to_string(displayId.val()), "keyevent", std::to_string(keycode)});
 }
 
 void injectKey(uint32_t keycode) {

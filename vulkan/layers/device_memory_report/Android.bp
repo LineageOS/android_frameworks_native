@@ -1,0 +1,66 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package {
+    default_applicable_licenses: ["frameworks_native_license"],
+}
+
+cc_library_shared {
+    name: "libVkLayer_DevMemReport",
+    host_supported: true,
+    srcs: [
+        "devmemreport_layer.cpp",
+    ],
+    cflags: [
+        "-DVULKAN_HPP_NO_EXCEPTIONS",
+        // Disable C++20 `<=>` (spaceship) operator to help reduce compile times.
+        "-DVULKAN_HPP_NO_SPACESHIP_OPERATOR",
+        "-Wno-defaulted-function-deleted",
+        // Prevent leaking internal symbols.
+        "-fvisibility=hidden",
+    ],
+    static_libs: [
+        "libperfetto_client_experimental", // Perfetto SDK library
+    ],
+    header_libs: [
+        "vulkan_headers",
+    ],
+    target: {
+        android: {
+            cflags: ["-DVK_USE_PLATFORM_ANDROID_KHR"],
+            shared_libs: ["liblog"],
+        },
+        host: {
+            required: ["VkLayer_devmemreport_json"],
+        },
+    },
+    stl: "c++_static",
+}
+
+android_app {
+    name: "VkLayerDevMemReport",
+    manifest: "AndroidManifest.xml",
+    jni_libs: ["libVkLayer_DevMemReport"],
+    platform_apis: true,
+    compile_multilib: "both",
+    use_embedded_native_libs: true,
+    owner: "google",
+}
+
+prebuilt_etc_host {
+    name: "VkLayer_devmemreport_json",
+    src: "VkLayer_devmemreport.json",
+    sub_dir: "vulkan/explicit_layer.d",
+    filename_from_src: true,
+}
