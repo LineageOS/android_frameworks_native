@@ -15,11 +15,29 @@
  */
 
 #include <FrontEnd/LayerHierarchy.h>
-#include "FrontEnd/Caching/MergeableHierarchy.h"
+#include <android-base/properties.h>
 
 #include "MergeableHierarchyManager.h"
 
 namespace android::surfaceflinger::frontend::caching {
+namespace {
+
+MergeableHierarchyManager::Tunables buildTuneables() {
+    const auto activeLayerTimeout = std::chrono::milliseconds(
+            base::GetIntProperty<
+                    int32_t>(std::string("debug.sf.layer_caching_active_layer_timeout_ms"),
+                             MergeableHierarchyManager::Tunables::kDefaultActiveLayerTimeout
+                                     .count()));
+    return MergeableHierarchyManager::Tunables{
+            .mActiveLayerTimeout = activeLayerTimeout,
+    };
+}
+
+} // namespace
+
+MergeableHierarchyManager::MergeableHierarchyManager(
+        compositionengine::CompositionEngine& compositionEngine)
+      : mCompositionEngine(compositionEngine), mTunables(buildTuneables()) {}
 
 void MergeableHierarchyManager::update(const LayerHierarchy& hierarchy) {
     std::vector<HierarchyEntry> topHierarchies;
@@ -55,9 +73,6 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
     }
 
     if (lastUpdateTime > 0 && canAddNode(hierarchy, lastUpdateTime)) {
-        // Don't generate equivalent hierarchies that aren't interesting.
-        // So check that the root node actually has stuff to draw, or that there's multiple children
-        // that also can be updated.
         if (hierarchy->getLayer()->hasSomethingToDraw() || numInterestingChildren > 1) {
             auto newHierarchy =
                     createOrReuseHierarchy({hierarchy->getLayer()->id, hierarchy, lastUpdateTime});
@@ -82,12 +97,43 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
     return {lastUpdateTime, false};
 }
 
+TexturePool& MergeableHierarchyManager::getTexturePool(ui::LayerStack layerStack) {
+    auto& pool = mTexturePools[layerStack];
+    if (!pool) {
+        pool = std::make_unique<TexturePool>(mCompositionEngine.getRenderEngine());
+        pool->setEnabled(true);
+    }
+    return *pool;
+}
+
 void MergeableHierarchyManager::constructSnapshots(
         LayerSnapshotBuilder& builder, const LayerSnapshotBuilder::Args& args,
-        compositionengine::CompositionEngine& compositionEngine,
         std::unordered_map<uint32_t, sp<Layer>>& legacyLayers) {
     for (auto& hierarchy : mMergeableHierarchies) {
-        hierarchy.hierarchy.constructSnapshot(builder, args, compositionEngine, legacyLayers);
+        auto layerStack = hierarchy.hierarchy.getLayerStack();
+        if (layerStack == ui::UNASSIGNED_LAYER_STACK) {
+            continue;
+        }
+        auto& pool = getTexturePool(layerStack);
+        hierarchy.hierarchy.constructSnapshot(builder, args, mCompositionEngine, legacyLayers,
+                                              pool);
+    }
+
+    // Cleanup inactive pools
+    for (auto it = mTexturePools.begin(); it != mTexturePools.end();) {
+        auto layerStack = it->first;
+        bool active = false;
+        for (const auto& [displayLayerStack, _] : args.displays) {
+            if (displayLayerStack == layerStack) {
+                active = true;
+                break;
+            }
+        }
+        if (!active) {
+            it = mTexturePools.erase(it);
+        } else {
+            it++;
+        }
     }
 }
 
