@@ -376,7 +376,7 @@ FLAG_MANAGER_ACONFIG_FLAG(use_experimental_work_duration,
                           "debug.sf.use_experimental_work_duration");
 FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict, "debug.sf.use_last_vsync_predict");
 FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict_v2, "debug.sf.use_last_vsync_predict_v2");
-FLAG_MANAGER_ACONFIG_FLAG(vd_aware_scheduler, "");
+FLAG_MANAGER_ACONFIG_FLAG(vd_aware_scheduler, "debug.sf.vd_aware_scheduler");
 FLAG_MANAGER_ACONFIG_FLAG(recompute_vsync_before_dispatch,
                           "debug.sf.recompute_vsync_before_dispatch");
 FLAG_MANAGER_ACONFIG_FLAG(workload_hints_disabled, "");

@@ -882,6 +882,103 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfGpu) {
     EXPECT_EQ(jankData[1].presentDelayNs, toNs(10ms));
 }
 
+TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfGpu_virtualDisplayNoGpuFence) {
+    Fps refreshRate = RR_11;
+    addFirstFrame(refreshRate, /*expectedStartTime*/ toNs(10ms), /*expectedEndTime*/ toNs(20ms),
+                  /*sfExpectedStartTime*/ toNs(52ms), /*sfExpectedEndTime*/ toNs(60ms),
+                  /*sfExpectedPresentTime*/ toNs(60ms));
+
+    EXPECT_CALL(*mTimeStats,
+                incrementJankyFrames(
+                        TimeStats::JankyFramesInfo{refreshRate, std::nullopt, sUidOne,
+                                                   sLayerNameOne, sGameMode,
+                                                   JankType::SurfaceFlingerCpuDeadlineMissed,
+                                                   toNs(2ms), toNs(10ms), 0}));
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    // Virtual displays do not have a GPU fence (gpuFence is NO_FENCE)
+    auto gpuFence1 = FenceTime::NO_FENCE;
+    int64_t surfaceFrameToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(60ms)});
+    int64_t sfToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(52ms), toNs(60ms), toNs(60ms)});
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceFrameToken1;
+    ftInfo.inputEventId = sInputEventId;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    mFrameTimeline->setSfWakeUp(sfToken1, toNs(52ms), refreshRate, refreshRate);
+    surfaceFrame1->setAcquireFenceTime(toNs(20ms));
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(toNs(70ms));
+
+    // Without a GPU fence passed (e.g. for Virtual Displays), gpuFence is FenceTime::NO_FENCE
+    mFrameTimeline->setSfPresent(toNs(62ms), presentFence1, gpuFence1);
+
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 2u);
+    EXPECT_EQ(jankData[0].jankType, JankType::None);
+    EXPECT_EQ(jankData[0].jankTypeLegacy, JankType::None);
+    EXPECT_EQ(jankData[0].presentDelayNs, 0);
+    // Without a GPU fence, classification falls back to SurfaceFlingerCpuDeadlineMissed
+    EXPECT_EQ(jankData[1].jankType, JankType::SurfaceFlingerCpuDeadlineMissed);
+    EXPECT_EQ(jankData[1].jankTypeLegacy, JankType::SurfaceFlingerCpuDeadlineMissed);
+    EXPECT_EQ(jankData[1].presentDelayNs, toNs(10ms));
+}
+
+TEST_F(FrameTimelineTest, presentFenceSignaled_reportsLongSfGpu_virtualDisplayWithGpuFence) {
+    Fps refreshRate = RR_11;
+    addFirstFrame(refreshRate, /*expectedStartTime*/ toNs(10ms), /*expectedEndTime*/ toNs(20ms),
+                  /*sfExpectedStartTime*/ toNs(52ms), /*sfExpectedEndTime*/ toNs(60ms),
+                  /*sfExpectedPresentTime*/ toNs(60ms));
+
+    EXPECT_CALL(*mTimeStats,
+                incrementJankyFrames(
+                        TimeStats::JankyFramesInfo{refreshRate, std::nullopt, sUidOne,
+                                                   sLayerNameOne, sGameMode,
+                                                   JankType::SurfaceFlingerGpuDeadlineMissed,
+                                                   toNs(5ms), toNs(10ms), 0}));
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    auto gpuFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+
+    int64_t surfaceFrameToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(60ms)});
+    int64_t sfToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(52ms), toNs(60ms), toNs(60ms)});
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceFrameToken1;
+    ftInfo.inputEventId = sInputEventId;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    mFrameTimeline->setSfWakeUp(sfToken1, toNs(52ms), refreshRate, refreshRate);
+    surfaceFrame1->setAcquireFenceTime(toNs(20ms));
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(toNs(70ms));
+    gpuFence1->signalForTest(toNs(65ms));
+
+    mFrameTimeline->setSfPresent(toNs(62ms), presentFence1, gpuFence1);
+
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 2u);
+    EXPECT_EQ(jankData[0].jankType, JankType::None);
+    EXPECT_EQ(jankData[0].jankTypeLegacy, JankType::None);
+    EXPECT_EQ(jankData[0].presentDelayNs, 0);
+    EXPECT_EQ(jankData[1].jankType, JankType::SurfaceFlingerGpuDeadlineMissed);
+    EXPECT_EQ(jankData[1].jankTypeLegacy, JankType::SurfaceFlingerGpuDeadlineMissed);
+    EXPECT_EQ(jankData[1].presentDelayNs, toNs(10ms));
+}
+
 TEST_F(FrameTimelineTest, presentFenceSignaled_reportsDisplayMiss) {
     Fps refreshRate = RR_30;
     addFirstFrame(refreshRate, /*expectedStartTime*/ toNs(40ms), /*expectedEndTime*/ toNs(50ms),
@@ -962,6 +1059,54 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsAppMiss) {
     mFrameTimeline->addSurfaceFrame(surfaceFrame1);
     presentFence1->signalForTest(toNs(90ms));
     mFrameTimeline->setSfPresent(toNs(86ms), presentFence1);
+
+    EXPECT_EQ(surfaceFrame1->getJankType(), JankType::AppDeadlineMissed);
+    EXPECT_EQ(surfaceFrame1->getJankTypeLegacy(), JankType::AppDeadlineMissed);
+
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 2u);
+    EXPECT_EQ(jankData[0].jankType, JankType::None);
+    EXPECT_EQ(jankData[0].jankTypeLegacy, JankType::None);
+    EXPECT_EQ(jankData[0].presentDelayNs, 0);
+    EXPECT_EQ(jankData[1].jankType, JankType::AppDeadlineMissed);
+    EXPECT_EQ(jankData[1].jankTypeLegacy, JankType::AppDeadlineMissed);
+    EXPECT_EQ(jankData[1].presentDelayNs, toNs(30ms));
+}
+
+TEST_F(FrameTimelineTest, presentFenceSignaled_reportsAppMiss_virtualDisplay) {
+    Fps refreshRate = RR_11;
+    addFirstFrame(refreshRate, /*expectedStartTime*/ toNs(10ms), /*expectedEndTime*/ toNs(20ms),
+                  /*sfExpectedStartTime*/ toNs(52ms), /*sfExpectedEndTime*/ toNs(60ms),
+                  /*sfExpectedPresentTime*/ toNs(60ms));
+
+    EXPECT_CALL(*mTimeStats,
+                incrementJankyFrames(TimeStats::JankyFramesInfo{refreshRate, std::nullopt, sUidOne,
+                                                                sLayerNameOne, sGameMode,
+                                                                JankType::AppDeadlineMissed, 0, 0,
+                                                                toNs(25ms)}));
+    const nsecs_t synthesizedPresentTime = toNs(90ms);
+    auto synthesizedPresentFence = std::make_shared<FenceTime>(synthesizedPresentTime);
+
+    int64_t surfaceFrameToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(60ms)});
+    int64_t sfToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(82ms), toNs(90ms), toNs(90ms)});
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceFrameToken1;
+    ftInfo.inputEventId = sInputEventId;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    surfaceFrame1->setAcquireFenceTime(toNs(45ms));
+    mFrameTimeline->setSfWakeUp(sfToken1, toNs(52ms), refreshRate, refreshRate);
+
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    mFrameTimeline->setSfPresent(synthesizedPresentTime, synthesizedPresentFence);
 
     EXPECT_EQ(surfaceFrame1->getJankType(), JankType::AppDeadlineMissed);
     EXPECT_EQ(surfaceFrame1->getJankTypeLegacy(), JankType::AppDeadlineMissed);

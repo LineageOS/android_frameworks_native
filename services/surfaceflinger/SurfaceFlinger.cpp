@@ -4035,12 +4035,21 @@ void SurfaceFlinger::onCompositionPresented(
     SFTRACE_CALL();
 
     ui::PhysicalDisplayMap<PhysicalDisplayId, std::shared_ptr<FenceTime>> presentFences;
-    ui::PhysicalDisplayMap<PhysicalDisplayId, const sp<Fence>> gpuCompositionDoneFences;
+    ui::DisplayMap<DisplayIdVariant, const sp<Fence>> gpuCompositionDoneFences;
 
     const bool isolateDisplayRefresh = FlagManager::getInstance().isolate_display_refresh();
 
     if (!isolateDisplayRefresh) {
         for (const auto& [id, targeter] : frameTargeters) {
+            const auto displayId = asDisplayId(id);
+            ftl::FakeGuard guard(mStateLock);
+            if (const auto display = getCompositionDisplayLocked(displayId);
+                display && display->getState().usesClientComposition) {
+                gpuCompositionDoneFences
+                        .try_emplace(id,
+                                     display->getRenderSurface()->getClientTargetAcquireFence());
+            }
+
             const auto physicalIdOpt = asPhysicalDisplayId(id);
             if (!physicalIdOpt.has_value()) {
                 continue;
@@ -4055,14 +4064,6 @@ void SurfaceFlinger::onCompositionPresented(
             if (auto fenceTime = targeter->setPresentFence(std::move(presentFence));
                 fenceTime->isValid()) {
                 presentFences.try_emplace(physicalId, std::move(fenceTime));
-            }
-
-            ftl::FakeGuard guard(mStateLock);
-            if (const auto display = getCompositionDisplayLocked(physicalId);
-                display && display->getState().usesClientComposition) {
-                gpuCompositionDoneFences
-                        .try_emplace(physicalId,
-                                     display->getRenderSurface()->getClientTargetAcquireFence());
             }
         }
     } else {
@@ -4092,29 +4093,30 @@ void SurfaceFlinger::onCompositionPresented(
         mTransactionCallbackInvoker.addPresentFence(transactionPresentFence);
 
         for (const auto& [id, targeter] : frameTargeters) {
+            const auto displayId = asDisplayId(id);
+            if (!isOutputPresented(displayId)) {
+                continue;
+            }
+
+            ftl::FakeGuard guard(mStateLock);
+            if (const auto display = getCompositionDisplayLocked(displayId);
+                display && display->getState().usesClientComposition) {
+                gpuCompositionDoneFences
+                        .try_emplace(id,
+                                     display->getRenderSurface()->getClientTargetAcquireFence());
+            }
+
             const auto physicalIdOpt = asPhysicalDisplayId(id);
             if (!physicalIdOpt.has_value()) {
                 continue;
             }
             const auto physicalId = *physicalIdOpt;
 
-            if (!isOutputPresented(asDisplayId(id))) {
-                continue;
-            }
-
             auto presentFence = getHwComposer().getPresentFence(physicalId);
 
             if (auto fenceTime = targeter->setPresentFence(std::move(presentFence));
                 fenceTime->isValid()) {
                 presentFences.try_emplace(physicalId, std::move(fenceTime));
-            }
-
-            ftl::FakeGuard guard(mStateLock);
-            if (const auto display = getCompositionDisplayLocked(physicalId);
-                display && display->getState().usesClientComposition) {
-                gpuCompositionDoneFences
-                        .try_emplace(physicalId,
-                                     display->getRenderSurface()->getClientTargetAcquireFence());
             }
         }
     }
@@ -4129,14 +4131,14 @@ void SurfaceFlinger::onCompositionPresented(
         pacesetterPresentFenceTime = presentFences.get(*pacesetterPhysicalId)
                                              .transform([](const FenceTimePtr& ptr) { return ptr; })
                                              .value_or(FenceTime::NO_FENCE);
-
-        pacesetterGpuCompositionDoneFenceTime =
-                gpuCompositionDoneFences.get(*pacesetterPhysicalId)
-                        .transform([](sp<Fence> fence) {
-                            return std::make_shared<FenceTime>(std::move(fence));
-                        })
-                        .value_or(FenceTime::NO_FENCE);
     }
+
+    pacesetterGpuCompositionDoneFenceTime =
+            gpuCompositionDoneFences.get(pacesetterId)
+                    .transform([](sp<Fence> fence) {
+                        return std::make_shared<FenceTime>(std::move(fence));
+                    })
+                    .value_or(FenceTime::NO_FENCE);
 
     // Currently FrameTimeline is only populated for the pacesetter display, but when
     // isolate_display_refresh is enabled, a clean pacesetter display is not presented.
@@ -4158,11 +4160,28 @@ void SurfaceFlinger::onCompositionPresented(
     }
 
     const TimePoint presentTime = TimePoint::now();
+    nsecs_t sfPresentTime = presentTime.ns();
+
+    const auto schedule = mScheduler->getVsyncSchedule();
+
+    if (FlagManager::getInstance().vd_aware_scheduler() && isVirtualDisplayId(pacesetterId)) {
+        if (const auto targeterOpt = frameTargeters.get(pacesetterId)) {
+            const auto expectedPresentTime = targeterOpt->get()->target().expectedPresentTime();
+            const auto nextAnticipatedVSync =
+                    schedule->getTracker().nextAnticipatedVSyncTimeFrom(presentTime.ns());
+            sfPresentTime = std::max(expectedPresentTime.ns(), nextAnticipatedVSync);
+            // Virtual displays have no HWC present fence, so pacesetterPresentFenceTime would
+            // otherwise default to NO_FENCE (SIGNAL_TIME_INVALID). Synthesize an already-signaled
+            // FenceTime using the anticipated present time so FrameTimeline treats the present time
+            // as valid and performs proper jank classification.
+            pacesetterPresentFenceTime = std::make_shared<FenceTime>(sfPresentTime);
+        }
+    }
 
     // Set presentation information before calling Layer::releasePendingBuffer, such that jank
     // information from previous' frame classification is already available when sending jank info
     // to clients, so they get jank classification as early as possible.
-    mFrameTimeline->setSfPresent(presentTime.ns(), pacesetterPresentFenceTime,
+    mFrameTimeline->setSfPresent(sfPresentTime, pacesetterPresentFenceTime,
                                  pacesetterGpuCompositionDoneFenceTime);
 
     // We use the CompositionEngine::getLastFrameRefreshTimestamp() which might
@@ -4174,7 +4193,6 @@ void SurfaceFlinger::onCompositionPresented(
             ? mPresentLatencyTracker.trackPendingFrame(compositeTime, pacesetterPresentFenceTime)
             : Duration::zero();
 
-    const auto schedule = mScheduler->getVsyncSchedule();
     const TimePoint vsyncDeadline = schedule->vsyncDeadlineAfter(presentTime);
     const Fps renderRate = pacesetterDisplay->refreshRateSelector().getActiveMode().fps;
     const nsecs_t vsyncPhase = mScheduler->getCurrentVsyncConfigs().late.sfOffset;

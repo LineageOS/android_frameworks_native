@@ -125,6 +125,7 @@ private:
         // Whether we must recompose no matter what, set by beginFrame.
         bool mustRecompose = false;
         BufferItem clientComposedBufferItem = {};
+        sp<Fence> clientTargetAcquireFence = Fence::NO_FENCE;
         sp<GraphicBuffer> outputBuffer = nullptr;
         sp<Fence> outputFence = nullptr;
     };
