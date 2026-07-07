@@ -149,3 +149,99 @@ rust_test {
     defaults: ["libnativewindow_defaults"],
     test_suites: ["general-tests"],
 }
+
+rust_bindgen {
+    name: "libnativewindow_jni_bindgen",
+    crate_name: "nativewindow_jni_bindgen",
+    wrapper_src: "sys/nativewindow_jni_bindings.h",
+    source_stem: "bindings",
+    bindgen_flags: [
+        "--allowlist-file=.*/include/android/.*jni\\.h",
+        "--blocklist-type",
+        "AHardwareBuffer",
+        "--blocklist-type",
+        "ANativeWindow",
+        "--blocklist-type",
+        "JNIEnv",
+        "--raw-line",
+        "use nativewindow_bindgen::AHardwareBuffer;",
+        "--raw-line",
+        "use nativewindow_bindgen::ANativeWindow;",
+        "--raw-line",
+        "use jni_sys::JNIEnv;",
+        "--with-derive-eq",
+        "--with-derive-partialeq",
+    ],
+    shared_libs: [
+        "libandroid",
+    ],
+    header_libs: [
+        "jni_headers",
+        "native_headers",
+    ],
+    rustlibs: [
+        "libjni_sys",
+        "libnativewindow_bindgen",
+    ],
+
+    // Currently necessary for host builds
+    // TODO(b/31559095): bionic on host should define this
+    target: {
+        darwin: {
+            enabled: false,
+        },
+    },
+    min_sdk_version: "VanillaIceCream",
+    apex_available: [
+        "//apex_available:platform",
+        "com.android.virt",
+    ],
+}
+
+rust_test {
+    name: "libnativewindow_jni_bindgen_test",
+    srcs: [":libnativewindow_jni_bindgen"],
+    crate_name: "nativewindow_jni_bindgen_test",
+    rustlibs: [
+        "libjni_sys",
+        "libnativewindow_bindgen",
+    ],
+    test_suites: ["general-tests"],
+    auto_gen_config: true,
+    clippy_lints: "none",
+    lints: "none",
+}
+
+rust_defaults {
+    name: "libnativewindow_jni_defaults",
+    crate_name: "nativewindow_jni",
+    srcs: ["jni/lib.rs"],
+    rustlibs: [
+        "libjni",
+        "libnativewindow_jni_bindgen",
+        "libnativewindow_rs",
+    ],
+}
+
+rust_library {
+    name: "libnativewindow_jni_rs",
+    defaults: ["libnativewindow_jni_defaults"],
+    // Currently necessary for host builds
+    // TODO(b/31559095): bionic on host should define this
+    target: {
+        darwin: {
+            enabled: false,
+        },
+    },
+    min_sdk_version: "VanillaIceCream",
+    apex_available: [
+        "//apex_available:platform",
+        "com.android.virt",
+    ],
+}
+
+rust_test {
+    name: "libnativewindow_jni_rs_test",
+    defaults: ["libnativewindow_jni_defaults"],
+    test_suites: ["general-tests"],
+}
