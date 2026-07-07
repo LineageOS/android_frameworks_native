@@ -43,6 +43,7 @@
 #include "ShaderRegistry.h"
 #include "TimeStats/TimeStats.h"
 #include "Tracing/TransactionTracing.h"
+#include "Tracking/DirtyScope.h"
 
 namespace android::surfaceflinger::frontend {
 
@@ -660,7 +661,7 @@ bool LayerSnapshotBuilder::tryFastUpdate(const Args& args) {
             const RequestedLayerState* requested =
                     args.layerLifecycleManager.getLayerFromId(snapshot->path.id);
             if (!requested) continue;
-            auto scope = mTracker.startScope(snapshot->dirtyMask);
+            DirtyScope scope(snapshot->dirtyMask, mHasDirtySnapshots);
             snapshot->merge(*requested, forceUpdate, args.displayChanges, args.forceFullDamage,
                             primaryDisplayRotationFlags, args.shaderRegistry);
         }
@@ -671,7 +672,7 @@ bool LayerSnapshotBuilder::tryFastUpdate(const Args& args) {
     for (const RequestedLayerState* requested : args.layerLifecycleManager.getChangedLayers()) {
         auto range = mIdToSnapshots.equal_range(requested->id);
         for (auto it = range.first; it != range.second; it++) {
-            auto scope = mTracker.startScope(it->second->dirtyMask);
+            DirtyScope scope(it->second->dirtyMask, mHasDirtySnapshots);
             it->second->merge(*requested, forceUpdate, args.displayChanges, args.forceFullDamage,
                               primaryDisplayRotationFlags, args.shaderRegistry);
         }
@@ -823,7 +824,7 @@ void LayerSnapshotBuilder::updateSnapshots(const Args& args) {
 }
 
 void LayerSnapshotBuilder::update(const Args& args) {
-    mTracker.clear();
+    mHasDirtySnapshots = false;
     for (auto& snapshot : mSnapshots) {
         clearChanges(*snapshot);
     }
@@ -849,7 +850,7 @@ const LayerSnapshot& LayerSnapshotBuilder::updateSnapshotsInHierarchy(
         snapshot = createSnapshot(traversalPath, *layer, parentSnapshot);
     }
 
-    auto scope = mTracker.startScope(snapshot->dirtyMask);
+    DirtyScope scope(snapshot->dirtyMask, mHasDirtySnapshots);
 
     uint32_t primaryDisplayRotationFlags = getPrimaryDisplayRotationFlags(args.displays);
     if (newSnapshot) {
@@ -913,7 +914,7 @@ LayerSnapshot* LayerSnapshotBuilder::createSnapshot(const LayerHierarchy::Traver
     LayerSnapshot* snapshot = mSnapshots.back().get();
     snapshot->outputFilter.filterUid = snapshot->uid;
     snapshot->dirtyMask.set();
-    mTracker.markDirty();
+    mHasDirtySnapshots = true;
     snapshot->globalZ = static_cast<size_t>(mSnapshots.size()) - 1;
     if (path.isClone() && !LayerHierarchy::isMirror(path.variant)) {
         snapshot->mirrorRootPath = parentSnapshot.mirrorRootPath;
@@ -1723,7 +1724,7 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
             continue;
         }
 
-        auto scope = mTracker.startScope(snapshot->dirtyMask);
+        DirtyScope scope(snapshot->dirtyMask, mHasDirtySnapshots);
 
         if (snapshot->inputInfo.replaceTouchableRegionWithCrop) {
             Rect inputBoundsInDisplaySpace;
@@ -1969,7 +1970,7 @@ void LayerSnapshotBuilder::clearDirtyMasks() {
 }
 
 bool LayerSnapshotBuilder::hasDirtySnapshots() const {
-    return mTracker.hasDirty();
+    return mHasDirtySnapshots;
 }
 
 } // namespace android::surfaceflinger::frontend

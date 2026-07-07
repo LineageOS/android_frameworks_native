@@ -2971,7 +2971,7 @@ TEST_F(LayerSnapshotTest, ProtoVMDirtyTracking) {
     mLifecycleManager.commitChanges();
 
     EXPECT_TRUE(mSnapshotBuilder.hasDirtySnapshots());
-    EXPECT_TRUE(getSnapshot(999)->dirtyMask.test(static_cast<size_t>(TrackedField::Sequence)));
+    EXPECT_TRUE(getSnapshot(999)->dirtyMask.test(static_cast<size_t>(TrackedField::kSequence)));
 
     mSnapshotBuilder.clearDirtyMasks();
     update(mSnapshotBuilder);

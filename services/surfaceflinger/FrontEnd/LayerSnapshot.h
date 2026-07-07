@@ -30,6 +30,7 @@
 #include "Tracking/Trackers.h"
 #include "compositionengine/LayerFE.h"
 
+#include <bitset>
 #include <cstdint>
 #include <optional>
 
@@ -82,7 +83,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     bool isHiddenByPolicyFromParent = false;
     bool isHiddenByPolicyFromRelativeParent = false;
     ftl::Flags<RequestedLayerState::Changes> changes;
-    DirtyMask dirtyMask = 0;
+    std::bitset<64> dirtyMask;
     layer_state_t::LayerChangedSet clientChanges;
     std::vector<ResolvedTransparencyVerificationRequest> layerIdsToVerifyTransparency;
     // Some consumers of this snapshot (input, layer traces) rely on each snapshot to be unique.
@@ -91,7 +92,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     uint32_t uniqueSequence;
     // Layer id used to create this snapshot. Multiple snapshots will have the same sequence if they
     // generated from the same layer, for example when mirroring.
-    TrackedPrimitive<int32_t, TrackedField::Sequence> sequence;
+    TrackedPrimitive<int32_t, TrackedField::kSequence> sequence;
     std::string name;
     std::string debugName;
     bool contentOpaque;
