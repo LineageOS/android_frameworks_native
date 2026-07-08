@@ -240,3 +240,10 @@ flag {
   description: "Enables swapping volume keys based on orientation."
   bug: "500186640"
 }
+
+flag {
+  name: "enable_libgestures_event_tracing"
+  namespace: "input"
+  description: "Enable Perfetto tracing for libgestures events"
+  bug: "394861376"
+}
