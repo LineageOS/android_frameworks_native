@@ -17,10 +17,10 @@
 pub(crate) mod buffer;
 
 use binder::{
+    StatusCode,
     binder_impl::{BorrowedParcel, UnstructuredParcelable},
     impl_deserialize_for_unstructured_parcelable, impl_serialize_for_unstructured_parcelable,
-    unstable_api::{status_result, AsNative},
-    StatusCode,
+    unstable_api::{AsNative, status_result},
 };
 use bitflags::bitflags;
 use buffer::Buffer;
@@ -34,7 +34,8 @@ use nativewindow_bindgen::{
 };
 use std::error::Error;
 use std::fmt::{self, Debug, Display, Formatter};
-use std::ptr::{self, null_mut, NonNull};
+use std::mem::ManuallyDrop;
+use std::ptr::{self, NonNull, null_mut};
 
 /// Wrapper around an opaque C `ANativeWindow`.
 #[derive(PartialEq, Eq)]
@@ -93,11 +94,7 @@ impl Surface {
             )
         };
 
-        if status == 0 {
-            Ok(())
-        } else {
-            Err(ErrorCode(status))
-        }
+        if status == 0 { Ok(()) } else { Err(ErrorCode(status)) }
     }
 
     /// Sets a transfom that will be applied to future buffers posted to the window.
@@ -108,11 +105,7 @@ impl Surface {
         let status =
             unsafe { ANativeWindow_setBuffersTransform(self.0.as_ptr(), transform.bits() as i32) };
 
-        if status == 0 {
-            Ok(())
-        } else {
-            Err(ErrorCode(status))
-        }
+        if status == 0 { Ok(()) } else { Err(ErrorCode(status)) }
     }
 
     /// Sets the data space that will be applied to future buffers posted to the window.
@@ -122,11 +115,7 @@ impl Surface {
         // and we have not yet released it.
         let status = unsafe { ANativeWindow_setBuffersDataSpace(self.0.as_ptr(), data_space.0) };
 
-        if status == 0 {
-            Ok(())
-        } else {
-            Err(ErrorCode(status))
-        }
+        if status == 0 { Ok(()) } else { Err(ErrorCode(status)) }
     }
 
     /// Gets the data space of the buffers in the window.
@@ -136,11 +125,7 @@ impl Surface {
         // and we have not yet released it.
         let data_space = unsafe { ANativeWindow_getBuffersDataSpace(self.0.as_ptr()) };
 
-        if data_space < 0 {
-            Err(ErrorCode(data_space))
-        } else {
-            Ok(ADataSpace(data_space))
-        }
+        if data_space < 0 { Err(ErrorCode(data_space)) } else { Ok(ADataSpace(data_space)) }
     }
 
     /// Gets the default data space of the buffers in the window as set by the consumer.
@@ -150,11 +135,7 @@ impl Surface {
         // and we have not yet released it.
         let data_space = unsafe { ANativeWindow_getBuffersDefaultDataSpace(self.0.as_ptr()) };
 
-        if data_space < 0 {
-            Err(ErrorCode(data_space))
-        } else {
-            Ok(ADataSpace(data_space))
-        }
+        if data_space < 0 { Err(ErrorCode(data_space)) } else { Ok(ADataSpace(data_space)) }
     }
 
     /// Locks the window's next drawing surface for writing, and returns it.
@@ -187,11 +168,55 @@ impl Surface {
         // it must have been allocated by `ANativeWindow_allocate` or `ANativeWindow_readFromParcel`
         // and we have not yet released it.
         let status = unsafe { ANativeWindow_unlockAndPost(self.0.as_ptr()) };
-        if status == 0 {
-            Ok(())
-        } else {
-            Err(ErrorCode(status))
-        }
+        if status == 0 { Ok(()) } else { Err(ErrorCode(status)) }
+    }
+
+    /// Adopts the given raw pointer and wraps it in a Rust `Surface`.
+    ///
+    /// # Safety
+    ///
+    /// This function takes ownership of the pointer and does NOT increment the refcount on the
+    /// `ANativeWindow`. If the caller uses the pointer after the created object is dropped it will
+    /// cause undefined behaviour. If the caller wants to continue using the pointer after calling
+    /// this then use [`clone_from_raw`](Self::clone_from_raw) instead.
+    pub unsafe fn from_raw(native_window: NonNull<ANativeWindow>) -> Self {
+        Self(native_window)
+    }
+
+    /// Creates a new Rust `Surface` to wrap the given `ANativeWindow` without taking
+    /// ownership of it.
+    ///
+    /// Unlike [`from_raw`](Self::from_raw) this method will increment the refcount on the native
+    /// window. This means that the caller can continue to use the raw `native_window` it passed in,
+    /// and must call [`ANativeWindow_release`](ANativeWindow_release) when it is finished with it
+    /// to avoid a memory leak.
+    ///
+    /// # Safety
+    ///
+    /// The native_window pointer must point to a valid `ANativeWindow`.
+    pub unsafe fn clone_from_raw(native_window: NonNull<ANativeWindow>) -> Self {
+        // SAFETY: The caller guarantees that the ANativeWindow pointer is valid.
+        unsafe { ANativeWindow_acquire(native_window.as_ptr()) };
+        Self(native_window)
+    }
+
+    /// Returns the internal `ANativeWindow` pointer.
+    ///
+    /// This is only valid as long as this `Surface` exists, so shouldn't be stored. It can
+    /// be used to provide a pointer for a C/C++ API over FFI.
+    pub fn as_raw(&self) -> NonNull<ANativeWindow> {
+        self.0
+    }
+
+    /// Gets the internal `ANativeWindow` pointer without decrementing the refcount. This can
+    /// be used for a C/C++ API which takes ownership of the pointer.
+    ///
+    /// The caller is responsible for releasing the `ANativeWindow` pointer by calling
+    /// `ANativeWindow_release` when it is finished with it, or may convert it back to a Rust
+    /// `Surface` by calling [`Surface::from_raw`].
+    pub fn into_raw(self) -> NonNull<ANativeWindow> {
+        let surface = ManuallyDrop::new(self);
+        surface.0
     }
 }
 
@@ -219,8 +244,7 @@ impl Clone for Surface {
         // SAFETY: The ANativeWindow pointer we pass is guaranteed to be non-null and valid because
         // it must have been allocated by `ANativeWindow_allocate` or `ANativeWindow_readFromParcel`
         // and we have not yet released it.
-        unsafe { ANativeWindow_acquire(self.0.as_ptr()) };
-        Self(self.0)
+        unsafe { Self::clone_from_raw(self.0) }
     }
 }
 
