@@ -1174,7 +1174,8 @@ void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLeg
     if (mJankType.value() != JankType::None && mJankSeverity != JankSeverityType::None &&
         mJankSeverity != JankSeverityType::Unknown &&
         mJankScore < kJankSeverityScoreCutOff) {
-        mJankType.value() = JankType::NonAnimating;
+        mJankType.value() = JankType::None;
+        mJankDebugMetadata = -mJankScore;
     }
 
     const bool isTimelineIdTransaction = (mPredictionState != PredictionState::None);

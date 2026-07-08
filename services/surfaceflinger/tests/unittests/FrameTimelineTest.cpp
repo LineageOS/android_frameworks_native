@@ -5436,8 +5436,7 @@ TEST_F(FrameTimelineTest, jankDataPresentTimes_invalidFence) {
     EXPECT_EQ(jankData[0].presentTimeNs, gui::JankData::PRESENTATION_TIME_UNKNOWN);
 }
 
-
-TEST_F(FrameTimelineTest, jankSeverityCutOff_minorJank_demotesToNonAnimating) {
+TEST_F(FrameTimelineTest, jankSeverityCutOff_minorJank_demotesToNone) {
     // 60Hz refresh rate (16.66ms period)
     Fps refreshRate = Fps::fromPeriodNsecs(toNs(16666us));
 
@@ -5504,9 +5503,9 @@ TEST_F(FrameTimelineTest, jankSeverityCutOff_minorJank_demotesToNonAnimating) {
 
     addEmptyDisplayFrame(toNs(36ms) + toNs(100ms));
 
-    // Should be demoted to NonAnimating because of low severity score
+    // Should be demoted to None because of low severity score
     ASSERT_NE(surfaceFrame->getJankType(), std::nullopt);
-    EXPECT_EQ(*surfaceFrame->getJankType(), JankType::NonAnimating);
+    EXPECT_EQ(*surfaceFrame->getJankType(), JankType::None);
 
     // Severity score should still be available and correct (non-zero)
     ASSERT_TRUE(surfaceFrame->getJankSeverityScore().has_value());
