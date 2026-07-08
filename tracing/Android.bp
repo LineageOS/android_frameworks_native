@@ -279,6 +279,7 @@ cc_library_static {
         export_proto_headers: true,
         canonical_path_from_root: true,
         include_dirs: ["external/perfetto"],
+        local_include_dirs: ["."],
     },
 }
 
@@ -308,6 +309,7 @@ cc_library_static {
             "external/perfetto",
             "external/protobuf/src",
         ],
+        local_include_dirs: ["."],
     },
     // The wrapper's generated code includes the payload and perfetto
     // generated headers; both deps export them.
