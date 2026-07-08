@@ -9,3 +9,14 @@ aconfig_declarations {
     container: "system",
     srcs: ["cpustats.aconfig"],
 }
+
+cc_aconfig_library {
+    name: "cpustats_flags_c_lib",
+    aconfig_declarations: "cpustats_flags",
+}
+
+rust_aconfig_library {
+    name: "libcpustats_flags",
+    crate_name: "cpustats_flags",
+    aconfig_declarations: "cpustats_flags",
+}
