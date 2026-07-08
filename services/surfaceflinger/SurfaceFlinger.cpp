@@ -3731,6 +3731,8 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
         CompositionCoverageFlags& flags =
                 mCompositionCoverage.try_emplace(display->getDisplayIdVariant()).first->second;
 
+        if (!state.isEnabled) continue;
+
         if (state.usesDeviceComposition) {
             flags |= CompositionCoverage::Hwc;
         }
