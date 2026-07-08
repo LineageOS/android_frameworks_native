@@ -17,6 +17,7 @@
 //! Wrappers for the Linux evdev APIs.
 
 use std::convert::TryFrom;
+use std::fmt;
 use std::fs::File;
 use std::io;
 use std::mem;
@@ -29,16 +30,6 @@ use nix::sys::time::TimeVal;
 pub mod constants {
     include!(concat!(env!("OUT_DIR"), "/evdev_constants.rs"));
 }
-
-pub const SYN_CNT: usize = 0x10;
-pub const KEY_CNT: usize = 0x300;
-pub const REL_CNT: usize = 0x10;
-pub const ABS_CNT: usize = 0x40;
-pub const MSC_CNT: usize = 0x08;
-pub const SW_CNT: usize = 0x11;
-pub const LED_CNT: usize = 0x10;
-pub const SND_CNT: usize = 0x08;
-pub const REP_CNT: usize = 0x02;
 
 // Disable naming warnings, as these are supposed to match the EV_ constants in input-event-codes.h.
 #[allow(non_camel_case_types)]
@@ -64,15 +55,15 @@ pub enum EventType {
 impl EventType {
     fn code_count(&self) -> usize {
         match self {
-            EventType::SYN => SYN_CNT,
-            EventType::KEY => KEY_CNT,
-            EventType::REL => REL_CNT,
-            EventType::ABS => ABS_CNT,
-            EventType::MSC => MSC_CNT,
-            EventType::SW => SW_CNT,
-            EventType::LED => LED_CNT,
-            EventType::SND => SND_CNT,
-            EventType::REP => REP_CNT,
+            EventType::SYN => constants::SYN_CNT,
+            EventType::KEY => constants::KEY_CNT,
+            EventType::REL => constants::REL_CNT,
+            EventType::ABS => constants::ABS_CNT,
+            EventType::MSC => constants::MSC_CNT,
+            EventType::SW => constants::SW_CNT,
+            EventType::LED => constants::LED_CNT,
+            EventType::SND => constants::SND_CNT,
+            EventType::REP => constants::REP_CNT,
             _ => {
                 panic!("Event type {self:?} does not have a defined code count.");
             }
@@ -112,8 +103,6 @@ pub const EVENT_TYPES_WITH_BITMAPS: [EventType; 7] = [
     EventType::SND,
 ];
 
-const INPUT_PROP_CNT: usize = 32;
-
 /// The `ioctl_*!` macros create public functions by default, so this module makes them private.
 mod ioctl {
     use nix::{ioctl_read, ioctl_read_buf};
@@ -143,6 +132,48 @@ pub struct AbsoluteAxisInfo {
     pub resolution: i32,
 }
 
+impl fmt::Display for AbsoluteAxisInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "value {}, range {}–{}", self.value, self.minimum, self.maximum)?;
+        if self.fuzz != 0 {
+            write!(f, ", fuzz {}", self.fuzz)?;
+        }
+        if self.flat != 0 {
+            write!(f, ", flat {}", self.flat)?;
+        }
+        if self.resolution != 0 {
+            write!(f, ", resolution {}", self.resolution)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn prop_str(prop: u16) -> Option<&'static str> {
+    constants::INPUT_PROP_LABELS.get(&prop).copied()
+}
+
+pub fn type_str(type_: EventType) -> Option<&'static str> {
+    constants::EV_LABELS.get(&(type_ as u16)).copied()
+}
+
+pub fn code_str(type_: EventType, code: u16) -> Option<&'static str> {
+    match type_ {
+        EventType::SYN => constants::SYN_LABELS.get(&code),
+        EventType::KEY => constants::KEY_LABELS.get(&code),
+        EventType::REL => constants::REL_LABELS.get(&code),
+        EventType::ABS => constants::ABS_LABELS.get(&code),
+        EventType::MSC => constants::MSC_LABELS.get(&code),
+        EventType::SW => constants::SW_LABELS.get(&code),
+        EventType::LED => constants::LED_LABELS.get(&code),
+        EventType::SND => constants::SND_LABELS.get(&code),
+        EventType::REP => constants::REP_LABELS.get(&code),
+        EventType::FF => constants::FF_LABELS.get(&code),
+        EventType::FF_STATUS => constants::FF_STATUS_LABELS.get(&code),
+        EventType::PWR => None,
+    }
+    .copied()
+}
+
 #[repr(C)]
 pub struct InputEvent {
     pub time: TimeVal,
@@ -157,25 +188,17 @@ impl InputEvent {
     }
 
     pub fn type_str(&self) -> Option<&str> {
-        constants::EV_LABELS.get(&self.type_).copied()
+        match self.type_.try_into() {
+            Ok(type_as_enum) => type_str(type_as_enum),
+            Err(_) => None,
+        }
     }
 
     pub fn code_str(&self) -> Option<&str> {
         match self.type_.try_into() {
-            Ok(EventType::SYN) => constants::SYN_LABELS.get(&self.code),
-            Ok(EventType::KEY) => constants::KEY_LABELS.get(&self.code),
-            Ok(EventType::REL) => constants::REL_LABELS.get(&self.code),
-            Ok(EventType::ABS) => constants::ABS_LABELS.get(&self.code),
-            Ok(EventType::MSC) => constants::MSC_LABELS.get(&self.code),
-            Ok(EventType::SW) => constants::SW_LABELS.get(&self.code),
-            Ok(EventType::LED) => constants::LED_LABELS.get(&self.code),
-            Ok(EventType::SND) => constants::SND_LABELS.get(&self.code),
-            Ok(EventType::REP) => constants::REP_LABELS.get(&self.code),
-            Ok(EventType::FF) => constants::FF_LABELS.get(&self.code),
-            Ok(EventType::FF_STATUS) => constants::FF_STATUS_LABELS.get(&self.code),
-            Ok(EventType::PWR) | Err(_) => None,
+            Ok(type_as_enum) => code_str(type_as_enum, self.code),
+            Err(_) => None,
         }
-        .copied()
     }
 
     pub fn value_str(&self) -> String {
@@ -257,7 +280,7 @@ impl Device {
     }
 
     pub fn properties_bitmap(&self) -> Result<Vec<u8>, nix::errno::Errno> {
-        let buf_size = INPUT_PROP_CNT.div_ceil(8);
+        let buf_size = constants::INPUT_PROP_CNT.div_ceil(8);
         // SAFETY:
         // We know that fd is a valid file descriptor as it comes from a File that we have open.
         //
@@ -299,20 +322,6 @@ impl Device {
             }
             Err(err) => Err(err),
         }
-    }
-
-    pub fn supported_axes_of_type(&self, event_type: EventType) -> nix::Result<Vec<u16>> {
-        let mut axes = Vec::new();
-        for (i, byte_ref) in self.bitmap_for_event_type(event_type)?.iter().enumerate() {
-            let mut byte = *byte_ref;
-            for j in 0..8 {
-                if byte & 1 == 1 {
-                    axes.push((i * 8 + j) as u16);
-                }
-                byte >>= 1;
-            }
-        }
-        Ok(axes)
     }
 
     pub fn absolute_axis_info(&self, axis: u16) -> nix::Result<AbsoluteAxisInfo> {
