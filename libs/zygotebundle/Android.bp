@@ -12,31 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// This is for early processes:
-// - `bootstrap: true` binaries like init, apexd, servicemanager
-// - binaries run in the bootstrap mount namespace like vold
-//
-// Do not add libraries that are supposed to be used across the linker namespace boundary.
-// Do not add libraries that depend on APEX libraries.
-cc_library_bundle {
-    name: "libinit_bundle",
-    bundled_libs: [
-        "libbase",
-    ],
-    sanitize: {
-        never: true,
-    },
-    lto: {
-        never: true,
-    },
-}
-
 // This is for zygote-forked processes.
 //
 // Do not add libraries that are supposed to be used across the linker namespace boundary.
 // Do not add libraries that are used by early processes.
 cc_library_bundle {
     name: "libzygote_bundle",
+    compile_multilib: "64",
     bundled_libs: [
         "framework-permission-aidl-cpp",
     ],
