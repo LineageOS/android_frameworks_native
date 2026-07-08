@@ -324,7 +324,7 @@ filegroup {
         "Tracing/TransactionProtoParser.cpp",
         "Tracing/TransactionTracing.cpp",
         "Tracing/tools/LayerTraceGenerator.cpp",
-        "Tracking/DirtyTracker.cpp",
+        "Tracking/DirtyScope.cpp",
         "TransactionCallbackInvoker.cpp",
         "TunnelModeEnabledReporter.cpp",
         "Utils/FenceUtils.cpp",

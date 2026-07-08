@@ -815,6 +815,11 @@ private:
 
     std::optional<NoFocusedWindowAnrState> mNoFocusedWindowAnrState GUARDED_BY(mLock);
 
+    // Tracks the latest incoming hover event for each display, resets on HOVER_EXIT or
+    // display removal.
+    std::flat_map<ui::LogicalDisplayId, std::shared_ptr<const MotionEntry>> mLastHoverEvents
+            GUARDED_BY(mLock);
+
     /**
      * This field is set if there is no focused window, and we have an event that requires
      * a focused window to be dispatched (for example, a KeyEvent).

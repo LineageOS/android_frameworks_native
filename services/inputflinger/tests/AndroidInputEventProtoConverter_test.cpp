@@ -20,164 +20,62 @@
 #include <gtest/gtest.h>
 #include <linux/input-event-codes.h>
 
+#include <android/tracing/frameworks_native_trace_packet.pbzero.h>
+#include <android/tracing/winscope/android_input_event.pbzero.h>
+#include <perfetto/protozero/scattered_heap_buffer.h>
+
+#include <frameworks/native/tracing/frameworks_native_trace_packet.pb.h>
+#include <frameworks/native/tracing/winscope/android_input_event.pb.h>
+
 #include "InputTracingBackendInterface.h"
 
 namespace android::inputdispatcher::trace {
 
 namespace {
 
-using testing::Return, testing::_;
+using testing::_;
+using testing::ElementsAre;
+using testing::Pair;
+using testing::Return;
 
 using input_trace::AndroidInputEventProtoConverter;
 using input_trace::TracedKeyEvent;
 using input_trace::TracedMotionEvent;
 using input_trace::WindowDispatchArgs;
 
-class MockProtoAxisValue {
-public:
-    MOCK_METHOD(void, set_axis, (int32_t));
-    MOCK_METHOD(void, set_value, (float));
-};
+using TestProtoConverter = AndroidInputEventProtoConverter<
+        com::android::internal::pbzero::AndroidMotionEvent,
+        com::android::internal::pbzero::AndroidKeyEvent,
+        com::android::internal::pbzero::AndroidWindowInputDispatchEvent,
+        com::android::internal::pbzero::EvdevEvent,
+        perfetto_proto::AndroidInputEventConfig::Decoder>;
 
-class MockProtoPointer {
-public:
-    MOCK_METHOD(void, set_pointer_id, (uint32_t));
-    MOCK_METHOD(void, set_tool_type, (int32_t));
-    MOCK_METHOD(MockProtoAxisValue*, add_axis_value, ());
-};
+/**
+ * Convert a pbzero message written into a HeapBuffered wrapper to its corresponding Lite proto.
+ *
+ * We cannot use Lite protos directly in the AndroidInputEventProtoConverter templates because
+ * of API discrepancies between pbzero (which uses write-only builder methods returning pointers,
+ * e.g., set_device(), and iterates using raw decoders) and Protobuf Lite (which uses
+ * mutable_device() and accesses fields directly).
+ */
+template <typename LiteProto, typename PbzeroProto>
+LiteProto convertToLiteProto(protozero::HeapBuffered<PbzeroProto>& message) {
+    std::vector<uint8_t> serialized = message.SerializeAsArray();
+    LiteProto proto;
+    if (!proto.ParseFromArray(serialized.data(), serialized.size())) {
+        ADD_FAILURE() << "Failed to parse serialized proto";
+    }
+    return proto;
+}
 
-class MockProtoMotion {
-public:
-    MOCK_METHOD(void, set_event_id, (uint32_t));
-    MOCK_METHOD(void, set_event_time_nanos, (int64_t));
-    MOCK_METHOD(void, set_down_time_nanos, (int64_t));
-    MOCK_METHOD(void, set_source, (uint32_t));
-    MOCK_METHOD(void, set_action, (int32_t));
-    MOCK_METHOD(void, set_device_id, (uint32_t));
-    MOCK_METHOD(void, set_display_id, (uint32_t));
-    MOCK_METHOD(void, set_classification, (int32_t));
-    MOCK_METHOD(void, set_flags, (uint32_t));
-    MOCK_METHOD(void, set_policy_flags, (uint32_t));
-    MOCK_METHOD(void, set_button_state, (uint32_t));
-    MOCK_METHOD(void, set_action_button, (uint32_t));
-    MOCK_METHOD(void, set_cursor_position_x, (float));
-    MOCK_METHOD(void, set_cursor_position_y, (float));
-    MOCK_METHOD(void, set_meta_state, (uint32_t));
-    MOCK_METHOD(void, set_precision_x, (float));
-    MOCK_METHOD(void, set_precision_y, (float));
-    MOCK_METHOD(MockProtoPointer*, add_pointer, ());
-};
+MATCHER_P2(IsAxisValue, axis, value, "AxisValue proto with specified axis code and value") {
+    return arg.axis() == axis && arg.value() == value;
+}
 
-class MockProtoKey {
-public:
-    MOCK_METHOD(void, set_event_id, (uint32_t));
-    MOCK_METHOD(void, set_event_time_nanos, (int64_t));
-    MOCK_METHOD(void, set_down_time_nanos, (int64_t));
-    MOCK_METHOD(void, set_source, (uint32_t));
-    MOCK_METHOD(void, set_action, (int32_t));
-    MOCK_METHOD(void, set_device_id, (uint32_t));
-    MOCK_METHOD(void, set_display_id, (uint32_t));
-    MOCK_METHOD(void, set_repeat_count, (uint32_t));
-    MOCK_METHOD(void, set_flags, (uint32_t));
-    MOCK_METHOD(void, set_policy_flags, (uint32_t));
-    MOCK_METHOD(void, set_key_code, (uint32_t));
-    MOCK_METHOD(void, set_scan_code, (uint32_t));
-    MOCK_METHOD(void, set_meta_state, (uint32_t));
-};
-
-class MockProtoDispatchPointer {
-public:
-    MOCK_METHOD(void, set_pointer_id, (uint32_t));
-    MOCK_METHOD(void, set_x_in_display, (float));
-    MOCK_METHOD(void, set_y_in_display, (float));
-    MOCK_METHOD(MockProtoAxisValue*, add_axis_value_in_window, ());
-};
-
-class MockProtoDispatch {
-public:
-    MOCK_METHOD(void, set_event_id, (uint32_t));
-    MOCK_METHOD(void, set_vsync_id, (uint32_t));
-    MOCK_METHOD(void, set_window_id, (uint32_t));
-    MOCK_METHOD(void, set_resolved_flags, (uint32_t));
-    MOCK_METHOD(MockProtoDispatchPointer*, add_dispatched_pointer, ());
-};
-
-class MockProtoEvdevDeviceIdentifier {
-public:
-    MOCK_METHOD(void, set_bustype, (uint32_t));
-    MOCK_METHOD(void, set_vendor, (uint32_t));
-    MOCK_METHOD(void, set_product, (uint32_t));
-    MOCK_METHOD(void, set_version, (uint32_t));
-};
-
-class MockProtoEvdevDeviceAbsInfo {
-public:
-    MOCK_METHOD(void, set_minimum, (int32_t));
-    MOCK_METHOD(void, set_maximum, (int32_t));
-    MOCK_METHOD(void, set_fuzz, (int32_t));
-    MOCK_METHOD(void, set_flat, (int32_t));
-    MOCK_METHOD(void, set_resolution, (int32_t));
-};
-
-class MockProtoEvdevDeviceEventTypeBitmaskEntry {
-public:
-    MOCK_METHOD(void, set_key, (uint32_t));
-    MOCK_METHOD(void, set_value, (const uint8_t*, size_t));
-};
-
-class MockProtoIntMapEntry {
-public:
-    MOCK_METHOD(void, set_key, (uint32_t));
-    MOCK_METHOD(void, set_value, (int32_t));
-};
-
-class MockProtoEvdevDeviceAxisMap {
-public:
-    MOCK_METHOD(MockProtoIntMapEntry*, add_axis_states, ());
-};
-
-class MockProtoEvdevDeviceSlotValuesMap {
-public:
-    MOCK_METHOD(MockProtoIntMapEntry*, add_slot_values, ());
-};
-
-template <typename T>
-class MockProtoMapEntry {
-public:
-    MOCK_METHOD(void, set_key, (uint32_t));
-    MOCK_METHOD(T*, set_value, ());
-};
-
-class MockProtoEvdevDevice {
-public:
-    MOCK_METHOD(void, set_device_num, (uint32_t));
-    MOCK_METHOD(void, set_name, (const std::string&));
-    MOCK_METHOD(void, set_phys, (const std::string&));
-    MOCK_METHOD(void, set_uniq, (const std::string&));
-    MOCK_METHOD(MockProtoEvdevDeviceIdentifier*, set_id, ());
-    MOCK_METHOD(void, set_ev_bitmask, (const uint8_t*, size_t));
-    MOCK_METHOD(void, set_prop_bitmask, (const uint8_t*, size_t));
-    MOCK_METHOD(MockProtoEvdevDeviceEventTypeBitmaskEntry*, add_event_type_bitmasks, ());
-    MOCK_METHOD(MockProtoMapEntry<MockProtoEvdevDeviceAbsInfo>*, add_absolute_axis_infos, ());
-    MOCK_METHOD(MockProtoMapEntry<MockProtoEvdevDeviceAxisMap>*, add_axis_states, ());
-    MOCK_METHOD(MockProtoMapEntry<MockProtoEvdevDeviceSlotValuesMap>*, add_abs_mt_states, ());
-};
-
-class MockProtoEvdevAddition {
-public:
-    MOCK_METHOD(MockProtoEvdevDevice*, set_device, ());
-};
-
-class MockProtoEvdev {
-public:
-    MOCK_METHOD(void, set_device_id, (uint32_t));
-    MOCK_METHOD(MockProtoEvdevAddition*, set_add_event, ());
-};
-
-using TestProtoConverter =
-        AndroidInputEventProtoConverter<MockProtoMotion, MockProtoKey, MockProtoDispatch,
-                                        MockProtoEvdev,
-                                        perfetto_proto::AndroidInputEventConfig::Decoder>;
+MATCHER_P(IsRedactedAxisValue, axis,
+          "AxisValue proto with specified axis code and redacted value") {
+    return arg.axis() == axis && !arg.has_value();
+}
 
 TEST(AndroidInputEventProtoConverterTest, ToProtoMotionEvent) {
     TracedMotionEvent event{};
@@ -215,63 +113,46 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoMotionEvent) {
     event.pointerCoords.back().setAxisValue(AMOTION_EVENT_AXIS_Y, 21.0f);
     event.pointerCoords.back().setAxisValue(AMOTION_EVENT_AXIS_PRESSURE, 22.0f);
 
-    testing::StrictMock<MockProtoMotion> proto;
-    testing::StrictMock<MockProtoPointer> pointer1;
-    testing::StrictMock<MockProtoPointer> pointer2;
-    testing::StrictMock<MockProtoAxisValue> axisValue1;
-    testing::StrictMock<MockProtoAxisValue> axisValue2;
-    testing::StrictMock<MockProtoAxisValue> axisValue3;
-    testing::StrictMock<MockProtoAxisValue> axisValue4;
-    testing::StrictMock<MockProtoAxisValue> axisValue5;
-    testing::StrictMock<MockProtoAxisValue> axisValue6;
+    protozero::HeapBuffered<com::android::internal::pbzero::AndroidMotionEvent> message;
+    TestProtoConverter::toProtoMotionEvent(event, *message.get(), /*isRedacted=*/false);
+    com::android::internal::AndroidMotionEvent proto =
+            convertToLiteProto<com::android::internal::AndroidMotionEvent>(message);
 
-    EXPECT_CALL(proto, set_event_id(1));
-    EXPECT_CALL(proto, set_event_time_nanos(2));
-    EXPECT_CALL(proto, set_down_time_nanos(3));
-    EXPECT_CALL(proto, set_source(AINPUT_SOURCE_MOUSE));
-    EXPECT_CALL(proto, set_action(AMOTION_EVENT_ACTION_BUTTON_PRESS));
-    EXPECT_CALL(proto, set_device_id(4));
-    EXPECT_CALL(proto, set_display_id(5));
-    EXPECT_CALL(proto, set_classification(AMOTION_EVENT_CLASSIFICATION_PINCH));
-    EXPECT_CALL(proto, set_flags(ftl::Flags<MotionFlag>(MotionFlag::CANCELED).get()));
-    EXPECT_CALL(proto, set_policy_flags(7));
-    EXPECT_CALL(proto, set_button_state(8));
-    EXPECT_CALL(proto, set_action_button(9));
-    EXPECT_CALL(proto, set_cursor_position_x(10.0f));
-    EXPECT_CALL(proto, set_cursor_position_y(11.0f));
-    EXPECT_CALL(proto, set_meta_state(12));
-    EXPECT_CALL(proto, set_precision_x(13.0f));
-    EXPECT_CALL(proto, set_precision_y(14.0f));
+    EXPECT_EQ(proto.event_id(), 1u);
+    EXPECT_EQ(proto.event_time_nanos(), 2);
+    EXPECT_EQ(proto.down_time_nanos(), 3);
+    EXPECT_EQ(proto.source(), AINPUT_SOURCE_MOUSE);
+    EXPECT_EQ(proto.action(), AMOTION_EVENT_ACTION_BUTTON_PRESS);
+    EXPECT_EQ(proto.device_id(), 4);
+    EXPECT_EQ(proto.display_id(), 5);
+    EXPECT_EQ(proto.classification(), static_cast<int32_t>(AMOTION_EVENT_CLASSIFICATION_PINCH));
+    EXPECT_EQ(proto.flags(), ftl::Flags<MotionFlag>(MotionFlag::CANCELED).get());
+    EXPECT_EQ(proto.policy_flags(), 7u);
+    EXPECT_EQ(proto.button_state(), 8u);
+    EXPECT_EQ(proto.action_button(), 9);
+    EXPECT_EQ(proto.cursor_position_x(), 10.0f);
+    EXPECT_EQ(proto.cursor_position_y(), 11.0f);
+    EXPECT_EQ(proto.meta_state(), 12u);
+    EXPECT_EQ(proto.precision_x(), 13.0f);
+    EXPECT_EQ(proto.precision_y(), 14.0f);
 
-    EXPECT_CALL(proto, add_pointer()).WillOnce(Return(&pointer1)).WillOnce(Return(&pointer2));
+    ASSERT_EQ(proto.pointer_size(), 2);
 
-    EXPECT_CALL(pointer1, set_pointer_id(15));
-    EXPECT_CALL(pointer1, set_tool_type(AMOTION_EVENT_TOOL_TYPE_MOUSE));
-    EXPECT_CALL(pointer1, add_axis_value())
-            .WillOnce(Return(&axisValue1))
-            .WillOnce(Return(&axisValue2))
-            .WillOnce(Return(&axisValue3));
-    EXPECT_CALL(axisValue1, set_axis(AMOTION_EVENT_AXIS_X));
-    EXPECT_CALL(axisValue1, set_value(17.0f));
-    EXPECT_CALL(axisValue2, set_axis(AMOTION_EVENT_AXIS_Y));
-    EXPECT_CALL(axisValue2, set_value(18.0f));
-    EXPECT_CALL(axisValue3, set_axis(AMOTION_EVENT_AXIS_PRESSURE));
-    EXPECT_CALL(axisValue3, set_value(19.0f));
+    const com::android::internal::AndroidMotionEvent_Pointer& pointer1 = proto.pointer(0);
+    EXPECT_EQ(pointer1.pointer_id(), 15);
+    EXPECT_EQ(pointer1.tool_type(), AMOTION_EVENT_TOOL_TYPE_MOUSE);
+    ASSERT_EQ(pointer1.axis_value_size(), 3);
+    EXPECT_THAT(pointer1.axis_value(0), IsAxisValue(AMOTION_EVENT_AXIS_X, 17.0f));
+    EXPECT_THAT(pointer1.axis_value(1), IsAxisValue(AMOTION_EVENT_AXIS_Y, 18.0f));
+    EXPECT_THAT(pointer1.axis_value(2), IsAxisValue(AMOTION_EVENT_AXIS_PRESSURE, 19.0f));
 
-    EXPECT_CALL(pointer2, set_pointer_id(16));
-    EXPECT_CALL(pointer2, set_tool_type(AMOTION_EVENT_TOOL_TYPE_FINGER));
-    EXPECT_CALL(pointer2, add_axis_value())
-            .WillOnce(Return(&axisValue4))
-            .WillOnce(Return(&axisValue5))
-            .WillOnce(Return(&axisValue6));
-    EXPECT_CALL(axisValue4, set_axis(AMOTION_EVENT_AXIS_X));
-    EXPECT_CALL(axisValue4, set_value(20.0f));
-    EXPECT_CALL(axisValue5, set_axis(AMOTION_EVENT_AXIS_Y));
-    EXPECT_CALL(axisValue5, set_value(21.0f));
-    EXPECT_CALL(axisValue6, set_axis(AMOTION_EVENT_AXIS_PRESSURE));
-    EXPECT_CALL(axisValue6, set_value(22.0f));
-
-    TestProtoConverter::toProtoMotionEvent(event, proto, /*isRedacted=*/false);
+    const com::android::internal::AndroidMotionEvent_Pointer& pointer2 = proto.pointer(1);
+    EXPECT_EQ(pointer2.pointer_id(), 16);
+    EXPECT_EQ(pointer2.tool_type(), AMOTION_EVENT_TOOL_TYPE_FINGER);
+    ASSERT_EQ(pointer2.axis_value_size(), 3);
+    EXPECT_THAT(pointer2.axis_value(0), IsAxisValue(AMOTION_EVENT_AXIS_X, 20.0f));
+    EXPECT_THAT(pointer2.axis_value(1), IsAxisValue(AMOTION_EVENT_AXIS_Y, 21.0f));
+    EXPECT_THAT(pointer2.axis_value(2), IsAxisValue(AMOTION_EVENT_AXIS_PRESSURE, 22.0f));
 }
 
 TEST(AndroidInputEventProtoConverterTest, ToProtoMotionEvent_Redacted) {
@@ -310,65 +191,48 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoMotionEvent_Redacted) {
     event.pointerCoords.back().setAxisValue(AMOTION_EVENT_AXIS_Y, 21.0f);
     event.pointerCoords.back().setAxisValue(AMOTION_EVENT_AXIS_PRESSURE, 22.0f);
 
-    testing::StrictMock<MockProtoMotion> proto;
-    testing::StrictMock<MockProtoPointer> pointer1;
-    testing::StrictMock<MockProtoPointer> pointer2;
-    testing::StrictMock<MockProtoAxisValue> axisValue1;
-    testing::StrictMock<MockProtoAxisValue> axisValue2;
-    testing::StrictMock<MockProtoAxisValue> axisValue3;
-    testing::StrictMock<MockProtoAxisValue> axisValue4;
-    testing::StrictMock<MockProtoAxisValue> axisValue5;
-    testing::StrictMock<MockProtoAxisValue> axisValue6;
+    protozero::HeapBuffered<com::android::internal::pbzero::AndroidMotionEvent> message;
+    TestProtoConverter::toProtoMotionEvent(event, *message.get(), /*isRedacted=*/true);
+    com::android::internal::AndroidMotionEvent proto =
+            convertToLiteProto<com::android::internal::AndroidMotionEvent>(message);
 
-    EXPECT_CALL(proto, set_event_id(1));
-    EXPECT_CALL(proto, set_event_time_nanos(2));
-    EXPECT_CALL(proto, set_down_time_nanos(3));
-    EXPECT_CALL(proto, set_source(AINPUT_SOURCE_MOUSE));
-    EXPECT_CALL(proto, set_action(AMOTION_EVENT_ACTION_BUTTON_PRESS));
-    EXPECT_CALL(proto, set_device_id(4));
-    EXPECT_CALL(proto, set_display_id(5));
-    EXPECT_CALL(proto, set_classification(AMOTION_EVENT_CLASSIFICATION_PINCH));
-    EXPECT_CALL(proto, set_flags(ftl::Flags<MotionFlag>(MotionFlag::CANCELED).get()));
-    EXPECT_CALL(proto, set_policy_flags(7));
-    EXPECT_CALL(proto, set_button_state(8));
-    EXPECT_CALL(proto, set_action_button(9));
-
-    EXPECT_CALL(proto, add_pointer()).WillOnce(Return(&pointer1)).WillOnce(Return(&pointer2));
-
-    EXPECT_CALL(pointer1, set_pointer_id(15));
-    EXPECT_CALL(pointer1, set_tool_type(AMOTION_EVENT_TOOL_TYPE_MOUSE));
-    EXPECT_CALL(pointer1, add_axis_value())
-            .WillOnce(Return(&axisValue1))
-            .WillOnce(Return(&axisValue2))
-            .WillOnce(Return(&axisValue3));
-    EXPECT_CALL(axisValue1, set_axis(AMOTION_EVENT_AXIS_X));
-    EXPECT_CALL(axisValue2, set_axis(AMOTION_EVENT_AXIS_Y));
-    EXPECT_CALL(axisValue3, set_axis(AMOTION_EVENT_AXIS_PRESSURE));
-
-    EXPECT_CALL(pointer2, set_pointer_id(16));
-    EXPECT_CALL(pointer2, set_tool_type(AMOTION_EVENT_TOOL_TYPE_FINGER));
-    EXPECT_CALL(pointer2, add_axis_value())
-            .WillOnce(Return(&axisValue4))
-            .WillOnce(Return(&axisValue5))
-            .WillOnce(Return(&axisValue6));
-    EXPECT_CALL(axisValue4, set_axis(AMOTION_EVENT_AXIS_X));
-    EXPECT_CALL(axisValue5, set_axis(AMOTION_EVENT_AXIS_Y));
-    EXPECT_CALL(axisValue6, set_axis(AMOTION_EVENT_AXIS_PRESSURE));
+    EXPECT_EQ(proto.event_id(), 1u);
+    EXPECT_EQ(proto.event_time_nanos(), 2);
+    EXPECT_EQ(proto.down_time_nanos(), 3);
+    EXPECT_EQ(proto.source(), AINPUT_SOURCE_MOUSE);
+    EXPECT_EQ(proto.action(), AMOTION_EVENT_ACTION_BUTTON_PRESS);
+    EXPECT_EQ(proto.device_id(), 4);
+    EXPECT_EQ(proto.display_id(), 5);
+    EXPECT_EQ(proto.classification(), static_cast<int32_t>(AMOTION_EVENT_CLASSIFICATION_PINCH));
+    EXPECT_EQ(proto.flags(), ftl::Flags<MotionFlag>(MotionFlag::CANCELED).get());
+    EXPECT_EQ(proto.policy_flags(), 7u);
+    EXPECT_EQ(proto.button_state(), 8u);
+    EXPECT_EQ(proto.action_button(), 9);
 
     // Redacted fields
-    EXPECT_CALL(proto, set_meta_state(_)).Times(0);
-    EXPECT_CALL(proto, set_cursor_position_x(_)).Times(0);
-    EXPECT_CALL(proto, set_cursor_position_y(_)).Times(0);
-    EXPECT_CALL(proto, set_precision_x(_)).Times(0);
-    EXPECT_CALL(proto, set_precision_y(_)).Times(0);
-    EXPECT_CALL(axisValue1, set_value(_)).Times(0);
-    EXPECT_CALL(axisValue2, set_value(_)).Times(0);
-    EXPECT_CALL(axisValue3, set_value(_)).Times(0);
-    EXPECT_CALL(axisValue4, set_value(_)).Times(0);
-    EXPECT_CALL(axisValue5, set_value(_)).Times(0);
-    EXPECT_CALL(axisValue6, set_value(_)).Times(0);
+    EXPECT_FALSE(proto.has_meta_state());
+    EXPECT_FALSE(proto.has_cursor_position_x());
+    EXPECT_FALSE(proto.has_cursor_position_y());
+    EXPECT_FALSE(proto.has_precision_x());
+    EXPECT_FALSE(proto.has_precision_y());
 
-    TestProtoConverter::toProtoMotionEvent(event, proto, /*isRedacted=*/true);
+    ASSERT_EQ(proto.pointer_size(), 2);
+
+    const com::android::internal::AndroidMotionEvent_Pointer& pointer1 = proto.pointer(0);
+    EXPECT_EQ(pointer1.pointer_id(), 15);
+    EXPECT_EQ(pointer1.tool_type(), AMOTION_EVENT_TOOL_TYPE_MOUSE);
+    ASSERT_EQ(pointer1.axis_value_size(), 3);
+    EXPECT_THAT(pointer1.axis_value(0), IsRedactedAxisValue(AMOTION_EVENT_AXIS_X));
+    EXPECT_THAT(pointer1.axis_value(1), IsRedactedAxisValue(AMOTION_EVENT_AXIS_Y));
+    EXPECT_THAT(pointer1.axis_value(2), IsRedactedAxisValue(AMOTION_EVENT_AXIS_PRESSURE));
+
+    const com::android::internal::AndroidMotionEvent_Pointer& pointer2 = proto.pointer(1);
+    EXPECT_EQ(pointer2.pointer_id(), 16);
+    EXPECT_EQ(pointer2.tool_type(), AMOTION_EVENT_TOOL_TYPE_FINGER);
+    ASSERT_EQ(pointer2.axis_value_size(), 3);
+    EXPECT_THAT(pointer2.axis_value(0), IsRedactedAxisValue(AMOTION_EVENT_AXIS_X));
+    EXPECT_THAT(pointer2.axis_value(1), IsRedactedAxisValue(AMOTION_EVENT_AXIS_Y));
+    EXPECT_THAT(pointer2.axis_value(2), IsRedactedAxisValue(AMOTION_EVENT_AXIS_PRESSURE));
 }
 
 // Test any special handling for zero values for pointer events.
@@ -410,55 +274,44 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoMotionEvent_ZeroValues) {
     event.pointerCoords.back().setAxisValue(AMOTION_EVENT_AXIS_Y, 0.0f);
     event.pointerCoords.back().setAxisValue(AMOTION_EVENT_AXIS_PRESSURE, 0.0f);
 
-    testing::StrictMock<MockProtoMotion> proto;
-    testing::StrictMock<MockProtoPointer> pointer1;
-    testing::StrictMock<MockProtoPointer> pointer2;
-    testing::StrictMock<MockProtoAxisValue> axisValue1;
-    testing::StrictMock<MockProtoAxisValue> axisValue2;
-    testing::StrictMock<MockProtoAxisValue> axisValue3;
-    testing::StrictMock<MockProtoAxisValue> axisValue4;
+    protozero::HeapBuffered<com::android::internal::pbzero::AndroidMotionEvent> message;
+    TestProtoConverter::toProtoMotionEvent(event, *message.get(), /*isRedacted=*/false);
+    com::android::internal::AndroidMotionEvent proto =
+            convertToLiteProto<com::android::internal::AndroidMotionEvent>(message);
 
-    EXPECT_CALL(proto, set_event_id(0));
-    EXPECT_CALL(proto, set_event_time_nanos(0));
-    EXPECT_CALL(proto, set_down_time_nanos(0));
-    EXPECT_CALL(proto, set_source(AINPUT_SOURCE_MOUSE));
-    EXPECT_CALL(proto, set_action(AMOTION_EVENT_ACTION_BUTTON_PRESS));
-    EXPECT_CALL(proto, set_device_id(0));
-    EXPECT_CALL(proto, set_display_id(0));
-    EXPECT_CALL(proto, set_classification(0));
-    EXPECT_CALL(proto, set_flags(0));
-    EXPECT_CALL(proto, set_policy_flags(0));
-    EXPECT_CALL(proto, set_button_state(0));
-    EXPECT_CALL(proto, set_action_button(0));
-    EXPECT_CALL(proto, set_cursor_position_x(0.0f));
-    EXPECT_CALL(proto, set_cursor_position_y(0.0f));
-    EXPECT_CALL(proto, set_meta_state(0));
-    EXPECT_CALL(proto, set_precision_x(0.0f));
-    EXPECT_CALL(proto, set_precision_y(0.0f));
+    EXPECT_EQ(proto.event_id(), 0u);
+    EXPECT_EQ(proto.event_time_nanos(), 0);
+    EXPECT_EQ(proto.down_time_nanos(), 0);
+    EXPECT_EQ(proto.source(), AINPUT_SOURCE_MOUSE);
+    EXPECT_EQ(proto.action(), AMOTION_EVENT_ACTION_BUTTON_PRESS);
+    EXPECT_EQ(proto.device_id(), 0);
+    EXPECT_EQ(proto.display_id(), 0);
+    EXPECT_EQ(proto.classification(), 0);
+    EXPECT_EQ(proto.flags(), 0u);
+    EXPECT_EQ(proto.policy_flags(), 0u);
+    EXPECT_EQ(proto.button_state(), 0u);
+    EXPECT_EQ(proto.action_button(), 0);
+    EXPECT_EQ(proto.cursor_position_x(), 0.0f);
+    EXPECT_EQ(proto.cursor_position_y(), 0.0f);
+    EXPECT_EQ(proto.meta_state(), 0u);
+    EXPECT_EQ(proto.precision_x(), 0.0f);
+    EXPECT_EQ(proto.precision_y(), 0.0f);
 
-    EXPECT_CALL(proto, add_pointer()).WillOnce(Return(&pointer1)).WillOnce(Return(&pointer2));
+    ASSERT_EQ(proto.pointer_size(), 2);
 
-    EXPECT_CALL(pointer1, set_pointer_id(0));
-    EXPECT_CALL(pointer1, set_tool_type(AMOTION_EVENT_TOOL_TYPE_MOUSE));
-    EXPECT_CALL(pointer1, add_axis_value())
-            .WillOnce(Return(&axisValue1))
-            .WillOnce(Return(&axisValue2));
-    EXPECT_CALL(axisValue1, set_axis(AMOTION_EVENT_AXIS_X));
-    EXPECT_CALL(axisValue1, set_value(0.0f));
-    EXPECT_CALL(axisValue2, set_axis(AMOTION_EVENT_AXIS_Y));
-    EXPECT_CALL(axisValue2, set_value(1.0f));
+    const com::android::internal::AndroidMotionEvent_Pointer& pointer1 = proto.pointer(0);
+    EXPECT_EQ(pointer1.pointer_id(), 0);
+    EXPECT_EQ(pointer1.tool_type(), AMOTION_EVENT_TOOL_TYPE_MOUSE);
+    ASSERT_EQ(pointer1.axis_value_size(), 2);
+    EXPECT_THAT(pointer1.axis_value(0), IsAxisValue(AMOTION_EVENT_AXIS_X, 0.0f));
+    EXPECT_THAT(pointer1.axis_value(1), IsAxisValue(AMOTION_EVENT_AXIS_Y, 1.0f));
 
-    EXPECT_CALL(pointer2, set_pointer_id(1));
-    EXPECT_CALL(pointer2, set_tool_type(AMOTION_EVENT_TOOL_TYPE_FINGER));
-    EXPECT_CALL(pointer2, add_axis_value())
-            .WillOnce(Return(&axisValue3))
-            .WillOnce(Return(&axisValue4));
-    EXPECT_CALL(axisValue3, set_axis(AMOTION_EVENT_AXIS_X));
-    EXPECT_CALL(axisValue3, set_value(0.0f));
-    EXPECT_CALL(axisValue4, set_axis(AMOTION_EVENT_AXIS_Y));
-    EXPECT_CALL(axisValue4, set_value(0.0f));
-
-    TestProtoConverter::toProtoMotionEvent(event, proto, /*isRedacted=*/false);
+    const com::android::internal::AndroidMotionEvent_Pointer& pointer2 = proto.pointer(1);
+    EXPECT_EQ(pointer2.pointer_id(), 1);
+    EXPECT_EQ(pointer2.tool_type(), AMOTION_EVENT_TOOL_TYPE_FINGER);
+    ASSERT_EQ(pointer2.axis_value_size(), 2);
+    EXPECT_THAT(pointer2.axis_value(0), IsAxisValue(AMOTION_EVENT_AXIS_X, 0.0f));
+    EXPECT_THAT(pointer2.axis_value(1), IsAxisValue(AMOTION_EVENT_AXIS_Y, 0.0f));
 }
 
 TEST(AndroidInputEventProtoConverterTest, ToProtoKeyEvent) {
@@ -477,23 +330,24 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoKeyEvent) {
     event.scanCode = 10;
     event.metaState = 11;
 
-    testing::StrictMock<MockProtoKey> proto;
+    protozero::HeapBuffered<com::android::internal::pbzero::AndroidKeyEvent> message;
+    TestProtoConverter::toProtoKeyEvent(event, *message.get(), /*isRedacted=*/false);
+    com::android::internal::AndroidKeyEvent proto =
+            convertToLiteProto<com::android::internal::AndroidKeyEvent>(message);
 
-    EXPECT_CALL(proto, set_event_id(1));
-    EXPECT_CALL(proto, set_event_time_nanos(2));
-    EXPECT_CALL(proto, set_down_time_nanos(3));
-    EXPECT_CALL(proto, set_source(AINPUT_SOURCE_KEYBOARD));
-    EXPECT_CALL(proto, set_action(AKEY_EVENT_ACTION_DOWN));
-    EXPECT_CALL(proto, set_device_id(4));
-    EXPECT_CALL(proto, set_display_id(5));
-    EXPECT_CALL(proto, set_repeat_count(6));
-    EXPECT_CALL(proto, set_flags(7));
-    EXPECT_CALL(proto, set_policy_flags(8));
-    EXPECT_CALL(proto, set_key_code(9));
-    EXPECT_CALL(proto, set_scan_code(10));
-    EXPECT_CALL(proto, set_meta_state(11));
-
-    TestProtoConverter::toProtoKeyEvent(event, proto, /*isRedacted=*/false);
+    EXPECT_EQ(proto.event_id(), 1u);
+    EXPECT_EQ(proto.event_time_nanos(), 2);
+    EXPECT_EQ(proto.down_time_nanos(), 3);
+    EXPECT_EQ(proto.source(), AINPUT_SOURCE_KEYBOARD);
+    EXPECT_EQ(proto.action(), AKEY_EVENT_ACTION_DOWN);
+    EXPECT_EQ(proto.device_id(), 4);
+    EXPECT_EQ(proto.display_id(), 5);
+    EXPECT_EQ(proto.repeat_count(), 6);
+    EXPECT_EQ(proto.flags(), 7u);
+    EXPECT_EQ(proto.policy_flags(), 8u);
+    EXPECT_EQ(proto.key_code(), 9);
+    EXPECT_EQ(proto.scan_code(), 10u);
+    EXPECT_EQ(proto.meta_state(), 11u);
 }
 
 TEST(AndroidInputEventProtoConverterTest, ToProtoKeyEvent_Redacted) {
@@ -512,25 +366,26 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoKeyEvent_Redacted) {
     event.scanCode = 10;
     event.metaState = 11;
 
-    testing::StrictMock<MockProtoKey> proto;
+    protozero::HeapBuffered<com::android::internal::pbzero::AndroidKeyEvent> message;
+    TestProtoConverter::toProtoKeyEvent(event, *message.get(), /*isRedacted=*/true);
+    com::android::internal::AndroidKeyEvent proto =
+            convertToLiteProto<com::android::internal::AndroidKeyEvent>(message);
 
-    EXPECT_CALL(proto, set_event_id(1));
-    EXPECT_CALL(proto, set_event_time_nanos(2));
-    EXPECT_CALL(proto, set_down_time_nanos(3));
-    EXPECT_CALL(proto, set_source(AINPUT_SOURCE_KEYBOARD));
-    EXPECT_CALL(proto, set_action(AKEY_EVENT_ACTION_DOWN));
-    EXPECT_CALL(proto, set_device_id(4));
-    EXPECT_CALL(proto, set_display_id(5));
-    EXPECT_CALL(proto, set_repeat_count(6));
-    EXPECT_CALL(proto, set_flags(7));
-    EXPECT_CALL(proto, set_policy_flags(8));
+    EXPECT_EQ(proto.event_id(), 1u);
+    EXPECT_EQ(proto.event_time_nanos(), 2);
+    EXPECT_EQ(proto.down_time_nanos(), 3);
+    EXPECT_EQ(proto.source(), AINPUT_SOURCE_KEYBOARD);
+    EXPECT_EQ(proto.action(), AKEY_EVENT_ACTION_DOWN);
+    EXPECT_EQ(proto.device_id(), 4);
+    EXPECT_EQ(proto.display_id(), 5);
+    EXPECT_EQ(proto.repeat_count(), 6);
+    EXPECT_EQ(proto.flags(), 7u);
+    EXPECT_EQ(proto.policy_flags(), 8u);
 
     // Redacted fields
-    EXPECT_CALL(proto, set_key_code(_)).Times(0);
-    EXPECT_CALL(proto, set_scan_code(_)).Times(0);
-    EXPECT_CALL(proto, set_meta_state(_)).Times(0);
-
-    TestProtoConverter::toProtoKeyEvent(event, proto, /*isRedacted=*/true);
+    EXPECT_FALSE(proto.has_key_code());
+    EXPECT_FALSE(proto.has_scan_code());
+    EXPECT_FALSE(proto.has_meta_state());
 }
 
 TEST(AndroidInputEventProtoConverterTest, ToProtoWindowDispatchEvent_Motion_IdentityTransform) {
@@ -552,23 +407,26 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoWindowDispatchEvent_Motion_Iden
     args.rawTransform = ui::Transform{};
     args.transform = ui::Transform{};
 
-    testing::StrictMock<MockProtoDispatch> proto;
-    testing::StrictMock<MockProtoDispatchPointer> pointer;
+    protozero::HeapBuffered<com::android::internal::pbzero::AndroidWindowInputDispatchEvent>
+            message;
+    TestProtoConverter::toProtoWindowDispatchEvent(args, *message.get(), /*isRedacted=*/false);
+    com::android::internal::AndroidWindowInputDispatchEvent proto =
+            convertToLiteProto<com::android::internal::AndroidWindowInputDispatchEvent>(message);
 
-    EXPECT_CALL(proto, set_event_id(0));
-    EXPECT_CALL(proto, set_vsync_id(1));
-    EXPECT_CALL(proto, set_window_id(2));
-    EXPECT_CALL(proto, set_resolved_flags(resolvedFlags.get()));
-    EXPECT_CALL(proto, add_dispatched_pointer()).WillOnce(Return(&pointer));
-    EXPECT_CALL(pointer, set_pointer_id(4));
+    EXPECT_EQ(proto.event_id(), 0u);
+    EXPECT_EQ(proto.vsync_id(), 1);
+    EXPECT_EQ(proto.window_id(), 2);
+    EXPECT_EQ(proto.resolved_flags(), resolvedFlags.get());
 
+    ASSERT_EQ(proto.dispatched_pointer_size(), 1);
+    const com::android::internal::AndroidWindowInputDispatchEvent_DispatchedPointer& pointer =
+            proto.dispatched_pointer(0);
+    EXPECT_EQ(pointer.pointer_id(), 4);
     // Since we are using identity transforms, the axis values will be identical to those in the
     // traced event, so they should not be traced here.
-    EXPECT_CALL(pointer, add_axis_value_in_window()).Times(0);
-    EXPECT_CALL(pointer, set_x_in_display(_)).Times(0);
-    EXPECT_CALL(pointer, set_y_in_display(_)).Times(0);
-
-    TestProtoConverter::toProtoWindowDispatchEvent(args, proto, /*isRedacted=*/false);
+    EXPECT_FALSE(pointer.has_x_in_display());
+    EXPECT_FALSE(pointer.has_y_in_display());
+    EXPECT_EQ(pointer.axis_value_in_window_size(), 0);
 }
 
 TEST(AndroidInputEventProtoConverterTest, ToProtoWindowDispatchEvent_Motion_CustomTransform) {
@@ -590,26 +448,26 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoWindowDispatchEvent_Motion_Cust
     args.rawTransform.set(2, 0, 0, 0.5);
     args.transform.set(1.0, 0, 0, 0.5);
 
-    testing::StrictMock<MockProtoDispatch> proto;
-    testing::StrictMock<MockProtoDispatchPointer> pointer;
-    testing::StrictMock<MockProtoAxisValue> axisValue1;
+    protozero::HeapBuffered<com::android::internal::pbzero::AndroidWindowInputDispatchEvent>
+            message;
+    TestProtoConverter::toProtoWindowDispatchEvent(args, *message.get(), /*isRedacted=*/false);
+    com::android::internal::AndroidWindowInputDispatchEvent proto =
+            convertToLiteProto<com::android::internal::AndroidWindowInputDispatchEvent>(message);
 
-    EXPECT_CALL(proto, set_event_id(0));
-    EXPECT_CALL(proto, set_vsync_id(1));
-    EXPECT_CALL(proto, set_window_id(2));
-    EXPECT_CALL(proto, set_resolved_flags(resolvedFlags.get()));
-    EXPECT_CALL(proto, add_dispatched_pointer()).WillOnce(Return(&pointer));
-    EXPECT_CALL(pointer, set_pointer_id(4));
+    EXPECT_EQ(proto.event_id(), 0u);
+    EXPECT_EQ(proto.vsync_id(), 1);
+    EXPECT_EQ(proto.window_id(), 2);
+    EXPECT_EQ(proto.resolved_flags(), resolvedFlags.get());
 
+    ASSERT_EQ(proto.dispatched_pointer_size(), 1);
+    const com::android::internal::AndroidWindowInputDispatchEvent_DispatchedPointer& pointer =
+            proto.dispatched_pointer(0);
+    EXPECT_EQ(pointer.pointer_id(), 4);
     // Only the transformed axis-values that differ from the traced event will be traced.
-    EXPECT_CALL(pointer, add_axis_value_in_window()).WillOnce(Return(&axisValue1));
-    EXPECT_CALL(pointer, set_x_in_display(16.0f)); // MotionEvent::getRawX
-    EXPECT_CALL(pointer, set_y_in_display(3.0f));  // MotionEvent::getRawY
-
-    EXPECT_CALL(axisValue1, set_axis(AMOTION_EVENT_AXIS_Y));
-    EXPECT_CALL(axisValue1, set_value(3.0f));
-
-    TestProtoConverter::toProtoWindowDispatchEvent(args, proto, /*isRedacted=*/false);
+    EXPECT_EQ(pointer.x_in_display(), 16.0f); // MotionEvent::getRawX
+    EXPECT_EQ(pointer.y_in_display(), 3.0f);  // MotionEvent::getRawY
+    ASSERT_EQ(pointer.axis_value_in_window_size(), 1);
+    EXPECT_THAT(pointer.axis_value_in_window(0), IsAxisValue(AMOTION_EVENT_AXIS_Y, 3.0f));
 }
 
 TEST(AndroidInputEventProtoConverterTest, ToProtoWindowDispatchEvent_Motion_Redacted) {
@@ -631,17 +489,18 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoWindowDispatchEvent_Motion_Reda
     args.rawTransform = ui::Transform{};
     args.transform = ui::Transform{};
 
-    testing::StrictMock<MockProtoDispatch> proto;
+    protozero::HeapBuffered<com::android::internal::pbzero::AndroidWindowInputDispatchEvent>
+            message;
+    TestProtoConverter::toProtoWindowDispatchEvent(args, *message.get(), /*isRedacted=*/true);
+    com::android::internal::AndroidWindowInputDispatchEvent proto =
+            convertToLiteProto<com::android::internal::AndroidWindowInputDispatchEvent>(message);
 
-    EXPECT_CALL(proto, set_event_id(0));
-    EXPECT_CALL(proto, set_vsync_id(1));
-    EXPECT_CALL(proto, set_window_id(2));
-    EXPECT_CALL(proto, set_resolved_flags(resolvedFlags.get()));
-
+    EXPECT_EQ(proto.event_id(), 0u);
+    EXPECT_EQ(proto.vsync_id(), 1);
+    EXPECT_EQ(proto.window_id(), 2);
+    EXPECT_EQ(proto.resolved_flags(), resolvedFlags.get());
     // Redacted fields
-    EXPECT_CALL(proto, add_dispatched_pointer()).Times(0);
-
-    TestProtoConverter::toProtoWindowDispatchEvent(args, proto, /*isRedacted=*/true);
+    EXPECT_EQ(proto.dispatched_pointer_size(), 0);
 }
 
 TEST(AndroidInputEventProtoConverterTest, ToProtoWindowDispatchEvent_Key) {
@@ -655,28 +514,25 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoWindowDispatchEvent_Key) {
     args.rawTransform = ui::Transform{};
     args.transform = ui::Transform{};
 
-    testing::StrictMock<MockProtoDispatch> proto;
+    protozero::HeapBuffered<com::android::internal::pbzero::AndroidWindowInputDispatchEvent>
+            message;
+    TestProtoConverter::toProtoWindowDispatchEvent(args, *message.get(), /*isRedacted=*/true);
+    com::android::internal::AndroidWindowInputDispatchEvent proto =
+            convertToLiteProto<com::android::internal::AndroidWindowInputDispatchEvent>(message);
 
-    EXPECT_CALL(proto, set_event_id(0));
-    EXPECT_CALL(proto, set_vsync_id(1));
-    EXPECT_CALL(proto, set_window_id(2));
-    EXPECT_CALL(proto,
-                set_resolved_flags(ftl::Flags<MotionFlag>(MotionFlag::WINDOW_IS_OBSCURED).get()));
-
-    TestProtoConverter::toProtoWindowDispatchEvent(args, proto, /*isRedacted=*/true);
+    EXPECT_EQ(proto.event_id(), 0u);
+    EXPECT_EQ(proto.vsync_id(), 1);
+    EXPECT_EQ(proto.window_id(), 2);
+    EXPECT_EQ(proto.resolved_flags(), ftl::Flags<MotionFlag>(MotionFlag::WINDOW_IS_OBSCURED).get());
 }
 
-namespace {
-
-void checkBitmask(const uint8_t* data, size_t size, const std::vector<uint32_t>& expected) {
-    ASSERT_EQ(size, expected.size() * sizeof(uint32_t));
-    const uint8_t* expectedData = reinterpret_cast<const uint8_t*>(expected.data());
-    for (size_t i = 0; i < size; i++) {
-        ASSERT_EQ(data[i], expectedData[i]) << "at index " << i;
+void checkBitmask(const std::string& bitmask, const std::vector<uint32_t>& expected) {
+    ASSERT_EQ(bitmask.size(), expected.size() * sizeof(uint32_t));
+    const char* expectedData = reinterpret_cast<const char*>(expected.data());
+    for (size_t i = 0; i < bitmask.size(); i++) {
+        ASSERT_EQ(bitmask[i], expectedData[i]) << " at index " << i;
     }
 }
-
-} // namespace
 
 TEST(AndroidInputEventProtoConverterTest, ToProtoEvdevDeviceAdditionEvent) {
     input_trace::TracedEvdevDevice device{};
@@ -703,78 +559,63 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoEvdevDeviceAdditionEvent) {
     device.axisStates[EV_KEY][KEY_Y] = 0;
     device.absMtStates[ABS_MT_POSITION_X] = {15, 0, 0, 0};
 
-    testing::StrictMock<MockProtoEvdev> proto;
-    testing::StrictMock<MockProtoEvdevAddition> addEvent;
-    testing::StrictMock<MockProtoEvdevDevice> evdevDevice;
-    testing::StrictMock<MockProtoEvdevDeviceIdentifier> identifier;
-    testing::StrictMock<MockProtoEvdevDeviceEventTypeBitmaskEntry> eventTypeBitmaskEntry;
-    testing::StrictMock<MockProtoMapEntry<MockProtoEvdevDeviceAbsInfo>> absInfoEntry;
-    testing::StrictMock<MockProtoEvdevDeviceAbsInfo> absInfo;
-    testing::StrictMock<MockProtoMapEntry<MockProtoEvdevDeviceAxisMap>> axisStatesEntry;
-    testing::StrictMock<MockProtoEvdevDeviceAxisMap> axisMap;
-    testing::StrictMock<MockProtoIntMapEntry> axisMapEntry;
-    testing::StrictMock<MockProtoMapEntry<MockProtoEvdevDeviceSlotValuesMap>> absMtStatesEntry;
-    testing::StrictMock<MockProtoEvdevDeviceSlotValuesMap> slotValuesMap;
-    testing::StrictMock<MockProtoIntMapEntry> slotValuesEntry;
+    protozero::HeapBuffered<com::android::internal::pbzero::EvdevEvent> message;
+    TestProtoConverter::toProtoEvdevDeviceAdditionEvent(device, *message.get());
+    com::android::internal::EvdevEvent proto =
+            convertToLiteProto<com::android::internal::EvdevEvent>(message);
 
-    EXPECT_CALL(proto, set_device_id(1));
-    EXPECT_CALL(proto, set_add_event()).WillOnce(Return(&addEvent));
-    EXPECT_CALL(addEvent, set_device()).WillOnce(Return(&evdevDevice));
+    EXPECT_EQ(proto.device_id(), 1u);
+    ASSERT_TRUE(proto.has_add_event());
+    const auto& addEvent = proto.add_event();
+    ASSERT_TRUE(addEvent.has_device());
+    const com::android::internal::EvdevDevice& evdevDevice = addEvent.device();
 
-    EXPECT_CALL(evdevDevice, set_device_num(2));
-    EXPECT_CALL(evdevDevice, set_name("test name"));
-    EXPECT_CALL(evdevDevice, set_phys("test location"));
-    EXPECT_CALL(evdevDevice, set_uniq("test unique id"));
-    EXPECT_CALL(evdevDevice, set_id()).WillOnce(Return(&identifier));
-    EXPECT_CALL(identifier, set_bustype(3));
-    EXPECT_CALL(identifier, set_vendor(4));
-    EXPECT_CALL(identifier, set_product(5));
-    EXPECT_CALL(identifier, set_version(6));
+    EXPECT_EQ(evdevDevice.device_num(), 2u);
+    EXPECT_EQ(evdevDevice.name(), "test name");
+    EXPECT_EQ(evdevDevice.phys(), "test location");
+    EXPECT_EQ(evdevDevice.uniq(), "test unique id");
+    ASSERT_TRUE(evdevDevice.has_id());
+    const com::android::internal::EvdevDevice_Identifier& id = evdevDevice.id();
+    EXPECT_EQ(id.bustype(), 3u);
+    EXPECT_EQ(id.vendor(), 4u);
+    EXPECT_EQ(id.product(), 5u);
+    EXPECT_EQ(id.version(), 6u);
 
-    EXPECT_CALL(evdevDevice,
-                set_ev_bitmask(testing::NotNull(), device.evBitmask.size() * sizeof(uint32_t)))
-            .WillOnce([&](const uint8_t* data, size_t size) {
-                checkBitmask(data, size, device.evBitmask);
-            });
-    EXPECT_CALL(evdevDevice,
-                set_prop_bitmask(testing::NotNull(), device.propBitmask.size() * sizeof(uint32_t)))
-            .WillOnce([&](const uint8_t* data, size_t size) {
-                checkBitmask(data, size, device.propBitmask);
-            });
+    ASSERT_TRUE(evdevDevice.has_ev_bitmask());
+    checkBitmask(evdevDevice.ev_bitmask(), device.evBitmask);
 
-    EXPECT_CALL(evdevDevice, add_event_type_bitmasks()).WillOnce(Return(&eventTypeBitmaskEntry));
-    EXPECT_CALL(eventTypeBitmaskEntry, set_key(EV_KEY));
-    EXPECT_CALL(eventTypeBitmaskEntry,
-                set_value(testing::NotNull(),
-                          device.eventTypeBitmasks[EV_KEY].size() * sizeof(uint32_t)))
-            .WillOnce([&](const uint8_t* data, size_t size) {
-                checkBitmask(data, size, device.eventTypeBitmasks[EV_KEY]);
-            });
+    ASSERT_TRUE(evdevDevice.has_prop_bitmask());
+    checkBitmask(evdevDevice.prop_bitmask(), device.propBitmask);
 
-    EXPECT_CALL(evdevDevice, add_absolute_axis_infos()).WillOnce(Return(&absInfoEntry));
-    EXPECT_CALL(absInfoEntry, set_key(ABS_MT_POSITION_X));
-    EXPECT_CALL(absInfoEntry, set_value()).WillOnce(Return(&absInfo));
-    EXPECT_CALL(absInfo, set_minimum(10));
-    EXPECT_CALL(absInfo, set_maximum(11));
-    EXPECT_CALL(absInfo, set_flat(12));
-    EXPECT_CALL(absInfo, set_fuzz(13));
-    EXPECT_CALL(absInfo, set_resolution(14));
+    ASSERT_EQ(evdevDevice.event_type_bitmasks().size(), 1u);
+    google::protobuf::Map<uint32_t, std::string>::const_iterator keyBitmaskIt =
+            evdevDevice.event_type_bitmasks().find(EV_KEY);
+    ASSERT_NE(keyBitmaskIt, evdevDevice.event_type_bitmasks().end());
+    checkBitmask(keyBitmaskIt->second, device.eventTypeBitmasks.at(EV_KEY));
 
-    EXPECT_CALL(evdevDevice, add_axis_states()).WillOnce(Return(&axisStatesEntry));
-    EXPECT_CALL(axisStatesEntry, set_key(EV_KEY));
-    EXPECT_CALL(axisStatesEntry, set_value()).WillOnce(Return(&axisMap));
-    EXPECT_CALL(axisMap, add_axis_states()).WillOnce(Return(&axisMapEntry));
-    EXPECT_CALL(axisMapEntry, set_key(KEY_X));
-    EXPECT_CALL(axisMapEntry, set_value(1));
+    ASSERT_EQ(evdevDevice.absolute_axis_infos().size(), 1u);
+    google::protobuf::Map<uint32_t, com::android::internal::EvdevDevice_AbsInfo>::const_iterator
+            absInfoIt = evdevDevice.absolute_axis_infos().find(ABS_MT_POSITION_X);
+    ASSERT_NE(absInfoIt, evdevDevice.absolute_axis_infos().end());
+    const com::android::internal::EvdevDevice_AbsInfo& absInfo = absInfoIt->second;
+    EXPECT_EQ(absInfo.minimum(), 10);
+    EXPECT_EQ(absInfo.maximum(), 11);
+    EXPECT_EQ(absInfo.flat(), 12);
+    EXPECT_EQ(absInfo.fuzz(), 13);
+    EXPECT_EQ(absInfo.resolution(), 14);
 
-    EXPECT_CALL(evdevDevice, add_abs_mt_states()).WillOnce(Return(&absMtStatesEntry));
-    EXPECT_CALL(absMtStatesEntry, set_key(ABS_MT_POSITION_X));
-    EXPECT_CALL(absMtStatesEntry, set_value()).WillOnce(Return(&slotValuesMap));
-    EXPECT_CALL(slotValuesMap, add_slot_values()).WillOnce(Return(&slotValuesEntry));
-    EXPECT_CALL(slotValuesEntry, set_key(0));
-    EXPECT_CALL(slotValuesEntry, set_value(15));
+    ASSERT_EQ(evdevDevice.axis_states().size(), 1u);
+    google::protobuf::Map<uint32_t, com::android::internal::EvdevDevice_AxisMap>::const_iterator
+            axisMapIt = evdevDevice.axis_states().find(EV_KEY);
+    ASSERT_NE(axisMapIt, evdevDevice.axis_states().end());
+    ASSERT_THAT(axisMapIt->second.axis_states(), ElementsAre(Pair(KEY_X, 1)));
 
-    TestProtoConverter::toProtoEvdevDeviceAdditionEvent(device, proto);
+    ASSERT_EQ(evdevDevice.abs_mt_states().size(), 1u);
+    google::protobuf::Map<uint32_t,
+                          com::android::internal::EvdevDevice_SlotValuesMap>::const_iterator
+            slotValuesMapIt = evdevDevice.abs_mt_states().find(ABS_MT_POSITION_X);
+    ASSERT_NE(slotValuesMapIt, evdevDevice.abs_mt_states().end());
+    ASSERT_THAT(slotValuesMapIt->second.slot_values(), ElementsAre(Pair(0u, 15)));
 }
 
 } // namespace

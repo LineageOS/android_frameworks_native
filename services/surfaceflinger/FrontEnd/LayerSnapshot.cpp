@@ -25,7 +25,7 @@
 
 #include "Layer.h"
 #include "LayerSnapshot.h"
-#include "Tracking/DirtyTracker.h"
+#include "Tracking/DirtyScope.h"
 
 namespace android::surfaceflinger::frontend {
 
@@ -787,7 +787,7 @@ void LayerSnapshot::writeToPatch(com::android::internal::pbzero::LayersPatchProt
     auto* msg = root->add_layers();
     msg->set_id(static_cast<int32_t>(uniqueSequence));
 
-    if (dirtyMask.test(static_cast<size_t>(TrackedField::Sequence))) {
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::kSequence))) {
         msg->set_original_id(static_cast<uint32_t>(sequence));
     }
 }

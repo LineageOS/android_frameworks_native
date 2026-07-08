@@ -119,6 +119,40 @@ fn print_device_description(
         ids.bus_type, ids.vendor, ids.product, ids.version,
     )?;
 
+    /// Returns a list of the indexes of the set bits in the given bitmap.
+    fn bitmap_to_vec(bitmap: &[u8]) -> Vec<u16> {
+        let mut vec = Vec::new();
+        for (i, byte_ref) in bitmap.iter().enumerate() {
+            let mut byte = *byte_ref;
+            for j in 0..8 {
+                if byte & 1 == 1 {
+                    vec.push((i * 8 + j) as u16);
+                }
+                byte >>= 1;
+            }
+        }
+        vec
+    }
+
+    fn print_labelled_list<F>(
+        output: &mut impl Write,
+        int_list: &[u16],
+        label_fn: F,
+    ) -> Result<(), io::Error>
+    where
+        F: Fn(u16) -> Option<&'static str>,
+    {
+        if int_list.is_empty() {
+            writeln!(output, " none")?;
+        } else {
+            writeln!(output)?;
+            for int in int_list {
+                writeln!(output, "#     {} ({})", int, label_fn(*int).unwrap_or("unknown"))?;
+            }
+        }
+        Ok(())
+    }
+
     fn print_in_8_byte_chunks(
         output: &mut impl Write,
         prefix: &str,
@@ -142,19 +176,29 @@ fn print_device_description(
         Ok(())
     }
 
-    let props = device.properties_bitmap()?;
-    print_in_8_byte_chunks(output, "P:", &props)?;
+    let prop_bits = device.properties_bitmap()?;
+    let props = bitmap_to_vec(&prop_bits);
+    write!(output, "# Properties:")?;
+    print_labelled_list(output, &props, evdev::prop_str)?;
+    print_in_8_byte_chunks(output, "P:", &prop_bits)?;
 
     // The SYN event type can't be queried through the EVIOCGBIT ioctl, so just hard-code it to
     // SYN_REPORT, SYN_CONFIG, and SYN_DROPPED.
     writeln!(output, "B: 00 0b 00 00 00 00 00 00 00")?;
+    writeln!(output, "## Supported axes ##")?;
     for event_type in evdev::EVENT_TYPES_WITH_BITMAPS {
         let bits = device.bitmap_for_event_type(event_type)?;
+        let axes = bitmap_to_vec(&bits);
+        write!(output, "# {}:", evdev::type_str(event_type).unwrap())?;
+        print_labelled_list(output, &axes, |axis| evdev::code_str(event_type, axis))?;
         print_in_8_byte_chunks(output, format!("B: {:02x}", event_type as u16).as_str(), &bits)?;
     }
 
-    for axis in device.supported_axes_of_type(evdev::EventType::ABS)? {
+    writeln!(output, "## Absolute axis information ##")?;
+    for axis in bitmap_to_vec(&device.bitmap_for_event_type(evdev::EventType::ABS)?) {
+        let name = evdev::code_str(evdev::EventType::ABS, axis).unwrap_or("(unknown)");
         let info = device.absolute_axis_info(axis)?;
+        writeln!(output, "# {name}: {info}")?;
         writeln!(
             output,
             "A: {axis:02x} {} {} {} {} {}",
@@ -206,6 +250,8 @@ fn print_events(
         )?;
         Ok(())
     }
+
+    writeln!(output, "## Events ##")?;
     let event = device.read_event()?;
     let start_time = match timestamp_base {
         // Due to a bug in the C implementation of evemu-play [0] that has since become part of the

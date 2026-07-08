@@ -34,8 +34,6 @@ using EffectQueue = android::AidlMessageQueue<VibrationEffectContent, fmq::Synch
 using ReplyQueue = android::AidlMessageQueue<HapticGeneratorReply, fmq::SynchronizedReadWrite>;
 using PcmQueue = android::AidlMessageQueue<int8_t, fmq::SynchronizedReadWrite>;
 
-static constexpr size_t kDrainBufferSize = 256;
-
 // Helper to send a command and block until a reply is received
 static status_t sendCommandAndReceiveReply(VibratorQueues& queues,
                                            const HapticGeneratorCommand& command,
@@ -74,11 +72,9 @@ status_t HapticGeneratorStream::start(VibratorQueues& queues) {
     }
 
     // Clear the pcm queue of any stale data from a previous stream
-    if (queues.pcm->availableToRead() > 0) {
-        int8_t drainBuffer[kDrainBufferSize];
-        while (queues.pcm->read(drainBuffer, kDrainBufferSize)) {
-            // Discard data.
-        }
+    size_t available = queues.pcm->availableToRead();
+    if (available > 0) {
+        queues.pcm->commitRead(available);
         ALOGD("Drained leftover PCM data for vibrator %d", mVibratorId);
     }
 

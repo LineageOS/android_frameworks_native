@@ -53,29 +53,25 @@ struct ArrayTraits {
     }
   }
 
-  // TODO: Make constexpr in C++20.
   template <typename... Args>
-  static reference replace_at(const_iterator it, Args&&... args) {
+  static constexpr reference replace_at(const_iterator it, Args&&... args) {
     value_type element{std::forward<Args>(args)...};
     return replace_at(it, std::move(element));
   }
 
-  // TODO: Make constexpr in C++20.
-  static reference replace_at(const_iterator it, value_type&& value) {
+  static constexpr reference replace_at(const_iterator it, value_type&& value) {
     std::destroy_at(it);
     // This is only safe because exceptions are disabled.
     return *construct_at(it, std::move(value));
   }
 
-  // TODO: Make constexpr in C++20.
-  static void in_place_swap(reference a, reference b) {
+  static constexpr void in_place_swap(reference a, reference b) {
     value_type c{std::move(a)};
     replace_at(&a, std::move(b));
     replace_at(&b, std::move(c));
   }
 
-  // TODO: Make constexpr in C++20.
-  static void in_place_swap_ranges(iterator first1, iterator last1, iterator first2) {
+  static constexpr void in_place_swap_ranges(iterator first1, iterator last1, iterator first2) {
     while (first1 != last1) {
       in_place_swap(*first1++, *first2++);
     }
