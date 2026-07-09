@@ -699,19 +699,19 @@ bool IPCThreadState::flushIfNeeded(status_t* outRes) {
 
 void IPCThreadState::blockUntilThreadAvailable()
 {
-    std::unique_lock lock_guard_(mProcess->mOnThreadAvailableLock);
-    mProcess->mOnThreadAvailableWaiting++;
-    mProcess->mOnThreadAvailableCondVar.wait(lock_guard_, [&] {
-        size_t max = mProcess->mMaxThreads;
-        size_t cur = mProcess->mExecutingThreadsCount;
-        if (cur < max) {
-            return true;
-        }
-        ALOGW("Waiting for thread to be free. mExecutingThreadsCount=%zu mMaxThreads=%zu\n", cur,
-              max);
-        return false;
-    });
-    mProcess->mOnThreadAvailableWaiting--;
+    mProcess->mOnThreadAvailableWaiting.fetch_add(1, std::memory_order_seq_cst);
+    size_t maxThreads = mProcess->mMaxThreads.load(std::memory_order_relaxed);
+    size_t executingThreads = mProcess->mExecutingThreadsCount.load(std::memory_order_seq_cst);
+    if (executingThreads >= maxThreads) {
+        ALOGW("Waiting for thread to be free. mExecutingThreadsCount=%zu mMaxThreads=%zu\n",
+              executingThreads, maxThreads);
+        do {
+            mProcess->mExecutingThreadsCount.wait(executingThreads, std::memory_order_acquire);
+            executingThreads = mProcess->mExecutingThreadsCount.load(std::memory_order_seq_cst);
+            maxThreads = mProcess->mMaxThreads.load(std::memory_order_relaxed);
+        } while (executingThreads >= maxThreads);
+    }
+    mProcess->mOnThreadAvailableWaiting.fetch_sub(1, std::memory_order_relaxed);
 }
 
 status_t IPCThreadState::getAndExecuteCommand()
@@ -753,9 +753,8 @@ status_t IPCThreadState::getAndExecuteCommand()
 
         // Cond broadcast can be expensive, so don't send it every time a binder
         // call is processed. b/168806193
-        if (mProcess->mOnThreadAvailableWaiting > 0) {
-            std::lock_guard lock_guard_(mProcess->mOnThreadAvailableLock);
-            mProcess->mOnThreadAvailableCondVar.notify_all();
+        if (mProcess->mOnThreadAvailableWaiting.load(std::memory_order_seq_cst) > 0) {
+            mProcess->mExecutingThreadsCount.notify_all();
         }
     }
 
