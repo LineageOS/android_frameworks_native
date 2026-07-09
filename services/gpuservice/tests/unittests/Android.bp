@@ -51,6 +51,22 @@ genrule {
     out: ["gpuservice_unittest_feature_config_vk.binarypb"],
 }
 
+filegroup {
+    name: "gpuservice_unittest_feature_config_vendor_vk_prototext",
+    srcs: [
+        "data/feature_config_test_vendor.txtpb",
+    ],
+}
+
+genrule {
+    name: "gpuservice_unittest_feature_config_vendor_vk_binarypb",
+    defaults: ["gpuservice_unittest_feature_config_pb_defaults"],
+    srcs: [
+        ":gpuservice_unittest_feature_config_vendor_vk_prototext",
+    ],
+    out: ["gpuservice_unittest_feature_config_vendor_vk.binarypb"],
+}
+
 cc_test {
     name: "gpuservice_unittest",
     test_suites: ["device-tests"],
@@ -73,6 +89,7 @@ cc_test {
         "libgraphicsenv",
         "liblog",
         "libprotobuf-cpp-lite",
+        "graphicsenv_flags_c_lib",
         "libprotoutil",
         "libstatslog_gpustats",
         "libstatspull",
@@ -86,6 +103,7 @@ cc_test {
     ],
     data: [
         ":gpuservice_unittest_feature_config_vk_binarypb",
+        ":gpuservice_unittest_feature_config_vendor_vk_binarypb",
     ],
     require_root: true,
 }
