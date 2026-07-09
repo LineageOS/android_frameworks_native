@@ -86,6 +86,7 @@ public:
     bool monitor_buffer_fences() const;
     bool no_more_resync() const;
     bool offload_gpu_composition() const;
+    bool optimize_region_sampling() const;
     bool optimize_signaled_fence() const;
     bool re_powered_off_displays_inform_cache_budgets() const;
     bool readback_screenshot() const;

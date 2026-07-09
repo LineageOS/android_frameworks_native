@@ -1794,6 +1794,7 @@ private:
     std::atomic<bool> mIdleTimerActive = false;
 
     sp<MessageHandler> mPowerIdleTimerHandler;
+    sp<MessageHandler> mRegionSamplingIdleTimerHandler;
 
     const std::chrono::milliseconds mPowerIdleTimeoutMs;
 };
