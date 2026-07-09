@@ -1874,6 +1874,17 @@ TEST_F(SdkSandboxDataTest, ReconcileSdkData_ExtraCodeDirectoriesAreDeleted) {
     ASSERT_FALSE(exists("/data/local/tmp/misc_ce/0/sdksandbox/com.foo/bar@random1"));
 }
 
+TEST_F(SdkSandboxDataTest, ReconcileSdkData_InvalidSubDirNamesFail) {
+    // Test various invalid names: path traversal, empty, null bytes
+    std::vector<std::string> invalidNames = {"../bar", "baz/..", "", std::string("bar\0foo", 7)};
+    for (const auto& invalidName : invalidNames) {
+        android::os::ReconcileSdkDataArgs args = reconcileSdkDataArgs("com.foo", {invalidName});
+        binder::Status status = service->reconcileSdkData(args);
+        ASSERT_EQ(binder::Status::EX_ILLEGAL_ARGUMENT, status.exceptionCode())
+                << "Should fail for invalid subDirName: " << invalidName;
+    }
+}
+
 class DestroyAppDataTest : public SdkSandboxDataTest {};
 
 TEST_F(DestroyAppDataTest, DestroySdkSandboxDataDirectories_WithCeAndDeFlag) {

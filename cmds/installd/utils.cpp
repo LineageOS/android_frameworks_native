@@ -269,6 +269,7 @@ std::string create_data_misc_sdk_sandbox_package_path(const char* volume_uuid, b
 std::string create_data_misc_sdk_sandbox_sdk_path(const char* volume_uuid, bool isCeData,
                                                   userid_t user, const char* package_name,
                                                   const char* sub_dir_name) {
+    CHECK(is_valid_filename(sub_dir_name));
     return StringPrintf("%s/%s",
                         create_data_misc_sdk_sandbox_package_path(volume_uuid, isCeData, user,
                                                                   package_name)
