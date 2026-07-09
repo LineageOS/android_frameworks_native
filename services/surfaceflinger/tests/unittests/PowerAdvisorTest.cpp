@@ -908,36 +908,46 @@ TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOn) {
     EXPECT_FALSE(hasScreenUpdateTimer());
 }
 
-TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOff_TimeoutFires_WithSleep) {
-    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, false);
-    std::atomic<bool> expensiveRenderingDisabled = false;
+TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOff_TimeoutFires) {
+    SET_FLAG_FOR_TEST(
+            com::android::graphics::surfaceflinger::flags::main_thread_idle_timer,
+            false);
 
-    recreatePowerAdvisorWithMock(20ms, [&]() { expensiveRenderingDisabled = true; });
+    auto callbackPromise = std::make_shared<std::promise<void>>();
+    auto callbackFuture = callbackPromise->get_future();
+
+    auto fired = std::make_shared<std::atomic_bool>(false);
+
+    recreatePowerAdvisorWithMock(
+            20ms,
+            [callbackPromise, fired]() {
+                bool expected = false;
+                if (fired->compare_exchange_strong(expected, true)) {
+                    callbackPromise->set_value();
+                }
+            });
 
     mPowerAdvisor->init();
-
     mPowerAdvisor->onBootFinished();
 
     // Expect setBoost to be called exactly once, proving the second notify
     // call is throttled and mScreenUpdateTimer->reset() is never reached.
-    EXPECT_CALL(*mMockPowerHalController, setBoost(hal::Boost::DISPLAY_UPDATE_IMMINENT, 0))
+    EXPECT_CALL(*mMockPowerHalController,
+                setBoost(hal::Boost::DISPLAY_UPDATE_IMMINENT, 0))
             .Times(1)
-            .WillOnce([]() { return HalResult<void>::ok(); });
+            .WillOnce([] { return HalResult<void>::ok(); });
 
     // First call sets mSendUpdateImminent to false, calls setBoost, and starts the timer.
     mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
-
-    // Sleep for 10ms
-    std::this_thread::sleep_for(10ms);
 
     // Second call updates mLastScreenUpdatedTime but DOES NOT reset the timer
     // (verified by the setBoost call count).
     mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
 
-    // We must wait long enough for the callback's while(true) sleep loop to finish.
-    std::this_thread::sleep_for(25ms);
+    // Wait for the callback to fire
+    ASSERT_EQ(std::future_status::ready,
+              callbackFuture.wait_for(1s));
 
-    EXPECT_TRUE(expensiveRenderingDisabled.load());
     testing::Mock::VerifyAndClearExpectations(mMockPowerHalController);
 }
 

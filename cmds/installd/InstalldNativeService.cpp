@@ -210,6 +210,15 @@ binder::Status checkArgumentPackageName(const std::string& packageName) {
     }
 }
 
+binder::Status checkArgumentFileName(const std::string& path) {
+    if (is_valid_filename(path)) {
+        return ok();
+    } else {
+        return exception(binder::Status::EX_ILLEGAL_ARGUMENT,
+                         StringPrintf("File name %s is malformed", path.c_str()));
+    }
+}
+
 binder::Status checkArgumentPath(const std::string& path) {
     if (path.empty()) {
         return exception(binder::Status::EX_ILLEGAL_ARGUMENT, "Missing path");
@@ -1073,6 +1082,9 @@ binder::Status InstalldNativeService::reconcileSdkData(const std::optional<std::
     ENFORCE_VALID_USER(userId);
     CHECK_ARGUMENT_UUID(uuid);
     CHECK_ARGUMENT_PACKAGE_NAME(packageName);
+    for (const auto& subDirName : subDirNames) {
+        CHECK_ARGUMENT_FILE_NAME(subDirName);
+    }
     LOCK_PACKAGE_USER();
 
 #if SDK_DEBUG

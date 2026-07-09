@@ -125,6 +125,8 @@ public:
     // CachedSet and punching a hole.
     bool requiresHolePunch() const;
 
+    void resetHolePunchLayer();
+
     // True if any constituent layer is configured to blur any layers behind.
     bool hasBlurBehind() const;
 

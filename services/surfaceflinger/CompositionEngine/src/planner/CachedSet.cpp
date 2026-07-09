@@ -471,4 +471,8 @@ void CachedSet::dump(std::string& result) const {
     base::StringAppendF(&result, "    Display cost: %zd\n", getDisplayCost());
 }
 
+void CachedSet::resetHolePunchLayer() {
+    mHolePunchLayer = nullptr;
+}
+
 } // namespace android::compositionengine::impl::planner

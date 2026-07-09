@@ -517,8 +517,10 @@ void Flattener::buildCachedSets(time_point now) {
     mNewCachedSet.emplace(*bestRun->getStart());
     mNewCachedSet->setLastUpdate(now);
     auto currentSet = bestRun->getStart();
+    bool appendedToNewSet = false;
     while (mNewCachedSet->getLayerCount() < bestRun->getLayerLength()) {
         ++currentSet;
+        appendedToNewSet = true;
         mNewCachedSet->append(*currentSet);
     }
 
@@ -526,12 +528,26 @@ void Flattener::buildCachedSets(time_point now) {
         mNewCachedSet->addBackgroundBlurLayer(*bestRun->getBlurringLayer());
     }
 
-    if (mTunables.mEnableHolePunch && bestRun->getHolePunchCandidate() &&
-        bestRun->getHolePunchCandidate()->requiresHolePunch()) {
-        // Add the pip layer to mNewCachedSet, but in a special way - it should
-        // replace the buffer with a clear round rect.
-        mNewCachedSet->addHolePunchLayerIfFeasible(*bestRun->getHolePunchCandidate(),
-                                                   bestRun->getStart() == mLayers.cbegin());
+    if (mTunables.mEnableHolePunch) {
+        // If the |mNewCachedSet| was modified and was a hole punch layer for another cache set,
+        // reset the relationship so that the hole punch is not drawn with outdated information.
+        if (appendedToNewSet) {
+            const compositionengine::OutputLayer* outputLayer =
+                    mNewCachedSet->getFirstLayer().getState()->getOutputLayer();
+            for (auto& cachedSet : mLayers) {
+                if (cachedSet.getHolePunchLayer() == outputLayer) {
+                    cachedSet.resetHolePunchLayer();
+                }
+            }
+        }
+
+        if (bestRun->getHolePunchCandidate() &&
+            bestRun->getHolePunchCandidate()->requiresHolePunch()) {
+            // Add the pip layer to mNewCachedSet, but in a special way - it should
+            // replace the buffer with a clear round rect.
+            mNewCachedSet->addHolePunchLayerIfFeasible(*bestRun->getHolePunchCandidate(),
+                                                       bestRun->getStart() == mLayers.cbegin());
+        }
     }
 
     // TODO(b/181192467): Actually compute new LayerState vector and corresponding hash for each run
