@@ -3483,7 +3483,18 @@ std::optional<compositionengine::CompositionRefreshArgs> SurfaceFlinger::addOutp
             continue;
         }
 
-        const Fps refreshRate = display->getAdjustedRefreshRate();
+        // Gated Fallback: When the VD-aware scheduler is enabled, the virtual display has a
+        // RefreshRateSelector, so we query its active mode (which will be either the peak requested
+        // rate or the aligned divisor rate chosen by the scheduler). If disabled, we fall back
+        // to the legacy static adjusted refresh rate to prevent null dereferences.
+        Fps refreshRate;
+        if (FlagManager::getInstance().vd_aware_scheduler()) {
+            const auto selectorPtr = display->holdRefreshRateSelector();
+            LOG_ALWAYS_FATAL_IF(!selectorPtr, "Virtual display missing RefreshRateSelector");
+            refreshRate = selectorPtr->getActiveMode().fps;
+        } else {
+            refreshRate = display->adjustRefreshRate(mScheduler->getPacesetterRefreshRate());
+        }
         const auto vsyncTime = pacesetterTarget.expectedPresentTime();
         if (refreshRate.isValid() && !mScheduler->isVsyncInPhase(vsyncTime, refreshRate)) {
             mScheduler->scheduleFrame();
@@ -4609,36 +4620,14 @@ sp<DisplayDevice> SurfaceFlinger::setupNewDisplayDeviceInternal(
     } else {
         // Virtual Display (either HalVirtualDisplayId or GpuVirtualDisplayId)
         if (FlagManager::getInstance().vd_aware_scheduler()) {
-            Fps maxRefreshRate = 60_Hz;
-            const Fps refreshRate = state.requestedRefreshRate.isValid()
-                    ? state.requestedRefreshRate
-                    : maxRefreshRate;
+            const Fps refreshRate = state.requestedRefreshRate;
 
-            const auto modeId = DisplayModeId(0);
-            auto mode =
-                    DisplayMode::Builder(*asVirtualDisplayIdVariant(displayIdVariant))
-                            .setId(modeId)
-                            .setResolution(ui::Size(state.width, state.height))
-                            .setVsyncPeriod(refreshRate.getPeriodNsecs())
-                            .setVrrConfig(hal::VrrConfig{.minFrameIntervalNs = static_cast<int32_t>(
-                                                                 maxRefreshRate.getPeriodNsecs())})
-                            .setGroup(0)
-                            .build();
-
-            scheduler::RefreshRateSelector::Policy policy;
-            policy.defaultMode = modeId;
-            policy.primaryRanges.physical = {refreshRate, maxRefreshRate};
-            policy.primaryRanges.render = {refreshRate, maxRefreshRate};
-            policy.appRequestRanges = policy.primaryRanges;
-
-            auto selector = std::make_shared<
-                    scheduler::RefreshRateSelector>(makeModes(std::move(mode)), modeId,
-                                                    scheduler::RefreshRateSelector::Config{});
-            selector->setPolicy(
-                    scheduler::RefreshRateSelector::DisplayManagerPolicy{modeId,
-                                                                         policy.primaryRanges,
-                                                                         policy.appRequestRanges});
-            creationArgs.refreshRateSelector = selector;
+            creationArgs.refreshRateSelector =
+                    createVirtualDisplaySelector(displayIdVariant,
+                                                 ui::Size(state.width, state.height), refreshRate);
+            creationArgs.requestedRefreshRate = refreshRate;
+        } else {
+            creationArgs.requestedRefreshRate = state.requestedRefreshRate;
         }
     }
 
@@ -4660,8 +4649,6 @@ sp<DisplayDevice> SurfaceFlinger::setupNewDisplayDeviceInternal(
     }
 
     creationArgs.initialPowerMode = state.initialPowerMode;
-
-    creationArgs.requestedRefreshRate = state.requestedRefreshRate;
 
     sp<DisplayDevice> display = getFactory().createDisplayDevice(creationArgs);
 
@@ -4827,7 +4814,8 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
             }
 
             mScheduler->registerDisplay(display->getDisplayIdVariant(), connectionTypeOpt,
-                                        display->holdRefreshRateSelector());
+                                        display->holdRefreshRateSelector(),
+                                        display->getRequestedRefreshRate());
         }
     }
 
@@ -4849,10 +4837,6 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
                     {.mode = scheduler::FrameRateMode{fps,
                                                       ftl::as_non_null(std::move(activeModePtr))}});
         }
-    }
-
-    if (display->isVirtual()) {
-        display->adjustRefreshRate(mScheduler->getPacesetterRefreshRate());
     }
 
     if (display->isRefreshable()) {
@@ -5493,7 +5477,8 @@ void SurfaceFlinger::initScheduler(const sp<const DisplayDevice>& display) {
                                         .transform(&display::DisplaySnapshot::connectionType)
                                         .value_or(ui::DisplayConnectionType::External);
     mScheduler->registerDisplay(display->getDisplayIdVariant(), connectionType,
-                                display->holdRefreshRateSelector());
+                                display->holdRefreshRateSelector(),
+                                display->getRequestedRefreshRate());
     applyActiveMode({.mode = activeMode});
 
     const auto configs = mScheduler->getCurrentVsyncConfigs();
@@ -11584,6 +11569,26 @@ binder::Status SurfaceComposerAIDL::getPhysicalDisplayPresentCount(const sp<IBin
     }
     *_aidl_return = mFlinger->getHwComposer().getPresentCount(*displayId);
     return binder::Status::ok();
+}
+
+std::shared_ptr<scheduler::RefreshRateSelector> SurfaceFlinger::createVirtualDisplaySelector(
+        DisplayIdVariant displayId, ui::Size resolution, Fps requestedRate) const {
+    const Fps initialRate = requestedRate.isValid() ? requestedRate : 60_Hz;
+
+    DisplayModes modes;
+    DisplayModeId nextModeId(0);
+
+    auto mode = DisplayMode::Builder(*asVirtualDisplayIdVariant(displayId))
+                        .setId(nextModeId++)
+                        .setResolution(resolution)
+                        .setVsyncPeriod(initialRate.getPeriodNsecs())
+                        .build();
+    modes.try_emplace(mode->getId(), mode);
+
+    auto selector = std::make_shared<
+            scheduler::RefreshRateSelector>(std::move(modes), DisplayModeId(0),
+                                            scheduler::RefreshRateSelector::Config{});
+    return selector;
 }
 
 } // namespace android

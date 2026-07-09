@@ -17,6 +17,7 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include "Scheduler.h"
+#include "DisplayHardware/DisplayMode.h"
 
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
@@ -274,7 +275,8 @@ DisplayIdVariant Scheduler::getPacesetterDisplayId() const {
 
 void Scheduler::registerDisplay(DisplayIdVariant displayId,
                                 std::optional<ui::DisplayConnectionType> connectionType,
-                                RefreshRateSelectorPtr selectorPtr) {
+                                RefreshRateSelectorPtr selectorPtr,
+                                Fps virtualDisplayRequestedRefreshRate) {
     auto schedulePtr =
             std::make_shared<VsyncSchedule>(selectorPtr->getActiveMode().modePtr, mFeatures,
                                             [this](PhysicalDisplayId id, bool enable) {
@@ -282,13 +284,14 @@ void Scheduler::registerDisplay(DisplayIdVariant displayId,
                                             });
 
     registerDisplayInternal(displayId, connectionType, std::move(selectorPtr),
-                            std::move(schedulePtr));
+                            std::move(schedulePtr), virtualDisplayRequestedRefreshRate);
 }
 
 void Scheduler::registerDisplayInternal(DisplayIdVariant displayId,
                                         std::optional<ui::DisplayConnectionType> connectionType,
                                         RefreshRateSelectorPtr selectorPtr,
-                                        VsyncSchedulePtr schedulePtr) {
+                                        VsyncSchedulePtr schedulePtr,
+                                        Fps virtualDisplayRequestedRefreshRate) {
     const bool isPrimary = (ftl::FakeGuard(mDisplayLock), !mPacesetterDisplayId);
 
     // Start the idle timer for the first registered (i.e. primary) display.
@@ -304,7 +307,8 @@ void Scheduler::registerDisplayInternal(DisplayIdVariant displayId,
         std::scoped_lock lock(mDisplayLock);
         return mDisplays
                 .emplace_or_replace(displayId, displayId, connectionType, std::move(selectorPtr),
-                                    std::move(schedulePtr), mFeatures)
+                                    std::move(schedulePtr), mFeatures,
+                                    virtualDisplayRequestedRefreshRate)
                 .second;
     }();
 
@@ -1418,6 +1422,57 @@ void Scheduler::promotePacesetterDisplay(PromotionParams params,
         std::scoped_lock lock(mDisplayLock);
         pacesetterId = selectPacesetterDisplayLocked(pacesetterId);
         mPacesetterDisplayId = pacesetterId;
+
+        // Update all Virtual Displays to match the new pacesetter role/rate
+        if (FlagManager::getInstance().vd_aware_scheduler()) {
+            // Resolve the active pacesetter's rate. We support both physical and virtual displays
+            // as pacesetters (e.g. when physical displays are powered off).
+            Fps pacesetterRate = 60_Hz;
+            if (const auto pacesetterOpt = mDisplays.get(*pacesetterId)) {
+                const auto& display = pacesetterOpt->get();
+                if (display.selectorPtr) {
+                    pacesetterRate = isVirtualDisplayId(*pacesetterId)
+                            ? display.virtualDisplayRequestedRefreshRate
+                            : display.selectorPtr->getActiveMode().fps;
+                }
+            }
+
+            for (auto& [displayId, display] : mDisplays) {
+                if (!isVirtualDisplayId(displayId)) {
+                    continue;
+                }
+
+                const Fps requestedRate = display.virtualDisplayRequestedRefreshRate;
+                const Fps targetRate = pacesetterId == displayId
+                        ? (requestedRate.isValid() ? requestedRate : 60_Hz)
+                        : RefreshRateSelector::getDivisorAlignedRate(pacesetterRate, requestedRate);
+
+                if (isApproxEqual(display.selectorPtr->getActiveMode().fps, targetRate)) {
+                    continue;
+                }
+
+                // Update the virtual display's mode in its RefreshRateSelector to align its render
+                // rate with a divisor of the pacesetter's refresh rate.
+                DisplayModes newModes;
+                DisplayModeId nextModeId(0);
+                auto currentMode = display.selectorPtr->getActiveMode().modePtr;
+                ui::Size resolution = currentMode->getResolution();
+
+                auto newMode = DisplayMode::Builder(*asVirtualDisplayIdVariant(displayId))
+                                       .setId(nextModeId++)
+                                       .setResolution(resolution)
+                                       .setVsyncPeriod(targetRate.getPeriodNsecs())
+                                       .build();
+                newModes.try_emplace(newMode->getId(), newMode);
+
+                display.selectorPtr->updateDisplayModes(std::move(newModes), DisplayModeId(0));
+                SFTRACE_INT(ftl::Concat("RenderRateFps_Virtual_Display: ",
+                                        asDisplayId(displayId).value)
+                                    .c_str(),
+                            targetRate.getIntValue());
+            }
+        }
+
         pacesetterOpt = pacesetterDisplayLocked();
     }
 
@@ -1677,6 +1732,9 @@ auto Scheduler::applyPolicy(S Policy::* statePtr, T&& newState,
             std::scoped_lock lock(mDisplayLock);
             ftl::FakeGuard guard(kMainThreadContext);
             for (const auto& [id, display] : mDisplays) {
+                if (isVirtualDisplayId(id)) {
+                    continue;
+                }
                 const auto choiceOpt = modeChoices.get(id);
                 if (id != *mPacesetterDisplayId && !followerRefreshRateSelection) {
                     continue;
@@ -1699,7 +1757,9 @@ auto Scheduler::applyPolicy(S Policy::* statePtr, T&& newState,
             std::scoped_lock lock(mDisplayLock);
             ftl::FakeGuard guard(kMainThreadContext);
             for (const auto& [id, display] : mDisplays) {
-                if (id != *mPacesetterDisplayId && !followerRefreshRateSelection) {
+                const bool isVD =
+                        isVirtualDisplayId(id) && FlagManager::getInstance().vd_aware_scheduler();
+                if (id != *mPacesetterDisplayId && !followerRefreshRateSelection && !isVD) {
                     continue;
                 }
                 if (const auto choiceOpt = modeChoices.get(id)) {

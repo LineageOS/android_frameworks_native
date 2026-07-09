@@ -84,13 +84,20 @@ public:
             RefreshRateSelectorPtr selectorPtr,
             std::shared_ptr<VSyncTracker> vsyncTracker = std::make_shared<mock::VSyncTracker>()) {
         registerDisplay(displayId, connectionType, std::move(selectorPtr),
-                        std::make_unique<mock::VsyncController>(), vsyncTracker);
+                        std::make_unique<mock::VsyncController>(), vsyncTracker, 60_Hz);
+    }
+
+    void registerDisplay(DisplayIdVariant displayId, ui::DisplayConnectionType connectionType,
+                         RefreshRateSelectorPtr selectorPtr, Fps requestedRefreshRate) {
+        registerDisplay(displayId, connectionType, std::move(selectorPtr),
+                        std::make_unique<mock::VsyncController>(),
+                        std::make_shared<mock::VSyncTracker>(), requestedRefreshRate);
     }
 
     void registerDisplay(DisplayIdVariant displayId, ui::DisplayConnectionType connectionType,
                          RefreshRateSelectorPtr selectorPtr,
                          std::unique_ptr<VsyncController> controller,
-                         std::shared_ptr<VSyncTracker> tracker) {
+                         std::shared_ptr<VSyncTracker> tracker, Fps requestedRefreshRate = 60_Hz) {
         ftl::FakeGuard guard(kMainThreadContext);
         Scheduler::registerDisplayInternal(displayId, connectionType, std::move(selectorPtr),
                                            std::shared_ptr<VsyncSchedule>(
@@ -99,7 +106,8 @@ public:
                                                                              mock::VSyncDispatch>(),
                                                                      std::move(controller),
                                                                      mockRequestHardwareVsync
-                                                                             .AsStdFunction())));
+                                                                             .AsStdFunction())),
+                                           requestedRefreshRate);
     }
 
     testing::MockFunction<void(PhysicalDisplayId, bool)> mockRequestHardwareVsync;

@@ -52,6 +52,11 @@ public:
     // The lowest Render Frame Rate that will ever be selected
     static constexpr Fps kMinSupportedFrameRate = 20_Hz;
 
+    // Calculates a divisor-aligned rate based on a pacesetter rate and a requested rate.
+    // Subtracts a small epsilon to prevent float precision deviations in Fps conversions
+    // from rounding up the divisor.
+    static Fps getDivisorAlignedRate(Fps pacesetterRate, Fps requestedRate);
+
     // Start range for FrameRateCategory Normal and High.
     static constexpr Fps kFrameRateCategoryRateHigh = 90_Hz;
     static constexpr Fps kFrameRateCategoryRateNormal = 60_Hz;
@@ -296,6 +301,12 @@ public:
     // See mActiveModeOpt for thread safety.
     FrameRateMode getActiveMode() const EXCLUDES(mLock);
 
+    // Replaces the supported display modes and resets the active mode ID.
+    // Used to dynamically update modes for synthetic displays (like virtual displays)
+    // without going through the full HWC/DisplayManager lifecycle.
+    void updateDisplayModes(DisplayModes, DisplayModeId activeModeId) EXCLUDES(mLock)
+            REQUIRES(kMainThreadContext);
+
     // Returns a known frame rate that is the closest to frameRate
     Fps findClosestKnownFrameRate(Fps frameRate) const;
 
@@ -506,9 +517,6 @@ private:
     float calculateNonExactMatchingDefaultLayerScoreLocked(nsecs_t displayPeriod,
                                                            nsecs_t layerPeriod) const
             REQUIRES(mLock);
-
-    void updateDisplayModes(DisplayModes, DisplayModeId activeModeId) EXCLUDES(mLock)
-            REQUIRES(kMainThreadContext);
 
     void createIdleTimer(std::chrono::milliseconds timeout);
 

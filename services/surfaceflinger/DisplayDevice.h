@@ -238,11 +238,11 @@ public:
     void updateHdrSdrRatioOverlayRatio(float currentHdrSdrRatio);
     bool isHdrSdrRatioOverlayEnabled() const { return mHdrSdrRatioOverlay != nullptr; }
 
-    Fps getAdjustedRefreshRate() const { return mAdjustedRefreshRate; }
-
     // Round the requested refresh rate to match a divisor of the pacesetter
     // display's refresh rate. Only supported for virtual displays.
-    void adjustRefreshRate(Fps pacesetterDisplayRefreshRate);
+    Fps adjustRefreshRate(Fps pacesetterDisplayRefreshRate) const;
+
+    Fps getRequestedRefreshRate() const { return mRequestedRefreshRate; }
 
     // release HWC resources (if any) for removable displays
     void disconnect();
@@ -279,10 +279,6 @@ private:
     // when this value is non zero, SurfaceFlinger will try to drop frames
     // for virtual displays to match this requested refresh rate.
     const Fps mRequestedRefreshRate;
-
-    // Adjusted refresh rate, rounded to match a divisor of the pacesetter
-    // display's refresh rate. Only supported for virtual displays.
-    Fps mAdjustedRefreshRate = 0_Hz;
 
     std::vector<ui::Hdr> mOverrideHdrTypes;
 

@@ -341,8 +341,9 @@ public:
 
         scheduler::FrameTargets targets;
         scheduler::FrameTargeters targeters;
-        const auto& displays = FTL_FAKE_GUARD(mFlinger->mStateLock, mFlinger->mPhysicalDisplays);
-        for (const auto& [id, display] : displays) {
+        const auto& displays = FTL_FAKE_GUARD(mFlinger->mStateLock, mFlinger->mDisplays);
+        for (const auto& [_, display] : displays) {
+            const auto id = display->getDisplayIdVariant();
             targets.try_emplace(id, &frameTargeter.target());
             targeters.try_emplace(id, &frameTargeter);
         }
@@ -361,6 +362,13 @@ public:
     void commit(bool composite = false) {
         const TimePoint frameTime = scheduler::SchedulerClock::now();
         commit(frameTime, kVsyncId, composite);
+    }
+
+    void onNewPacesetterDisplay() {
+        Mutex::Autolock lock(mFlinger->mStateLock);
+        std::lock_guard<std::mutex> modeLock(mFlinger->mModeTransitionMutex);
+        ftl::FakeGuard guard(kMainThreadContext);
+        mFlinger->onNewPacesetterDisplay();
     }
 
     void commitAndComposite(TimePoint frameTime, VsyncId vsyncId, TimePoint expectedVsyncTime) {

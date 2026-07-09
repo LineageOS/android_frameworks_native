@@ -5167,5 +5167,30 @@ TEST_P(RefreshRateSelectorTest, vrrPolicyChangeDisallowsActiveModeRestrictedRend
                            selector.getBestScoredFrameRate(layers).frameRateMode);
 }
 
+TEST(RefreshRateSelectorTest, getDivisorAlignedRate) {
+    EXPECT_EQ(120_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 144_Hz));
+    EXPECT_EQ(60_Hz, RefreshRateSelector::getDivisorAlignedRate(60_Hz, 90_Hz));
+    EXPECT_EQ(60_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 60_Hz));
+    EXPECT_EQ(30_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 30_Hz));
+    EXPECT_EQ(40_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 40_Hz));
+    EXPECT_EQ(60_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, Fps::fromValue(60.00001f)));
+    EXPECT_EQ(30_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 36_Hz));
+    EXPECT_EQ(40_Hz, RefreshRateSelector::getDivisorAlignedRate(120_Hz, 45_Hz));
+    EXPECT_EQ(0_Hz, RefreshRateSelector::getDivisorAlignedRate(0_Hz, 60_Hz));
+
+    // Verify alignment with getFrameRateDivisor for exact divisor pairs
+    const auto checkDivisorRelation = [](Fps pacesetter, Fps requested) {
+        const int divisor = RefreshRateSelector::getFrameRateDivisor(pacesetter, requested);
+        ASSERT_GT(divisor, 0);
+        EXPECT_EQ(Fps::fromValue(pacesetter.getValue() / divisor),
+                  RefreshRateSelector::getDivisorAlignedRate(pacesetter, requested));
+    };
+
+    checkDivisorRelation(120_Hz, 60_Hz);
+    checkDivisorRelation(120_Hz, 40_Hz);
+    checkDivisorRelation(120_Hz, 30_Hz);
+    checkDivisorRelation(60_Hz, 30_Hz);
+    checkDivisorRelation(90_Hz, 30_Hz);
+}
 } // namespace
 } // namespace android::scheduler

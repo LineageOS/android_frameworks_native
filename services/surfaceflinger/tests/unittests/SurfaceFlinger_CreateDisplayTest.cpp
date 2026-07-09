@@ -35,9 +35,7 @@ class CreateDisplayTest : public DisplayTransactionTest {
 public:
     void createDisplayWithRequestedRefreshRate(const std::string& name,
                                                VirtualDisplayId::BaseId baseId,
-                                               float pacesetterDisplayRefreshRate,
-                                               float requestedRefreshRate,
-                                               float expectedAdjustedRefreshRate) {
+                                               float requestedRefreshRate) {
         // --------------------------------------------------------------------
         // Call Expectations
 
@@ -61,16 +59,7 @@ public:
                                                     requestedRefreshRate);
 
         EXPECT_TRUE(device->isVirtual());
-        device->adjustRefreshRate(Fps::fromValue(pacesetterDisplayRefreshRate));
-        // verifying desired value
-        EXPECT_EQ(device->getAdjustedRefreshRate(), Fps::fromValue(expectedAdjustedRefreshRate));
-        // verifying rounding up
-        if (requestedRefreshRate < pacesetterDisplayRefreshRate) {
-            EXPECT_GE(device->getAdjustedRefreshRate(), Fps::fromValue(requestedRefreshRate));
-        } else {
-            EXPECT_EQ(device->getAdjustedRefreshRate(),
-                      Fps::fromValue(pacesetterDisplayRefreshRate));
-        }
+        EXPECT_EQ(device->getRequestedRefreshRate(), Fps::fromValue(requestedRefreshRate));
 
         // --------------------------------------------------------------------
         // Cleanup conditions
@@ -178,8 +167,7 @@ TEST_F(CreateDisplayTest, createDisplayWithRequestedRefreshRate0) {
     constexpr float kPacesetterDisplayRefreshRate = 60.f;
     constexpr float kRequestedRefreshRate = 0.f;
     constexpr float kExpectedAdjustedRefreshRate = 0.f;
-    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kPacesetterDisplayRefreshRate,
-                                          kRequestedRefreshRate, kExpectedAdjustedRefreshRate);
+    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kRequestedRefreshRate);
 }
 
 // Requesting negative refresh rate, will be ignored, same as requesting 0
@@ -189,8 +177,7 @@ TEST_F(CreateDisplayTest, createDisplayWithRequestedRefreshRateNegative) {
     constexpr float kPacesetterDisplayRefreshRate = 60.f;
     constexpr float kRequestedRefreshRate = -60.f;
     constexpr float kExpectedAdjustedRefreshRate = 0.f;
-    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kPacesetterDisplayRefreshRate,
-                                          kRequestedRefreshRate, kExpectedAdjustedRefreshRate);
+    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kRequestedRefreshRate);
 }
 
 // Requesting a higher refresh rate than the pacesetter
@@ -200,8 +187,7 @@ TEST_F(CreateDisplayTest, createDisplayWithRequestedRefreshRateHigh) {
     constexpr float kPacesetterDisplayRefreshRate = 60.f;
     constexpr float kRequestedRefreshRate = 90.f;
     constexpr float kExpectedAdjustedRefreshRate = 60.f;
-    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kPacesetterDisplayRefreshRate,
-                                          kRequestedRefreshRate, kExpectedAdjustedRefreshRate);
+    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kRequestedRefreshRate);
 }
 
 // Requesting the same refresh rate as the pacesetter
@@ -211,8 +197,7 @@ TEST_F(CreateDisplayTest, createDisplayWithRequestedRefreshRateSame) {
     constexpr float kPacesetterDisplayRefreshRate = 60.f;
     constexpr float kRequestedRefreshRate = 60.f;
     constexpr float kExpectedAdjustedRefreshRate = 60.f;
-    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kPacesetterDisplayRefreshRate,
-                                          kRequestedRefreshRate, kExpectedAdjustedRefreshRate);
+    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kRequestedRefreshRate);
 }
 
 // Requesting a divisor (30) of the pacesetter (60) should be honored
@@ -222,8 +207,7 @@ TEST_F(CreateDisplayTest, createDisplayWithRequestedRefreshRateDivisor) {
     constexpr float kPacesetterDisplayRefreshRate = 60.f;
     constexpr float kRequestedRefreshRate = 30.f;
     constexpr float kExpectedAdjustedRefreshRate = 30.f;
-    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kPacesetterDisplayRefreshRate,
-                                          kRequestedRefreshRate, kExpectedAdjustedRefreshRate);
+    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kRequestedRefreshRate);
 }
 
 // Requesting a non divisor (45) of the pacesetter (120) should round up to a divisor (60)
@@ -233,8 +217,7 @@ TEST_F(CreateDisplayTest, createDisplayWithRequestedRefreshRateNoneDivisor) {
     constexpr float kPacesetterDisplayRefreshRate = 120.f;
     constexpr float kRequestedRefreshRate = 45.f;
     constexpr float kExpectedAdjustedRefreshRate = 60.f;
-    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kPacesetterDisplayRefreshRate,
-                                          kRequestedRefreshRate, kExpectedAdjustedRefreshRate);
+    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kRequestedRefreshRate);
 }
 
 // Requesting a non divisor (75) of the pacesetter (120) should round up to pacesetter (120)
@@ -244,8 +227,7 @@ TEST_F(CreateDisplayTest, createDisplayWithRequestedRefreshRateNoneDivisorMax) {
     constexpr float kPacesetterDisplayRefreshRate = 120.f;
     constexpr float kRequestedRefreshRate = 75.f;
     constexpr float kExpectedAdjustedRefreshRate = 120.f;
-    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kPacesetterDisplayRefreshRate,
-                                          kRequestedRefreshRate, kExpectedAdjustedRefreshRate);
+    createDisplayWithRequestedRefreshRate(kDisplayName, kDisplayId, kRequestedRefreshRate);
 }
 
 TEST_F(CreateDisplayTest, createVirtualDisplaySetsContentAccessPolicySameUid) {
