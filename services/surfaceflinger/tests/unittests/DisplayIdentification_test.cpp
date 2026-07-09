@@ -238,6 +238,14 @@ TEST(DisplayIdentificationTest, isEdid) {
     EXPECT_TRUE(isEdid(getNtsDisplayEdid()));
 }
 
+TEST(DisplayIdentificationTest, parseEdidWithMissingDescriptorsOnOldDevices) {
+    EXPECT_FALSE(parseEdid(getEdidWithMissingDescriptors(), /*useStableEdidIds=*/false));
+}
+
+TEST(DisplayIdentificationTest, parseEdidWithMissingDescriptorsOnNewDevices) {
+    EXPECT_TRUE(parseEdid(getEdidWithMissingDescriptors(), /*useStableEdidIds=*/true));
+}
+
 TEST(DisplayIdentificationTest, parseEdid) {
     auto edid = parseEdid(getInternalEdid());
     ASSERT_TRUE(edid);
@@ -407,7 +415,7 @@ TEST(DisplayIdentificationTest, parseEdid) {
     EXPECT_EQ(521, edid->preferredDetailedTimingDescriptor->physicalSizeInMm.width);
     EXPECT_EQ(293, edid->preferredDetailedTimingDescriptor->physicalSizeInMm.height);
 
-    edid = parseEdid(getEdidWithMissingDescriptors());
+    edid = parseEdid(getEdidWithMissingDescriptors(), /*useStableEdidIds=*/true);
     ASSERT_TRUE(edid);
     EXPECT_EQ("", edid->displayName);
     EXPECT_TRUE(!edid->hashedBlockZeroSerialNumberOpt.has_value());
