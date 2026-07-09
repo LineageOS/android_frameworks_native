@@ -20,6 +20,7 @@
 #include <android/native_window.h>
 #include <gui/AdditionalOptions.h>
 #include <gui/BufferQueueDefs.h>
+#include <atomic>
 
 #include <gui/IGraphicBufferProducer.h>
 
@@ -292,12 +293,10 @@ private:
     // Take-a-ticket system for ensuring that onFrame* callbacks are called in
     // the order that frames are queued. While the BufferQueue lock
     // (mCore->mMutex) is held, a ticket is retained by the producer. After
-    // dropping the BufferQueue lock, the producer must wait on the condition
-    // variable until the current callback ticket matches its retained ticket.
-    std::mutex mCallbackMutex;
-    int mNextCallbackTicket; // Protected by mCore->mMutex
-    int mCurrentCallbackTicket; // Protected by mCallbackMutex
-    std::condition_variable mCallbackCondition;
+    // dropping the BufferQueue lock, the producer must wait atomically
+    // until the current callback ticket matches its retained ticket.
+    uint32_t mNextCallbackTicket;                 // Protected by mCore->mMutex
+    std::atomic<uint32_t> mCurrentCallbackTicket; // Atomic ticket
 
     // Sets how long dequeueBuffer or attachBuffer will block if a buffer or
     // slot is not yet available.
