@@ -445,6 +445,18 @@ public:
         return doCallback(callback, oneway, delayed, value);
     }
 
+    HandoffChannel<int> mIntChannel;
+
+    Status blockingSendIntOneway(int n) override {
+        mIntChannel.write(n);
+        return Status::ok();
+    }
+
+    Status blockingRecvInt(int* n) override {
+        *n = mIntChannel.read();
+        return Status::ok();
+    }
+
 protected:
     // Generic version of countBinders that works with both
     // RpcServer and RpcServerTrusty
@@ -495,12 +507,6 @@ public:
     Status blockingRecvFd(android::os::ParcelFileDescriptor* /*fd*/) override {
         return Status::fromStatusT(UNKNOWN_TRANSACTION);
     }
-
-    Status blockingSendIntOneway(int /*n*/) override {
-        return Status::fromStatusT(UNKNOWN_TRANSACTION);
-    }
-
-    Status blockingRecvInt(int* /*n*/) override { return Status::fromStatusT(UNKNOWN_TRANSACTION); }
 
     Status getClientUid(int* /*uid*/) override { return Status::fromStatusT(UNKNOWN_TRANSACTION); }
 };

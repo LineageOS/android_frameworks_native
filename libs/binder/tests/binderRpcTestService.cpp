@@ -88,18 +88,6 @@ public:
         return Status::ok();
     }
 
-    HandoffChannel<int> mIntChannel;
-
-    Status blockingSendIntOneway(int n) override {
-        mIntChannel.write(n);
-        return Status::ok();
-    }
-
-    Status blockingRecvInt(int* n) override {
-        *n = mIntChannel.read();
-        return Status::ok();
-    }
-
     Status getClientUid(int* uid) override {
         *uid = mClientUid;
         return Status::ok();
