@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <memory>
 #include <new>
 #include <type_traits>
 
@@ -43,10 +44,9 @@ struct ArrayTraits {
 
   template <typename... Args>
   static constexpr pointer construct_at(const_iterator it, Args&&... args) {
-    void* const ptr = const_cast<void*>(static_cast<const void*>(it));
+    auto* ptr = const_cast<std::remove_const_t<value_type>*>(it);
     if constexpr (std::is_constructible_v<value_type, Args...>) {
-      // TODO: Replace with std::construct_at in C++20.
-      return new (ptr) value_type(std::forward<Args>(args)...);
+      return std::construct_at(ptr, std::forward<Args>(args)...);
     } else {
       // Fall back to list initialization.
       return new (ptr) value_type{std::forward<Args>(args)...};
@@ -77,12 +77,10 @@ struct ArrayTraits {
     }
   }
 
-  // TODO: Replace with std::uninitialized_copy in C++20.
   template <typename Iterator>
   static void uninitialized_copy(Iterator first, Iterator last, const_iterator out) {
-    while (first != last) {
-      construct_at(out++, *first++);
-    }
+    auto* ptr = const_cast<std::remove_const_t<value_type>*>(out);
+    std::uninitialized_copy(first, last, ptr);
   }
 };
 
