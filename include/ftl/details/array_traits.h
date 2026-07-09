@@ -128,37 +128,16 @@ class ArrayIterators {
 };
 
 // Mixin to define comparison operators for an array-like template.
-// TODO: Replace with operator<=> in C++20.
 template <template <typename, std::size_t> class Array>
 struct ArrayComparators {
   template <typename T, typename U, std::size_t N, std::size_t M>
-  friend bool operator==(const Array<T, N>& lhs, const Array<U, M>& rhs) {
+  friend constexpr bool operator==(const Array<T, N>& lhs, const Array<U, M>& rhs) {
     return lhs.size() == rhs.size() && std::equal(lhs.begin(), lhs.end(), rhs.begin());
   }
 
   template <typename T, typename U, std::size_t N, std::size_t M>
-  friend bool operator<(const Array<T, N>& lhs, const Array<U, M>& rhs) {
-    return std::lexicographical_compare(lhs.begin(), lhs.end(), rhs.begin(), rhs.end());
-  }
-
-  template <typename T, typename U, std::size_t N, std::size_t M>
-  friend bool operator>(const Array<T, N>& lhs, const Array<U, M>& rhs) {
-    return rhs < lhs;
-  }
-
-  template <typename T, typename U, std::size_t N, std::size_t M>
-  friend bool operator!=(const Array<T, N>& lhs, const Array<U, M>& rhs) {
-    return !(lhs == rhs);
-  }
-
-  template <typename T, typename U, std::size_t N, std::size_t M>
-  friend bool operator>=(const Array<T, N>& lhs, const Array<U, M>& rhs) {
-    return !(lhs < rhs);
-  }
-
-  template <typename T, typename U, std::size_t N, std::size_t M>
-  friend bool operator<=(const Array<T, N>& lhs, const Array<U, M>& rhs) {
-    return !(lhs > rhs);
+  friend constexpr auto operator<=>(const Array<T, N>& lhs, const Array<U, M>& rhs) {
+    return std::lexicographical_compare_three_way(lhs.begin(), lhs.end(), rhs.begin(), rhs.end());
   }
 };
 
