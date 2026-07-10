@@ -254,7 +254,4 @@ cc_library_bundle {
     sanitize: {
         never: true,
     },
-    lto: {
-        never: true,
-    },
 }
