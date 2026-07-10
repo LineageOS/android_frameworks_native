@@ -74,8 +74,11 @@ status_t HapticGeneratorStream::start(VibratorQueues& queues) {
     // Clear the pcm queue of any stale data from a previous stream
     size_t available = queues.pcm->availableToRead();
     if (available > 0) {
-        queues.pcm->commitRead(available);
-        ALOGD("Drained leftover PCM data for vibrator %d", mVibratorId);
+        PcmQueue::MemTransaction memTx;
+        if (queues.pcm->beginRead(available, &memTx)) {
+            queues.pcm->commitRead(available);
+            ALOGD("Drained leftover PCM data for vibrator %d", mVibratorId);
+        }
     }
 
     mIsActive = true;
