@@ -199,7 +199,7 @@ public:
                  std::shared_ptr<TimeStats> timeStats, JankClassificationThresholds thresholds,
                  TraceCookieCounter* traceCookieCounter, bool isBuffer, GameMode,
                  int32_t systemContentPriority, LatchedFenceState latchedFenceState,
-                 gui::Pid callingPid, bool noMoreResync);
+                 gui::Pid callingPid, bool noMoreResync, bool hasReliablePresentFences);
     ~SurfaceFrame() = default;
 
     bool isSelfJanky() const;
@@ -459,6 +459,7 @@ private:
     JankSeverityType mJankSeverity GUARDED_BY(mMutex) = JankSeverityType::None;
     float mJankScore GUARDED_BY(mMutex) = 0.0f;
     const bool mNoMoreResync;
+    const bool mHasReliablePresentFences;
 };
 
 /*
@@ -524,6 +525,8 @@ public:
 
     // Called when a layer is destroyed. Used for data cleanup.
     virtual void onLayerDestroyed(int32_t layerId) = 0;
+
+    virtual void setHasReliablePresentFences(bool hasReliablePresentFences) = 0;
 
     virtual std::string dumpStateForTesting() = 0;
 };
@@ -720,6 +723,9 @@ public:
     void generateFrameStats(int32_t layer, size_t count, FrameStats* outStats) const override;
     void reset() override;
     void onLayerDestroyed(int32_t layerId) override;
+    void setHasReliablePresentFences(bool hasReliablePresentFences) override {
+        mHasReliablePresentFences = hasReliablePresentFences;
+    }
     std::string dumpStateForTesting() override;
 
     // Sets up the perfetto tracing backend and data source.
@@ -760,6 +766,7 @@ private:
     nsecs_t mPreviousPredictionPresentTime = 0;
     const JankClassificationThresholds mJankClassificationThresholds;
     const bool mNoMoreResync;
+    bool mHasReliablePresentFences = true;
     static constexpr uint32_t kDefaultMaxDisplayFrames = 64;
     // The initial container size for the vector<SurfaceFrames> inside display frame. Although
     // this number doesn't represent any bounds on the number of surface frames that can go in a

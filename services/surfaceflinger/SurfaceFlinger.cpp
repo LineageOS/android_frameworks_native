@@ -1063,6 +1063,7 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
 
     mHasReliablePresentFences =
             !getHwComposer().hasCapability(Capability::PRESENT_FENCE_IS_NOT_RELIABLE);
+    mFrameTimeline->setHasReliablePresentFences(mHasReliablePresentFences);
 
     enableLatchUnsignaledConfig = getLatchUnsignaledConfig();
 

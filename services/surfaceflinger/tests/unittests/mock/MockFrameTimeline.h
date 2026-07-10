@@ -37,6 +37,7 @@ public:
                 (nsecs_t, const std::shared_ptr<FenceTime>&, const std::shared_ptr<FenceTime>&),
                 (override));
     MOCK_METHOD(float, computeFps, (const std::unordered_set<int32_t>&), (override));
+    MOCK_METHOD(void, setHasReliablePresentFences, (bool), (override));
 };
 
 } // namespace android::mock
