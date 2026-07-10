@@ -5237,8 +5237,13 @@ TEST_F(FrameTimelineTest, animationTimeDeltaLarge_classifiedAsNonAnimating) {
     EXPECT_EQ(*surfaceFrame12->getJankType(), JankType::NonAnimating);
 }
 
-TEST_F(FrameTimelineTest, classifyJank_desiredPresentTime_noPrediction) {
+class FrameTimelineReliableFenceTest : public FrameTimelineTest,
+                                       public ::testing::WithParamInterface<bool> {};
+
+TEST_P(FrameTimelineReliableFenceTest, classifyJank_desiredPresentTime_noPrediction) {
     SET_FLAG_FOR_TEST(window_flags::extended_jank_api, true);
+    const bool hasReliablePresentFences = GetParam();
+    mFrameTimeline->setHasReliablePresentFences(hasReliablePresentFences);
 
     // Create a surface frame that has no vsync ID (prediction) but does have a desired present time
     auto surfaceFrame =
@@ -5266,8 +5271,11 @@ TEST_F(FrameTimelineTest, classifyJank_desiredPresentTime_noPrediction) {
     EXPECT_EQ(jankData.size(), 1u);
     EXPECT_EQ(jankData[0].frameVsyncId, FrameTimelineInfo::INVALID_VSYNC_ID);
     EXPECT_EQ(jankData[0].desiredPresentTimeNs, 65);
-    EXPECT_EQ(jankData[0].presentTimeNs, 73);
+    EXPECT_EQ(jankData[0].presentTimeNs,
+              hasReliablePresentFences ? 73 : gui::JankData::PRESENTATION_TIME_UNKNOWN);
 }
+
+INSTANTIATE_TEST_SUITE_P(ReliableFences, FrameTimelineReliableFenceTest, ::testing::Bool());
 
 TEST_F(FrameTimelineTest, droppedFrame_withDesiredPresentTime_reportsJankData) {
     SET_FLAG_FOR_TEST(window_flags::extended_jank_api, true);

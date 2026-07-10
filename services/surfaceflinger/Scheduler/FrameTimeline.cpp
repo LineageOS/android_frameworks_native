@@ -486,7 +486,7 @@ SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, gui::Pid 
                            JankClassificationThresholds thresholds,
                            TraceCookieCounter* traceCookieCounter, bool isBuffer, GameMode gameMode,
                            int32_t systemContentPriority, LatchedFenceState latchedFenceState,
-                           gui::Pid callingPid, bool noMoreResync)
+                           gui::Pid callingPid, bool noMoreResync, bool hasReliablePresentFences)
       : mToken{frameTimelineInfo.vsyncId, /*isSynthesized*/ false},
         mInputEventId(frameTimelineInfo.inputEventId),
         mVsyncResyncedJitter(frameTimelineInfo.vsyncResyncedJitterNanos),
@@ -510,7 +510,8 @@ SurfaceFrame::SurfaceFrame(const FrameTimelineInfo& frameTimelineInfo, gui::Pid 
         mGameMode(gameMode),
         mSystemContentPriority(systemContentPriority),
         mLatchedFenceState(latchedFenceState),
-        mNoMoreResync(noMoreResync) {}
+        mNoMoreResync(noMoreResync),
+        mHasReliablePresentFences(hasReliablePresentFences) {}
 
 void SurfaceFrame::setActualStartTime(nsecs_t actualStartTime) {
     std::scoped_lock lock(mMutex);
@@ -1215,7 +1216,7 @@ void SurfaceFrame::finalizeJankAndEmitDataLocked(int32_t displayFrameJankTypeLeg
     if (extendedApi) {
         jd.desiredPresentTimeNs = mActuals.desiredPresentTime;
         nsecs_t presentTime = mActuals.presentTime;
-        if (presentTime == Fence::SIGNAL_TIME_INVALID) {
+        if (presentTime == Fence::SIGNAL_TIME_INVALID || !mHasReliablePresentFences) {
             presentTime = gui::JankData::PRESENTATION_TIME_UNKNOWN;
         }
         jd.presentTimeNs = mPresentState == PresentState::Dropped ? 0 : presentTime;
@@ -1541,7 +1542,8 @@ std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
                                               PredictionState::None, TimelineItem(), mTimeStats,
                                               mJankClassificationThresholds, &mTraceCookieCounter,
                                               isBuffer, gameMode, systemContentPriority,
-                                              latchedFenceState, callingPid, mNoMoreResync);
+                                              latchedFenceState, callingPid, mNoMoreResync,
+                                              mHasReliablePresentFences);
     }
     std::optional<TimelineItem> predictions =
             mTokenManager.getPredictionsForToken(frameTimelineInfo.vsyncId);
@@ -1552,14 +1554,15 @@ std::shared_ptr<SurfaceFrame> FrameTimeline::createSurfaceFrameForToken(
                                               mTimeStats, mJankClassificationThresholds,
                                               &mTraceCookieCounter, isBuffer, gameMode,
                                               systemContentPriority, latchedFenceState, callingPid,
-                                              mNoMoreResync);
+                                              mNoMoreResync, mHasReliablePresentFences);
     }
     return std::make_shared<SurfaceFrame>(frameTimelineInfo, ownerPid, ownerUid, layerId,
                                           std::move(layerName), std::move(debugName),
                                           PredictionState::Expired, TimelineItem(), mTimeStats,
                                           mJankClassificationThresholds, &mTraceCookieCounter,
                                           isBuffer, gameMode, systemContentPriority,
-                                          latchedFenceState, callingPid, mNoMoreResync);
+                                          latchedFenceState, callingPid, mNoMoreResync,
+                                          mHasReliablePresentFences);
 }
 
 FrameTimeline::DisplayFrame::DisplayFrame(std::shared_ptr<TimeStats> timeStats,
