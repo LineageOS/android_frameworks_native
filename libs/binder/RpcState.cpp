@@ -1410,6 +1410,12 @@ status_t RpcState::processDecStrong(RpcSession::RpcConnection& connection, RpcSe
 }
 
 status_t RpcState::doDecStrong(RpcSession& session, uint64_t addr, uint32_t amount) {
+    // Should only see amount of zero from a misbehaving peer. Ignore it,
+    // otherwise the invariant checks below can crash the process.
+    if (amount == 0) {
+        return OK;
+    }
+
     RpcMutexUniqueLock _l(mNodeMutex);
     if (mTerminated) return DEAD_OBJECT;
 
