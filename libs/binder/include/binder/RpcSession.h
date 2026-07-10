@@ -246,9 +246,6 @@ private:
     // optionally skips the mStartedSetup check
     [[nodiscard]] bool setProtocolVersionInternal(uint32_t version, bool checkStarted);
 
-    // for 'target', see RpcState::sendDecStrongToTarget
-    [[nodiscard]] status_t sendDecStrongToTarget(uint64_t address, size_t target);
-
     class EventListener : public virtual RefBase {
     public:
         virtual void onSessionAllIncomingThreadsEnded(const sp<RpcSession>& session) = 0;

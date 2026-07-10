@@ -226,38 +226,6 @@ status_t RpcState::onBinderEntering(RpcSession& session, uint64_t address, sp<IB
     return OK;
 }
 
-status_t RpcState::flushExcessBinderRefs(RpcSession& session, uint64_t address,
-                                         const sp<IBinder>& binder) {
-    // We can flush all references when the binder is destroyed. No need to send
-    // extra reference counting packets now.
-    if (binder->remoteBinder()) return OK;
-
-    RpcMutexUniqueLock _l(mNodeMutex);
-    if (mTerminated) return DEAD_OBJECT;
-
-    auto it = mNodeForAddress.find(address);
-
-    LOG_ALWAYS_FATAL_IF(it == mNodeForAddress.end(), "Can't be deleted while we hold sp<>");
-    LOG_ALWAYS_FATAL_IF(it->second.binder != binder,
-                        "Caller of flushExcessBinderRefs using inconsistent arguments");
-
-    LOG_ALWAYS_FATAL_IF(it->second.timesSent <= 0, "Local binder must have been sent %p",
-                        binder.get());
-
-    // For a local binder, we only need to know that we sent it. Now that we
-    // have an sp<> for this call, we don't need anything more. If the other
-    // process is done with this binder, it needs to know we received the
-    // refcount associated with this call, so we can acknowledge that we
-    // received it. Once (or if) it has no other refcounts, it would reply with
-    // its own decStrong so that it could be removed from this session.
-    if (it->second.timesRecd != 0) {
-        _l.unlock();
-        return session.sendDecStrongToTarget(address, 0);
-    }
-
-    return OK;
-}
-
 status_t RpcState::sendObituaries(RpcSession& session) {
     RpcMutexUniqueLock _l(mNodeMutex);
 
@@ -871,40 +839,50 @@ status_t RpcState::waitForReply(RpcSession::RpcConnection& connection, RpcSessio
                                       std::move(ancillaryFds), cleanup_reply_data);
 }
 
-status_t RpcState::sendDecStrongToTarget(RpcSession::RpcConnection& connection, RpcSession& session,
-                                         uint64_t addr, size_t target) {
+status_t RpcState::maybeSendDecStrong(RpcSession& session, uint64_t addr, size_t count) {
+    RpcMutexUniqueLock _l(mNodeMutex);
+    if (mTerminated) return DEAD_OBJECT;
+
+    auto it = mNodeForAddress.find(addr);
+    LOG_ALWAYS_FATAL_IF(it == mNodeForAddress.end(),
+                        "Sending dec strong on unknown address %" PRIu64, addr);
+
+    if (count == SIZE_MAX) {
+        count = it->second.timesRecd;
+    }
+
+    LOG_ALWAYS_FATAL_IF(it->second.timesRecd < count, "Can't dec count of %zu by %zu.",
+                        it->second.timesRecd, count);
+    it->second.timesRecd -= count;
+    it->second.deferredDecStrong += count;
+
+    if (it->second.timesRecd > 0) {
+        return OK;
+    }
+
     RpcDecStrong body = {
             .address = RpcWireAddress::fromRaw(addr),
+            .amount = it->second.deferredDecStrong,
     };
+    it->second.deferredDecStrong = 0;
 
-    {
-        RpcMutexUniqueLock _l(mNodeMutex);
-        if (mTerminated) return DEAD_OBJECT; // avoid fatal only, otherwise races
-        auto it = mNodeForAddress.find(addr);
-        LOG_ALWAYS_FATAL_IF(it == mNodeForAddress.end(),
-                            "Sending dec strong on unknown address %" PRIu64, addr);
+    LOG_ALWAYS_FATAL_IF(nullptr != tryEraseNode(session, std::move(_l), it),
+                        "Bad state. RpcState shouldn't own received binder");
+    // LOCK ALREADY RELEASED
 
-        LOG_ALWAYS_FATAL_IF(it->second.timesRecd < target, "Can't dec count of %zu to %zu.",
-                            it->second.timesRecd, target);
-
-        // typically this happens when multiple threads send dec refs at the
-        // same time - the transactions will get combined automatically
-        if (it->second.timesRecd == target) return OK;
-
-        body.amount = it->second.timesRecd - target;
-        it->second.timesRecd = target;
-
-        LOG_ALWAYS_FATAL_IF(nullptr != tryEraseNode(session, std::move(_l), it),
-                            "Bad state. RpcState shouldn't own received binder");
-        // LOCK ALREADY RELEASED
-    }
+    RpcSession::ExclusiveConnection connection;
+    status_t status =
+            RpcSession::ExclusiveConnection::find(&session,
+                                                  RpcSession::ConnectionUse::CLIENT_REFCOUNT,
+                                                  &connection);
+    if (status != OK) return status;
 
     RpcWireHeader cmd = {
             .command = RPC_COMMAND_DEC_STRONG,
             .bodySize = sizeof(RpcDecStrong),
     };
     iovec iovs[]{{&cmd, sizeof(cmd)}, {&body, sizeof(body)}};
-    return rpcSend(connection, session, "dec ref", iovs, countof(iovs), std::nullopt);
+    return rpcSend(*connection.get(), session, "dec ref", iovs, countof(iovs), std::nullopt);
 }
 
 status_t RpcState::getAndExecuteCommand(RpcSession::RpcConnection& connection, RpcSession& session,
@@ -1224,6 +1202,19 @@ processTransactInternalTailCall:
         }
     }
 
+    // No refcounts for special transactions - they are always available, and there is
+    // no binder object involved.
+    //
+    // If an error results in us not having the binder so that we can't flush refs, then there may
+    // be a leak, but the more fundamental problem is the error.
+    if (addr != RPC_SPECIAL_TRANSACTION_ADDRESS && target != nullptr) {
+        if (status_t status = maybeSendDecStrong(session, addr, /*count=*/1); status != OK) {
+            ALOGE("maybeSendDecStrong failed: %s. Terminating!", statusToString(status).c_str());
+            (void)session.shutdownAndWait(false);
+            return status;
+        }
+    }
+
     if (oneway) {
         if (replyStatus != OK) {
             ALOGW("Oneway call failed with error: %d", replyStatus);
@@ -1273,30 +1264,7 @@ processTransactInternalTailCall:
                 it->second.asyncTodo.pop();
                 goto processTransactInternalTailCall;
             }
-        }
-
-        // done processing all the async commands on this binder that we can, so
-        // write decstrongs on the binder
-        if (addr != RPC_SPECIAL_TRANSACTION_ADDRESS && target != nullptr) {
-            return flushExcessBinderRefs(session, addr, target);
-        }
-
-        return OK;
-    }
-
-    // No refcounts for special transactions - they are always available, and there is
-    // no binder object involved.
-    //
-    // If an error results in us not having the binder so that we can't flush refs, then there may
-    // be a leak, but the more fundamental problem is the error.
-    //
-    // Binder refs are flushed for oneway calls only after all calls which are
-    // built up are executed. Otherwise, they fill up the binder buffer.
-    if (addr != RPC_SPECIAL_TRANSACTION_ADDRESS && target != nullptr) {
-        // if this fails, we are broken out of the protocol, so just shutdown. There
-        // is no chance we could write the status to the other side.
-        if (status_t status = flushExcessBinderRefs(session, addr, target); status != OK) {
-            return status;
+            return OK;
         }
     }
 
