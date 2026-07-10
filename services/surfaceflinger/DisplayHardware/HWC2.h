@@ -211,6 +211,8 @@ public:
     [[nodiscard]] virtual hal::Error setReadbackBuffer(const sp<GraphicBuffer>&,
                                                        const android::sp<android::Fence>&) = 0;
     [[nodiscard]] virtual hal::Error getReadbackBufferFence(android::sp<android::Fence>*) = 0;
+
+    [[nodiscard]] virtual uint32_t getPresentCount() const = 0;
 };
 
 namespace impl {
@@ -304,6 +306,8 @@ public:
     virtual hal::Error getReadbackBufferFence(
             android::sp<android::Fence>* outReleaseFence) override;
 
+    [[nodiscard]] uint32_t getPresentCount() const override { return mPresentCount.load(); }
+
     // Other Display methods
     hal::HWDisplayId getId() const override { return mId; }
     bool isConnected() const override { return mIsConnected; }
@@ -339,6 +343,8 @@ private:
 
     using Layers = std::unordered_map<hal::HWLayerId, std::weak_ptr<HWC2::impl::Layer>>;
     Layers mLayers;
+
+    std::atomic<uint32_t> mPresentCount = 0;
 
     class DisplayCapabilities {
         using Capability = composer3::Capability;

@@ -146,6 +146,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(graphite_renderengine_desktop_rollout);
     DUMP_ACONFIG_FLAG(hwc_buffer_override_skip);
     DUMP_ACONFIG_FLAG(improve_color_correction_non_desktop);
+    DUMP_ACONFIG_FLAG(isolate_display_refresh);
     DUMP_ACONFIG_FLAG(layer_caching_desktop_rollout);
     DUMP_ACONFIG_FLAG(lower_blur_fps);
     DUMP_ACONFIG_FLAG(luts_api);
@@ -340,6 +341,7 @@ FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine_preview2_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine_desktop_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(hwc_buffer_override_skip, "");
 FLAG_MANAGER_ACONFIG_FLAG(improve_color_correction_non_desktop, "");
+FLAG_MANAGER_ACONFIG_FLAG(isolate_display_refresh, "debug.sf.isolate_display_refresh");
 FLAG_MANAGER_ACONFIG_FLAG(layer_caching_desktop_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(lower_blur_fps, "");
 FLAG_MANAGER_ACONFIG_FLAG(mirror_uid_filtering, "");

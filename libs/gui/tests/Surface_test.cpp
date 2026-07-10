@@ -814,7 +814,7 @@ private:
     bool mSupportsPresent{true};
 };
 
-class FakeSurfaceComposerAIDL : public gui::ISurfaceComposer {
+class FakeSurfaceComposerAIDL : public gui::ISurfaceComposerDefault {
 public:
     ~FakeSurfaceComposerAIDL() override {}
 

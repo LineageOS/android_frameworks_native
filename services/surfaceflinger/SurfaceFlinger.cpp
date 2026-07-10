@@ -11540,6 +11540,31 @@ void SurfaceFlinger::updateHdrInfos(
     }
 }
 
+binder::Status SurfaceComposerAIDL::getPhysicalDisplayPresentCount(const sp<IBinder>& displayToken,
+                                                                   int* _aidl_return) {
+    IPCThreadState* ipc = IPCThreadState::self();
+    const int pid = ipc->getCallingPid();
+    const int uid = ipc->getCallingUid();
+    if (uid != AID_ROOT && !PermissionCache::checkPermission(sHardwareTest, pid, uid)) {
+        return binder::Status::fromExceptionCode(binder::Status::EX_SECURITY,
+                                                 "Requires ROOT or HARDWARE_TEST permission");
+    }
+
+    Mutex::Autolock lock(mFlinger->mStateLock);
+    const auto displayId = mFlinger->getPhysicalDisplayIdLocked(displayToken);
+    if (!displayId) {
+        return binder::Status::fromExceptionCode(binder::Status::EX_ILLEGAL_ARGUMENT,
+                                                 "Invalid display token");
+    }
+    const auto display = mFlinger->getDisplayDeviceLocked(*displayId);
+    if (!display) {
+        return binder::Status::fromExceptionCode(binder::Status::EX_ILLEGAL_ARGUMENT,
+                                                 "Display device not found");
+    }
+    *_aidl_return = mFlinger->getHwComposer().getPresentCount(*displayId);
+    return binder::Status::ok();
+}
+
 } // namespace android
 
 #if defined(__gl_h_)

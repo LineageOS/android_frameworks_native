@@ -1948,6 +1948,8 @@ public:
     binder::Status removeActivePictureListener(const sp<gui::IActivePictureListener>& listener);
     binder::Status forcePacesetter(int64_t displayId) override;
     binder::Status resetForcedPacesetter() override;
+    binder::Status getPhysicalDisplayPresentCount(const sp<IBinder>& displayToken,
+                                                  int* _aidl_return) override;
     binder::Status registerShader(const sp<IBinder>& shaderToken,
                                   const std::string& uniqueShaderName,
                                   const std::string& shaderString) override;

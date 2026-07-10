@@ -79,6 +79,7 @@ public:
     bool graphite_renderengine_desktop_rollout() const;
     bool hwc_buffer_override_skip() const;
     bool improve_color_correction_non_desktop() const;
+    bool isolate_display_refresh() const;
     bool layer_caching_desktop_rollout() const;
     bool lower_blur_fps() const;
     bool mirror_uid_filtering() const;
