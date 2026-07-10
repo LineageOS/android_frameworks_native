@@ -275,7 +275,8 @@ bool Display::chooseCompositionStrategy(
     if (status_t result = hwc.getDeviceCompositionChanges(*halDisplayId, requiresClientComposition,
                                                           getState().earliestPresentTime,
                                                           getState().expectedPresentTime,
-                                                          getState().frameInterval, outChanges);
+                                                          getState().frameInterval,
+                                                          getState().vsyncId, outChanges);
         result != NO_ERROR) {
         ALOGE("chooseCompositionStrategy failed for %s: %d (%s)", getName().c_str(), result,
               strerror(-result));

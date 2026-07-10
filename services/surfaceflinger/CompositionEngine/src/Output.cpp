@@ -933,6 +933,7 @@ void Output::writeCompositionState(const compositionengine::CompositionRefreshAr
                                          })) {
         editState().earliestPresentTime = frameTargetPtrOpt->get()->earliestPresentTime();
         editState().expectedPresentTime = frameTargetPtrOpt->get()->expectedPresentTime().ns();
+        editState().vsyncId = ftl::to_underlying(frameTargetPtrOpt->get()->vsyncId());
         const auto debugPresentDelay = frameTargetPtrOpt->get()->debugPresentDelay();
         if (debugPresentDelay) {
             SFTRACE_FORMAT_INSTANT("DEBUG delaying presentation by %.2fms",

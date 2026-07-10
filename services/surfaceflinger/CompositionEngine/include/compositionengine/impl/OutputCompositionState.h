@@ -32,6 +32,7 @@
 // TODO(b/129481165): remove the #pragma below and fix conversion issues
 #pragma clang diagnostic pop // ignored "-Wconversion -Wextra"
 
+#include <android/gui/FrameTimelineInfo.h>
 #include <compositionengine/CompositionRefreshArgs.h>
 #include <compositionengine/ProjectionSpace.h>
 #include <ui/LayerStack.h>
@@ -45,6 +46,8 @@
 namespace android {
 
 namespace compositionengine::impl {
+
+using gui::FrameTimelineInfo::INVALID_VSYNC_ID;
 
 struct OutputCompositionState {
     // If false, composition will not be performed for this display
@@ -129,6 +132,9 @@ struct OutputCompositionState {
 
     // The expected time for the next present
     nsecs_t expectedPresentTime{0};
+
+    // The vsync id for the next present
+    int64_t vsyncId = INVALID_VSYNC_ID;
 
     // The frameInterval for the next present
     Fps frameInterval{};
