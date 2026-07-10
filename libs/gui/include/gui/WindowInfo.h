@@ -206,8 +206,11 @@ struct WindowInfo : public Parcelable {
     // The real size of the content, excluding any crop. If no buffer is rendered, this is 0,0
     ui::Size contentSize = ui::Size(0, 0);
 
-    // True if the window content is opaque.
-    bool contentOpaque = false;
+    // True if the window is opaque, that indicate the window's underlying graphics buffer is
+    // composed strictly of opaque pixels lacking an active alpha channel. If the window has
+    // client-drawn rounded corners, it may still be considered opaque if the window is otherwise
+    // completely opaque (except for those rounded corners). This window also has an alpha of 1.0.
+    bool opaque = false;
 
     /*
      * SurfaceFlinger consumes this value to shrink the computed frame. This is

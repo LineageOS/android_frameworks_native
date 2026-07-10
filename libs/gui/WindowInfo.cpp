@@ -144,8 +144,7 @@ bool WindowInfo::operator==(const WindowInfo& info) const {
             info.replaceTouchableRegionWithCrop == replaceTouchableRegionWithCrop &&
             info.applicationInfo == applicationInfo && info.layoutParamsType == layoutParamsType &&
             info.layoutParamsFlags == layoutParamsFlags &&
-            info.canOccludePresentation == canOccludePresentation &&
-            info.contentOpaque == contentOpaque;
+            info.canOccludePresentation == canOccludePresentation && info.opaque == opaque;
 }
 
 status_t WindowInfo::writeToParcel(android::Parcel* parcel) const {
@@ -195,7 +194,7 @@ status_t WindowInfo::writeToParcel(android::Parcel* parcel) const {
         parcel->writeStrongBinder(windowToken) ?:
         parcel->writeStrongBinder(focusTransferTarget) ?:
         parcel->writeBool(canOccludePresentation) ?:
-        parcel->writeBool(contentOpaque) ?:
+        parcel->writeBool(opaque) ?:
         parcel->writeBool(cloneLayerStackTransform.has_value());
     // clang-format on
     if (cloneLayerStackTransform) {
@@ -248,7 +247,7 @@ status_t WindowInfo::readFromParcel(const android::Parcel* parcel) {
         parcel->readNullableStrongBinder(&windowToken) ?:
         parcel->readNullableStrongBinder(&focusTransferTarget) ?:
         parcel->readBool(&canOccludePresentation)?:
-        parcel->readBool(&contentOpaque) ?:
+        parcel->readBool(&opaque) ?:
         parcel->readBool(&hasCloneLayerStackTransform);
     // clang-format on
 
