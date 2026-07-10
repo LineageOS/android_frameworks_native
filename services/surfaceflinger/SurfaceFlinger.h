@@ -1776,7 +1776,11 @@ private:
     // Partition displays: physical for main thread, virtual for offloaded.
     std::optional<compositionengine::CompositionRefreshArgs> addOutputsToRefreshArgs(
             DisplayIdVariant pacesetterId, compositionengine::CompositionRefreshArgs& refreshArgs,
-            const scheduler::FrameTargeters& frameTargeters);
+            const scheduler::FrameTargeters& frameTargeters, bool forceDisplayRefresh)
+            REQUIRES(kMainThreadContext);
+    bool displayNeedsRefresh(const std::shared_ptr<compositionengine::Display>& display,
+                             const compositionengine::CompositionRefreshArgs& args)
+            REQUIRES(kMainThreadContext);
     std::future<void> offloadGpuCompositedDisplays(
             compositionengine::CompositionRefreshArgs offloadedRefreshArgs);
     void prepareLayersForComposition(compositionengine::CompositionRefreshArgs& refreshArgs,
