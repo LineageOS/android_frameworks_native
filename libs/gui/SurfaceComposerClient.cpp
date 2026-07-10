@@ -450,7 +450,7 @@ CallbackId TransactionCompletedListener::addCallbackFunction(
 void TransactionCompletedListener::setReleaseBufferCallback(const ReleaseCallbackId& callbackId,
                                                             ReleaseBufferCallback listener) {
     std::scoped_lock<std::mutex> lock(mMutex);
-    mReleaseBufferCallbacks[callbackId] = std::move(listener);
+    mReleaseBufferCallbacks.emplace_back(callbackId, std::move(listener));
 }
 
 void TransactionCompletedListener::addSurfaceStatsListener(void* context, void* cookie,
@@ -575,13 +575,13 @@ void TransactionCompletedListener::onTransactionCompleted(ListenerStats listener
                 // callback and a release buffer callback happening at the same time to avoid an
                 // additional ipc call from the server.
                 if (surfaceStats.previousReleaseCallbackId != ReleaseCallbackId::INVALID_ID) {
-                    ReleaseBufferCallback callback;
+                    std::vector<ReleaseBufferCallback> callbacks;
                     {
                         std::scoped_lock<std::mutex> lock(mMutex);
-                        callback = popReleaseBufferCallbackLocked(
+                        callbacks = popReleaseBufferCallbackLocked(
                                 surfaceStats.previousReleaseCallbackId);
                     }
-                    if (callback) {
+                    for (ReleaseBufferCallback& callback : callbacks) {
                         callback(surfaceStats.previousReleaseCallbackId,
                                  surfaceStats.previousReleaseFence
                                          ? surfaceStats.previousReleaseFence
@@ -656,12 +656,12 @@ void TransactionCompletedListener::onReleaseBuffer(ReleaseCallbackId callbackId,
                                                    sp<Fence> releaseFence,
                                                    uint32_t currentMaxAcquiredBufferCount,
                                                    bool removeFromCache) {
-    ReleaseBufferCallback callback;
+    std::vector<ReleaseBufferCallback> callbacks;
     {
         std::scoped_lock<std::mutex> lock(mMutex);
-        callback = popReleaseBufferCallbackLocked(callbackId);
+        callbacks = popReleaseBufferCallbackLocked(callbackId);
     }
-    if (!callback) {
+    if (callbacks.empty()) {
         ALOGE("Could not call release buffer callback, buffer not found %s",
               callbackId.to_string().c_str());
         return;
@@ -674,19 +674,29 @@ void TransactionCompletedListener::onReleaseBuffer(ReleaseCallbackId callbackId,
             currentMaxAcquiredBufferCount == UINT_MAX
             ? std::nullopt
             : std::make_optional<uint32_t>(currentMaxAcquiredBufferCount);
-    callback(callbackId, releaseFence, optionalMaxAcquiredBufferCount);
+    for (ReleaseBufferCallback& callback : callbacks) {
+        callback(callbackId, releaseFence, optionalMaxAcquiredBufferCount);
+    }
 }
 
-ReleaseBufferCallback TransactionCompletedListener::popReleaseBufferCallbackLocked(
+std::vector<ReleaseBufferCallback> TransactionCompletedListener::popReleaseBufferCallbackLocked(
         const ReleaseCallbackId& callbackId) {
-    ReleaseBufferCallback callback;
-    auto itr = mReleaseBufferCallbacks.find(callbackId);
-    if (itr == mReleaseBufferCallbacks.end()) {
-        return nullptr;
+    // Re-order mReleaseBufferCallbacks so that matching callbacks are grouped at the end. Then move
+    // those callbacks into a new vector and erase them from mReleaseBufferCallbacks.
+
+    auto begin = std::partition(mReleaseBufferCallbacks.begin(), mReleaseBufferCallbacks.end(),
+                                [&](const auto& pair) { return pair.first != callbackId; });
+    auto end = mReleaseBufferCallbacks.end();
+
+    std::vector<ReleaseBufferCallback> callbacks;
+    callbacks.reserve(end - begin);
+    for (auto it = begin; it != end; ++it) {
+        callbacks.push_back(std::move(it->second));
     }
-    callback = itr->second;
-    mReleaseBufferCallbacks.erase(itr);
-    return callback;
+
+    mReleaseBufferCallbacks.erase(begin, end);
+
+    return callbacks;
 }
 
 void TransactionCompletedListener::removeReleaseBufferCallback(
@@ -996,7 +1006,7 @@ void SurfaceComposerClient::Transaction::releaseBufferIfOverwriting(const layer_
           removeFromCache);
     if (state.bufferData->releaseBufferEndpoint ==
         IInterface::asBinder(TransactionCompletedListener::getIInstance())) {
-        // if the callback is in process, run on a different thread to avoid any lock contigency
+        // if the callback is in process, run on a different thread to avoid any lock contention
         // issues in the client.
         SurfaceComposerClient::getDefault()
                 ->mReleaseCallbackThread.addReleaseCallback(releaseCallbackId, fence,

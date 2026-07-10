@@ -15,6 +15,7 @@
  */
 
 #include <android-base/scopeguard.h>
+#include <common/FlagManager.h>
 #include <gui/test/CallbackUtils.h>
 
 #include "LayerTransactionTest.h"
@@ -541,6 +542,51 @@ TEST_F(ReleaseBufferCallbackTest, CacheBufferOverwriteTransaction) {
     captureArgs.layerHandle = layer->getHandle();
     ScreenCapture::captureLayers(&capture, captureArgs);
     capture->expectColor(Rect(0, 0, 32, 32), Color::BLUE);
+}
+
+TEST_F(ReleaseBufferCallbackTest, SetBuffer_RepeatedSameBufferAndFrameNumber) {
+    if (!FlagManager::getInstance().no_release_on_noop_setbuffer()) {
+        GTEST_SKIP() << "Skipping test because no_release_on_noop_setbuffer is disabled";
+    }
+    sp<SurfaceControl> layer = createBufferStateLayer();
+    ReleaseBufferCallbackHelper* releaseCallback = getReleaseBufferCallbackHelper();
+
+    sp<GraphicBuffer> firstBuffer = getBuffer();
+    ReleaseCallbackId firstBufferCallbackId(firstBuffer->getId(), generateFrameNumber());
+
+    // Apply the same buffer and frame number 100 times in a loop.
+    for (int i = 0; i < 100; i++) {
+        Transaction transaction;
+        transaction.setBuffer(layer, firstBuffer, std::nullopt, firstBufferCallbackId.framenumber,
+                              0 /* producerId */, releaseCallback->getCallback());
+        transaction.apply();
+    }
+
+    // Verify we haven't received a release callback yet.
+    EXPECT_NO_FATAL_FAILURE(releaseCallback->verifyNoCallbacks());
+
+    // Call setBuffer with a new buffer and frame number.
+    sp<GraphicBuffer> secondBuffer = getBuffer();
+    ReleaseCallbackId secondBufferCallbackId(secondBuffer->getId(), generateFrameNumber());
+
+    CallbackHelper transactionCallback;
+    submitBuffer(layer, secondBuffer, Fence::NO_FENCE, transactionCallback, secondBufferCallbackId,
+                 *releaseCallback);
+
+    ExpectedResult expected;
+    expected.addSurface(ExpectedResult::Transaction::PRESENTED, layer,
+                        ExpectedResult::Buffer::NOT_ACQUIRED,
+                        ExpectedResult::PreviousBuffer::RELEASED);
+    ASSERT_NO_FATAL_FAILURE(waitForCallback(transactionCallback, expected));
+
+    // Verify all 100 release callbacks for the first buffer have been called.
+    for (int i = 0; i < 100; i++) {
+        ReleaseCallbackId actualReleaseBufferId;
+        releaseCallback->getCallbackData(&actualReleaseBufferId);
+        EXPECT_EQ(firstBufferCallbackId, actualReleaseBufferId);
+    }
+
+    EXPECT_NO_FATAL_FAILURE(releaseCallback->verifyNoCallbacks());
 }
 
 } // namespace android

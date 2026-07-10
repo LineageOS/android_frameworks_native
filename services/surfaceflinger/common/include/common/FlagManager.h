@@ -86,6 +86,7 @@ public:
     bool mirror_uid_filtering() const;
     bool mirror_with_crop() const;
     bool monitor_buffer_fences() const;
+    bool no_release_on_noop_setbuffer() const;
     bool no_more_resync() const;
     bool offload_gpu_composition() const;
     bool optimize_region_sampling() const;

@@ -154,6 +154,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(mirror_uid_filtering);
     DUMP_ACONFIG_FLAG(mirror_with_crop);
     DUMP_ACONFIG_FLAG(monitor_buffer_fences);
+    DUMP_ACONFIG_FLAG(no_release_on_noop_setbuffer);
     DUMP_ACONFIG_FLAG(no_more_resync);
     DUMP_ACONFIG_FLAG(offload_gpu_composition);
     DUMP_ACONFIG_FLAG(optimize_region_sampling);
@@ -353,6 +354,7 @@ FLAG_MANAGER_ACONFIG_FLAG(migrate_display_events_to_binder, "");
 FLAG_MANAGER_ACONFIG_FLAG(mirror_uid_filtering, "");
 FLAG_MANAGER_ACONFIG_FLAG(mirror_with_crop, "");
 FLAG_MANAGER_ACONFIG_FLAG(monitor_buffer_fences, "");
+FLAG_MANAGER_ACONFIG_FLAG(no_release_on_noop_setbuffer, "");
 FLAG_MANAGER_ACONFIG_FLAG(offload_gpu_composition, "");
 FLAG_MANAGER_ACONFIG_FLAG(optimize_region_sampling, "");
 FLAG_MANAGER_ACONFIG_FLAG(optimize_signaled_fence, "");
