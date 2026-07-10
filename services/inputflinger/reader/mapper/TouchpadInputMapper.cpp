@@ -434,8 +434,7 @@ std::list<NotifyArgs> TouchpadInputMapper::reconfigure(nsecs_t when,
                 mStateConverter.reset();
                 break;
             case PointerCaptureMode::RELATIVE:
-                // mRelativeModeGestureConverter is stateless, and so doesn't need resetting, but we
-                // do need to re-enable three-finger swipes.
+                out += mRelativeModeGestureConverter.reset(when);
                 mPropertyProvider.getProperty("Three Finger Swipe Enable").setBoolValues({true});
                 break;
             default:

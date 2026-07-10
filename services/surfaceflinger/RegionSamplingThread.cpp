@@ -103,7 +103,10 @@ RegionSamplingThread::RegionSamplingThread(SurfaceFlinger& flinger, const Timing
         mLastSampleTime(0ns) {
     mThread = std::thread([this]() { threadMain(); });
     pthread_setname_np(mThread.native_handle(), "RegionSampling");
-    mIdleTimer.start();
+    if (!(FlagManager::getInstance().optimize_region_sampling() &&
+          FlagManager::getInstance().main_thread_idle_timer())) {
+        mIdleTimer.start();
+    }
 }
 
 RegionSamplingThread::RegionSamplingThread(SurfaceFlinger& flinger)
@@ -113,7 +116,10 @@ RegionSamplingThread::RegionSamplingThread(SurfaceFlinger& flinger)
                                             defaultRegionSamplingTimerTimeout}) {}
 
 RegionSamplingThread::~RegionSamplingThread() {
-    mIdleTimer.stop();
+    if (!(FlagManager::getInstance().optimize_region_sampling() &&
+          FlagManager::getInstance().main_thread_idle_timer())) {
+        mIdleTimer.stop();
+    }
 
     {
         std::lock_guard lock(mThreadControlMutex);
@@ -132,11 +138,13 @@ void RegionSamplingThread::addListener(const Rect& samplingArea, uint32_t stopLa
     asBinder->linkToDeath(sp<DeathRecipient>::fromExisting(this));
     std::lock_guard lock(mSamplingMutex);
     mDescriptors.emplace(wp<IBinder>(asBinder), Descriptor{samplingArea, stopLayerId, listener});
+    mHasListeners = true;
 }
 
 void RegionSamplingThread::removeListener(const sp<IRegionSamplingListener>& listener) {
     std::lock_guard lock(mSamplingMutex);
     mDescriptors.erase(wp<IBinder>(IInterface::asBinder(listener)));
+    mHasListeners = !mDescriptors.empty();
 }
 
 const std::vector<gui::RegionSamplingDescriptor> RegionSamplingThread::getListeners() {
@@ -200,7 +208,10 @@ void RegionSamplingThread::doSample(
     mSampleRequestTime.reset();
     mLastSampleTime = now;
 
-    mIdleTimer.reset();
+    if (!(FlagManager::getInstance().optimize_region_sampling() &&
+          FlagManager::getInstance().main_thread_idle_timer())) {
+        mIdleTimer.reset();
+    }
 
     mSampleRequested = true;
     mCondition.notify_one();
@@ -209,6 +220,11 @@ void RegionSamplingThread::doSample(
 void RegionSamplingThread::binderDied(const wp<IBinder>& who) {
     std::lock_guard lock(mSamplingMutex);
     mDescriptors.erase(who);
+    mHasListeners = !mDescriptors.empty();
+}
+
+void RegionSamplingThread::onIdleTimeout() {
+    checkForStaleLuma();
 }
 
 float sampleArea(const uint32_t* data, int32_t width, int32_t height, int32_t stride,

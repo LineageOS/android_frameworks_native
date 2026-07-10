@@ -88,20 +88,18 @@ static constexpr uint32_t BQ_LAYER_COUNT = 1;
 ProducerListener::~ProducerListener() = default;
 
 BufferQueueProducer::BufferQueueProducer(const sp<BufferQueueCore>& core,
-        bool consumerIsSurfaceFlinger) :
-    mCore(core),
-    mSlots(core->mSlots),
-    mConsumerName(),
-    mStickyTransform(0),
-    mConsumerIsSurfaceFlinger(consumerIsSurfaceFlinger),
-    mLastQueueBufferFence(Fence::NO_FENCE),
-    mLastQueuedTransform(0),
-    mCallbackMutex(),
-    mNextCallbackTicket(0),
-    mCurrentCallbackTicket(0),
-    mCallbackCondition(),
-    mDequeueTimeout(-1),
-    mDequeueWaitingForAllocation(false) {}
+                                         bool consumerIsSurfaceFlinger)
+      : mCore(core),
+        mSlots(core->mSlots),
+        mConsumerName(),
+        mStickyTransform(0),
+        mConsumerIsSurfaceFlinger(consumerIsSurfaceFlinger),
+        mLastQueueBufferFence(Fence::NO_FENCE),
+        mLastQueuedTransform(0),
+        mNextCallbackTicket(0),
+        mCurrentCallbackTicket(0),
+        mDequeueTimeout(-1),
+        mDequeueWaitingForAllocation(false) {}
 
 BufferQueueProducer::~BufferQueueProducer() {}
 
@@ -1027,7 +1025,7 @@ status_t BufferQueueProducer::queueBuffer(int slot,
 
     sp<IConsumerListener> frameAvailableListener;
     sp<IConsumerListener> frameReplacedListener;
-    int callbackTicket = 0;
+    uint32_t callbackTicket = 0;
     uint64_t currentFrameNumber = 0;
     BufferItem item;
     int connectedApi;
@@ -1272,24 +1270,23 @@ status_t BufferQueueProducer::queueBuffer(int slot,
     addAndGetFrameTimestamps(&newFrameEventsEntry,
             getFrameTimestamps ? &output->frameTimestamps : nullptr);
 
-    // Call back without the main BufferQueue lock held, but with the callback
-    // lock held so we can ensure that callbacks occur in order
+    // Call back without the main BufferQueue lock held, but wait for the callback
+    // ticket so we can ensure that callbacks occur in order
 
-    { // scope for the lock
-        std::unique_lock<std::mutex> lock(mCallbackMutex);
-        while (callbackTicket != mCurrentCallbackTicket) {
-            mCallbackCondition.wait(lock);
-        }
-
-        if (frameAvailableListener != nullptr) {
-            frameAvailableListener->onFrameAvailable(item);
-        } else if (frameReplacedListener != nullptr) {
-            frameReplacedListener->onFrameReplaced(item);
-        }
-
-        ++mCurrentCallbackTicket;
-        mCallbackCondition.notify_all();
+    uint32_t currentTicket = mCurrentCallbackTicket.load(std::memory_order_acquire);
+    while (callbackTicket != currentTicket) {
+        mCurrentCallbackTicket.wait(currentTicket, std::memory_order_acquire);
+        currentTicket = mCurrentCallbackTicket.load(std::memory_order_acquire);
     }
+
+    if (frameAvailableListener != nullptr) {
+        frameAvailableListener->onFrameAvailable(item);
+    } else if (frameReplacedListener != nullptr) {
+        frameReplacedListener->onFrameReplaced(item);
+    }
+
+    mCurrentCallbackTicket.store(callbackTicket + 1, std::memory_order_release);
+    mCurrentCallbackTicket.notify_all();
 
     // Wait without lock held
     if (connectedApi == NATIVE_WINDOW_API_EGL && enableEglCpuThrottling) {

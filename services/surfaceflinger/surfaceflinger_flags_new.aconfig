@@ -408,6 +408,13 @@ flag {
 } # offload_gpu_composition
 
 flag {
+  name: "optimize_region_sampling"
+  namespace: "core_graphics"
+  description: "Consolidate Region Sampling stale-luma idle timer into SF main thread looper and add listener short-circuiting."
+  bug: "495876978"
+} # optimize_region_sampling
+
+flag {
   name: "optimize_signaled_fence"
   namespace: "core_graphics"
   description: "Optimize sending signaled fences to HWC"

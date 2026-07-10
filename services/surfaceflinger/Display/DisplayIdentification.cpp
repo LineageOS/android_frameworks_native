@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 
+#include <android-base/properties.h>
 #include <common/FlagManager.h>
 #include <ftl/concat.h>
 #include <ftl/hash.h>
@@ -168,7 +169,13 @@ bool isEdid(const DisplayIdentificationData& data) {
             std::equal(std::begin(kMagic), std::end(kMagic), data.begin());
 }
 
-std::optional<Edid> parseEdid(const DisplayIdentificationData& edid) {
+bool supportsEdidIds() {
+    static const bool kVendorApiLevelSupportsStableEdidIds =
+            base::GetIntProperty("ro.vendor.api_level", -1) >= 202604;
+    return kVendorApiLevelSupportsStableEdidIds;
+}
+
+std::optional<Edid> parseEdid(const DisplayIdentificationData& edid, bool useStableEdidIds) {
     if (edid.size() < kEdidBlockSize) {
         ALOGW("Invalid EDID: structure is truncated.");
         // Attempt parsing even if EDID is malformed.
@@ -357,9 +364,14 @@ std::optional<Edid> parseEdid(const DisplayIdentificationData& edid) {
 
     std::string productString;
     if (modelString.empty()) {
-        ALOGW("EDID: falling back to PNP + ProductID due to missing unspecified text.");
-        productString = std::string(pnpId->data()) + std::to_string(productId);
-        modelString = productString;
+        if (useStableEdidIds) {
+            ALOGW("EDID: falling back to PNP + ProductID due to missing unspecified text.");
+            productString = std::string(pnpId->data()) + std::to_string(productId);
+            modelString = productString;
+        } else {
+            ALOGE("Invalid EDID: display model name is missing.");
+            return {};
+        }
     }
 
     // Use a stable hash instead of std::hash which is only required to be same within a single
