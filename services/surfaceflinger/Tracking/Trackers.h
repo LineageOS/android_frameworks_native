@@ -59,7 +59,6 @@ public:
     TrackedPrimitive& operator|=(T v) { return update(mValue | v); }
     TrackedPrimitive& operator&=(T v) { return update(mValue & v); }
     T get() const { return mValue; }
-    operator T() const { return mValue; }
     bool operator==(const T& other) const { return mValue == other; }
 
 private:

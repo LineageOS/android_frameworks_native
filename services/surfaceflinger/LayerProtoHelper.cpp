@@ -425,12 +425,12 @@ void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* 
         LayerProtoHelper::writeToProtoDeprecated(ui::Transform(requestedState.bufferTransform),
                                                  layerInfo->mutable_buffer_transform());
     }
-    layerInfo->set_invalidate(snapshot.contentDirty);
-    layerInfo->set_is_protected(snapshot.hasProtectedContent);
-    layerInfo->set_dataspace(dataspaceDetails(
-            static_cast<android_dataspace>(static_cast<ui::Dataspace>(snapshot.dataspace))));
+    layerInfo->set_invalidate(snapshot.contentDirty.get());
+    layerInfo->set_is_protected(snapshot.hasProtectedContent.get());
+    layerInfo->set_dataspace(
+            dataspaceDetails(static_cast<android_dataspace>(snapshot.dataspace.get())));
     layerInfo->set_curr_frame(requestedState.bufferData->frameNumber);
-    layerInfo->set_background_blur_radius(snapshot.backgroundBlurRadius);
+    layerInfo->set_background_blur_radius(snapshot.backgroundBlurRadius.get());
     LayerProtoHelper::writeCornerRadiiToProto(snapshot.roundedCorner.sfDrawnRadii.topLeft.x,
                                               snapshot.roundedCorner.sfDrawnRadii.topRight.x,
                                               snapshot.roundedCorner.sfDrawnRadii.bottomLeft.x,
@@ -479,7 +479,7 @@ void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* 
     layerInfo->set_shadow_radius(snapshot.shadowSettings.length);
 
     layerInfo->set_id(snapshot.uniqueSequence);
-    layerInfo->set_original_id(snapshot.sequence);
+    layerInfo->set_original_id(snapshot.sequence.get());
     if (!snapshot.path.isClone()) {
         layerInfo->set_name(requestedState.name);
     } else {
@@ -501,7 +501,7 @@ void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* 
     LayerProtoHelper::writeToProto(Rect(requestedState.crop),
                                    [&]() { return layerInfo->mutable_crop(); });
 
-    layerInfo->set_is_opaque(snapshot.contentOpaque);
+    layerInfo->set_is_opaque(snapshot.contentOpaque.get());
     if (requestedState.externalTexture)
         layerInfo->set_pixel_format(
                 decodePixelFormat(requestedState.externalTexture->getPixelFormat()));

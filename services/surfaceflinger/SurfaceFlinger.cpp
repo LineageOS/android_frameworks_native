@@ -2853,7 +2853,7 @@ void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
     std::unordered_map<int32_t /*Layer::sequence*/, std::vector<LayerFilter>> cloneMap;
     for (const auto& snapshot : mLayerSnapshotBuilder.getSnapshots()) {
         if (snapshot->path.isClone()) {
-            cloneMap[snapshot->sequence].push_back(snapshot->outputFilter);
+            cloneMap[snapshot->sequence.get()].push_back(snapshot->outputFilter);
         }
     }
 
@@ -2876,7 +2876,7 @@ void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
             continue;
         }
 
-        auto it = mLegacyLayers.find(snapshot->sequence);
+        auto it = mLegacyLayers.find(snapshot->sequence.get());
         LLOG_ALWAYS_FATAL_WITH_TRACE_IF(it == mLegacyLayers.end(),
                                         "Couldn't find layer object for %s",
                                         snapshot->getDebugString().c_str());
@@ -2900,15 +2900,15 @@ void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
                 .isFrontBuffered = snapshot->isFrontBuffered(),
                 .refreshRateSelector =
                         mScheduler->selectorPtrForLayerStack(snapshot->outputFilter.layerStack),
-                .clones = cloneMap[snapshot->sequence],
+                .clones = cloneMap[snapshot->sequence.get()],
         };
 
         if (snapshot->changes.any(Changes::Geometry | Changes::Visibility)) {
-            mScheduler->setLayerProperties(snapshot->sequence, layerProps);
+            mScheduler->setLayerProperties(snapshot->sequence.get(), layerProps);
         }
 
         if (snapshot->clientChanges & layer_state_t::eDefaultFrameRateCompatibilityChanged) {
-            mScheduler->setDefaultFrameRateCompatibility(snapshot->sequence,
+            mScheduler->setDefaultFrameRateCompatibility(snapshot->sequence.get(),
                                                          snapshot->defaultFrameRateCompatibility);
         }
 
@@ -3142,7 +3142,7 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
     mLayerSnapshotBuilder.forEachSnapshot([&](const frontend::LayerSnapshot& snapshot) {
         // update output's dirty region if a snapshot is visible and its
         // content is dirty or if a snapshot recently became invisible
-        if ((snapshot.isVisible && snapshot.contentDirty) ||
+        if ((snapshot.isVisible && snapshot.contentDirty.get()) ||
             (!snapshot.isVisible && snapshot.changes.test(Changes::Visibility))) {
             Region visibleReg;
             visibleReg.set(snapshot.transformedBoundsWithoutTransparentRegion);
@@ -3942,7 +3942,7 @@ bool SurfaceFlinger::isHdrLayer(const frontend::LayerSnapshot& snapshot) const {
     if (snapshot.hdrMetadata.validTypes != 0) hdrOptions |= HdrMetadataOptions::HasHdrMetadata;
     if (snapshot.agtm.has_value()) hdrOptions |= HdrMetadataOptions::HasSmpte2094_50;
 
-    if (getHdrRenderType(snapshot.dataspace, pixelFormat, snapshot.desiredHdrSdrRatio,
+    if (getHdrRenderType(snapshot.dataspace.get(), pixelFormat, snapshot.desiredHdrSdrRatio,
                          hdrOptions) != HdrRenderType::SDR) {
         return true;
     }
@@ -7395,7 +7395,7 @@ void SurfaceFlinger::dumpHwcLayersMinidump(std::string& result) const {
                 ref.getLayerStack() != snapshot->outputFilter.layerStack) {
                 continue;
             }
-            auto legacy_it = mLegacyLayers.find(snapshot->sequence);
+            auto legacy_it = mLegacyLayers.find(snapshot->sequence.get());
             LLOG_ALWAYS_FATAL_WITH_TRACE_IF(legacy_it == mLegacyLayers.end(),
                                             "Couldnt find layer object for %s",
                                             snapshot->getDebugString().c_str());
@@ -7421,7 +7421,7 @@ void SurfaceFlinger::dumpRenderCommandBuffers(std::string& result) {
             // snapshot.renderCommandBufferConsumer->dumpToFile(rcb_filename.c_str());
 
             dump_output_string << "  Layer: " << snapshot.name
-                               << " (sequence: " << snapshot.sequence << ")\n";
+                               << " (sequence: " << snapshot.sequence.get() << ")\n";
             dump_output_string << "    RenderCommandBuffer dumped to: " << rcb_filename << "\n";
             numDumps++;
         }
@@ -8648,7 +8648,7 @@ void SurfaceFlinger::attachReleaseFenceFutureToLayer(Layer* layer, LayerFE* laye
 bool SurfaceFlinger::layersHasProtectedLayer(
         const std::vector<std::pair<Layer*, sp<LayerFE>>>& layers) const {
     for (auto& [_, layerFE] : layers) {
-        if (layerFE->mSnapshot->isVisible && layerFE->mSnapshot->hasProtectedContent) {
+        if (layerFE->mSnapshot->isVisible && layerFE->mSnapshot->hasProtectedContent.get()) {
             return true;
         }
     }
@@ -10004,13 +10004,13 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::addLayerSnapshotsToComp
                     return;
                 }
 
-                auto it = mLegacyLayers.find(snapshot->sequence);
+                auto it = mLegacyLayers.find(snapshot->sequence.get());
                 LLOG_ALWAYS_FATAL_WITH_TRACE_IF(it == mLegacyLayers.end(),
                                                 "Couldnt find layer object for %s",
                                                 snapshot->getDebugString().c_str());
                 auto& legacyLayer = it->second;
                 sp<LayerFE> layerFE = legacyLayer->getCompositionEngineLayerFE(snapshot->path);
-                snapshot->fps = getLayerFramerate(currentTime, snapshot->sequence);
+                snapshot->fps = getLayerFramerate(currentTime, snapshot->sequence.get());
                 layerFE->mSnapshot = std::move(snapshot);
                 refreshArgs.layers.push_back(layerFE);
                 layers.emplace_back(legacyLayer.get(), layerFE.get());
@@ -10032,7 +10032,7 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::copyMergedSnapshots(
                     return;
                 }
 
-                auto it = mLegacyLayers.find(snapshot.sequence);
+                auto it = mLegacyLayers.find(snapshot.sequence.get());
 
                 LLOG_ALWAYS_FATAL_WITH_TRACE_IF(it == mLegacyLayers.end(),
                                                 "Couldnt find layer object for %s",
@@ -10060,7 +10060,8 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
                     if (args.layerStack && snapshot->outputFilter.layerStack != *args.layerStack) {
                         return;
                     }
-                    if (args.uid != gui::Uid::INVALID && snapshot->uid != gui::Uid(args.uid)) {
+                    if (args.uid != gui::Uid::INVALID &&
+                        snapshot->uid.get() != gui::Uid(args.uid)) {
                         return;
                     }
                     if (!snapshot->hasSomethingToDraw()) {
@@ -10070,7 +10071,7 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
                         return;
                     }
 
-                    auto it = mLegacyLayers.find(snapshot->sequence);
+                    auto it = mLegacyLayers.find(snapshot->sequence.get());
                     LLOG_ALWAYS_FATAL_WITH_TRACE_IF(it == mLegacyLayers.end(),
                                                     "Couldnt find layer object for %s",
                                                     snapshot->getDebugString().c_str());
@@ -11365,7 +11366,7 @@ void SurfaceFlinger::validateForReadback(LayerFE* layer) {
                 if (snapshot->isVisible &&
                     ((!request.isSecure && snapshot->isSecure) ||
                      (!request.preserveDisplayColors && isHdrLayer(*(layer->mSnapshot.get()))) ||
-                     snapshot->hasProtectedContent)) {
+                     snapshot->hasProtectedContent.get())) {
                     // TODO: The clients that want this path are okay with dropping the
                     // screenshot request on the floor and erroring out. BUT: for clients that
                     // don't explicitly want DPU readback we can be nicer and bounce over to
@@ -11436,7 +11437,7 @@ void SurfaceFlinger::updateHdrInfos(
     mLayerSnapshotBuilder.forEachVisibleSnapshot(
             [&](std::unique_ptr<frontend::LayerSnapshot>& snapshot) FTL_FAKE_GUARD(
                     kMainThreadContext) {
-                auto it = mLegacyLayers.find(snapshot->sequence);
+                auto it = mLegacyLayers.find(snapshot->sequence.get());
                 LLOG_ALWAYS_FATAL_WITH_TRACE_IF(it == mLegacyLayers.end(),
                                                 "Couldnt find layer object for %s",
                                                 snapshot->getDebugString().c_str());
@@ -11464,10 +11465,10 @@ void SurfaceFlinger::updateHdrInfos(
 
                                     if (displayIsSdr) {
                                         hdrLayersWithSdrDisplays.emplace_or_replace(
-                                                snapshot->sequence);
+                                                snapshot->sequence.get());
                                     } else {
                                         hdrLayersWithHdrDisplays.emplace_or_replace(
-                                                snapshot->sequence);
+                                                snapshot->sequence.get());
                                     }
                                 }
                             }
@@ -11476,8 +11477,8 @@ void SurfaceFlinger::updateHdrInfos(
 
                     for (const auto& [display, _] : listeners) {
                         const bool mirroringSdrAndHdr =
-                                hdrLayersWithSdrDisplays.contains(snapshot->sequence) &&
-                                hdrLayersWithHdrDisplays.contains(snapshot->sequence);
+                                hdrLayersWithSdrDisplays.contains(snapshot->sequence.get()) &&
+                                hdrLayersWithHdrDisplays.contains(snapshot->sequence.get());
 
                         // Ban HDR if we think we're mirroring any HDR layer onto both
                         // SDR and HDR displays.
@@ -11514,7 +11515,7 @@ void SurfaceFlinger::updateHdrInfos(
 
                         float desiredRatio = desiredHdrSdrRatio;
                         if (desiredHdrSdrRatio == std::numeric_limits<float>::infinity()) {
-                            desiredRatio = getIdealizedMaxHeadroom(snapshot->dataspace);
+                            desiredRatio = getIdealizedMaxHeadroom(snapshot->dataspace.get());
                         }
 
                         hdrInfo.layerInfo.mergeDesiredRatio(desiredRatio);
