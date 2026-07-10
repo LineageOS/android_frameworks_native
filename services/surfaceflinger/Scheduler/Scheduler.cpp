@@ -180,36 +180,79 @@ DisplayIdVariant Scheduler::selectPacesetterDisplayLocked(
         return *desiredPacesetterId;
     }
 
-    // LEGACY: Pacesetter must always automatically be selected from Physical Displays only.
-    DisplayIdVariant newPacesetterId = mDisplays.begin()->first; // Safe fallback seed
-    std::optional<ui::DisplayConnectionType> newPacesetterConnectionType;
-    Fps newPacesetterRefreshRate = Fps::fromValue(0);
+    // We separate displays into Physical and Virtual priority buckets.
+    // Physical displays always take precedence over Virtual displays as the pacesetter.
+    // Within each bucket, the display with the highest peak refresh rate wins.
+    std::optional<DisplayIdVariant> bestPhysicalId;
+    Fps bestPhysicalRefreshRate = Fps::fromValue(0);
+    std::optional<ui::DisplayConnectionType> bestPhysicalConnectionType;
 
-    // Find the first physical display to seed fallback
+    std::optional<DisplayIdVariant> bestVirtualId;
+    Fps bestVirtualRefreshRate = Fps::fromValue(0);
+
     for (const auto& [id, display] : mDisplays) {
-        if (!isVirtualDisplayId(id)) {
-            newPacesetterId = id;
-            newPacesetterConnectionType = display.connectionType;
-            if (display.powerMode == hal::PowerMode::ON) {
-                newPacesetterRefreshRate =
-                        display.selectorPtr->getActiveMode().modePtr->getPeakFps();
-            }
-            break;
+        const bool isVirtual = isVirtualDisplayId(id);
+        if (isVirtual && !FlagManager::getInstance().vd_aware_scheduler()) {
+            continue;
         }
-    }
-
-    // Attempt to set the fastest powered-on physical display as the pacesetter.
-    for (const auto& [id, display] : mDisplays) {
-        if (isVirtualDisplayId(id) || display.powerMode != hal::PowerMode::ON) {
+        // Only consider displays that are powered ON as pacesetter candidates.
+        // Virtual displays are initialized ON upon creation and updated via setDisplayPowerMode.
+        if (display.powerMode != hal::PowerMode::ON) {
             continue;
         }
 
-        const Fps displayRefreshRate = display.selectorPtr->getActiveMode().modePtr->getPeakFps();
-        if (isStrictlyLess(newPacesetterRefreshRate, displayRefreshRate)) {
-            newPacesetterId = id;
-            newPacesetterConnectionType = display.connectionType;
-            newPacesetterRefreshRate = displayRefreshRate;
+        if (isVirtual) {
+            const Fps displayRefreshRate = display.virtualDisplayRequestedRefreshRate;
+            if (!bestVirtualId.has_value() ||
+                isStrictlyLess(bestVirtualRefreshRate, displayRefreshRate)) {
+                bestVirtualId = id;
+                bestVirtualRefreshRate = displayRefreshRate;
+            }
+        } else {
+            const Fps displayRefreshRate =
+                    display.selectorPtr->getActiveMode().modePtr->getPeakFps();
+            if (!bestPhysicalId.has_value() ||
+                isStrictlyLess(bestPhysicalRefreshRate, displayRefreshRate)) {
+                bestPhysicalId = id;
+                bestPhysicalRefreshRate = displayRefreshRate;
+                bestPhysicalConnectionType = display.connectionType;
+            }
         }
+    }
+
+    // Fallback: if no display is ON, prefer a physical display over a virtual one.
+    // Note: mDisplays contains all registered displays regardless of whether they are powered
+    // ON, OFF, or DOZE. We must explicitly search for a physical display here to maintain
+    // legacy fallback behavior safely.
+    const bool vdAware = FlagManager::getInstance().vd_aware_scheduler();
+    if (!bestPhysicalId && (!vdAware || !bestVirtualId)) {
+        for (const auto& [id, display] : mDisplays) {
+            if (!isVirtualDisplayId(id)) {
+                return id;
+            }
+        }
+        // As a last resort, if there are literally no physical displays registered in the system,
+        // we must fall back to returning the first display in the map (which will be a Virtual
+        // Display). This preserves the legacy safety guarantee that if mDisplays is not empty,
+        // getPacesetterDisplayId() will never hit a fatal nullopt crash.
+        return mDisplays.begin()->first;
+    }
+
+    DisplayIdVariant newPacesetterId;
+    Fps newPacesetterRefreshRate;
+    std::optional<ui::DisplayConnectionType> newPacesetterConnectionType;
+
+    if (bestPhysicalId) {
+        newPacesetterId = *bestPhysicalId;
+        newPacesetterRefreshRate = bestPhysicalRefreshRate;
+        newPacesetterConnectionType = bestPhysicalConnectionType;
+    } else {
+        // We only have virtual displays ON.
+        // A Virtual Display (like Android Auto or screen recording) can seamlessly become
+        // the pacesetter if all physical screens are off, ensuring its composition loop
+        // is driven by its native framerate (e.g. 60Hz) rather than a fallback synthetic vsync.
+        newPacesetterId = *bestVirtualId;
+        newPacesetterRefreshRate = bestVirtualRefreshRate;
     }
 
     // The slack in the difference between refresh rate difference to consider them roughly equal
@@ -220,33 +263,47 @@ DisplayIdVariant Scheduler::selectPacesetterDisplayLocked(
         return std::abs(displayRefreshRate.getValue() - otherFps.getValue()) < kRefreshRateEpsilon;
     };
 
-    // If the current pacesetter display is powered on and its refresh rate is not too far off
-    // from the newly selected pacesetter display, prefer to keep the current one to avoid
-    // churn.
-    if (const auto pacesetterOpt = pacesetterDisplayLocked()) {
-        const auto& pacesetter = pacesetterOpt->get();
-        if (!isVirtualDisplayId(pacesetter.displayId) &&
-            pacesetter.powerMode == hal::PowerMode::ON) {
-            if (isRefreshRateApproxEqual(pacesetter, newPacesetterRefreshRate)) {
-                newPacesetterId = pacesetter.displayId;
-                newPacesetterConnectionType = pacesetter.connectionType;
-                newPacesetterRefreshRate =
-                        pacesetter.selectorPtr->getActiveMode().modePtr->getPeakFps();
+    if (bestPhysicalId) {
+        // If the current pacesetter display is powered on and its refresh rate is not too far off
+        // from the newly selected pacesetter display, prefer to keep the current one to avoid
+        // churn.
+        if (const auto displayOpt = pacesetterDisplayLocked()) {
+            const auto& pacesetter = displayOpt->get();
+            if (!isVirtualDisplayId(pacesetter.displayId) &&
+                pacesetter.powerMode == hal::PowerMode::ON) {
+                if (isRefreshRateApproxEqual(pacesetter, newPacesetterRefreshRate)) {
+                    newPacesetterId = pacesetter.displayId;
+                    newPacesetterConnectionType = pacesetter.connectionType;
+                    newPacesetterRefreshRate =
+                            pacesetter.selectorPtr->getActiveMode().modePtr->getPeakFps();
+                }
             }
         }
-    }
 
-    // Prefer external displays as pacesetter, as it is more likely the external display will be
-    // the user's main display.
-    if (newPacesetterConnectionType != ui::DisplayConnectionType::External) {
-        for (const auto& [id, display] : mDisplays) {
-            if (isVirtualDisplayId(id) || display.powerMode != hal::PowerMode::ON ||
-                display.connectionType != ui::DisplayConnectionType::External) {
-                continue;
+        // Prefer external displays as pacesetter, as it is more likely the external display will be
+        // the user's main display.
+        if (newPacesetterConnectionType != ui::DisplayConnectionType::External) {
+            for (const auto& [id, display] : mDisplays) {
+                if (isVirtualDisplayId(id) || display.powerMode != hal::PowerMode::ON ||
+                    display.connectionType != ui::DisplayConnectionType::External) {
+                    continue;
+                }
+
+                if (isRefreshRateApproxEqual(display, newPacesetterRefreshRate)) {
+                    return id;
+                }
             }
-
-            if (isRefreshRateApproxEqual(display, newPacesetterRefreshRate)) {
-                return id;
+        }
+    } else {
+        // Apply tie breaking for virtual displays (prefer current if roughly equal requested rate)
+        if (const auto pacesetterOpt = pacesetterDisplayLocked()) {
+            const auto& pacesetter = pacesetterOpt->get();
+            if (isVirtualDisplayId(pacesetter.displayId)) {
+                const Fps pacesetterRequestedRate = pacesetter.virtualDisplayRequestedRefreshRate;
+                if (isApproxEqual(pacesetterRequestedRate, newPacesetterRefreshRate)) {
+                    newPacesetterId = pacesetter.displayId;
+                    newPacesetterRefreshRate = pacesetterRequestedRate;
+                }
             }
         }
     }

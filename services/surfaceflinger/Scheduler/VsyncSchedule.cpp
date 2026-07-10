@@ -170,7 +170,14 @@ VsyncSchedule::ControllerPtr VsyncSchedule::createController(DisplayIdVariant id
 void VsyncSchedule::onDisplayModeChanged(ftl::NonNull<DisplayModePtr> modePtr, bool force) {
     std::lock_guard<std::mutex> lock(mHwVsyncLock);
     mController->onDisplayModeChanged(modePtr, force);
-    enableHardwareVsyncLocked();
+    // During pacesetter promotion (inside promotePacesetterDisplay), this is called
+    // for the elected pacesetter. If the pacesetter is a Virtual Display, it is
+    // synthetic and does not support hardware VSYNC. We must bypass enabling
+    // hardware VSYNC to prevent a fatal assertion abort inside enableHardwareVsyncLocked(),
+    // while still allowing the VsyncController to update its logical rate model.
+    if (asPhysicalDisplayId(mId).has_value()) {
+        enableHardwareVsyncLocked();
+    }
 }
 
 bool VsyncSchedule::addResyncSample(TimePoint timestamp, ftl::Optional<Period> hwcVsyncPeriod,
