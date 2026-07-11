@@ -42,11 +42,12 @@ TEST_F(SurfaceFlingerPowerHintTest, sendDurationsIncludingHwcWaitTime) {
     EXPECT_CALL(*mDisplaySurface,
                 prepareFrame(compositionengine::DisplaySurface::CompositionType::Hwc))
             .Times(1);
-    EXPECT_CALL(*mComposer, presentOrValidateDisplay(HWC_DISPLAY, _, _, _, _, _, _)).WillOnce([] {
-        constexpr Duration kMockHwcRunTime = 20ms;
-        std::this_thread::sleep_for(kMockHwcRunTime);
-        return hardware::graphics::composer::hal::Error::NONE;
-    });
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(HWC_DISPLAY, _, _, _, _, _, _, _))
+            .WillOnce([] {
+                constexpr Duration kMockHwcRunTime = 20ms;
+                std::this_thread::sleep_for(kMockHwcRunTime);
+                return hardware::graphics::composer::hal::Error::NONE;
+            });
     EXPECT_CALL(*mPowerAdvisor, reportActualWorkDuration()).Times(1);
 
     const TimePoint frameTime = scheduler::SchedulerClock::now();

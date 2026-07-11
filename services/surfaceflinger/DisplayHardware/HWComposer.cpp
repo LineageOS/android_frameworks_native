@@ -36,7 +36,6 @@
 #include <ui/DebugUtils.h>
 #include <ui/GraphicBuffer.h>
 #include <utils/Errors.h>
-
 #include "../Layer.h" // needed only for debugging
 #include "../SurfaceFlingerProperties.h"
 #include "ComposerHal.h"
@@ -535,7 +534,7 @@ status_t HWComposer::setClientTarget(HalDisplayId displayId, uint32_t slot,
 status_t HWComposer::getDeviceCompositionChanges(
         HalDisplayId displayId, bool frameUsesClientComposition,
         std::optional<std::chrono::steady_clock::time_point> earliestPresentTime,
-        nsecs_t expectedPresentTime, Fps frameInterval,
+        nsecs_t expectedPresentTime, Fps frameInterval, int64_t vsyncId,
         std::optional<android::HWComposer::DeviceRequestedChanges>* outChanges) {
     SFTRACE_CALL();
 
@@ -580,7 +579,8 @@ status_t HWComposer::getDeviceCompositionChanges(
         sp<Fence> outPresentFence = Fence::NO_FENCE;
         uint32_t state = UINT32_MAX;
         error = hwcDisplay->presentOrValidate(expectedPresentTime, frameInterval.getPeriodNsecs(),
-                                              &numTypes, &numRequests, &outPresentFence, &state);
+                                              vsyncId, &numTypes, &numRequests, &outPresentFence,
+                                              &state);
         if (!hasChangesError(error)) {
             RETURN_IF_HWC_ERROR_FOR("presentOrValidate", error, displayId, UNKNOWN_ERROR);
         }
@@ -595,8 +595,8 @@ status_t HWComposer::getDeviceCompositionChanges(
         }
         // Present failed but Validate ran.
     } else {
-        error = hwcDisplay->validate(expectedPresentTime, frameInterval.getPeriodNsecs(), &numTypes,
-                                     &numRequests);
+        error = hwcDisplay->validate(expectedPresentTime, frameInterval.getPeriodNsecs(), vsyncId,
+                                     &numTypes, &numRequests);
     }
     ALOGV("SkipValidate failed, Falling back to SLOW validate/present");
     if (!hasChangesError(error)) {
