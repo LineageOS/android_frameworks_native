@@ -118,13 +118,13 @@ VsyncSchedule::TrackerPtr VsyncSchedule::createTracker(ftl::NonNull<DisplayModeP
     const bool isVrr = modePtr->getVrrConfig().has_value();
     const bool hasPresentFences = features.test(Feature::kPresentFences);
 
-    if (isVrr && hasPresentFences) {
+    if (hasPresentFences) {
         if (FlagManager::getInstance().use_last_vsync_predict_v2()) {
             // Establish a stable baseline by requiring at least 2 samples, handling potential
             // drift from idle while maintaining the one-sample prediction algorithm.
             historySize = 2;
             minSamples = 2;
-        } else if (FlagManager::getInstance().use_last_vsync_predict()) {
+        } else if (isVrr && FlagManager::getInstance().use_last_vsync_predict()) {
             historySize = 1;
             minSamples = 1;
         }
