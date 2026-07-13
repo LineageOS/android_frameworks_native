@@ -22,7 +22,16 @@
 namespace android {
 
 enum class TrackedField : size_t {
-    kSequence = 0,
+    kSequence,
+    kName,
+    kType,
+    kOwnerUid,
+    kIsOpaque,
+    kTrustedOverlay,
+    kInvalidate,
+    kDataspace,
+    kBackgroundBlurRadius,
+    kIsProtected,
 };
 
 /**
