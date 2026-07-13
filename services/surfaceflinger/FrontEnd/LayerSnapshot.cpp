@@ -787,8 +787,35 @@ void LayerSnapshot::writeToPatch(com::android::internal::pbzero::LayersPatchProt
     auto* msg = root->add_layers();
     msg->set_id(static_cast<int32_t>(uniqueSequence));
 
+    // Write snapshot fields
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::kType))) {
+        msg->set_type("Layer");
+    }
     if (dirtyMask.test(static_cast<size_t>(TrackedField::kSequence))) {
         msg->set_original_id(static_cast<uint32_t>(sequence));
+    }
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::kOwnerUid))) {
+        msg->set_owner_uid(static_cast<uint32_t>(uid.get()));
+    }
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::kIsOpaque))) {
+        msg->set_is_opaque(contentOpaque);
+    }
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::kTrustedOverlay))) {
+        msg->set_trusted_overlay(
+                static_cast<com::android::internal::pbzero::TrustedOverlay>(trustedOverlay.get()));
+        msg->set_is_trusted_overlay(trustedOverlay == gui::TrustedOverlay::ENABLED);
+    }
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::kInvalidate))) {
+        msg->set_invalidate(contentDirty);
+    }
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::kBackgroundBlurRadius))) {
+        msg->set_background_blur_radius(backgroundBlurRadius);
+    }
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::kIsProtected))) {
+        msg->set_is_protected(hasProtectedContent);
+    }
+    if (dirtyMask.test(static_cast<size_t>(TrackedField::kDataspace))) {
+        msg->set_dataspace(dataspaceDetails(static_cast<android_dataspace>(dataspace.get())));
     }
 }
 

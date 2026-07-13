@@ -1047,6 +1047,7 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
 
     mPowerIdleTimerHandler = sp<TimerHandler>::make([this]() {
         ftl::FakeGuard guard(kMainThreadContext);
+        mIdleTimerActive = false;
         mPowerAdvisor->onIdleTimeout();
         disableExpensiveRendering();
     });
@@ -2647,13 +2648,12 @@ sp<IDisplayEventConnection> SurfaceFlinger::createDisplayEventConnection(
 void SurfaceFlinger::scheduleCommit(FrameHint hint, Duration workDurationSlack) {
     if (hint == FrameHint::kActive) {
         mScheduler->resetAllIdleTimers();
-
-        if (FlagManager::getInstance().main_thread_idle_timer()) {
-            resetIdleTimer();
-        }
     }
-    if (!FlagManager::getInstance().main_thread_idle_timer()) {
-        mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+
+    if (FlagManager::getInstance().main_thread_idle_timer()) {
+        resetIdleTimer();
     }
     mScheduler->scheduleFrame(workDurationSlack);
 }
@@ -9844,7 +9844,6 @@ void SurfaceFlinger::resetIdleTimer() {
     }
     if (mIdleTimerActive.exchange(false)) {
         SFTRACE_CALL();
-        mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
         mScheduler->cancelMessage(mPowerIdleTimerHandler);
         if (FlagManager::getInstance().optimize_region_sampling()) {
             mScheduler->cancelMessage(mRegionSamplingIdleTimerHandler);

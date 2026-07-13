@@ -235,6 +235,13 @@ cc_library_headers {
 }
 
 filegroup {
+    name: "libsurfaceflinger_dirtyscope_sources",
+    srcs: [
+        "Tracking/DirtyScope.cpp",
+    ],
+}
+
+filegroup {
     name: "libsurfaceflinger_backend_sources",
     srcs: [
         "DisplayHardware/AidlComposerHal.cpp",
