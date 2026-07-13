@@ -212,8 +212,8 @@ impl HidManagerNative {
         report: &AidlReport,
         calling_uid: u32,
     ) -> HidResult<()> {
-        let devices = self.hidraw_devices.lock().unwrap().clone();
-        if let Some(dev) = devices.get(&info.hidrawPath) {
+        let dev = self.hidraw_devices.lock().unwrap().get(&info.hidrawPath).cloned();
+        if let Some(dev) = dev {
             dev.send_feature_report(report, calling_uid)
         } else {
             Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
@@ -226,8 +226,8 @@ impl HidManagerNative {
         report_id: i32,
         calling_uid: u32,
     ) -> HidResult<AidlReport> {
-        let devices = self.hidraw_devices.lock().unwrap().clone();
-        if let Some(dev) = devices.get(&info.hidrawPath) {
+        let dev = self.hidraw_devices.lock().unwrap().get(&info.hidrawPath).cloned();
+        if let Some(dev) = dev {
             dev.get_feature_report(report_id, calling_uid)
         } else {
             Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
@@ -240,8 +240,8 @@ impl HidManagerNative {
         report: &AidlReport,
         calling_uid: u32,
     ) -> HidResult<()> {
-        let devices = self.hidraw_devices.lock().unwrap().clone();
-        if let Some(dev) = devices.get(&info.hidrawPath) {
+        let dev = self.hidraw_devices.lock().unwrap().get(&info.hidrawPath).cloned();
+        if let Some(dev) = dev {
             dev.send_output_report(report, calling_uid)
         } else {
             Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
