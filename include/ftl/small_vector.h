@@ -25,8 +25,6 @@
 #include <variant>
 #include <vector>
 
-#include <ftl/details/type_traits.h>
-
 namespace android::ftl {
 
 template <typename>
@@ -101,7 +99,7 @@ class SmallVector final : details::ArrayTraits<T>, details::ArrayComparators<Sma
 
   // Constructs at most N elements. See StaticVector for underlying constructors.
   template <typename Arg, typename... Args,
-            typename = std::enable_if_t<!is_small_vector<details::remove_cvref_t<Arg>>{}>>
+            typename = std::enable_if_t<!is_small_vector<std::remove_cvref_t<Arg>>{}>>
   SmallVector(Arg&& arg, Args&&... args)
       : vector_(std::in_place_type<Static>, std::forward<Arg>(arg), std::forward<Args>(args)...) {}
 
