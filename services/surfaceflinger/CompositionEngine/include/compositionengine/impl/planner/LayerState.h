@@ -492,7 +492,7 @@ private:
 
     OutputLayerState<int32_t, LayerStateField::BackgroundBlurRadius> mBackgroundBlurRadius{
             [](auto layer) {
-                return layer->getLayerFE().getCompositionState()->backgroundBlurRadius;
+                return layer->getLayerFE().getCompositionState()->backgroundBlurRadius.get();
             }};
 
     using BlurRegionsState =
@@ -534,7 +534,7 @@ private:
                                   }};
 
     OutputLayerState<bool, LayerStateField::HasProtectedContent> mIsProtected{[](auto layer) {
-        return layer->getLayerFE().getCompositionState()->hasProtectedContent;
+        return layer->getLayerFE().getCompositionState()->hasProtectedContent.get();
     }};
 
     OutputLayerState<gui::CachingHint, LayerStateField::CachingHint>

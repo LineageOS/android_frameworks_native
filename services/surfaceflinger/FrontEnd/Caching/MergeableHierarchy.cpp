@@ -89,7 +89,7 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
             }
         }
 
-        auto it = legacyLayers.find(static_cast<uint32_t>(snapshot->sequence));
+        auto it = legacyLayers.find(static_cast<uint32_t>(snapshot->sequence.get()));
         Layer* legacyLayer = (it == legacyLayers.end()) ? nullptr : it->second.get();
         sp<LayerFE> layerFE = sp<LayerFE>::make(snapshot->name);
         layerFE->mSnapshot = std::make_unique<frontend::LayerSnapshot>(*snapshot);

@@ -55,14 +55,14 @@ protected:
 
 TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfo) {
     // Initially layer 1 is not opaque (no buffer, no color)
-    EXPECT_FALSE(getSnapshot(1)->contentOpaque);
+    EXPECT_FALSE(getSnapshot(1)->contentOpaque.get());
     EXPECT_FALSE(getSnapshot(1)->inputInfo.contentOpaque);
 
     // Set opaque flag
     setFlags(1, layer_state_t::eLayerOpaque, layer_state_t::eLayerOpaque);
     update();
     // Still not opaque because it has nothing to draw
-    EXPECT_FALSE(getSnapshot(1)->contentOpaque);
+    EXPECT_FALSE(getSnapshot(1)->contentOpaque.get());
     EXPECT_FALSE(getSnapshot(1)->inputInfo.contentOpaque);
 
     // Set a buffer
@@ -73,14 +73,14 @@ TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfo) {
                                                                         0 /*usage*/));
     update();
     // Now it's opaque because of the flag and having something to draw
-    EXPECT_TRUE(getSnapshot(1)->contentOpaque);
+    EXPECT_TRUE(getSnapshot(1)->contentOpaque.get());
     EXPECT_TRUE(getSnapshot(1)->inputInfo.contentOpaque);
 
     // Remove opaque flag
     setFlags(1, layer_state_t::eLayerOpaque, 0);
     update();
     // Now it's NOT opaque because RGBA_8888 has alpha
-    EXPECT_FALSE(getSnapshot(1)->contentOpaque);
+    EXPECT_FALSE(getSnapshot(1)->contentOpaque.get());
     EXPECT_FALSE(getSnapshot(1)->inputInfo.contentOpaque);
 
     // Set an opaque buffer
@@ -91,7 +91,7 @@ TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfo) {
                                                                         0 /*usage*/));
     update();
     // Opaque because of the format
-    EXPECT_TRUE(getSnapshot(1)->contentOpaque);
+    EXPECT_TRUE(getSnapshot(1)->contentOpaque.get());
     EXPECT_TRUE(getSnapshot(1)->inputInfo.contentOpaque);
 }
 
@@ -103,7 +103,7 @@ TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfoWithRoundedCorners) 
                                                                         HAL_PIXEL_FORMAT_RGBA_8888,
                                                                         0 /*usage*/));
     update();
-    EXPECT_FALSE(getSnapshot(1)->contentOpaque);
+    EXPECT_FALSE(getSnapshot(1)->contentOpaque.get());
     EXPECT_FALSE(getSnapshot(1)->inputInfo.contentOpaque);
 
     // Set client drawn rounded corners
@@ -114,7 +114,7 @@ TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfoWithRoundedCorners) 
     update();
 
     // snapshot.contentOpaque should still be false because it doesn't consider rounded corners
-    EXPECT_FALSE(getSnapshot(1)->contentOpaque);
+    EXPECT_FALSE(getSnapshot(1)->contentOpaque.get());
     // But inputInfo.contentOpaque should be true now
     EXPECT_TRUE(getSnapshot(1)->inputInfo.contentOpaque);
 }
