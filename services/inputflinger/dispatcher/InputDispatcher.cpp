@@ -1593,6 +1593,38 @@ bool InputDispatcher::enqueueInboundEventLocked(std::unique_ptr<EventEntry> newE
     return needWake;
 }
 
+void InputDispatcher::requeueHoverEventsLocked(
+        const std::vector<ui::LogicalDisplayId>& displayIds) {
+    for (const ui::LogicalDisplayId& displayId : displayIds) {
+        auto it = mLastHoverEvents.find(displayId);
+        if (it == mLastHoverEvents.end()) {
+            continue;
+        }
+        const std::shared_ptr<const MotionEntry>& entry = it->second;
+        if (IdGenerator::getSource(entry->id) != IdGenerator::Source::INPUT_READER) {
+            // Only synthesize events for events that originated from InputReader.
+            // This avoids inconsistencies with synthetic or injected events.
+            continue;
+        }
+        std::unique_ptr<MotionEntry> newEntry =
+                std::make_unique<MotionEntry>(mIdGenerator.nextId(), /*injectionState=*/nullptr,
+                                              now(), entry->deviceId, entry->source,
+                                              entry->displayId, entry->policyFlags,
+                                              AMOTION_EVENT_ACTION_HOVER_MOVE, entry->actionButton,
+                                              entry->flags, entry->metaState, entry->buttonState,
+                                              entry->classification, entry->xPrecision,
+                                              entry->yPrecision, entry->xCursorPosition,
+                                              entry->yCursorPosition, entry->downTime,
+                                              entry->pointerProperties, entry->pointerCoords);
+        if (mTracer) {
+            newEntry->traceTracker = mTracer->traceInboundEvent(*newEntry);
+        }
+        LOG(INFO) << "Re-enqueuing synthetic HOVER_MOVE for display " << displayId.toString()
+                  << " to re-evaluate hover state.";
+        enqueueInboundEventLocked(std::move(newEntry));
+    }
+}
+
 void InputDispatcher::addRecentEventLocked(std::shared_ptr<const EventEntry> entry) {
     // Do not store sensor event in recent queue to avoid flooding the queue.
     if (entry->type != EventEntry::Type::SENSOR) {
@@ -3024,6 +3056,16 @@ InputDispatcher::DispatcherTouchState::findTouchedWindowTargets(
         std::bitset<MAX_POINTER_ID + 1> pointerIds;
         pointerIds.set(entry.pointerProperties[0].id);
         for (const TouchedWindow& touchedWindow : hoveringWindows) {
+            if (touchedWindow.dispatchMode == InputTarget::DispatchMode::AS_IS &&
+                IdGenerator::getSource(entry.id) == IdGenerator::Source::INPUT_DISPATCHER) {
+                // Synthetic events (INPUT_DISPATCHER) are generated to re-evaluate hover states
+                // (HOVER_ENTER/HOVER_EXIT) on window topology changes. If a window was already
+                // hovering (AS_IS), dispatching this synthetic HOVER_MOVE would be redundant.
+                LOG(INFO) << "Skipping redundant synthetic HOVER_MOVE for window "
+                          << touchedWindow.windowHandle->getName()
+                          << " because it is already hovering.";
+                continue;
+            }
             addPointerWindowTarget(touchedWindow.windowHandle, touchedWindow.dispatchMode,
                                    touchedWindow.targetFlags, pointerIds,
                                    touchedWindow.getDownTimeInTarget(entry.deviceId),
@@ -7661,6 +7703,10 @@ void InputDispatcher::onWindowInfosChanged(const gui::WindowInfosUpdate& update)
         setInputWindowsLocked(handlesPerDisplay);
 
         mWindowInfosVsyncId = update.vsyncId;
+
+        // Re-enqueue a synthetic HOVER_MOVE event to trigger re-evaluation of hover states
+        // (HOVER_ENTER/HOVER_EXIT) for windows that might have changed under the cursor.
+        requeueHoverEventsLocked(handlesPerDisplay.keys());
     }
     // Wake up poll loop since it may need to make new input dispatching choices.
     mLooper->wake();
