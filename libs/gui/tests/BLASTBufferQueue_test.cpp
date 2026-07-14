@@ -1416,7 +1416,8 @@ public:
         mIgbp->detachNextBuffer(&buffer, &fence);
     }
     bool needsReleaseNotify() override { return true; }
-    void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& /*buffers*/) override {}
+    void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& /*buffers*/,
+                            const std::vector<uint64_t>& /*bufferIds*/) override {}
     void onBufferDetached(uint64_t /*bufferId*/) {}
 };
 

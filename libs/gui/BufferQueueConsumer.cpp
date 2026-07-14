@@ -939,6 +939,7 @@ status_t BufferQueueConsumer::getOccupancyHistory(bool forceFlush,
 status_t BufferQueueConsumer::discardFreeBuffers() {
     sp<IProducerListener> listener;
     std::vector<int32_t> freeBuffers;
+    std::vector<uint64_t> freeBufferIds;
 
     { // Mutex scope
         std::lock_guard<std::mutex> lock(mCore->mMutex);
@@ -948,6 +949,12 @@ status_t BufferQueueConsumer::discardFreeBuffers() {
         }
 
         for (int s : mCore->mFreeBuffers) {
+            if (mSlots[s].mGraphicBuffer != nullptr) {
+                freeBufferIds.push_back(mSlots[s].mGraphicBuffer->getId());
+            } else {
+                BQ_LOGW("discardFreeBuffers: slot %d has no graphic buffer.", s);
+            }
+
             mCore->mFreeSlots.insert(s);
             mCore->clearBufferSlotLocked(s);
         }
@@ -958,7 +965,7 @@ status_t BufferQueueConsumer::discardFreeBuffers() {
 
     // Call the listener outside the lock with the copied data
     if (listener != nullptr) {
-        listener->onBuffersDiscarded(freeBuffers);
+        listener->onBuffersDiscarded(freeBuffers, freeBufferIds);
     }
 
     return NO_ERROR;
