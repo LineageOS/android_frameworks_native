@@ -378,6 +378,7 @@ void VSyncDispatchTimerQueue::timerCallback() {
                     vsyncTimestamp = mTracker->nextAnticipatedVSyncTimeFrom(
                             oldVsync - mTracker->currentPeriod() / 2,
                             callback->lastExecutedVsyncTarget().value_or(0));
+                    vsyncTimestamp = callback->adjustVsyncIfNeeded(*mTracker, vsyncTimestamp);
                     // Adjust the deadline by the same delta as the VSync time to preserve the
                     // original ready duration (the work window for the application).
                     deadlineTimestamp = vsyncTimestamp - readyDuration;
