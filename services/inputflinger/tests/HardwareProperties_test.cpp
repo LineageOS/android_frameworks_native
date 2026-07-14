@@ -18,9 +18,10 @@
 #include <memory>
 #include <set>
 
+#include <com_android_input_flags.h>
 #include <gtest/gtest.h>
+#include <input/ScopedFlagOverride.h>
 #include <linux/input-event-codes.h>
-
 #include "EventHub.h"
 #include "InputDevice.h"
 #include "InterfaceMocks.h"
@@ -82,6 +83,8 @@ protected:
 };
 
 TEST_F(HardwarePropertiesTest, FancyTouchpad) {
+    SCOPED_FLAG_OVERRIDE(enable_host_controlled_touchpad_haptics, true);
+
     setupValidAxis(ABS_MT_POSITION_X, 0, 2048, 27);
     setupValidAxis(ABS_MT_POSITION_Y, 0, 1500, 30);
     setupValidAxis(ABS_MT_ORIENTATION, -3, 4, 0);
@@ -90,6 +93,7 @@ TEST_F(HardwarePropertiesTest, FancyTouchpad) {
 
     setProperty(INPUT_PROP_SEMI_MT, false);
     setProperty(INPUT_PROP_BUTTONPAD, true);
+    setProperty(INPUT_PROP_PRESSUREPAD, true);
 
     setButtonsPresent({BTN_TOOL_FINGER, BTN_TOOL_DOUBLETAP, BTN_TOOL_TRIPLETAP, BTN_TOOL_QUADTAP,
                        BTN_TOOL_QUINTTAP},
@@ -115,7 +119,7 @@ TEST_F(HardwarePropertiesTest, FancyTouchpad) {
     EXPECT_TRUE(hwprops.is_button_pad);
     EXPECT_FALSE(hwprops.has_wheel);
     EXPECT_FALSE(hwprops.wheel_is_hi_res);
-    EXPECT_FALSE(hwprops.is_haptic_pad);
+    EXPECT_TRUE(hwprops.is_haptic_pad);
     EXPECT_TRUE(hwprops.reports_pressure);
 }
 
@@ -129,6 +133,7 @@ TEST_F(HardwarePropertiesTest, BasicTouchpad) {
 
     setProperty(INPUT_PROP_SEMI_MT, false);
     setProperty(INPUT_PROP_BUTTONPAD, false);
+    setProperty(INPUT_PROP_PRESSUREPAD, false);
 
     setButtonsPresent({BTN_TOOL_FINGER, BTN_TOOL_DOUBLETAP, BTN_TOOL_TRIPLETAP}, true);
     setButtonsPresent({BTN_TOOL_QUADTAP, BTN_TOOL_QUINTTAP}, false);

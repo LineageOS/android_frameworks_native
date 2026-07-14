@@ -16,6 +16,7 @@
 
 #include "HardwareProperties.h"
 
+#include <com_android_input_flags.h>
 #include <optional>
 
 namespace android {
@@ -77,9 +78,11 @@ HardwareProperties createHardwareProperties(const InputDeviceContext& context) {
     props.has_wheel = false;
     props.wheel_is_hi_res = false;
 
-    // Linux Kernel haptic touchpad support isn't merged yet, so for now assume that no touchpads
-    // are haptic.
-    props.is_haptic_pad = false;
+    if (com::android::input::flags::enable_host_controlled_touchpad_haptics()) {
+        props.is_haptic_pad = context.hasInputProperty(INPUT_PROP_PRESSUREPAD);
+    } else {
+        props.is_haptic_pad = false;
+    }
 
     props.reports_pressure = context.hasAbsoluteAxis(ABS_MT_PRESSURE);
     return props;
