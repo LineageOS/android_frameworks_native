@@ -373,6 +373,12 @@ public:
         commit(kComposite);
     }
 
+    CompositeResultsPerDisplay composite(DisplayIdVariant displayId,
+                                         const scheduler::FrameTargeters& targeters) {
+        ftl::FakeGuard guard(kMainThreadContext);
+        return mFlinger->composite(displayId, targeters);
+    }
+
     auto applyOptimizationPolicy(const char* where) {
         ftl::FakeGuard guard(kMainThreadContext);
         return mFlinger->applyOptimizationPolicy(where);

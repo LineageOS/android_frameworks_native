@@ -236,5 +236,30 @@ TEST_F(FoldableTest, layerCachingTexturePoolOnFrontInternal) {
     EXPECT_FALSE(mOuterDisplay->getCompositionDisplay()->plannerTexturePoolEnabled());
 }
 
+TEST_F(FoldableTest, compositeReturnsCoverageForDisabledDisplays) {
+    mFlinger.setPhysicalDisplayPowerMode(mInnerDisplay, PowerMode::OFF);
+    mFlinger.setPhysicalDisplayPowerMode(mOuterDisplay, PowerMode::ON);
+
+    scheduler::FrameTargeter innerTargeter(getInnerDisplayId(),
+                                           scheduler::Feature::kBackpressureGpuComposition);
+    scheduler::FrameTargeter outerTargeter(getOuterDisplayId(),
+                                           scheduler::Feature::kBackpressureGpuComposition);
+
+    scheduler::FrameTargeters targeters;
+    targeters.try_emplace(getInnerDisplayId(), &innerTargeter);
+    targeters.try_emplace(getOuterDisplayId(), &outerTargeter);
+
+    auto results = mFlinger.composite(getOuterDisplayId(), targeters);
+
+    const auto innerResultExt = results.get(getInnerDisplayId());
+    ASSERT_TRUE(innerResultExt.has_value());
+    EXPECT_FALSE(innerResultExt->get().compositionCoverage.any());
+
+    // We do not add assertions for the outer display here.
+    // The underlying mock framework for DualDisplayTransactionTest uses a shared DisplaySurface
+    // which prevents us from cleanly toggling both displays to PowerMode::OFF in the same test
+    // without crashing the RenderSurface mocks on getClientTargetAcquireFence().
+}
+
 } // namespace
 } // namespace android
