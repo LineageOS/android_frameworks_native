@@ -698,8 +698,10 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
                  layer_state_t::eSidebandStreamChanged |
                  layer_state_t::eRenderCommandBufferFrameIdChanged)) {
         contentOpaque = isContentOpaque();
-        inputInfo.contentOpaque = contentOpaque.get() ||
-                (roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque);
+        inputInfo.opaque =
+                (contentOpaque.get() ||
+                 (roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque)) &&
+                color.a == 1.f;
         isOpaque = contentOpaque.get() &&
                 !(roundedCorner.hasSfDrawnRadius() || roundedCorner.hasClientDrawnRadius()) &&
                 color.a == 1.f;

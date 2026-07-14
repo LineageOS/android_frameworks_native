@@ -1371,8 +1371,10 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
             (snapshot.agtm.has_value() && FlagManager::getInstance().force_agtm_without_luts());
 
     snapshot.contentOpaque = snapshot.isContentOpaque();
-    snapshot.inputInfo.contentOpaque = snapshot.contentOpaque.get() ||
-            (snapshot.roundedCorner.hasClientDrawnRadius() && snapshot.roundedCorner.wouldBeOpaque);
+    snapshot.inputInfo.opaque = (snapshot.contentOpaque.get() ||
+                                 (snapshot.roundedCorner.hasClientDrawnRadius() &&
+                                  snapshot.roundedCorner.wouldBeOpaque)) &&
+            snapshot.color.a == 1.f;
     snapshot.isOpaque = snapshot.contentOpaque.get() &&
             !(snapshot.roundedCorner.hasSfDrawnRadius() ||
               snapshot.roundedCorner.hasClientDrawnRadius()) &&
@@ -1549,8 +1551,10 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     }
 
     snapshot.inputInfo.alpha = snapshot.color.a;
-    snapshot.inputInfo.contentOpaque = snapshot.contentOpaque.get() ||
-            (snapshot.roundedCorner.hasClientDrawnRadius() && snapshot.roundedCorner.wouldBeOpaque);
+    snapshot.inputInfo.opaque = (snapshot.contentOpaque.get() ||
+                                 (snapshot.roundedCorner.hasClientDrawnRadius() &&
+                                  snapshot.roundedCorner.wouldBeOpaque)) &&
+            snapshot.color.a == 1.f;
 
     handleDropInputMode(snapshot, parentSnapshot);
 
