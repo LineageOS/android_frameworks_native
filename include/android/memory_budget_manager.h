@@ -31,9 +31,9 @@ __BEGIN_DECLS
  * Returns the memory usage for the current package against its budget.
  *
  * @return A positive memory usage value on success. Returns a negative errno code
- *         on failure. The error code can be any error returned from read, or -EINVAL
+ *         on failure. The error code can be any error returned from read(2), -EINVAL
  *         in case we encounter an error converting the current usage value from a
- *         string into an integer.
+ *         string into an integer or -ENOTSUP if memory budgets are not supported.
  */
 int64_t AMemoryBudgetManager_getPackageCurrentUsageBytes(void) __INTRODUCED_IN(38);
 
@@ -41,9 +41,9 @@ int64_t AMemoryBudgetManager_getPackageCurrentUsageBytes(void) __INTRODUCED_IN(3
  * Returns the memory usage for the current process against its budget.
  *
  * @return A positive memory usage value on success. Returns a negative errno code
- *         on failure. The error code can be any error returned from read, or -EINVAL
+ *         on failure. The error code can be any error returned from read(2), -EINVAL
  *         in case we encounter an error converting the current usage value from a
- *         string into an integer.
+ *         string into an integer or -ENOTSUP if memory budgets are not supported.
  */
 int64_t AMemoryBudgetManager_getProcessCurrentUsageBytes(void) __INTRODUCED_IN(38);
 
@@ -77,8 +77,8 @@ int64_t AMemoryBudgetManager_getProcessCurrentUsageBytes(void) __INTRODUCED_IN(3
  *
  * @return A valid file descriptor on success. The caller takes ownership of this
  *         file descriptor and must close it using `close()` when it is no longer
- *         needed. Returns a negative errno code such as -EBADF if access to the
- *         underlying file is unavailable or any error that open(2) can return.
+ *         needed. Returns a negative errno code such as -ENOTSUP if memory budgets
+ *         are not supported or any error that open(2) can return.
  */
 int AMemoryBudgetManager_getPackageMemoryEventsFd(void) __INTRODUCED_IN(38);
 
@@ -112,8 +112,8 @@ int AMemoryBudgetManager_getPackageMemoryEventsFd(void) __INTRODUCED_IN(38);
  *
  * @return A valid file descriptor on success. The caller takes ownership of this
  *         file descriptor and must close it using `close()` when it is no longer
- *         needed. Returns a negative errno code such as -EBADF if access to the
- *         underlying file is unavailable or any error that open(2) can return.
+ *         needed. Returns a negative errno code such as -ENOTSUP if memory budgets
+ *         are not supported or any error that open(2) can return.
  */
 int AMemoryBudgetManager_getProcessMemoryEventsFd(void) __INTRODUCED_IN(38);
 
