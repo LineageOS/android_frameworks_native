@@ -275,7 +275,9 @@ struct DisplayVariant {
 
     static constexpr int DISPLAY_FLAGS = displayFlags;
 
-    static auto makeFakeExistingDisplayInjector(DisplayTransactionTest* test) {
+    static auto makeFakeExistingDisplayInjector(
+            DisplayTransactionTest* test,
+            sp<compositionengine::mock::DisplaySurface> displaySurface = nullptr) {
         auto ceDisplayArgs = compositionengine::DisplayCreationArgsBuilder();
         ceDisplayArgs.setId(DISPLAY_ID::get())
                 .setPixels(RESOLUTION)
@@ -301,7 +303,7 @@ struct DisplayVariant {
 
         injector.setSecure(static_cast<bool>(SECURE));
         injector.setNativeWindow(test->mNativeWindow);
-        injector.setDisplaySurface(test->mDisplaySurface);
+        injector.setDisplaySurface(displaySurface ? displaySurface : test->mDisplaySurface);
 
         // Creating a DisplayDevice requires getting default dimensions from the
         // native window along with some other initial setup.
@@ -751,7 +753,8 @@ using SimpleExternalDisplayCase =
              HdrNotSupportedVariant<ExternalDisplayVariant>,
              NoPerFrameMetadataSupportVariant<ExternalDisplayVariant>>;
 using SimpleExternalDisplayNonSecureCase =
-        Case<ExternalDisplayNonSecureVariant, WideColorNotSupportedVariant<ExternalDisplayNonSecureVariant>,
+        Case<ExternalDisplayNonSecureVariant,
+             WideColorNotSupportedVariant<ExternalDisplayNonSecureVariant>,
              HdrNotSupportedVariant<ExternalDisplayNonSecureVariant>,
              NoPerFrameMetadataSupportVariant<ExternalDisplayNonSecureVariant>>;
 using SimpleTertiaryDisplayCase =
