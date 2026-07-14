@@ -1,0 +1,10 @@
+package: "com.android.graphicsenv.flags"
+container: "system"
+
+flag {
+  name: "vendor_angle_feature_overrides"
+  namespace: "gpu"
+  description: "This flag controls the ANGLE Feature Overrides in GraphicsEnv."
+  bug: "528437984"
+}
+

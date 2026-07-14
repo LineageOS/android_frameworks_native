@@ -588,17 +588,17 @@ TEST_F(LayerSnapshotTest, blurUpdatesWhenAlphaChanges) {
     setBackgroundBlurRadius(1221, static_cast<uint32_t>(blurRadius));
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1221})->backgroundBlurRadius, blurRadius);
+    EXPECT_EQ(getSnapshot({.id = 1221})->backgroundBlurRadius.get(), blurRadius);
 
     blurRadius = 21;
     setBackgroundBlurRadius(1221, static_cast<uint32_t>(blurRadius));
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1221})->backgroundBlurRadius, blurRadius);
+    EXPECT_EQ(getSnapshot({.id = 1221})->backgroundBlurRadius.get(), blurRadius);
 
     static constexpr float alpha = 0.5;
     setAlpha(12, alpha);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1221})->backgroundBlurRadius,
+    EXPECT_EQ(getSnapshot({.id = 1221})->backgroundBlurRadius.get(),
               static_cast<int>(static_cast<float>(blurRadius) * alpha));
 }
 
@@ -1032,7 +1032,7 @@ TEST_F(LayerSnapshotTest, frameRateAddChildForParentWithTreeVote) {
 TEST_F(LayerSnapshotTest, translateDataspace) {
     setDataspace(1, ui::Dataspace::UNKNOWN);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1})->dataspace, ui::Dataspace::V0_SRGB);
+    EXPECT_EQ(getSnapshot({.id = 1})->dataspace.get(), ui::Dataspace::V0_SRGB);
 }
 
 // This test is similar to "frameRate" test case but checks that the setFrameRateCategory API
@@ -2464,51 +2464,51 @@ TEST_F(LayerSnapshotTest, shouldUpdateInputWhenNoInputInfo) {
 TEST_F(LayerSnapshotTest, contentDirtyWhenParentAlphaChanges) {
     setAlpha(1, 0.5);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_TRUE(getSnapshot(1)->contentDirty);
-    EXPECT_TRUE(getSnapshot(11)->contentDirty);
-    EXPECT_TRUE(getSnapshot(111)->contentDirty);
+    EXPECT_TRUE(getSnapshot(1)->contentDirty.get());
+    EXPECT_TRUE(getSnapshot(11)->contentDirty.get());
+    EXPECT_TRUE(getSnapshot(111)->contentDirty.get());
 
     // subsequent updates clear the dirty bit
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_FALSE(getSnapshot(1)->contentDirty);
-    EXPECT_FALSE(getSnapshot(11)->contentDirty);
-    EXPECT_FALSE(getSnapshot(111)->contentDirty);
+    EXPECT_FALSE(getSnapshot(1)->contentDirty.get());
+    EXPECT_FALSE(getSnapshot(11)->contentDirty.get());
+    EXPECT_FALSE(getSnapshot(111)->contentDirty.get());
 }
 
 TEST_F(LayerSnapshotTest, contentDirtyWhenAutoRefresh) {
     setAutoRefresh(1, true);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_TRUE(getSnapshot(1)->contentDirty);
+    EXPECT_TRUE(getSnapshot(1)->contentDirty.get());
 
     // subsequent updates don't clear the dirty bit
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_TRUE(getSnapshot(1)->contentDirty);
+    EXPECT_TRUE(getSnapshot(1)->contentDirty.get());
 
     // second update after removing auto refresh will clear content dirty
     setAutoRefresh(1, false);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_FALSE(getSnapshot(1)->contentDirty);
+    EXPECT_FALSE(getSnapshot(1)->contentDirty.get());
 }
 
 TEST_F(LayerSnapshotTest, contentDirtyWhenColorChanges) {
     setColor(1, {1, 2, 3});
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_TRUE(getSnapshot(1)->contentDirty);
+    EXPECT_TRUE(getSnapshot(1)->contentDirty.get());
 
     // subsequent updates clear the dirty bit
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_FALSE(getSnapshot(1)->contentDirty);
+    EXPECT_FALSE(getSnapshot(1)->contentDirty.get());
 }
 
 TEST_F(LayerSnapshotTest, contentDirtyWhenParentGeometryChanges) {
     setPosition(1, 2, 3);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_TRUE(getSnapshot(1)->contentDirty);
+    EXPECT_TRUE(getSnapshot(1)->contentDirty.get());
 
     // subsequent updates clear the dirty bit
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_FALSE(getSnapshot(1)->contentDirty);
+    EXPECT_FALSE(getSnapshot(1)->contentDirty.get());
 }
 TEST_F(LayerSnapshotTest, shouldUpdatePictureProfileHandle) {
     std::vector<QueuedTransactionState> transactions;

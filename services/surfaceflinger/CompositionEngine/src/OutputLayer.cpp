@@ -583,7 +583,7 @@ void OutputLayer::updateCompositionState(
     // luminance shift. TODO(b/292162273): we should check if that's true though.
     state.dataspace = layerFEState->isColorspaceAgnostic && hdrRenderType == HdrRenderType::SDR
             ? outputState.dataspace
-            : layerFEState->dataspace;
+            : layerFEState->dataspace.get();
 
     // Override the dataspace transfer from 170M to sRGB if the device configuration requests this.
     // We do this here instead of in buffer info so that dumpsys can still report layers that are

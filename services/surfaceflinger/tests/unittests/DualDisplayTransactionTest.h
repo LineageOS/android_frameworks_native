@@ -29,11 +29,24 @@ struct DualDisplayTransactionTest : DisplayTransactionTest {
     void SetUp() override {
         injectMockScheduler(getInnerDisplayId());
 
+        mInnerDisplaySurface = sp<compositionengine::mock::DisplaySurface>::make();
+        mOuterDisplaySurface = sp<compositionengine::mock::DisplaySurface>::make();
+
+        // Also we should ensure expected behavior on these mock display surfaces regarding
+        // getClientTargetAcquireFence, just like we do for the base class default
+        // mDisplaySurface.
+        EXPECT_CALL(*mInnerDisplaySurface, getClientTargetAcquireFence())
+                .WillRepeatedly(testing::ReturnRef(Fence::NO_FENCE));
+        EXPECT_CALL(*mOuterDisplaySurface, getClientTargetAcquireFence())
+                .WillRepeatedly(testing::ReturnRef(Fence::NO_FENCE));
+
         {
             InnerDisplayVariant::injectHwcDisplay<kInnerDisplayPowerMode, kExpectSetPowerModeOnce>(
                     this);
 
-            auto injector = InnerDisplayVariant::makeFakeExistingDisplayInjector(this);
+            auto injector =
+                    InnerDisplayVariant::makeFakeExistingDisplayInjector(this,
+                                                                         mInnerDisplaySurface);
             injector.setRefreshRateSelector(mFlinger.scheduler()->refreshRateSelector());
             injector.setPowerMode(kInnerDisplayPowerMode);
             mInnerDisplay = injector.inject();
@@ -42,7 +55,9 @@ struct DualDisplayTransactionTest : DisplayTransactionTest {
             OuterDisplayVariant::injectHwcDisplay<kOuterDisplayPowerMode, kExpectSetPowerModeOnce>(
                     this);
 
-            auto injector = OuterDisplayVariant::makeFakeExistingDisplayInjector(this);
+            auto injector =
+                    OuterDisplayVariant::makeFakeExistingDisplayInjector(this,
+                                                                         mOuterDisplaySurface);
             injector.setPowerMode(kOuterDisplayPowerMode);
             mOuterDisplay = injector.inject();
         }
@@ -60,7 +75,10 @@ struct DualDisplayTransactionTest : DisplayTransactionTest {
         return kOuterDisplayId;
     }
 
-    sp<DisplayDevice> mInnerDisplay, mOuterDisplay;
+    sp<DisplayDevice> mInnerDisplay;
+    sp<DisplayDevice> mOuterDisplay;
+    sp<compositionengine::mock::DisplaySurface> mInnerDisplaySurface;
+    sp<compositionengine::mock::DisplaySurface> mOuterDisplaySurface;
 };
 
 } // namespace android

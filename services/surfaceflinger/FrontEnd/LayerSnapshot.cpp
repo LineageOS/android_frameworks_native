@@ -132,7 +132,7 @@ LayerSnapshot::LayerSnapshot(const RequestedLayerState& state,
     inputInfo.ownerPid = gui::Pid{state.ownerPid};
     uid = state.ownerUid;
     pid = state.ownerPid;
-    outputFilter.filterUid = uid;
+    outputFilter.filterUid = uid.get();
     permissions = state.ownerPermissions;
     changes = RequestedLayerState::Changes::Created;
     clientChanges.reset();
@@ -188,7 +188,7 @@ bool LayerSnapshot::fillsColor() const {
 }
 
 bool LayerSnapshot::hasBlur() const {
-    return backgroundBlurRadius > 0 || blurRegions.size() > 0 ||
+    return backgroundBlurRadius.get() > 0 || blurRegions.size() > 0 ||
             (postProcessShader && postProcessTarget == layer_state_t::SampleTarget::Behind);
 }
 
@@ -241,7 +241,8 @@ Region LayerSnapshot::getOpaqueRegion() const {
         return isOpaque ? Region(Rect(geomLayerBounds)) : Region();
     }
 
-    if (!contentOpaque && !(roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque)) {
+    if (!contentOpaque.get() &&
+        !(roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque)) {
         return Region();
     }
 
@@ -332,10 +333,11 @@ std::string LayerSnapshot::getIsVisibleReason() const {
     if (hasBoxShadowSettings())
         reason << " boxShadowSettings.length=" << boxShadowSettings.toString();
     if (hasBorderSettings()) reason << "borderSettings=" << borderSettings.toString();
-    if (backgroundBlurRadius > 0) reason << " backgroundBlurRadius=" << backgroundBlurRadius;
+    if (backgroundBlurRadius.get() > 0)
+        reason << " backgroundBlurRadius=" << backgroundBlurRadius.get();
     if (backgroundBlurScale != 1.0f) reason << " backgroundBlurScale=" << backgroundBlurScale;
     if (blurRegions.size() > 0) reason << " blurRegions.size()=" << blurRegions.size();
-    if (contentDirty) reason << " contentDirty";
+    if (contentDirty.get()) reason << " contentDirty";
     return reason.str();
 }
 
@@ -466,7 +468,7 @@ bool LayerSnapshot::isFrontBuffered() const {
 Hwc2::IComposerClient::BlendMode LayerSnapshot::getBlendMode(
         const RequestedLayerState& requested) const {
     auto blendMode = Hwc2::IComposerClient::BlendMode::NONE;
-    if (alpha != 1.0f || !contentOpaque) {
+    if (alpha != 1.0f || !contentOpaque.get()) {
         blendMode = requested.premultipliedAlpha ? Hwc2::IComposerClient::BlendMode::PREMULTIPLIED
                                                  : Hwc2::IComposerClient::BlendMode::COVERAGE;
     }
@@ -696,9 +698,11 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
                  layer_state_t::eSidebandStreamChanged |
                  layer_state_t::eRenderCommandBufferFrameIdChanged)) {
         contentOpaque = isContentOpaque();
-        inputInfo.contentOpaque = contentOpaque ||
-                (roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque);
-        isOpaque = contentOpaque &&
+        inputInfo.opaque =
+                (contentOpaque.get() ||
+                 (roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque)) &&
+                color.a == 1.f;
+        isOpaque = contentOpaque.get() &&
                 !(roundedCorner.hasSfDrawnRadius() || roundedCorner.hasClientDrawnRadius()) &&
                 color.a == 1.f;
         blendMode = getBlendMode(requested);
@@ -760,7 +764,7 @@ char LayerSnapshot::classifyCompositionForDebug(
     char code = '.'; // Default to invisible
     if (hasBlur()) {
         code = 'l'; // Blur
-    } else if (hasProtectedContent) {
+    } else if (hasProtectedContent.get()) {
         code = 'p'; // Protected content
     } else if (roundedCorner.hasSfDrawnRadius()) {
         code = 'r'; // SF Drawn Rounded corners
@@ -792,27 +796,27 @@ void LayerSnapshot::writeToPatch(com::android::internal::pbzero::LayersPatchProt
         msg->set_type("Layer");
     }
     if (dirtyMask.test(static_cast<size_t>(TrackedField::kSequence))) {
-        msg->set_original_id(static_cast<uint32_t>(sequence));
+        msg->set_original_id(static_cast<uint32_t>(sequence.get()));
     }
     if (dirtyMask.test(static_cast<size_t>(TrackedField::kOwnerUid))) {
         msg->set_owner_uid(static_cast<uint32_t>(uid.get()));
     }
     if (dirtyMask.test(static_cast<size_t>(TrackedField::kIsOpaque))) {
-        msg->set_is_opaque(contentOpaque);
+        msg->set_is_opaque(contentOpaque.get());
     }
     if (dirtyMask.test(static_cast<size_t>(TrackedField::kTrustedOverlay))) {
         msg->set_trusted_overlay(
                 static_cast<com::android::internal::pbzero::TrustedOverlay>(trustedOverlay.get()));
-        msg->set_is_trusted_overlay(trustedOverlay == gui::TrustedOverlay::ENABLED);
+        msg->set_is_trusted_overlay(trustedOverlay.get() == gui::TrustedOverlay::ENABLED);
     }
     if (dirtyMask.test(static_cast<size_t>(TrackedField::kInvalidate))) {
-        msg->set_invalidate(contentDirty);
+        msg->set_invalidate(contentDirty.get());
     }
     if (dirtyMask.test(static_cast<size_t>(TrackedField::kBackgroundBlurRadius))) {
-        msg->set_background_blur_radius(backgroundBlurRadius);
+        msg->set_background_blur_radius(backgroundBlurRadius.get());
     }
     if (dirtyMask.test(static_cast<size_t>(TrackedField::kIsProtected))) {
-        msg->set_is_protected(hasProtectedContent);
+        msg->set_is_protected(hasProtectedContent.get());
     }
     if (dirtyMask.test(static_cast<size_t>(TrackedField::kDataspace))) {
         msg->set_dataspace(dataspaceDetails(static_cast<android_dataspace>(dataspace.get())));

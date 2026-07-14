@@ -157,7 +157,7 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     layerSettings.geometry.clientDrawnCornersRadii = roundedCornerState.clientDrawnRadii;
 
     layerSettings.alpha = mSnapshot->alpha;
-    layerSettings.sourceDataspace = mSnapshot->dataspace;
+    layerSettings.sourceDataspace = mSnapshot->dataspace.get();
 
     // Override the dataspace transfer from 170M to sRGB if the device configuration requests this.
     // We do this here instead of in buffer info so that dumpsys can still report layers that are
@@ -175,13 +175,13 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     layerSettings.blurThrottlingTargetFps = mSnapshot->blurThrottlingTargetFps;
     switch (targetSettings.blurSetting) {
         case LayerFE::ClientCompositionTargetSettings::BlurSetting::Enabled:
-            layerSettings.backgroundBlurRadius = mSnapshot->backgroundBlurRadius;
+            layerSettings.backgroundBlurRadius = mSnapshot->backgroundBlurRadius.get();
             layerSettings.backgroundBlurScale = mSnapshot->backgroundBlurScale;
             layerSettings.blurRegions = mSnapshot->blurRegions;
             layerSettings.blurRegionTransform = mSnapshot->localTransformInverse.asMatrix4();
             break;
         case LayerFE::ClientCompositionTargetSettings::BlurSetting::BackgroundBlurOnly:
-            layerSettings.backgroundBlurRadius = mSnapshot->backgroundBlurRadius;
+            layerSettings.backgroundBlurRadius = mSnapshot->backgroundBlurRadius.get();
             layerSettings.backgroundBlurScale = mSnapshot->backgroundBlurScale;
             break;
         case LayerFE::ClientCompositionTargetSettings::BlurSetting::BlurRegionsOnly:
@@ -242,8 +242,8 @@ void LayerFE::prepareBufferStateClientComposition(
         // activeBuffer, then we need to return LayerSettings.
         return;
     }
-    bool blackOutLayer = (mSnapshot->hasProtectedContent && !targetSettings.isProtected) ||
-                (mSnapshot->isSecure && !targetSettings.isSecure);
+    bool blackOutLayer = (mSnapshot->hasProtectedContent.get() && !targetSettings.isProtected) ||
+            (mSnapshot->isSecure && !targetSettings.isSecure);
     const bool bufferCanBeUsedAsHwTexture =
             mSnapshot->externalTexture->getUsage() & GraphicBuffer::USAGE_HW_TEXTURE;
     if (blackOutLayer || !bufferCanBeUsedAsHwTexture) {
@@ -254,7 +254,7 @@ void LayerFE::prepareBufferStateClientComposition(
     }
 
     layerSettings.source.buffer.buffer = mSnapshot->externalTexture;
-    layerSettings.source.buffer.isOpaque = mSnapshot->contentOpaque;
+    layerSettings.source.buffer.isOpaque = mSnapshot->contentOpaque.get();
     layerSettings.source.buffer.fence = mSnapshot->acquireFence;
     layerSettings.source.buffer.usePremultipliedAlpha = mSnapshot->premultipliedAlpha;
     bool hasSmpte2086 = mSnapshot->hdrMetadata.validTypes & HdrMetadata::SMPTE2086;
@@ -279,7 +279,7 @@ void LayerFE::prepareBufferStateClientComposition(
     layerSettings.source.buffer.maxLuminanceNits = maxLuminance;
     layerSettings.frameNumber = mSnapshot->frameNumber;
     layerSettings.bufferId = mSnapshot->externalTexture->getId();
-    layerSettings.sequence = mSnapshot->sequence;
+    layerSettings.sequence = mSnapshot->sequence.get();
 
     const bool useFiltering = targetSettings.needsFiltering ||
                               mSnapshot->geomLayerTransform.needsBilinearFiltering();
@@ -414,7 +414,7 @@ bool LayerFE::fillsColor() const {
 }
 
 bool LayerFE::hasBlur() const {
-    return mSnapshot->backgroundBlurRadius > 0 || mSnapshot->blurRegions.size() > 0;
+    return mSnapshot->backgroundBlurRadius.get() > 0 || mSnapshot->blurRegions.size() > 0;
 }
 
 bool LayerFE::hasBorderSettings() const {

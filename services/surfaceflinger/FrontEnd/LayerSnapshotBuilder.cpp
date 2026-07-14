@@ -304,7 +304,7 @@ void updateVisibility(LayerSnapshot& snapshot, bool visible) {
             snapshot.hasInputInfo() ? snapshot.canReceiveInput() : snapshot.isVisible;
     snapshot.inputInfo.setInputConfig(gui::WindowInfo::InputConfig::NOT_VISIBLE, !visibleForInput);
 
-    LLOGV(snapshot.sequence, "updating visibility %s %s", visible ? "true" : "false",
+    LLOGV(snapshot.sequence.get(), "updating visibility %s %s", visible ? "true" : "false",
           snapshot.getDebugString().c_str());
 }
 
@@ -912,7 +912,7 @@ LayerSnapshot* LayerSnapshotBuilder::createSnapshot(const LayerHierarchy::Traver
                                                     const LayerSnapshot& parentSnapshot) {
     mSnapshots.emplace_back(std::make_unique<LayerSnapshot>(layer, path));
     LayerSnapshot* snapshot = mSnapshots.back().get();
-    snapshot->outputFilter.filterUid = snapshot->uid;
+    snapshot->outputFilter.filterUid = snapshot->uid.get();
     snapshot->dirtyMask.set();
     mHasDirtySnapshots = true;
     snapshot->globalZ = static_cast<size_t>(mSnapshots.size()) - 1;
@@ -956,7 +956,7 @@ bool LayerSnapshotBuilder::sortSnapshotsByZ(const Args& args) {
                         return true;
                     }
                     mSnapshots[newZ]->globalZ = oldZ;
-                    LLOGV(snapshot->sequence, "Made visible z=%zu -> %zu %s", oldZ, newZ,
+                    LLOGV(snapshot->sequence.get(), "Made visible z=%zu -> %zu %s", oldZ, newZ,
                           snapshot->getDebugString().c_str());
                     std::iter_swap(mSnapshots.begin() + static_cast<ssize_t>(oldZ),
                                    mSnapshots.begin() + static_cast<ssize_t>(newZ));
@@ -1371,14 +1371,16 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
             (snapshot.agtm.has_value() && FlagManager::getInstance().force_agtm_without_luts());
 
     snapshot.contentOpaque = snapshot.isContentOpaque();
-    snapshot.inputInfo.contentOpaque = snapshot.contentOpaque ||
-            (snapshot.roundedCorner.hasClientDrawnRadius() && snapshot.roundedCorner.wouldBeOpaque);
-    snapshot.isOpaque = snapshot.contentOpaque &&
+    snapshot.inputInfo.opaque = (snapshot.contentOpaque.get() ||
+                                 (snapshot.roundedCorner.hasClientDrawnRadius() &&
+                                  snapshot.roundedCorner.wouldBeOpaque)) &&
+            snapshot.color.a == 1.f;
+    snapshot.isOpaque = snapshot.contentOpaque.get() &&
             !(snapshot.roundedCorner.hasSfDrawnRadius() ||
               snapshot.roundedCorner.hasClientDrawnRadius()) &&
             snapshot.color.a == 1.f;
     snapshot.blendMode = getBlendMode(snapshot, requested);
-    LLOGV(snapshot.sequence,
+    LLOGV(snapshot.sequence.get(),
           "%supdated %s changes:%s parent:%s requested:%s requested:%s from parent %s",
           args.forceUpdate == ForceUpdateFlags::ALL ? "Force " : "",
           snapshot.getDebugString().c_str(), snapshot.changes.string().c_str(),
@@ -1549,8 +1551,10 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     }
 
     snapshot.inputInfo.alpha = snapshot.color.a;
-    snapshot.inputInfo.contentOpaque = snapshot.contentOpaque ||
-            (snapshot.roundedCorner.hasClientDrawnRadius() && snapshot.roundedCorner.wouldBeOpaque);
+    snapshot.inputInfo.opaque = (snapshot.contentOpaque.get() ||
+                                 (snapshot.roundedCorner.hasClientDrawnRadius() &&
+                                  snapshot.roundedCorner.wouldBeOpaque)) &&
+            snapshot.color.a == 1.f;
 
     handleDropInputMode(snapshot, parentSnapshot);
 
@@ -1575,7 +1579,7 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
 
     // Inherit the trusted state from the parent hierarchy, but don't clobber the trusted state
     // if it was set by WM for a known system overlay
-    if (snapshot.trustedOverlay == gui::TrustedOverlay::ENABLED) {
+    if (snapshot.trustedOverlay.get() == gui::TrustedOverlay::ENABLED) {
         snapshot.inputInfo.inputConfig |= InputConfig::TRUSTED_OVERLAY;
     }
 
@@ -1704,7 +1708,7 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
         if (!snapshot) {
             continue;
         }
-        LLOGV(snapshot->sequence, "updateTouchableRegionCrop=%s",
+        LLOGV(snapshot->sequence.get(), "updateTouchableRegionCrop=%s",
               snapshot->getDebugString().c_str());
         const std::optional<frontend::DisplayInfo> displayInfoOpt =
                 args.displays.get(snapshot->outputFilter.layerStack);

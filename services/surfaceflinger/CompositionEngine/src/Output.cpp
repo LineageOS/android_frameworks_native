@@ -734,7 +734,7 @@ void Output::ensureOutputLayerIfVisible(sp<compositionengine::LayerFE>& layerFE,
 
     // compute this layer's dirty region
     Region dirty;
-    if (layerFEState->contentDirty) {
+    if (layerFEState->contentDirty.get()) {
         // we need to invalidate the whole region
         dirty = visibleRegion;
         // as well, as the old visible region
@@ -792,7 +792,8 @@ void Output::ensureOutputLayerIfVisible(sp<compositionengine::LayerFE>& layerFE,
             ((layerFEState->permissions & layer_state_t::Permission::READ_FRAME_BUFFER) != 0);
 
     if (!ownerIsPrivileged) {
-        coverage.aboveBlurRequests += static_cast<int32_t>(layerFEState->backgroundBlurRadius > 0);
+        coverage.aboveBlurRequests +=
+                static_cast<int32_t>(layerFEState->backgroundBlurRadius.get() > 0);
         // Each blur region can contain a separate blur radius so we need to count each region
         // as a separate request.
         coverage.aboveBlurRequests += static_cast<int32_t>(layerFEState->blurRegions.size());
@@ -1016,14 +1017,14 @@ compositionengine::OutputLayer* Output::findLayerRequestingBackgroundComposition
         }
 
         // If RenderEngine cannot render protected content, we cannot blur.
-        if (compState->hasProtectedContent &&
+        if (compState->hasProtectedContent.get() &&
             !getCompositionEngine().getRenderEngine().supportsProtectedContent()) {
             return nullptr;
         }
         if (compState->isOpaque) {
             continue;
         }
-        if (compState->backgroundBlurRadius > 0 || compState->blurRegions.size() > 0 ||
+        if (compState->backgroundBlurRadius.get() > 0 || compState->blurRegions.size() > 0 ||
             compState->isTextureSamplingBehind) {
             layerRequestingBgComposition = layer;
         }
@@ -1057,7 +1058,7 @@ ui::Dataspace Output::getBestDataspace(ui::Dataspace* outHdrDataSpace,
     }
 
     for (const auto* layer : getOutputLayersOrderedByZ()) {
-        switch (layer->getLayerFE().getCompositionState()->dataspace) {
+        switch (layer->getLayerFE().getCompositionState()->dataspace.get()) {
             case ui::Dataspace::V0_SCRGB:
             case ui::Dataspace::V0_SCRGB_LINEAR:
             case ui::Dataspace::BT2020:
@@ -1395,7 +1396,7 @@ void Output::updateProtectedContentState() {
     if (outputState.isProtected && supportsProtectedContent) {
         auto layers = getOutputLayersOrderedByZ();
         bool needsProtected = std::any_of(layers.begin(), layers.end(), [](auto* layer) {
-            return layer->getLayerFE().getCompositionState()->hasProtectedContent;
+            return layer->getLayerFE().getCompositionState()->hasProtectedContent.get();
         });
         if (needsProtected != mRenderSurface->isProtected()) {
             mRenderSurface->setProtected(needsProtected);

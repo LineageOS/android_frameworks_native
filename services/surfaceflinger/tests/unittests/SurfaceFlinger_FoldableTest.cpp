@@ -236,5 +236,34 @@ TEST_F(FoldableTest, layerCachingTexturePoolOnFrontInternal) {
     EXPECT_FALSE(mOuterDisplay->getCompositionDisplay()->plannerTexturePoolEnabled());
 }
 
+TEST_F(FoldableTest, compositeReturnsCoverageForDisabledDisplays) {
+    mFlinger.setPhysicalDisplayPowerMode(mInnerDisplay, PowerMode::OFF);
+    mFlinger.setPhysicalDisplayPowerMode(mOuterDisplay, PowerMode::OFF);
+
+    scheduler::FrameTargeter innerTargeter(getInnerDisplayId(),
+                                           scheduler::Feature::kBackpressureGpuComposition);
+    scheduler::FrameTargeter outerTargeter(getOuterDisplayId(),
+                                           scheduler::Feature::kBackpressureGpuComposition);
+
+    scheduler::FrameTargeters targeters;
+    targeters.try_emplace(getInnerDisplayId(), &innerTargeter);
+    targeters.try_emplace(getOuterDisplayId(), &outerTargeter);
+
+    // Forcing client composition to true ensures the composition engine doesn't
+    // completely skip the coverage calculation logic for OFF displays.
+    mInnerDisplay->getCompositionDisplay()->editState().usesClientComposition = true;
+    mOuterDisplay->getCompositionDisplay()->editState().usesClientComposition = true;
+
+    auto results = mFlinger.composite(getOuterDisplayId(), targeters);
+
+    const auto innerResultExt = results.get(getInnerDisplayId());
+    ASSERT_TRUE(innerResultExt.has_value());
+    EXPECT_FALSE(innerResultExt->get().compositionCoverage.any());
+
+    const auto outerResultExt = results.get(getOuterDisplayId());
+    ASSERT_TRUE(outerResultExt.has_value());
+    EXPECT_FALSE(outerResultExt->get().compositionCoverage.any());
+}
+
 } // namespace
 } // namespace android
