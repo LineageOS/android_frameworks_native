@@ -120,6 +120,7 @@ public:
     [[nodiscard]] std::list<NotifyArgs> vibrate(const VibrationSequence& sequence, ssize_t repeat,
                                                 int32_t token);
     [[nodiscard]] std::list<NotifyArgs> cancelVibrate(int32_t token);
+    bool registerHapticWaveform(VibrationElement::Primitive primitive, uint16_t intensity);
     bool isVibrating();
     std::vector<int32_t> getVibratorIds();
     [[nodiscard]] std::list<NotifyArgs> cancelTouch(nsecs_t when, nsecs_t readTime);
@@ -449,6 +450,20 @@ public:
 
     inline std::optional<int32_t> getBatteryStatus(int32_t batteryId) {
         return mEventHub->getBatteryStatus(mId, batteryId);
+    }
+
+    inline bool registerHapticWaveform(VibrationElement::Primitive primitive,
+                                       uint16_t intensity) const {
+        return mDevice.registerHapticWaveform(primitive, intensity);
+    }
+
+    inline std::optional<int32_t> uploadHapticWaveform(int32_t hidUsage, uint16_t intensity) const {
+        return mEventHub->registerHapticWaveform(mId, hidUsage, intensity);
+    }
+
+    inline std::list<NotifyArgs> vibrateDevice(const VibrationSequence& sequence, ssize_t repeat,
+                                               int32_t token) {
+        return mDevice.vibrate(sequence, repeat, token);
     }
 
     inline bool hasAbsoluteAxis(int32_t code) const {
