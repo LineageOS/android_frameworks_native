@@ -17830,6 +17830,9 @@ TEST_F(InputDispatcherTest, FlushSensor_EraseTailElement) {
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
+    // Freeze dispatch to ensure the events stay in the queue and get processed together when
+    // the 'flushSensor' call is issued.
+    mDispatcher->setInputDispatchMode(/*enabled=*/true, /*frozen=*/true);
     // Notify key event at head of queue
     mDispatcher->notifyKey(
             KeyArgsBuilder(AKEY_EVENT_ACTION_DOWN, AINPUT_SOURCE_KEYBOARD).deviceId(1).build());
@@ -17841,7 +17844,8 @@ TEST_F(InputDispatcherTest, FlushSensor_EraseTailElement) {
     mDispatcher->notifySensor(sensorArgs);
     // Erasing the tail sensor element
     mDispatcher->flushSensor(/*deviceId=*/1, InputDeviceSensorType::ACCELEROMETER);
-    mDispatcher->waitForIdle();
+    // Now we can unfreeze dispatch so that the dispatcher can process these.
+    mDispatcher->setInputDispatchMode(/*enabled=*/true, /*frozen=*/false);
 
     // Verify the sensor event was flushed and NOT dispatched to policy
     std::optional<FakeInputDispatcherPolicy::SensorEvent> sensorEvent =
@@ -17854,6 +17858,9 @@ TEST_F(InputDispatcherTest, FlushSensor_EraseTailElement) {
 }
 
 TEST_F(InputDispatcherTest, FlushSensor_OnlyErasesMatchingDeviceIdAndSensorType) {
+    // Freeze dispatch to ensure the events stay in the queue and get processed together when
+    // the 'flushSensor' call is issued.
+    mDispatcher->setInputDispatchMode(/*enabled=*/true, /*frozen=*/true);
     // Device 1, GYROSCOPE (Different sensorType)
     NotifySensorArgs args3(/*id=*/3, /*eventTime=*/30, /*deviceId=*/1, AINPUT_SOURCE_SENSOR,
                            InputDeviceSensorType::GYROSCOPE, InputDeviceSensorAccuracy::HIGH,
@@ -17861,11 +17868,13 @@ TEST_F(InputDispatcherTest, FlushSensor_OnlyErasesMatchingDeviceIdAndSensorType)
                            /*hwTimestamp=*/30, {1.0f, 2.0f, 3.0f});
     mDispatcher->notifySensor(args3);
     mDispatcher->flushSensor(/*deviceId=*/1, InputDeviceSensorType::ACCELEROMETER);
-    mDispatcher->waitForIdle();
+    // Now we can unfreeze dispatch so that the dispatcher can process these.
+    mDispatcher->setInputDispatchMode(/*enabled=*/true, /*frozen=*/false);
     std::optional<FakeInputDispatcherPolicy::SensorEvent> sensorEvent =
             mFakePolicy->getSensorEvent(5s);
     ASSERT_THAT(sensorEvent, Optional(WithSensorEvent(1, InputDeviceSensorType::GYROSCOPE)));
 
+    mDispatcher->setInputDispatchMode(/*enabled=*/true, /*frozen=*/true);
     // Device 2, ACCELEROMETER (Different deviceId)
     NotifySensorArgs args2(/*id=*/2, /*eventTime=*/20, /*deviceId=*/2, AINPUT_SOURCE_SENSOR,
                            InputDeviceSensorType::ACCELEROMETER, InputDeviceSensorAccuracy::HIGH,
@@ -17873,7 +17882,7 @@ TEST_F(InputDispatcherTest, FlushSensor_OnlyErasesMatchingDeviceIdAndSensorType)
                            /*hwTimestamp=*/20, {1.0f, 2.0f, 3.0f});
     mDispatcher->notifySensor(args2);
     mDispatcher->flushSensor(/*deviceId=*/1, InputDeviceSensorType::ACCELEROMETER);
-    mDispatcher->waitForIdle();
+    mDispatcher->setInputDispatchMode(/*enabled=*/true, /*frozen=*/false);
     sensorEvent = mFakePolicy->getSensorEvent(5s);
     ASSERT_THAT(sensorEvent, Optional(WithSensorEvent(2, InputDeviceSensorType::ACCELEROMETER)));
 }
