@@ -17,6 +17,7 @@
 #include "VibrationElement.h"
 
 #include <android-base/stringprintf.h>
+#include <ftl/enum.h>
 
 #include <algorithm>
 #include <cinttypes>
@@ -31,6 +32,9 @@ VibrationElement::VibrationElement(size_t channelNum) {
 
 VibrationElement::VibrationElement(const VibrationElement& other) {
     duration = other.duration;
+    primitive = other.primitive;
+    magnitude = other.magnitude;
+    effectId = other.effectId;
     channels.resize(other.channels.size());
     for (size_t i = 0; i < other.channels.size(); i++) {
         channels[i].first = other.channels[i].first;
@@ -40,7 +44,12 @@ VibrationElement::VibrationElement(const VibrationElement& other) {
 
 const std::string VibrationElement::toString() const {
     std::string dump;
-    dump += StringPrintf("[duration=%lldms, channels=[", duration.count());
+    dump += StringPrintf("[duration=%lldms, primitive=%s, magnitude=%d", duration.count(),
+                         ftl::enum_string(primitive).c_str(), magnitude);
+    if (effectId.has_value()) {
+        dump += StringPrintf(", effectId=%d", effectId.value());
+    }
+    dump += ", channels=[";
 
     for (auto it = channels.begin(); it != channels.end(); ++it) {
         dump += std::to_string(it->first);
@@ -68,6 +77,9 @@ uint16_t VibrationElement::getMagnitude(int32_t vibratorId) const {
 }
 
 bool VibrationElement::isOn() const {
+    if (isHapticPrimitive()) {
+        return true;
+    }
     return std::any_of(channels.begin(), channels.end(),
                        [](const auto& channel) { return channel.second != 0; });
 }
@@ -77,10 +89,12 @@ void VibrationElement::addChannel(int32_t vibratorId, uint8_t amplitude) {
 }
 
 bool VibrationElement::operator==(const VibrationElement& other) const {
-    if (duration != other.duration || channels.size() != other.channels.size()) {
+    if (duration != other.duration || channels.size() != other.channels.size() ||
+        primitive != other.primitive || magnitude != other.magnitude ||
+        effectId != other.effectId) {
         return false;
     }
-    for (size_t i = 0; i < CHANNEL_SIZE; i++) {
+    for (size_t i = 0; i < channels.size(); i++) {
         if (channels[i] != other.channels[i]) {
             return false;
         }
