@@ -183,6 +183,7 @@ cc_library_static {
         "libbinder",
     ],
     whole_static_libs: [
+        "inputconstants-cpp",
         "libgui_window_info_static",
     ],
     aidl: {
@@ -308,7 +309,6 @@ cc_library {
     },
 
     static_libs: [
-        "inputconstants-cpp",
         "libPlatformProperties",
         "libkernelconfigs",
         "libtflite_static",
