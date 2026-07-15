@@ -6082,8 +6082,6 @@ std::list<CancellationOptions> InputDispatcher::DispatcherTouchState::updateFrom
     forTouchAndCursorStatesOnDisplay(displayId, [&](TouchState& state) {
         cancellations.splice(cancellations.end(),
                              eraseRemovedWindowsFromWindowInfo(state, displayId, traceTracker));
-        cancellations.splice(cancellations.end(),
-                             updateHoveringStateFromWindowInfo(state, displayId, traceTracker));
         return false;
     });
     return cancellations;
@@ -6118,35 +6116,6 @@ InputDispatcher::DispatcherTouchState::eraseRemovedWindowsFromWindowInfo(
             }
         }
         it = state.windows.erase(it);
-    }
-    return cancellations;
-}
-
-std::list<CancellationOptions>
-InputDispatcher::DispatcherTouchState::updateHoveringStateFromWindowInfo(
-        TouchState& state, ui::LogicalDisplayId displayId,
-        const std::unique_ptr<trace::EventTrackerInterface>& traceTracker) {
-    std::list<CancellationOptions> cancellations;
-    // Check if the hovering should stop because the window is no longer eligible to receive it
-    // (for example, if the touchable region changed)
-    for (TouchedWindow& touchedWindow : state.windows) {
-        const gui::WindowInfo& windowInfo = *touchedWindow.windowHandle->getInfo();
-        std::vector<DeviceId> erasedDevices = touchedWindow.eraseHoveringPointersIf(
-                [&](const PointerProperties& properties, float x, float y) {
-                    const bool isStylus = properties.toolType == ToolType::STYLUS;
-                    // The touchstate's displayId may be different from window's display on the
-                    // connected-displays, for this reason we use use window's displayId here.
-                    const bool stillAcceptsTouch =
-                            mWindowInfos.windowAcceptsTouchAt(windowInfo, windowInfo.displayId, x,
-                                                              y, isStylus);
-                    return !stillAcceptsTouch;
-                });
-
-        for (DeviceId deviceId : erasedDevices) {
-            cancellations.emplace_back(CancellationOptions::Mode::CANCEL_HOVER_EVENTS,
-                                       "WindowInfo changed", touchedWindow.windowHandle, deviceId,
-                                       traceTracker);
-        }
     }
     return cancellations;
 }

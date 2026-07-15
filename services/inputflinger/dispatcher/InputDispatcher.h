@@ -522,10 +522,6 @@ private:
                 TouchState& state, ui::LogicalDisplayId displayId,
                 const std::unique_ptr<trace::EventTrackerInterface>& traceTracker);
 
-        std::list<CancellationOptions> updateHoveringStateFromWindowInfo(
-                TouchState& state, ui::LogicalDisplayId displayId,
-                const std::unique_ptr<trace::EventTrackerInterface>& traceTracker);
-
         std::vector<InputTarget> findOutsideTargets(ui::LogicalDisplayId displayId,
                                                     const sp<gui::WindowInfoHandle>& touchedWindow,
                                                     int32_t pointerId, std::function<void()> dump);
