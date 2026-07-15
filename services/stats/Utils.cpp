@@ -21,6 +21,8 @@
 #include "Utils.h"
 
 #include <Counter.h>
+#include <com_android_server_stats_hal.h>
+#include <utils/SystemClock.h>
 
 #include <map>
 
@@ -81,6 +83,19 @@ static bool write_field_annotations(AStatsEvent* event,
 
 ScopedAStatus toAStatsEvent(const VendorAtom& vendorAtom, AStatsEvent* event) {
     AStatsEvent_setAtomId(event, vendorAtom.atomId);
+
+    if (com_android_server_stats_hal_add_timestamp_to_vendor_atom()) {
+        if (vendorAtom.timestampNanos > 0) {
+            int64_t nowNs = ::android::elapsedRealtimeNano();
+            if (vendorAtom.timestampNanos <= nowNs) {
+                AStatsEvent_setTimestampNanos(event, vendorAtom.timestampNanos);
+            } else {
+                ALOGE("Atom ID %ld has timestamp in the future: %lld, now: %lld. Ignored.",
+                      (long)vendorAtom.atomId, (long long)vendorAtom.timestampNanos,
+		      (long long)nowNs);
+            }
+        }
+    }
 
     if (vendorAtom.atomAnnotations) {
         if (!write_atom_annotations(event, *vendorAtom.atomAnnotations)) {
