@@ -357,6 +357,13 @@ flag {
 } # main_thread_idle_timer
 
 flag {
+  name: "migrate_display_events_to_binder"
+  namespace: "core_graphics"
+  description: "Migrate display events from BitTube to Binder"
+  bug: "518816068"
+} # migrate_display_events_to_binder
+
+flag {
   name: "mirror_uid_filtering"
   namespace: "window_surfaces"
   description: "Enables UID filtering when building layer snapshots of mirrors. Layers that have different UID from the mirror root's will be dropped "
