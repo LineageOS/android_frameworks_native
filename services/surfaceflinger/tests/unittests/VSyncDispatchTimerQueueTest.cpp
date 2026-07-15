@@ -1473,6 +1473,48 @@ TEST_F(VSyncDispatchTimerQueueTest, recomputesVsyncBeforeDispatch) {
     EXPECT_THAT(cb.mReadyTime[1], Eq(actualVsync2 - readyDuration));
 }
 
+TEST_F(VSyncDispatchTimerQueueTest, recomputesVsyncBeforeDispatch_preventsDuplicate) {
+    SET_FLAG_FOR_TEST(flags::recompute_vsync_before_dispatch, true);
+
+    CountingCallback cb(mDispatch);
+
+    // Step 1: Schedule 1000, dispatch 1000
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(100, std::optional<nsecs_t>(0)))
+            .WillOnce(Return(1000));
+    EXPECT_CALL(*mStubTracker.get(), nextAnticipatedVSyncTimeFrom(500, std::optional<nsecs_t>(0)))
+            .WillOnce(Return(1000));
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 0});
+    advanceToNextCallback();
+
+    ASSERT_THAT(cb.mCalls.size(), Eq(1));
+    EXPECT_THAT(cb.mCalls[0], Eq(1000));
+
+    // Step 2: Schedule 2000
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1000, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(1000));
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1300, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(2000));
+
+    mDispatch->schedule(cb, {.workDuration = 100, .readyDuration = 0, .lastVsync = 1000});
+
+    // Step 3: Recompute returns 1600 (too close, simulated phase shift)
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(1500, std::optional<nsecs_t>(1000)))
+            .WillOnce(Return(1600));
+    EXPECT_CALL(*mStubTracker.get(),
+                nextAnticipatedVSyncTimeFrom(2000, std::optional<nsecs_t>(2000)))
+            .WillOnce(Return(2000));
+
+    advanceToNextCallback();
+
+    // Verify
+    ASSERT_THAT(cb.mCalls.size(), Eq(2));
+    EXPECT_THAT(cb.mCalls[1], Eq(2000));
+}
+
 } // namespace android::scheduler
 
 // TODO(b/129481165): remove the #pragma below and fix conversion issues
