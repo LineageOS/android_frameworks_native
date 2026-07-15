@@ -32,7 +32,7 @@
 /*
 * The permission to detect moisture intrusion within chassis of a devices
 */
-#define SENSOR_PERMISSION_MOISTURE_INTRUSION "android.permission.MOISTURE_INTRUSION"
+#define SENSOR_PERMISSION_MOISTURE_INTRUSION "android.permission.READ_MOISTURE_INTRUSION"
 
 // ----------------------------------------------------------------------------
 namespace android {
