@@ -36,7 +36,7 @@ static inline int32_t nextReaderId() {
 
 class MotionArgsBuilder {
 public:
-    MotionArgsBuilder(int32_t action, int32_t source, int32_t eventId = InputEvent::nextId())
+    MotionArgsBuilder(int32_t action, int32_t source, int32_t eventId = nextReaderId())
           : mEventId(eventId) {
         mAction = action;
         if (mAction == AMOTION_EVENT_ACTION_CANCEL) {
@@ -45,11 +45,6 @@ public:
         mSource = source;
         mEventTime = systemTime(SYSTEM_TIME_MONOTONIC);
         mDownTime = mEventTime;
-    }
-
-    MotionArgsBuilder& asReaderEvent() {
-        mEventId = nextReaderId();
-        return *this;
     }
 
     MotionArgsBuilder& deviceId(int32_t deviceId) {

@@ -2528,7 +2528,6 @@ TEST_F(InputDispatcherTest, HoverSynthesizedOnWindowChange) {
 
     // Hover mouse over Window 1
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
-                                      .asReaderEvent()
                                       .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
                                       .build());
 
@@ -2633,7 +2632,6 @@ TEST_F(InputDispatcherTest, MouseClickUnderShrinkingTrustedOverlay) {
     mDispatcher->onWindowInfosChanged({{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
     // Hover the mouse into the overlay
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
-                                      .asReaderEvent()
                                       .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(110))
                                       .build());
     overlay->consumeMotionEvent(WithMotionAction(ACTION_HOVER_ENTER));
