@@ -1295,7 +1295,6 @@ TEST_F(BufferQueueTest, TestConsumerDetachProducerListener) {
     ASSERT_TRUE(result == WOULD_BLOCK || result == TIMED_OUT || result == INVALID_OPERATION);
 }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_CONSUMER_ATTACH_CALLBACK)
 struct BufferAttachedListener : public BnProducerListener {
 public:
     BufferAttachedListener(bool enable) : mEnabled(enable), mAttached(0) {}
@@ -1378,7 +1377,6 @@ TEST_F(BufferQueueTest, TestConsumerAttachProducerListener) {
     ASSERT_EQ(OK, mConsumer->attachBuffer(&slot, buffer));
     ASSERT_EQ(1, pl2->getNumAttached());
 }
-#endif
 
 TEST_F(BufferQueueTest, TestStaleBufferHandleSentAfterDisconnect) {
     createBufferQueue();

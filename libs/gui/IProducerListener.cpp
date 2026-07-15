@@ -86,7 +86,6 @@ public:
         remote()->transact(ON_BUFFER_DROPPED, data, &reply, IBinder::FLAG_ONEWAY);
     }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_CONSUMER_ATTACH_CALLBACK)
     virtual void onBufferDetached(int slot, uint64_t bufferId) {
         Parcel data, reply;
         data.writeInterfaceToken(IProducerListener::getInterfaceDescriptor());
@@ -117,7 +116,6 @@ public:
         }
         return result;
     }
-#endif
 };
 
 // Out-of-line virtual method definition to trigger vtable emission in this
@@ -193,7 +191,6 @@ status_t BnProducerListener::onTransact(uint32_t code, const Parcel& data,
             onBufferDropped(bufferId, frameNumber);
             return NO_ERROR;
         }
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_CONSUMER_ATTACH_CALLBACK)
         case ON_BUFFER_DETACHED: {
             CHECK_INTERFACE(IProducerListener, data, reply);
             int slot;
@@ -219,7 +216,6 @@ status_t BnProducerListener::onTransact(uint32_t code, const Parcel& data,
             CHECK_INTERFACE(IProducerListener, data, reply);
             reply->writeBool(needsAttachNotify());
             return NO_ERROR;
-#endif
     }
     return BBinder::onTransact(code, data, reply, flags);
 }
@@ -233,10 +229,8 @@ bool BnProducerListener::needsReleaseNotify() {
 void BnProducerListener::onBuffersDiscarded(const std::vector<int32_t>& /*discardedSlots*/) {
 }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_CONSUMER_ATTACH_CALLBACK)
 bool BnProducerListener::needsAttachNotify() {
     return true;
 }
-#endif
 
 } // namespace android
