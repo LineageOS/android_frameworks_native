@@ -522,10 +522,6 @@ private:
                 TouchState& state, ui::LogicalDisplayId displayId,
                 const std::unique_ptr<trace::EventTrackerInterface>& traceTracker);
 
-        std::list<CancellationOptions> updateHoveringStateFromWindowInfo(
-                TouchState& state, ui::LogicalDisplayId displayId,
-                const std::unique_ptr<trace::EventTrackerInterface>& traceTracker);
-
         std::vector<InputTarget> findOutsideTargets(ui::LogicalDisplayId displayId,
                                                     const sp<gui::WindowInfoHandle>& touchedWindow,
                                                     int32_t pointerId, std::function<void()> dump);
@@ -568,6 +564,10 @@ private:
 
     // Enqueues an inbound event.  Returns true if mLooper->wake() should be called.
     bool enqueueInboundEventLocked(std::unique_ptr<EventEntry> entry) REQUIRES(mLock);
+
+    // Re-enqueues synthetic hover events for re-evaluation of hover states.
+    void requeueHoverEventsLocked(const std::vector<ui::LogicalDisplayId>& displayIds)
+            REQUIRES(mLock);
 
     // Cleans up input state when dropping an inbound event.
     void dropInboundEventLocked(const EventEntry& entry, DropReason dropReason) REQUIRES(mLock);

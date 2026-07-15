@@ -29,6 +29,11 @@
 
 namespace android {
 
+static inline int32_t nextReaderId() {
+    static IdGenerator readerGen(IdGenerator::Source::INPUT_READER);
+    return readerGen.nextId();
+}
+
 class MotionArgsBuilder {
 public:
     MotionArgsBuilder(int32_t action, int32_t source, int32_t eventId = InputEvent::nextId())
@@ -40,6 +45,11 @@ public:
         mSource = source;
         mEventTime = systemTime(SYSTEM_TIME_MONOTONIC);
         mDownTime = mEventTime;
+    }
+
+    MotionArgsBuilder& asReaderEvent() {
+        mEventId = nextReaderId();
+        return *this;
     }
 
     MotionArgsBuilder& deviceId(int32_t deviceId) {
@@ -156,7 +166,7 @@ public:
     }
 
 private:
-    const int32_t mEventId;
+    int32_t mEventId;
     int32_t mAction;
     int32_t mDeviceId{DEFAULT_DEVICE_ID};
     uint32_t mSource;

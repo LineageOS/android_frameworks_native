@@ -76,6 +76,8 @@ impl PermissionStore {
         }
     }
 
+    /// Creates a new `PermissionStore` instance using a custom storage directory.
+    /// Used for testing purposes.
     #[cfg(test)]
     pub fn new_with_storage(dir: String) -> Self {
         PermissionStore {
@@ -434,6 +436,8 @@ impl PermissionStore {
         });
     }
 
+    /// Waits for any pending background I/O operations to complete.
+    /// Used for testing purposes.
     #[cfg(test)]
     pub async fn wait_io_for_test(&self) {
         let io_lock = self.io_lock.clone();

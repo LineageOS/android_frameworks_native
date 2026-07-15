@@ -81,6 +81,7 @@ public:
     bool improve_color_correction_non_desktop() const;
     bool layer_caching_desktop_rollout() const;
     bool lower_blur_fps() const;
+    bool migrate_display_events_to_binder() const;
     bool mirror_uid_filtering() const;
     bool mirror_with_crop() const;
     bool monitor_buffer_fences() const;
@@ -94,6 +95,7 @@ public:
     bool renderengine_track_vulkan_gpu_memory() const;
     bool rounded_corner_opaque_optimization() const;
     bool set_power_mode_async() const;
+    bool use_experimental_work_duration() const;
     bool use_last_vsync_predict() const;
     bool use_last_vsync_predict_v2() const;
     bool vd_aware_scheduler() const;

@@ -2510,6 +2510,72 @@ TEST_F(InputDispatcherTest, HoverMoveWhileWindowAppears) {
 }
 
 /**
+ * Test that when window configuration changes on a display, hover exit and hover enter events are
+ * automatically synthesized for the affected windows under the mouse pointer.
+ */
+TEST_F(InputDispatcherTest, HoverSynthesizedOnWindowChange) {
+    std::shared_ptr<FakeApplicationHandle> app = std::make_shared<FakeApplicationHandle>();
+
+    sp<FakeWindowHandle> window1 =
+            sp<FakeWindowHandle>::make(app, mDispatcher, "Window 1", ui::LogicalDisplayId::DEFAULT);
+    window1->setFrame(Rect(0, 0, 100, 100));
+
+    sp<FakeWindowHandle> window2 =
+            sp<FakeWindowHandle>::make(app, mDispatcher, "Window 2", ui::LogicalDisplayId::DEFAULT);
+    window2->setFrame(Rect(0, 0, 200, 200));
+
+    mDispatcher->onWindowInfosChanged({{*window1->getInfo(), *window2->getInfo()}, {}, 0, 0});
+
+    // Hover mouse over Window 1
+    mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
+                                      .asReaderEvent()
+                                      .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
+                                      .build());
+
+    window1->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER));
+    window2->assertNoEvents();
+
+    // Now remove Window 1 from the display so that Window 2 becomes the topmost window under the
+    // mouse pointer. This should cause Window 1 to receive HOVER_EXIT and Window 2 to receive
+    // HOVER_ENTER.
+    mDispatcher->onWindowInfosChanged({{*window2->getInfo()}, {}, 0, 0});
+
+    window1->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT));
+    window2->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER));
+
+    window1->assertNoEvents();
+    window2->assertNoEvents();
+}
+
+/**
+ * Test that ensures synthetic hover events are NOT generated if the last hover event was injected.
+ */
+TEST_F(InputDispatcherTest, NoSyntheticHoverForInjectedEvents) {
+    std::shared_ptr<FakeApplicationHandle> app = std::make_shared<FakeApplicationHandle>();
+
+    sp<FakeWindowHandle> window =
+            sp<FakeWindowHandle>::make(app, mDispatcher, "Window", ui::LogicalDisplayId::DEFAULT);
+    window->setFrame(Rect(0, 0, 100, 100));
+
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+
+    // Inject a HOVER_MOVE event.
+    MotionEvent event = MotionEventBuilder(AMOTION_EVENT_ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
+                                .displayId(ui::LogicalDisplayId::DEFAULT)
+                                .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
+                                .build();
+    injectMotionEvent(*mDispatcher, event);
+
+    window->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER));
+
+    // Trigger window info change.
+    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+
+    // Verify NO synthetic event was enqueued.
+    window->assertNoEvents();
+}
+
+/**
  * Hover mouse over a window, and then send ACTION_SCROLL. Ensure both the hover and the scroll
  * events are delivered to the window.
  */
@@ -2567,6 +2633,7 @@ TEST_F(InputDispatcherTest, MouseClickUnderShrinkingTrustedOverlay) {
     mDispatcher->onWindowInfosChanged({{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
     // Hover the mouse into the overlay
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
+                                      .asReaderEvent()
                                       .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(110))
                                       .build());
     overlay->consumeMotionEvent(WithMotionAction(ACTION_HOVER_ENTER));
@@ -2576,12 +2643,17 @@ TEST_F(InputDispatcherTest, MouseClickUnderShrinkingTrustedOverlay) {
     overlay->setTouchableRegion(Region({0, 0, 0, 0}));
     mDispatcher->onWindowInfosChanged({{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
 
+    // The layout change caused HOVER_EXIT for the overlay and HOVER_ENTER for the regular window.
+    overlay->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
+    window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_ENTER));
+
     // Now we can click with the mouse. The click should go into the regular window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_MOUSE)
                                       .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(110))
                                       .build());
-    overlay->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
+
     overlay->consumeMotionEvent(WithMotionAction(ACTION_OUTSIDE));
+    window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
     window->consumeMotionEvent(WithMotionAction(ACTION_DOWN));
 }
 

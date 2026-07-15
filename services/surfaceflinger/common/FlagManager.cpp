@@ -149,6 +149,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(layer_caching_desktop_rollout);
     DUMP_ACONFIG_FLAG(lower_blur_fps);
     DUMP_ACONFIG_FLAG(luts_api);
+    DUMP_ACONFIG_FLAG(migrate_display_events_to_binder);
     DUMP_ACONFIG_FLAG(mirror_uid_filtering);
     DUMP_ACONFIG_FLAG(mirror_with_crop);
     DUMP_ACONFIG_FLAG(monitor_buffer_fences);
@@ -166,6 +167,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(use_last_vsync_predict_v2);
     DUMP_ACONFIG_FLAG(vd_aware_scheduler);
     DUMP_ACONFIG_FLAG(recompute_vsync_before_dispatch);
+    DUMP_ACONFIG_FLAG(use_experimental_work_duration);
     DUMP_ACONFIG_FLAG(workload_hints_disabled);
 
     /// Trunk stable readonly flags ///
@@ -342,6 +344,7 @@ FLAG_MANAGER_ACONFIG_FLAG(hwc_buffer_override_skip, "");
 FLAG_MANAGER_ACONFIG_FLAG(improve_color_correction_non_desktop, "");
 FLAG_MANAGER_ACONFIG_FLAG(layer_caching_desktop_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(lower_blur_fps, "");
+FLAG_MANAGER_ACONFIG_FLAG(migrate_display_events_to_binder, "");
 FLAG_MANAGER_ACONFIG_FLAG(mirror_uid_filtering, "");
 FLAG_MANAGER_ACONFIG_FLAG(mirror_with_crop, "");
 FLAG_MANAGER_ACONFIG_FLAG(monitor_buffer_fences, "");
@@ -355,6 +358,8 @@ FLAG_MANAGER_ACONFIG_FLAG(renderengine_track_vulkan_gpu_memory, "");
 FLAG_MANAGER_ACONFIG_FLAG(rounded_corner_opaque_optimization,
                           "debug.sf.rounded_corner_opaque_optimization");
 FLAG_MANAGER_ACONFIG_FLAG(set_power_mode_async, "");
+FLAG_MANAGER_ACONFIG_FLAG(use_experimental_work_duration,
+                          "debug.sf.use_experimental_work_duration");
 FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict, "debug.sf.use_last_vsync_predict");
 FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict_v2, "debug.sf.use_last_vsync_predict_v2");
 FLAG_MANAGER_ACONFIG_FLAG(vd_aware_scheduler, "");
