@@ -245,7 +245,7 @@ void LayerProtoHelper::readFromProto(
     }
 }
 
-void LayerProtoHelper::writeToProto(const android::BlurRegion region,
+void LayerProtoHelper::writeToProto(const android::BlurRegion& region,
                                     com::android::internal::BlurRegion* proto) {
     proto->set_blur_radius(region.blurRadius);
     proto->set_corner_radius_tlx(region.cornerRadiusTLX);
@@ -261,6 +261,7 @@ void LayerProtoHelper::writeToProto(const android::BlurRegion region,
     proto->set_top(region.top);
     proto->set_right(region.right);
     proto->set_bottom(region.bottom);
+    proto->set_path_data(region.pathData.data(), region.pathData.size());
 }
 
 void LayerProtoHelper::readFromProto(const com::android::internal::BlurRegion& proto,
@@ -279,6 +280,7 @@ void LayerProtoHelper::readFromProto(const com::android::internal::BlurRegion& p
     outRegion.top = proto.top();
     outRegion.right = proto.right();
     outRegion.bottom = proto.bottom();
+    outRegion.pathData.assign(proto.path_data().begin(), proto.path_data().end());
 }
 
 LayerProtoFromSnapshotGenerator& LayerProtoFromSnapshotGenerator::with(

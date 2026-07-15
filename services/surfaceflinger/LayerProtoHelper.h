@@ -75,7 +75,8 @@ public:
                              com::android::internal::ColorTransformProto* colorTransformProto);
     static void readFromProto(
             const com::android::internal::ColorTransformProto& colorTransformProto, mat4& matrix);
-    static void writeToProto(const android::BlurRegion region, com::android::internal::BlurRegion*);
+    static void writeToProto(const android::BlurRegion& region,
+                             com::android::internal::BlurRegion*);
     static void readFromProto(const com::android::internal::BlurRegion& proto,
                               android::BlurRegion& outRegion);
     static void writeSnapshotToProto(com::android::internal::LayerProto* outProto,

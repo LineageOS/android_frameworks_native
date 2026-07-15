@@ -502,13 +502,13 @@ private:
                                   },
                                   [](const std::vector<BlurRegion>& regions) {
                                       std::vector<std::string> result;
-                                      for (const auto region : regions) {
+                                      for (const auto& region : regions) {
                                           std::string str;
                                           base::StringAppendF(&str,
                                                               "{radius=%du, cornerRadii=[%f, %f, "
                                                               "%f, %f, %f, %f, %f, %f], alpha=%f, "
                                                               "rect=[%d, "
-                                                              "%d, %d, %d]",
+                                                              "%d, %d, %d], pathDataSize=%zu}",
                                                               region.blurRadius,
                                                               region.cornerRadiusTLX,
                                                               region.cornerRadiusTLY,
@@ -519,7 +519,8 @@ private:
                                                               region.cornerRadiusBRX,
                                                               region.cornerRadiusBRY, region.alpha,
                                                               region.left, region.top, region.right,
-                                                              region.bottom);
+                                                              region.bottom,
+                                                              region.pathData.size());
                                           result.push_back(str);
                                       }
                                       return result;

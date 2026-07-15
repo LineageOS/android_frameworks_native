@@ -89,6 +89,7 @@ message BlurRegion {
   optional int32 top = 8;
   optional int32 right = 9;
   optional int32 bottom = 10;
+  optional bytes path_data = 19;
 }
 
 message ColorTransformProto {
