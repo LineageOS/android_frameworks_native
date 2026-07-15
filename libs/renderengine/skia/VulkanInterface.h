@@ -74,6 +74,7 @@ public:
 
     void appendVulkanInfoToDump(std::string& result) const;
     void appendMemoryReportToDump(std::string& result) const;
+    void traceMemoryStats() const;
 
 private:
     struct VulkanFuncs {

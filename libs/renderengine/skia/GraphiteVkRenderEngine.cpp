@@ -189,7 +189,7 @@ std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(
 
     std::unique_ptr<SkiaGpuContext> context =
             SkiaGpuContext::MakeVulkan_Graphite(vulkanInterface.createSkiaVulkanBackendContext(
-                                                        /*threadSafeVMA=*/true),
+                                                        /*threadSafeVma=*/true),
                                                 persistentStorage,
                                                 SkSpan(mRuntimeEffectManager.mKnownEffects.data(),
                                                        mRuntimeEffectManager.mKnownEffects.size()),
@@ -247,6 +247,18 @@ base::expected<base::unique_fd, status_t> GraphiteVkRenderEngine::flushAndSubmit
     if (canDropGpuWork) {
         // Invariant: mStagedWaitSemaphores.empty() (no semaphore cleanup necessary)
         return base::unique_fd();
+    }
+
+    // Ensures previously collected (non-zero) pipeline usage & memory stats are present in traces.
+    // Specifically called *before* other non-trivial submit work to establish a baseline, so that
+    // subsequent incremental changes can be correlated against trace slices. Always trace stats for
+    // both contexts (if supported), as unfreed remnants of e.g. past protected usage may still be
+    // contributing to memory usage.
+    mUnprotectedPipelineCallbackHandler->traceAllUsageStats();
+    mProtectedPipelineCallbackHandler->traceAllUsageStats();
+    getVulkanInterface(/*protectedContext=*/false).traceMemoryStats();
+    if (supportsProtectedContent()) {
+        getVulkanInterface(/*protectedContext=*/true).traceMemoryStats();
     }
 
     // Minimal Recording setup. Required even if there are no incoming semaphores to wait on, and if
