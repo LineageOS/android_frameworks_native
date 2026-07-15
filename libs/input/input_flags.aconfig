@@ -105,6 +105,14 @@ flag {
 }
 
 flag {
+  name: "enable_axis_twist"
+  is_exported: true
+  namespace: "input"
+  description: "Enables the AXIS_TWIST API for stylus barrel rotation/twist."
+  bug: "532970603"
+}
+
+flag {
   name: "show_pointers_for_partial_screenshare"
   namespace: "input"
   description: "Show touch and pointer indicators when mirroring a single task"
