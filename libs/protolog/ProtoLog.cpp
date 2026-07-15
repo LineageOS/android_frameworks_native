@@ -182,7 +182,7 @@ static inline void internStringArgs(
 }
 
 template <typename MessageIdGetter, typename ArgProcessor>
-void LogInternal(ProtoLogLevel level, const std::string_view group,
+void LogInternal(const char* stacktrace, ProtoLogLevel level, const std::string_view group,
                  MessageIdGetter message_id_getter, ArgProcessor arg_processor,
                  bool incrementalStateRequired) {
     auto current_boottime_ns = GetBootTimeNanos();
@@ -206,7 +206,30 @@ void LogInternal(ProtoLogLevel level, const std::string_view group,
         datasource::IncrementalState* incr_state = useIncrementalState(ds, ctx);
 
         datasource::InternResult stacktrace_res = {0, false};
-        if (group_config.collect_stacktrace) {
+        if (stacktrace != nullptr) {
+            stacktrace_res = incr_state->internStacktrace(stacktrace);
+            if (stacktrace_res.is_new) {
+                struct PerfettoDsRootTracePacket intern_packet;
+                PerfettoDsTracerPacketBegin(ctx, &intern_packet);
+                perfetto_protos_TracePacket_set_timestamp(&intern_packet.msg, current_boottime_ns);
+
+                uint32_t needs_incremental_flags = static_cast<uint32_t>(
+                    perfetto_protos_TracePacket_SEQ_NEEDS_INCREMENTAL_STATE);
+                perfetto_protos_TracePacket_set_sequence_flags(&intern_packet.msg,
+                    needs_incremental_flags);
+
+                struct perfetto_protos_InternedData interned_data;
+                perfetto_protos_TracePacket_begin_interned_data(&intern_packet.msg, &interned_data);
+                struct perfetto_protos_Callstack internedCallstack;
+                perfetto_protos_InternedData_begin_callstacks(&interned_data,
+                                                              &internedCallstack);
+                perfetto_protos_Callstack_set_iid(&internedCallstack, stacktrace_res.id);
+                perfetto_protos_InternedData_end_callstacks(&interned_data,
+                                                            &internedCallstack);
+                perfetto_protos_TracePacket_end_interned_data(&intern_packet.msg, &interned_data);
+                PerfettoDsTracerPacketEnd(ctx, &intern_packet);
+            }
+        } else if (group_config.collect_stacktrace) {
             // TODO(b/477870887): Unsupported for now. Context: b/473868195.
         }
 
@@ -304,8 +327,13 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format, 
 
 void Log(ProtoLogLevel level, const std::string_view group, const char* format,
          IArgumentProvider& args_provider) {
+    Log(nullptr, level, group, format, args_provider);
+}
+
+void Log(const char* stacktrace, ProtoLogLevel level, const std::string_view group,
+         const char* format, IArgumentProvider& args_provider) {
     LogInternal(
-            level, group,
+            stacktrace, level, group,
             [&](struct PerfettoDsTracerIterator& ctx, datasource::IncrementalState& incr_state,
                 uint64_t ts) {
                 return internProtoLogMessage(&ctx, &incr_state, level, group, format, ts);
@@ -376,8 +404,14 @@ void Log(ProtoLogLevel level, const std::string_view group, const char* format,
 
 void Log(ProtoLogLevel level, const std::string_view group, uint64_t messageHash,
          uint64_t paramsMask, int argCount, IArgumentProvider& args_provider) {
+    Log(nullptr, level, group, messageHash, paramsMask, argCount, args_provider);
+}
+
+void Log(const char* stacktrace, ProtoLogLevel level, const std::string_view group,
+         uint64_t messageHash, uint64_t paramsMask, int argCount,
+         IArgumentProvider& args_provider) {
     LogInternal(
-            level, group,
+            stacktrace, level, group,
             [&](struct PerfettoDsTracerIterator&, datasource::IncrementalState&, uint64_t) {
                 return messageHash;
             },
