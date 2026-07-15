@@ -594,6 +594,24 @@ auto RefreshRateSelector::getRankedFrameRates(const std::vector<LayerRequirement
     }
 
     cache.result = getRankedFrameRatesLocked(allLayers, signals, pacesetterFps);
+    if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+        const bool isSelectedModeAllowed = cache.result.ranking.empty() ||
+                std::find(mAppRequestFrameRates.cbegin(), mAppRequestFrameRates.cend(),
+                          cache.result.ranking.front().frameRateMode) !=
+                        mAppRequestFrameRates.cend();
+        if (!isSelectedModeAllowed) {
+            const auto& selected = cache.result.ranking.front().frameRateMode;
+            const auto* policy = getCurrentPolicyLocked();
+            std::string allowedModesStr;
+            for (const auto& mode : mAppRequestFrameRates) {
+                allowedModesStr += to_string(mode) + " ";
+            }
+            LOG_ALWAYS_FATAL("Selected mode %s (Group %d) is not allowed by policy: %s. "
+                             "Allowed modes: %s",
+                             to_string(selected).c_str(), selected.modePtr->getGroup(),
+                             policy->toString().c_str(), allowedModesStr.c_str());
+        }
+    }
     mGetRankedFrameRatesCache = std::move(cache);
     return mGetRankedFrameRatesCache->result;
 }
@@ -812,7 +830,31 @@ auto RefreshRateSelector::getRankedFrameRatesLocked(const std::vector<LayerRequi
         ALOGV("All layers NoPreference");
         constexpr float kScore = std::numeric_limits<float>::max();
         FrameRateRanking currentMode;
-        currentMode.emplace_back(ScoredFrameRate{getActiveModeLocked(), kScore});
+        const auto& activeMode = getActiveModeLocked();
+        bool useActiveMode = true;
+        if (FlagManager::getInstance().bugfix_force_recompute_content_requirements()) {
+            const bool isActiveModeAllowed =
+                    std::find(mAppRequestFrameRates.cbegin(), mAppRequestFrameRates.cend(),
+                              activeMode) != mAppRequestFrameRates.cend();
+            useActiveMode = isActiveModeAllowed;
+        }
+
+        if (useActiveMode) {
+            currentMode.emplace_back(ScoredFrameRate{activeMode, kScore});
+        } else {
+            auto it = std::find_if(mAppRequestFrameRates.crbegin(), mAppRequestFrameRates.crend(),
+                                   [&](const FrameRateMode& mode) {
+                                       return mode.modePtr->getId() == defaultMode->getId();
+                                   });
+            if (it != mAppRequestFrameRates.crend()) {
+                currentMode.emplace_back(ScoredFrameRate{*it, kScore});
+            } else {
+                ALOGW("Default mode %d is not allowed by policy. Fallback to %s",
+                      ftl::to_underlying(defaultMode->getId()),
+                      to_string(mAppRequestFrameRates.front().fps).c_str());
+                currentMode.emplace_back(ScoredFrameRate{mAppRequestFrameRates.front(), kScore});
+            }
+        }
         SFTRACE_FORMAT_INSTANT("%s (All layers NoPreference)",
                               to_string(currentMode.front().frameRateMode.fps).c_str());
         return {currentMode, kNoSignals};
