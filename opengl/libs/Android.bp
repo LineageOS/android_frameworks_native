@@ -327,3 +327,15 @@ cc_library_shared {
     srcs: ["GLES2/gl2.cpp"],
     cflags: ["-DLOG_TAG=\"libGLESv3\""],
 }
+
+cc_library_headers {
+    name: "libEGL_internal_headers",
+    visibility: [
+        "//frameworks/native/opengl/tests:__subpackages__",
+    ],
+    export_include_dirs: [
+        ".",
+        "EGL",
+    ],
+    host_supported: true,
+}
