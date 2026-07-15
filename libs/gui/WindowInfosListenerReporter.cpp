@@ -17,9 +17,9 @@
 #include <android-base/logging.h>
 #include <android/gui/ISurfaceComposer.h>
 #include <android/gui/IWindowInfosListener.h>
+#include <android/gui/WindowInfosUpdate.h>
 #include <gui/AidlUtil.h>
 #include <gui/WindowInfosListenerReporter.h>
-#include "gui/WindowInfosUpdate.h"
 
 namespace android {
 

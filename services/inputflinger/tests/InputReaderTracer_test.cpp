@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
+#include <android/gui/WindowInfosUpdate.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <gui/WindowInfo.h>
-#include <gui/WindowInfosUpdate.h>
 #include <utils/StrongPointer.h>
 
 #include <flat_set>
@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "FakeInputTracingBackend.h"
+#include "FakeWindows.h"
 #include "InputReaderTracer.h"
 #include "InputTracingBackendInterface.h"
 
@@ -54,7 +55,8 @@ TEST_F(InputReaderTracerTest, InitialSecureWindowVisible) {
     gui::WindowInfo secureWindow;
     secureWindow.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
 
-    mTracer->onWindowInfosChanged({{mInitialWindow, secureWindow}, {}, 0, 0});
+    mTracer->onWindowInfosChanged(
+            createWindowInfosUpdate({mInitialWindow, secureWindow}, {}, 0, 0));
 
     mTracer->traceRawEvent({.when = 123});
 
@@ -66,7 +68,7 @@ TEST_F(InputReaderTracerTest, InitialSecureWindowVisible) {
 }
 
 TEST_F(InputReaderTracerTest, SecureWindowAppearsAfterInitialization) {
-    mTracer->onWindowInfosChanged({{mInitialWindow}, {}, 0, 0});
+    mTracer->onWindowInfosChanged(createWindowInfosUpdate({mInitialWindow}, {}, 0, 0));
     mTracer->traceRawEvent({.when = 123});
 
     mTrace->expectAllRawEventsAtTimestampToMatchMetadata(123,
@@ -76,7 +78,8 @@ TEST_F(InputReaderTracerTest, SecureWindowAppearsAfterInitialization) {
 
     gui::WindowInfo secureWindow;
     secureWindow.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
-    mTracer->onWindowInfosChanged({{mInitialWindow, secureWindow}, {}, 0, 0});
+    mTracer->onWindowInfosChanged(
+            createWindowInfosUpdate({mInitialWindow, secureWindow}, {}, 0, 0));
 
     mTracer->traceRawEvent({.when = 456});
 
@@ -88,7 +91,7 @@ TEST_F(InputReaderTracerTest, SecureWindowAppearsAfterInitialization) {
 }
 
 TEST_F(InputReaderTracerTest, IgnoresInvisibleOrNoInputChannelSecureWindows) {
-    mTracer->onWindowInfosChanged({{mInitialWindow}, {}, 0, 0});
+    mTracer->onWindowInfosChanged(createWindowInfosUpdate({mInitialWindow}, {}, 0, 0));
 
     gui::WindowInfo secureInvisibleWindow;
     secureInvisibleWindow.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
@@ -98,8 +101,9 @@ TEST_F(InputReaderTracerTest, IgnoresInvisibleOrNoInputChannelSecureWindows) {
     secureNoInputChannelWindow.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
     secureNoInputChannelWindow.inputConfig |= gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL;
 
-    mTracer->onWindowInfosChanged(
-            {{mInitialWindow, secureInvisibleWindow, secureNoInputChannelWindow}, {}, 0, 0});
+    mTracer->onWindowInfosChanged(createWindowInfosUpdate({mInitialWindow, secureInvisibleWindow,
+                                                           secureNoInputChannelWindow},
+                                                          {}, 0, 0));
 
     mTracer->traceRawEvent({.when = 123});
 
@@ -161,11 +165,11 @@ TEST_F(InputReaderTracerTest, PopulatesTargetsFromVisibleWindows) {
     gui::WindowInfo noInputChannelWindow;
     noInputChannelWindow.ownerUid = gui::Uid{1004};
     noInputChannelWindow.inputConfig |= gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL;
-    mTracer->onWindowInfosChanged(
-            {{mInitialWindow, window1, window2, invisibleWindow, noInputChannelWindow},
-             /*displayInfos=*/{},
-             /*vsyncId=*/0,
-             /*timestamp=*/0});
+    mTracer->onWindowInfosChanged(createWindowInfosUpdate({mInitialWindow, window1, window2,
+                                                           invisibleWindow, noInputChannelWindow},
+                                                          /*displayInfos=*/{},
+                                                          /*vsyncId=*/0,
+                                                          /*timestamp=*/0));
 
     mTracer->traceRawEvent({.when = 123});
 

@@ -182,7 +182,6 @@ cc_library_static {
         ":guiconstants_aidl",
         "DisplayInfo.cpp",
         "WindowInfo.cpp",
-        "WindowInfosUpdate.cpp",
     ],
 
     shared_libs: [
@@ -246,7 +245,6 @@ filegroup {
         "android/gui/DisplayInfo.aidl",
         "android/gui/InputApplicationInfo.aidl",
         "android/gui/WindowInfo.aidl",
-        "android/gui/WindowInfosUpdate.aidl",
     ],
 }
 

@@ -5309,8 +5309,11 @@ void SurfaceFlinger::updateInputFlinger(VsyncId vsyncId, TimePoint frameTime) {
               this, visibleWindowsChanged, vsyncId, frameTime]() mutable {
                 SFTRACE_NAME("BackgroundExecutor::updateInputFlinger");
                 if (updateWindowInfo) {
-                    gui::WindowInfosUpdate update{std::move(windowInfos), std::move(displayInfos),
-                                                  ftl::to_underlying(vsyncId), frameTime.ns()};
+                    gui::WindowInfosUpdate update;
+                    update.windowInfos = std::move(windowInfos);
+                    update.displayInfos = std::move(displayInfos);
+                    update.vsyncId = ftl::to_underlying(vsyncId);
+                    update.timestamp = frameTime.ns();
                     mFocusNavigator->onWindowInfosChanged(update);
                     mWindowInfosListenerInvoker
                             ->windowInfosChanged(std::move(update),

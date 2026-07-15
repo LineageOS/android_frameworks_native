@@ -27,6 +27,17 @@
 
 namespace android {
 
+inline gui::WindowInfosUpdate createWindowInfosUpdate(
+        std::vector<gui::WindowInfo> windowInfos, std::vector<gui::DisplayInfo> displayInfos = {},
+        int64_t vsyncId = 0, int64_t timestamp = 0) {
+    gui::WindowInfosUpdate update;
+    update.windowInfos = std::move(windowInfos);
+    update.displayInfos = std::move(displayInfos);
+    update.vsyncId = vsyncId;
+    update.timestamp = timestamp;
+    return update;
+}
+
 /**
  * If we expect to receive the event, the timeout can be made very long. When the test are running
  * correctly, we will actually never wait until the end of the timeout because the wait will end

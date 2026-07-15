@@ -17,7 +17,7 @@
 #include "include/InputReaderTracer.h"
 
 #include <android-base/logging.h>
-#include <gui/WindowInfosUpdate.h>
+#include <android/gui/WindowInfosUpdate.h>
 #include <input/Input.h>
 #include <utils/StrongPointer.h>
 

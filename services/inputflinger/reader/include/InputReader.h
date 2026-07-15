@@ -17,8 +17,8 @@
 #pragma once
 
 #include <android-base/thread_annotations.h>
+#include <android/gui/WindowInfosUpdate.h>
 #include <gui/WindowInfosListener.h>
-#include <gui/WindowInfosUpdate.h>
 #include <input/DisplayTopologyGraph.h>
 #include <input/Input.h>
 #include <jni.h>

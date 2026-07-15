@@ -38,10 +38,10 @@
 #include "TouchedWindow.h"
 #include "trace/InputTracerInterface.h"
 
+#include <android/gui/WindowInfosUpdate.h>
 #include <attestation/HmacKeyManager.h>
 #include <ftl/flags.h>
 #include <gui/InputApplication.h>
-#include <gui/WindowInfosUpdate.h>
 #include <input/Input.h>
 #include <input/InputTransport.h>
 #include <jni.h>

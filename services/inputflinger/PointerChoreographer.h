@@ -21,8 +21,8 @@
 #include "PointerChoreographerPolicyInterface.h"
 
 #include <android-base/thread_annotations.h>
+#include <android/gui/WindowInfosUpdate.h>
 #include <gui/DisplayInfo.h>
-#include <gui/WindowInfosUpdate.h>
 #include <input/DisplayTopologyGraph.h>
 
 #include <type_traits>
