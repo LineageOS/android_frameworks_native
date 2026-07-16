@@ -3402,10 +3402,21 @@ bool SurfaceFlinger::commit(DisplayIdVariant pacesetterId,
     return willComposite;
 }
 
+bool SurfaceFlinger::displayNeedsRefresh(const std::shared_ptr<compositionengine::Display>& display,
+                                         const compositionengine::CompositionRefreshArgs& args) {
+    const auto physicalId = asPhysicalDisplayId(makeDisplayIdVariant(display->getId()));
+    const bool modesetPending = physicalId && mDisplayModeController.isModeSetPending(*physicalId);
+    const bool hasBrightness = display->getState().displayBrightness.has_value();
+    const bool dirty = !display->getState().dirtyRegion.isEmpty();
+    const bool globalColorTransformChanged = args.colorTransformMatrix.has_value();
+
+    return modesetPending || hasBrightness || dirty || globalColorTransformChanged;
+}
+
 std::optional<compositionengine::CompositionRefreshArgs> SurfaceFlinger::addOutputsToRefreshArgs(
         DisplayIdVariant pacesetterId,
         compositionengine::CompositionRefreshArgs& mainThreadRefreshArgs,
-        const scheduler::FrameTargeters& frameTargeters) {
+        const scheduler::FrameTargeters& frameTargeters, bool forceDisplayRefresh) {
     const auto& pacesetterTarget = frameTargeters.get(pacesetterId)->get()->target();
     const auto& displays = FTL_FAKE_GUARD(mStateLock, mDisplays);
 
@@ -3441,11 +3452,15 @@ std::optional<compositionengine::CompositionRefreshArgs> SurfaceFlinger::addOutp
         ftl::FakeGuard guard(mStateLock);
 
         if (const auto display = getCompositionDisplayLocked(asDisplayId(id))) {
-            const auto layerStack = displayLayerStacks.get(id)->get();
-            if (isUniqueOutputLayerStack(display->getId(), layerStack)) {
-                mainThreadRefreshArgs.outputs.push_back(display);
-                if (display->getState().usesClientComposition) {
-                    anyMainThreadClientComposition = true;
+            const bool flagForcesRefresh = !FlagManager::getInstance().isolate_display_refresh();
+            if (flagForcesRefresh || forceDisplayRefresh ||
+                displayNeedsRefresh(display, mainThreadRefreshArgs)) {
+                const auto layerStack = displayLayerStacks.get(id)->get();
+                if (isUniqueOutputLayerStack(display->getId(), layerStack)) {
+                    mainThreadRefreshArgs.outputs.push_back(display);
+                    if (display->getState().usesClientComposition) {
+                        anyMainThreadClientComposition = true;
+                    }
                 }
             }
         }
@@ -3460,6 +3475,11 @@ std::optional<compositionengine::CompositionRefreshArgs> SurfaceFlinger::addOutp
             FlagManager::getInstance().offload_gpu_composition() && mRenderEngine->isThreaded();
     for (const auto& [_, display] : displays) {
         if (!display->isVirtual()) {
+            continue;
+        }
+
+        if (FlagManager::getInstance().isolate_display_refresh() && !forceDisplayRefresh &&
+            !displayNeedsRefresh(display->getCompositionDisplay(), mainThreadRefreshArgs)) {
             continue;
         }
 
@@ -3554,9 +3574,10 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
     refreshArgs.outputColorSetting = mDisplayColorSetting;
     refreshArgs.forceOutputColorMode = mForceColorMode;
 
+    const bool forceDisplayRefresh = mGeometryDirty.exchange(false);
     refreshArgs.updatingOutputGeometryThisFrame = mVisibleRegionsDirty;
-    refreshArgs.updatingGeometryThisFrame = mGeometryDirty.exchange(false) ||
-            mVisibleRegionsDirty || mDrawingState.colorMatrixChanged;
+    refreshArgs.updatingGeometryThisFrame =
+            forceDisplayRefresh || mVisibleRegionsDirty || mDrawingState.colorMatrixChanged;
     refreshArgs.internalDisplayRotationFlags = getFrontInternalDisplayRotationFlags();
 
     if (CC_UNLIKELY(mDrawingState.colorMatrixChanged)) {
@@ -3581,7 +3602,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
     refreshArgs.refreshStartTime = presentTime;
 
     auto optionalOffloadedRefreshArgs =
-            addOutputsToRefreshArgs(pacesetterId, refreshArgs, frameTargeters);
+            addOutputsToRefreshArgs(pacesetterId, refreshArgs, frameTargeters, forceDisplayRefresh);
 
     constexpr bool kCursorOnly = false;
     const auto layers = mLayerSnapshotBuilder.hasMergedSnapshots()
@@ -11538,6 +11559,31 @@ void SurfaceFlinger::updateHdrInfos(
             reporter->dispatchHdrLayerInfo(hdrInfoOpt->get().layerInfo);
         }
     }
+}
+
+binder::Status SurfaceComposerAIDL::getPhysicalDisplayPresentCount(const sp<IBinder>& displayToken,
+                                                                   int* _aidl_return) {
+    IPCThreadState* ipc = IPCThreadState::self();
+    const int pid = ipc->getCallingPid();
+    const int uid = ipc->getCallingUid();
+    if (uid != AID_ROOT && !PermissionCache::checkPermission(sHardwareTest, pid, uid)) {
+        return binder::Status::fromExceptionCode(binder::Status::EX_SECURITY,
+                                                 "Requires ROOT or HARDWARE_TEST permission");
+    }
+
+    Mutex::Autolock lock(mFlinger->mStateLock);
+    const auto displayId = mFlinger->getPhysicalDisplayIdLocked(displayToken);
+    if (!displayId) {
+        return binder::Status::fromExceptionCode(binder::Status::EX_ILLEGAL_ARGUMENT,
+                                                 "Invalid display token");
+    }
+    const auto display = mFlinger->getDisplayDeviceLocked(*displayId);
+    if (!display) {
+        return binder::Status::fromExceptionCode(binder::Status::EX_ILLEGAL_ARGUMENT,
+                                                 "Display device not found");
+    }
+    *_aidl_return = mFlinger->getHwComposer().getPresentCount(*displayId);
+    return binder::Status::ok();
 }
 
 } // namespace android

@@ -734,4 +734,10 @@ interface ISurfaceComposer {
      * Requires root
      */
      void resetForcedPacesetter();
+
+    /**
+     * Gets the HWC present count for the specified display.
+     * Requires root or android.permission.HARDWARE_TEST.
+     */
+    int getPhysicalDisplayPresentCount(in IBinder displayToken);
 }

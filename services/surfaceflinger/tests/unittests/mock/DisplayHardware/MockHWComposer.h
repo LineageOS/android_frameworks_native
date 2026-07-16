@@ -64,6 +64,7 @@ public:
     MOCK_METHOD(void, disconnectDisplay, (HalDisplayId), (override));
     MOCK_METHOD(sp<Fence>, getPresentFence, (HalDisplayId), (const, override));
     MOCK_METHOD(nsecs_t, getPresentTimestamp, (PhysicalDisplayId), (const, override));
+    MOCK_METHOD(uint32_t, getPresentCount, (PhysicalDisplayId), (const, override));
     MOCK_METHOD(sp<Fence>, getLayerReleaseFence, (HalDisplayId, HWC2::Layer*), (const, override));
     MOCK_METHOD(status_t, setOutputBuffer,
                 (HalVirtualDisplayId, const sp<Fence>&, const sp<GraphicBuffer>&), (override));
