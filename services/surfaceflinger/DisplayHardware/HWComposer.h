@@ -186,6 +186,7 @@ public:
     // Get the present fence/timestamp received from the last call to present.
     virtual sp<Fence> getPresentFence(HalDisplayId) const = 0;
     virtual nsecs_t getPresentTimestamp(PhysicalDisplayId) const = 0;
+    virtual uint32_t getPresentCount(PhysicalDisplayId) const = 0;
 
     // Get last release fence for the prior buffer on the given layer
     virtual sp<Fence> getLayerReleaseFence(HalDisplayId, HWC2::Layer*) const = 0;
@@ -410,6 +411,7 @@ public:
     // Get the present fence/timestamp received from the last call to present.
     sp<Fence> getPresentFence(HalDisplayId) const override;
     nsecs_t getPresentTimestamp(PhysicalDisplayId) const override;
+    uint32_t getPresentCount(PhysicalDisplayId) const override;
 
     // Get last release fence for the given layer
     sp<Fence> getLayerReleaseFence(HalDisplayId, HWC2::Layer*) const override;

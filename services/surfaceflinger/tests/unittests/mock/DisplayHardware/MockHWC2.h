@@ -30,6 +30,7 @@ public:
 
     MOCK_METHOD(hal::HWDisplayId, getId, (), (const, override));
     MOCK_METHOD(bool, isConnected, (), (const, override));
+    MOCK_METHOD(uint32_t, getPresentCount, (), (const, override));
     MOCK_METHOD(void, setConnected, (bool), (override));
     MOCK_METHOD(bool, hasCapability,
                 (aidl::android::hardware::graphics::composer3::DisplayCapability),

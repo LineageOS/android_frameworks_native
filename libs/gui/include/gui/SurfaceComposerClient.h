@@ -453,6 +453,7 @@ public:
     static std::vector<PhysicalDisplayId> getPhysicalDisplayIds();
 
     static sp<IBinder> getPhysicalDisplayToken(PhysicalDisplayId displayId);
+    static int getPhysicalDisplayPresentCount(const sp<IBinder>& displayToken);
 
     // Returns StalledTransactionInfo if a transaction from the provided pid has not been applied
     // due to an unsignaled fence.

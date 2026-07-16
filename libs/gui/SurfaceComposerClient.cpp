@@ -1338,6 +1338,14 @@ sp<IBinder> SurfaceComposerClient::getPhysicalDisplayToken(PhysicalDisplayId dis
     return status.isOk() ? display : nullptr;
 }
 
+int SurfaceComposerClient::getPhysicalDisplayPresentCount(const sp<IBinder>& displayToken) {
+    int count = 0;
+    binder::Status status =
+            ComposerServiceAIDL::getComposerService()->getPhysicalDisplayPresentCount(displayToken,
+                                                                                      &count);
+    return status.isOk() ? count : -1;
+}
+
 std::optional<gui::StalledTransactionInfo> SurfaceComposerClient::getStalledTransactionInfo(
         pid_t pid) {
     std::optional<gui::StalledTransactionInfo> result;

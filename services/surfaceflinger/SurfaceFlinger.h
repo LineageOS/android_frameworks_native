@@ -1776,7 +1776,11 @@ private:
     // Partition displays: physical for main thread, virtual for offloaded.
     std::optional<compositionengine::CompositionRefreshArgs> addOutputsToRefreshArgs(
             DisplayIdVariant pacesetterId, compositionengine::CompositionRefreshArgs& refreshArgs,
-            const scheduler::FrameTargeters& frameTargeters);
+            const scheduler::FrameTargeters& frameTargeters, bool forceDisplayRefresh)
+            REQUIRES(kMainThreadContext);
+    bool displayNeedsRefresh(const std::shared_ptr<compositionengine::Display>& display,
+                             const compositionengine::CompositionRefreshArgs& args)
+            REQUIRES(kMainThreadContext);
     std::future<void> offloadGpuCompositedDisplays(
             compositionengine::CompositionRefreshArgs offloadedRefreshArgs);
     void prepareLayersForComposition(compositionengine::CompositionRefreshArgs& refreshArgs,
@@ -1948,6 +1952,8 @@ public:
     binder::Status removeActivePictureListener(const sp<gui::IActivePictureListener>& listener);
     binder::Status forcePacesetter(int64_t displayId) override;
     binder::Status resetForcedPacesetter() override;
+    binder::Status getPhysicalDisplayPresentCount(const sp<IBinder>& displayToken,
+                                                  int* _aidl_return) override;
     binder::Status registerShader(const sp<IBinder>& shaderToken,
                                   const std::string& uniqueShaderName,
                                   const std::string& shaderString) override;

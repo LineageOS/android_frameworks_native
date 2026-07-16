@@ -17,6 +17,7 @@
 #ifndef ANDROID_UI_RECT
 #define ANDROID_UI_RECT
 
+#include <cmath>
 #include <ostream>
 
 #include <log/log.h>

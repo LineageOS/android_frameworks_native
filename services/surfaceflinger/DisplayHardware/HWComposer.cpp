@@ -642,6 +642,12 @@ nsecs_t HWComposer::getPresentTimestamp(PhysicalDisplayId displayId) const {
     return mDisplayData.at(displayId).lastPresentTimestamp;
 }
 
+uint32_t HWComposer::getPresentCount(PhysicalDisplayId displayId) const {
+    RETURN_IF_INVALID_DISPLAY(displayId, 0);
+    const auto& data = mDisplayData.at(displayId);
+    return data.hwcDisplay ? data.hwcDisplay->getPresentCount() : 0;
+}
+
 sp<Fence> HWComposer::getLayerReleaseFence(HalDisplayId displayId, HWC2::Layer* layer) const {
     RETURN_IF_INVALID_DISPLAY(displayId, Fence::NO_FENCE);
     const auto& displayFences = mDisplayData.at(displayId).releaseFences;
@@ -1240,6 +1246,13 @@ void HWComposer::dumpOverlayProperties(std::string& result) const {
 
 void HWComposer::dump(std::string& result) const {
     result.append(mComposer->dumpDebugInfo());
+    for (const auto& [id, data] : mDisplayData) {
+        if (data.hwcDisplay) {
+            result.append(std::string("Display ") + std::to_string(id.value) +
+                          " HWC present count: " +
+                          std::to_string(data.hwcDisplay->getPresentCount()) + "\n");
+        }
+    }
     dumpOverlayProperties(result);
 }
 

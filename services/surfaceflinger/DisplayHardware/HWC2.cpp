@@ -418,6 +418,7 @@ Error Display::present(sp<Fence>* outPresentFence) {
         return error;
     }
 
+    mPresentCount++;
     *outPresentFence = sp<Fence>::make(presentFenceFd);
     return Error::NONE;
 }
@@ -543,6 +544,7 @@ Error Display::presentOrValidate(nsecs_t expectedPresentTime, int32_t frameInter
     }
 
     if (*state == 1) {
+        mPresentCount++;
         *outPresentFence = sp<Fence>::make(presentFenceFd);
     }
 

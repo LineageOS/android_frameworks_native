@@ -180,6 +180,16 @@ flag {
 } # improve_color_correction_non_desktop
 
 flag {
+  name: "isolate_display_refresh"
+  namespace: "core_graphics"
+  description: "Isolate display refreshes so that a refresh on one display does not force others to refresh"
+  bug: "382316478"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # isolate_display_refresh
+
+flag {
   name: "display_command_modeset"
   namespace: "core_graphics"
   description: "Guards use of the new display command modeset"
