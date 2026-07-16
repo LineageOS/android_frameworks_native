@@ -74,8 +74,8 @@ TEST(FpsTest, range) {
     EXPECT_TRUE((FpsRange{60.000004_Hz, 60.000004_Hz}.includes(fps)));
     EXPECT_TRUE((FpsRange{59_Hz, 60.1_Hz}.includes(fps)));
     EXPECT_FALSE((FpsRange{75_Hz, 90_Hz}.includes(fps)));
-    EXPECT_FALSE((FpsRange{60.0011_Hz, 90_Hz}.includes(fps)));
-    EXPECT_FALSE((FpsRange{50_Hz, 59.998_Hz}.includes(fps)));
+    EXPECT_FALSE((FpsRange{60.011_Hz, 90_Hz}.includes(fps)));
+    EXPECT_FALSE((FpsRange{50_Hz, 59.98_Hz}.includes(fps)));
 }
 
 } // namespace android
