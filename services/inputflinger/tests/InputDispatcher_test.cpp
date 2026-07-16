@@ -2501,6 +2501,7 @@ TEST_F(InputDispatcherTest, HoverMoveWhileWindowAppears) {
                                       .pointer(PointerBuilder(0, ToolType::STYLUS).x(100).y(100))
                                       .build());
     window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_ENTER));
+    window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_MOVE));
 
     // Now the MOVE should be getting dispatched normally
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_STYLUS)
