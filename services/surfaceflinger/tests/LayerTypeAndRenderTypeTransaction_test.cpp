@@ -1149,6 +1149,12 @@ TEST_P(LayerTypeAndRenderTypeTransactionTest, CropElevationShadowByParent) {
     int x = resolution.width / 2;
     int y = 500;
 
+    if (resolution.width < x + static_cast<int32_t>(parentSize) ||
+        resolution.height < y + static_cast<int32_t>(parentSize)) {
+        GTEST_SKIP() << "Skipping test because display resolution (" << resolution.width << "x"
+                     << resolution.height << ") is too small to bound target dims";
+    }
+
     Transaction()
             .setPosition(parent, x, y)
             .setCrop(parent, Rect(0, 0, parentSize / 2, parentSize))
@@ -1458,6 +1464,13 @@ TEST_P(RotatedVirtualDisplayTest, ElevationShadowHasCorrectOrientation) {
     ui::Size resolution = mRenderPathHarness.getRotatedResolution();
     int x = resolution.width / 2;
     int y = 500;
+
+    if (resolution.width < x + static_cast<int32_t>(parentSize) ||
+        resolution.height < y + static_cast<int32_t>(parentSize)) {
+        GTEST_SKIP() << "Skipping test because display resolution (" << resolution.width << "x"
+                     << resolution.height << ") is too small to bound target dims";
+    }
+
     Transaction()
             .setPosition(parent, x, y)
             .setCrop(parent, Rect(0, 0, parentSize, parentSize))
