@@ -759,7 +759,7 @@ private:
     // Returns a future for the slow hardware operation which can run on any
     // thread and a finalizer whose function must be scheduled on the main
     // thread.
-    [[nodiscard]] std::pair<ftl::Future<status_t>, ftl::FinalizerStd>
+    [[nodiscard]] std::pair<ftl::Future<status_t>, std::optional<ftl::FinalizerStd>>
     setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& display, hal::PowerMode mode)
             EXCLUDES(mStateLock, mModeTransitionMutex) REQUIRES(kMainThreadContext);
     [[nodiscard]] ftl::FinalizerStd makePowerModeAsyncFinalizer(PhysicalDisplayId displayId,
