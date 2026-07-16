@@ -133,7 +133,7 @@ private:
     void addAxesMappedFromKeys();
     std::map<EvdevKeyCode, KeyCode> getOriginalKeyMapping() const;
     bool haveAxis(int32_t axisId);
-    void pruneAxes(bool ignoreExplicitlyMappedAxes);
+    void pruneAxes();
     bool filterAxes(bool force);
 
     static bool hasValueChangedSignificantly(float filter, float newValue, float currentValue,
