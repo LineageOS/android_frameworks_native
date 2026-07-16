@@ -523,7 +523,8 @@ void InputConsumerNoResampling::consumeMessages() {
                     break;
                 }
                 case DEAD_OBJECT: {
-                    LOG(FATAL) << "Got a dead object for " << mChannel->getName();
+                    LOG(INFO) << "Channel " << mChannel->getName() << " died. Stopping.";
+                    setFdEvents(0);
                     break;
                 }
                 case BAD_VALUE: {

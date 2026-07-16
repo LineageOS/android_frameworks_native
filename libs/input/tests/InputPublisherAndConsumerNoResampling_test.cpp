@@ -1167,4 +1167,18 @@ TEST_F(InputPublisherAndConsumerNoResamplingTest, DisposeConsumerDuringCallbackD
                 testing::ExitedWithCode(0), "");
 }
 
+TEST_F(InputPublisherAndConsumerNoResamplingTest, ChannelDeathDoesNotCrash) {
+    // Set callback to reset publisher when motion event is received.
+    mOnMotionEventCallback = [this]() { mPublisher.reset(); };
+
+    const nsecs_t downTime = systemTime(SYSTEM_TIME_MONOTONIC);
+    uint32_t seq = mSeq++;
+    PublishMotionArgs args(AMOTION_EVENT_ACTION_DOWN, downTime,
+                           {Pointer{.id = 0, .x = 20, .y = 30}}, seq);
+    publishMotionEvent(*mPublisher, args);
+
+    // Wait for the motion event to be consumed.
+    assertReceivedMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_DOWN));
+}
+
 } // namespace android
