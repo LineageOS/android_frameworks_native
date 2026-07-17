@@ -28,6 +28,11 @@ aconfig_declarations {
     srcs: ["graphicsenv_flags.aconfig"],
 }
 
+cc_aconfig_library {
+    name: "graphicsenv_flags_c_lib",
+    aconfig_declarations: "graphicsenv_flags",
+}
+
 cc_library_shared {
     name: "libgraphicsenv",
 
@@ -58,6 +63,7 @@ cc_library_shared {
         "libdl_android",
         "liblog",
         "libutils",
+        "graphicsenv_flags_c_lib",
     ],
 
     export_include_dirs: ["include"],

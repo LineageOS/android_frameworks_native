@@ -57,15 +57,15 @@ const std::string sAngleGlesDriverSuffix = "angle";
 
 const char* const GpuService::SERVICE_NAME = "gpu";
 
-const std::string kConfigFilePath = "/system/etc/angle/feature_config_vk.binarypb";
+const std::string kSystemConfigFilePath = "/system/etc/angle/feature_config_vk.binarypb";
+const std::string kVendorConfigFilePath = "/vendor/etc/angle/feature_config_vk.binarypb";
 
 GpuService::GpuService()
       : mGpuMem(std::make_shared<GpuMem>()),
         mGpuWork(std::make_shared<gpuwork::GpuWork>()),
         mGpuStats(std::make_unique<GpuStats>()),
         mGpuMemTracer(std::make_unique<GpuMemTracer>()),
-        mFeatureOverrideParser(kConfigFilePath) {
-
+        mFeatureOverrideParser(kSystemConfigFilePath, kVendorConfigFilePath) {
     mGpuMemAsyncInitThread = std::make_unique<std::thread>([this] (){
         mGpuMem->initialize();
         mGpuMemTracer->initialize(mGpuMem);
