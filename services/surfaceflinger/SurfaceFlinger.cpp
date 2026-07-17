@@ -6680,14 +6680,14 @@ ftl::FinalizerStd SurfaceFlinger::makePowerModeAsyncFinalizer(PhysicalDisplayId 
     });
 }
 
-std::pair<ftl::Future<status_t>, ftl::FinalizerStd>
+std::pair<ftl::Future<status_t>, std::optional<ftl::FinalizerStd>>
 SurfaceFlinger::setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& display,
                                                  hal::PowerMode mode) {
     if (display->isVirtual()) {
         // TODO(b/241285876): This code path should not be reachable, so enforce this at compile
         // time.
         ALOGE("%s: Invalid operation on virtual display", __func__);
-        return {ftl::yield<status_t>(NO_ERROR), ftl::FinalizerStd()};
+        return {ftl::yield<status_t>(NO_ERROR), std::nullopt};
     }
 
     const auto displayId = display->getPhysicalId();
@@ -6695,7 +6695,7 @@ SurfaceFlinger::setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& displa
 
     const auto currentMode = display->getPowerMode();
     if (currentMode == mode) {
-        return {ftl::yield<status_t>(NO_ERROR), ftl::FinalizerStd()};
+        return {ftl::yield<status_t>(NO_ERROR), std::nullopt};
     }
 
     const auto physicalDisplayOpt = (ftl::FakeGuard(mStateLock), mPhysicalDisplays.get(displayId));
@@ -6705,7 +6705,7 @@ SurfaceFlinger::setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& displa
     // processDisplayChangesLocked() to process the rest in the next commit. Check that the
     // display still exists in SurfaceFlinger before setting the power mode.
     if (!physicalDisplayOpt.has_value()) {
-        return {ftl::yield<status_t>(NO_ERROR), ftl::FinalizerStd()};
+        return {ftl::yield<status_t>(NO_ERROR), std::nullopt};
     }
 
     const bool isInternalDisplay =
@@ -6904,7 +6904,7 @@ void SurfaceFlinger::setPowerMode(const sp<IBinder>& displayToken, int mode) {
     mPowerModeInProgressCount++;
     auto future = mScheduler->schedule([=, this]() FTL_FAKE_GUARD(kMainThreadContext)
                                                -> std::pair<ftl::Future<status_t>,
-                                                            ftl::FinalizerStd> {
+                                                            std::optional<ftl::FinalizerStd>> {
         SFTRACE_FORMAT("%s(%s)", whence, toString(powerMode).c_str());
         mSkipPowerOnForQuiescent = false;
         const auto display = FTL_FAKE_GUARD(mStateLock, getDisplayDeviceLocked(displayToken));
@@ -6916,7 +6916,7 @@ void SurfaceFlinger::setPowerMode(const sp<IBinder>& displayToken, int mode) {
                     ALOGD("Setting power mode %d for a dormant virtual display with token %p", mode,
                           displayToken.get());
                     state.initialPowerMode = powerMode;
-                    return {ftl::yield<status_t>(NO_ERROR), ftl::FinalizerStd()};
+                    return {ftl::yield<status_t>(NO_ERROR), std::nullopt};
                 }
             }
             ALOGE("Failed to set power mode %d for display token %p", mode, displayToken.get());
@@ -6930,19 +6930,22 @@ void SurfaceFlinger::setPowerMode(const sp<IBinder>& displayToken, int mode) {
                  (powerMode == hal::PowerMode::ON && currentMode == hal::PowerMode::OFF))) {
                 ALOGD("Setting power mode %d asynchronously for a physical display with token %p",
                       mode, displayToken.get());
-                return setPhysicalDisplayPowerModeAsync(display, powerMode);
+                auto [fut, fin] = setPhysicalDisplayPowerModeAsync(display, powerMode);
+                return {std::move(fut), std::move(fin)};
             } else {
                 ALOGD("Setting power mode %d synchronously for a physical display with token %p",
                       mode, displayToken.get());
                 setPhysicalDisplayPowerMode(display, powerMode);
             }
         }
-        return {ftl::yield<status_t>(NO_ERROR), ftl::FinalizerStd()};
+        return {ftl::yield<status_t>(NO_ERROR), std::nullopt};
     });
 
     auto [hwcFuture, finalizer] = future.get();
     hwcFuture.get();
-    mScheduler->schedule([c = std::move(finalizer)]() {}).wait();
+    if (finalizer.has_value()) {
+        mScheduler->schedule([c = std::move(*finalizer)]() {}).wait();
+    }
     mPowerModeInProgressCount--;
 }
 
