@@ -27,14 +27,16 @@ namespace android {
 
 class FeatureOverrideParser {
 public:
-    FeatureOverrideParser(const std::string &configFilePath);
+    FeatureOverrideParser(const std::string& systemConfigFilePath,
+                          const std::string& vendorConfigFilePath = "");
     FeatureOverrideParser(const FeatureOverrideParser &) = delete;
     virtual ~FeatureOverrideParser() = default;
 
     const FeatureOverrides &getCachedFeatureOverrides();
 
 private:
-    void parseFeatureOverrides(const std::string &configFilePath);
+    void parseFeatureOverrides(const std::string& systemConfigFilePath,
+                               const std::string& vendorConfigFilePath);
 
     FeatureOverrides mFeatureOverrides;
 };

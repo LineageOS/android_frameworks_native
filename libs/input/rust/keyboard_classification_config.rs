@@ -123,6 +123,8 @@ pub static CLASSIFIED_DEVICES: &[(
     (0x1532, 0x0098, KeyboardType::NonAlphabetic, true),
     // Lenovo USB-C Wired Compact Mouse
     (0x17ef, 0x6123, KeyboardType::NonAlphabetic, true),
+    // Lenovo Detachable Keyboard
+    (0x17ef, 0x62cd, KeyboardType::Alphabetic, true),
     // Corsair Katar Pro Wireless (USB dongle)
     (0x1b1c, 0x1b94, KeyboardType::NonAlphabetic, true),
     // Corsair Katar Pro Wireless (Bluetooth)
