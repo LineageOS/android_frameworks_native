@@ -1454,7 +1454,7 @@ TEST_F(SchedulerTest, onFrameSignalMultipleDisplaysSkipFollowerCompositionOnMiss
 }
 
 TEST_F(SchedulerTest, isVsyncValid) {
-    // Setup a mock VSyncTracker to intercept calls.
+    SET_FLAG_FOR_TEST(flags::bugfix_vsync_predictor_phase_mismatch, true);
     auto mockVsyncTracker = std::make_shared<android::mock::VSyncTracker>();
 
     // Register a display which will become the pacesetter, and inject the mock tracker.
@@ -1467,28 +1467,19 @@ TEST_F(SchedulerTest, isVsyncValid) {
     const uid_t uid = 1234;
     const TimePoint expectedVsyncTime = TimePoint::fromNs(1'000'000'000);
 
-    // Case 1: No frame rate override for the given UID.
-    // isVsyncValid should return true without consulting the VSyncTracker.
-    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(_, _)).Times(0);
-    EXPECT_TRUE(mScheduler->isVsyncValid(expectedVsyncTime, uid));
-    testing::Mock::VerifyAndClearExpectations(mockVsyncTracker.get());
-
-    // Case 2: A frame rate override is set for the UID.
-    // isVsyncValid should delegate the check to VSyncTracker::isVSyncInPhase.
+    // Case 1: isVsyncValid delegates directly to VSyncTracker::isVsyncValid.
     const Fps frameRateOverride = 30_Hz;
     mScheduler->setPreferredRefreshRateForUid({uid, frameRateOverride.getValue()});
 
     // Mock the tracker to return false.
-    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(expectedVsyncTime.ns(), frameRateOverride))
-            .WillOnce(Return(false));
+    EXPECT_CALL(*mockVsyncTracker, isVsyncValid(expectedVsyncTime, uid)).WillOnce(Return(false));
 
     // Verify isVsyncValid returns false.
     EXPECT_FALSE(mScheduler->isVsyncValid(expectedVsyncTime, uid));
     testing::Mock::VerifyAndClearExpectations(mockVsyncTracker.get());
 
     // Mock the tracker to return true.
-    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(expectedVsyncTime.ns(), frameRateOverride))
-            .WillOnce(Return(true));
+    EXPECT_CALL(*mockVsyncTracker, isVsyncValid(expectedVsyncTime, uid)).WillOnce(Return(true));
 
     // Verify isVsyncValid returns true.
     EXPECT_TRUE(mScheduler->isVsyncValid(expectedVsyncTime, uid));
@@ -1523,6 +1514,33 @@ TEST_F(SchedulerTest, isVsyncValidWithUnregisteredDisplaySchedule) {
     EXPECT_TRUE(mScheduler->isVsyncValid(expectedVsyncTime, uid, vsyncSchedule));
     EXPECT_FALSE(static_cast<IEventThreadCallback&>(*mScheduler)
                          .throttleVsync(expectedVsyncTime, uid, vsyncSchedule));
+}
+
+TEST_F(SchedulerTest, isVsyncValid_flagDisabled) {
+    SET_FLAG_FOR_TEST(flags::bugfix_vsync_predictor_phase_mismatch, false);
+    auto mockVsyncTracker = std::make_shared<android::mock::VSyncTracker>();
+
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()),
+                                mockVsyncTracker);
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const uid_t uid = 1234;
+    const TimePoint expectedVsyncTime = TimePoint::fromNs(1'000'000'000);
+
+    const Fps frameRateOverride = 30_Hz;
+    mScheduler->setPreferredRefreshRateForUid({uid, frameRateOverride.getValue()});
+
+    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(expectedVsyncTime.ns(), frameRateOverride))
+            .WillOnce(Return(false));
+    EXPECT_FALSE(mScheduler->isVsyncValid(expectedVsyncTime, uid));
+    testing::Mock::VerifyAndClearExpectations(mockVsyncTracker.get());
+
+    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(expectedVsyncTime.ns(), frameRateOverride))
+            .WillOnce(Return(true));
+    EXPECT_TRUE(mScheduler->isVsyncValid(expectedVsyncTime, uid));
+    testing::Mock::VerifyAndClearExpectations(mockVsyncTracker.get());
 }
 
 TEST_F(SchedulerTest, nextFrameIntervalTest) {

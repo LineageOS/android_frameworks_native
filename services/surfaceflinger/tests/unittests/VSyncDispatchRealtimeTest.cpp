@@ -52,6 +52,8 @@ public:
     void resetModel() final {}
     bool needsMoreSamples() const final { return false; }
     bool isVSyncInPhase(nsecs_t, Fps) final { return false; }
+    bool isVsyncValid(TimePoint, uid_t) final { return true; }
+    void setFrameRateOverrides(std::vector<FrameRateOverride>) final {}
     void setDisplayModePtr(ftl::NonNull<DisplayModePtr>) final {}
     void setRenderRate(Fps, bool, std::vector<FrameRateOverride>) final {}
     void onFrameBegin(TimePoint, scheduler::FrameTime) final {}
