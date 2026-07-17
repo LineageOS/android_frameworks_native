@@ -312,7 +312,7 @@ public:
     }
 
     template <typename Case>
-    void transitionDisplayCommon();
+    void transitionDisplayCommon(bool isOuterPath = false);
 };
 
 template <PowerMode PowerMode>
@@ -325,7 +325,7 @@ template <>
 struct PowerModeInitialVSyncEnabled<PowerMode::DOZE> : public std::true_type {};
 
 template <typename Case>
-void SetPhysicalDisplayPowerModeTest::transitionDisplayCommon() {
+void SetPhysicalDisplayPowerModeTest::transitionDisplayCommon(bool isOuterPath) {
     // --------------------------------------------------------------------
     // Preconditions
 
@@ -350,7 +350,12 @@ void SetPhysicalDisplayPowerModeTest::transitionDisplayCommon() {
     // --------------------------------------------------------------------
     // Invocation
 
-    mFlinger.setPhysicalDisplayPowerMode(display, Case::Transition::TARGET_POWER_MODE);
+    if (isOuterPath) {
+        mFlinger.setPowerMode(display->getDisplayToken().promote(),
+                              static_cast<int>(Case::Transition::TARGET_POWER_MODE));
+    } else {
+        mFlinger.setPhysicalDisplayPowerMode(display, Case::Transition::TARGET_POWER_MODE);
+    }
 
     // --------------------------------------------------------------------
     // Postconditions
@@ -491,6 +496,16 @@ TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToDozeSuspendExt
 
 TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayFromOnToUnknownExternalDisplay) {
     transitionDisplayCommon<ExternalDisplayPowerCase<TransitionOnToUnknownVariant>>();
+}
+
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayOuterFromOnToOffPrimaryDisplay) {
+    transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionOnToOffVariant>>(
+            true /* isOuterPath */);
+}
+
+TEST_P(SetPhysicalDisplayPowerModeTest, transitionsDisplayOuterFromOffToOnPrimaryDisplay) {
+    transitionDisplayCommon<PrimaryDisplayPowerCase<TransitionOffToOnVariant>>(
+            true /* isOuterPath */);
 }
 
 INSTANTIATE_TEST_SUITE_P(AsyncPowerMode, SetPhysicalDisplayPowerModeTest,
