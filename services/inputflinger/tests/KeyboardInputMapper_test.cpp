@@ -32,6 +32,7 @@
 #include <input/Input.h>
 #include <input/InputDevice.h>
 #include <input/KeyCode.h>
+#include <input/ScopedFlagOverride.h>
 #include <ui/LogicalDisplayId.h>
 #include <ui/Rotation.h>
 #include <utils/Errors.h>
@@ -436,6 +437,286 @@ TEST_F(KeyboardInputMapperUnitTest, DisplayIdConfigurationChange_NotOrientationA
     expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_DPAD_UP),
                     WithDisplayId(ui::LogicalDisplayId::INVALID)));
 }
+
+TEST_F(KeyboardInputMapperUnitTest, VolumeKeySwap_Rotation90) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    addKeyByEvdevCode(KEY_VOLUMEUP, AKEYCODE_VOLUME_UP);
+    addKeyByEvdevCode(KEY_VOLUMEDOWN, AKEYCODE_VOLUME_DOWN);
+
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation90", "always");
+
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    // ROTATION_0: No swap
+    setDisplayOrientation(ui::ROTATION_0);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_UP)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_UP)));
+
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEDOWN, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEDOWN, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+
+    // ROTATION_90: Swapped
+    setDisplayOrientation(ui::ROTATION_90);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEDOWN, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_UP)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEDOWN, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_UP)));
+}
+
+TEST_F(KeyboardInputMapperUnitTest, VolumeKeySwap_TabletMode_Rotation90) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    addKeyByEvdevCode(KEY_VOLUMEUP, AKEYCODE_VOLUME_UP);
+    addKeyByEvdevCode(KEY_VOLUMEDOWN, AKEYCODE_VOLUME_DOWN);
+
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation90", "slateDeviceState");
+
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    // Tablet mode off by default
+    EXPECT_CALL(mMockInputReaderContext, getSwitchState(SW_TABLET_MODE))
+            .WillRepeatedly(Return(0));
+
+    // ROTATION_0: No swap
+    setDisplayOrientation(ui::ROTATION_0);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_UP)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_UP)));
+
+    // ROTATION_90: No swap (tablet mode is off)
+    setDisplayOrientation(ui::ROTATION_90);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_UP)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_UP)));
+
+    // Turn tablet mode on
+    mReaderConfiguration.isSlateDeviceState = true;
+    reconfigureMapper(ARBITRARY_TIME, mReaderConfiguration,
+                      InputReaderConfiguration::Change::DEVICE_STATE);
+
+    // ROTATION_90 with tablet mode on: Swapped
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+
+    // Turn tablet mode off
+    mReaderConfiguration.isSlateDeviceState = false;
+    reconfigureMapper(ARBITRARY_TIME, mReaderConfiguration,
+                      InputReaderConfiguration::Change::DEVICE_STATE);
+
+    // ROTATION_90 with tablet mode off again: No swap
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_UP)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_UP)));
+}
+
+TEST_F(KeyboardInputMapperUnitTest, VolumeKeySwap_FlagDisabled) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, false);
+
+    addKeyByEvdevCode(KEY_VOLUMEUP, AKEYCODE_VOLUME_UP);
+    addKeyByEvdevCode(KEY_VOLUMEDOWN, AKEYCODE_VOLUME_DOWN);
+
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation90", "always");
+
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    // ROTATION_90: No swap because flag is disabled
+    setDisplayOrientation(ui::ROTATION_90);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_UP)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_UP)));
+}
+
+TEST_F(KeyboardInputMapperUnitTest, VolumeKeySwap_AssociatesViewportAndSetsDisplayId) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    addKeyByEvdevCode(KEY_VOLUMEUP, AKEYCODE_VOLUME_UP);
+
+    mPropertyMap.addProperty("keyboard.orientationAware", "0");
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation90", "always");
+
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    setDisplayOrientation(ui::ROTATION_90);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_DOWN),
+                    WithDisplayId(DISPLAY_ID)));
+
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_DOWN),
+                    WithDisplayId(DISPLAY_ID)));
+}
+
+TEST_F(KeyboardInputMapperUnitTest,
+       VolumeKeySwap_OrientationChangeWhileKeyDown_MaintainsSameKeyCodeOnKeyUp) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    addKeyByEvdevCode(KEY_VOLUMEUP, AKEYCODE_VOLUME_UP);
+
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation90", "always");
+
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    // Key pressed down in ROTATION_0 (unswapped)
+    setDisplayOrientation(ui::ROTATION_0);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_UP)));
+
+    // Orientation changes to ROTATION_90 while key is down
+    setDisplayOrientation(ui::ROTATION_90);
+
+    // Key released -> Should maintain AKEYCODE_VOLUME_UP
+    processKeyAndSync(ARBITRARY_TIME + 1, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_UP)));
+
+    // Key pressed down in ROTATION_90 (swapped)
+    processKeyAndSync(ARBITRARY_TIME + 2, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+
+    // Orientation changes back to ROTATION_0 while key is down
+    setDisplayOrientation(ui::ROTATION_0);
+
+    // Key released -> Should maintain AKEYCODE_VOLUME_DOWN
+    processKeyAndSync(ARBITRARY_TIME + 3, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+}
+
+TEST_F(KeyboardInputMapperUnitTest, VolumeKeySwap_AllRotations) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    addKeyByEvdevCode(KEY_VOLUMEUP, AKEYCODE_VOLUME_UP);
+    addKeyByEvdevCode(KEY_VOLUMEDOWN, AKEYCODE_VOLUME_DOWN);
+
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation0", "never");
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation90", "always");
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation180", "slateDeviceState");
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation270", "always");
+
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    // Default tablet mode is off (0)
+    EXPECT_CALL(mMockInputReaderContext, getSwitchState(SW_TABLET_MODE))
+            .WillRepeatedly(Return(0));
+
+    // ROTATION_0: Never swap
+    setDisplayOrientation(ui::ROTATION_0);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_UP)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_UP)));
+
+    // ROTATION_90: Always swap
+    setDisplayOrientation(ui::ROTATION_90);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+
+    // ROTATION_180: Tablet mode (currently off -> no swap)
+    setDisplayOrientation(ui::ROTATION_180);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_UP)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_UP)));
+
+    // Enable tablet mode
+    mReaderConfiguration.isSlateDeviceState = true;
+    reconfigureMapper(ARBITRARY_TIME, mReaderConfiguration,
+                      InputReaderConfiguration::Change::DEVICE_STATE);
+
+    // ROTATION_180 with tablet mode on: Swapped
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+
+    // ROTATION_270: Always swap
+    setDisplayOrientation(ui::ROTATION_270);
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+}
+
+TEST_F(KeyboardInputMapperUnitTest, VolumeKeySwap_DoesNotAffectOtherKeys) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    addKeyByEvdevCode(KEY_MUTE, AKEYCODE_VOLUME_MUTE);
+    addKeyByEvdevCode(KEY_PLAY, AKEYCODE_MEDIA_PLAY);
+    addKeyByEvdevCode(KEY_A, AKEYCODE_A);
+
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation90", "always");
+
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    setDisplayOrientation(ui::ROTATION_90);
+
+    processKeyAndSync(ARBITRARY_TIME, KEY_MUTE, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_MUTE)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_MUTE, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_MUTE)));
+
+    processKeyAndSync(ARBITRARY_TIME, KEY_PLAY, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_MEDIA_PLAY)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_PLAY, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_MEDIA_PLAY)));
+
+    processKeyAndSync(ARBITRARY_TIME, KEY_A, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_A)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_A, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_A)));
+}
+
+TEST_F(KeyboardInputMapperUnitTest, VolumeKeySwap_CombinedWithOrientationAware) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    addKeyByEvdevCode(KEY_UP, AKEYCODE_DPAD_UP);
+    addKeyByEvdevCode(KEY_VOLUMEUP, AKEYCODE_VOLUME_UP);
+
+    mPropertyMap.addProperty("keyboard.orientationAware", "1");
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation90", "always");
+
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    setDisplayOrientation(ui::ROTATION_90);
+
+    // DPad Up rotates to DPad Left in ROTATION_90
+    processKeyAndSync(ARBITRARY_TIME, KEY_UP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_DPAD_LEFT)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_UP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_DPAD_LEFT)));
+
+    // Volume Up swaps to Volume Down in ROTATION_90
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_DOWN), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+    processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 0);
+    expectKey(AllOf(WithKeyAction(AKEY_EVENT_ACTION_UP), WithKeyCode(AKEYCODE_VOLUME_DOWN)));
+}
+
 
 TEST_F(KeyboardInputMapperUnitTest, DisplayIdConfigurationChange_OrientationAware) {
     // If the keyboard is orientation aware,
@@ -1262,6 +1543,79 @@ TEST_F(KeyboardInputMapperTest_ExternalAlphabeticDevice, DoNotWakeByDefaultBehav
     expectKey(WithPolicyFlags(PolicyFlag::WAKE));
     processKeyAndSync(ARBITRARY_TIME + 1, KEY_PLAY, {});
     expectKey(WithPolicyFlags(PolicyFlag::WAKE));
+}
+
+TEST_F(KeyboardInputMapperUnitTest, SwapVolumeKeysConfiguration) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation0", "always");
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation90", "slateDeviceState");
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation180", "never");
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation270", "never");
+
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    std::string dump;
+    mMapper->dump(dump);
+
+    EXPECT_NE(dump.find("SwapVolumeKeys: rotation0=ALWAYS, rotation90=SLATE_DEVICE_STATE, "
+                        "rotation180=NEVER, rotation270=NEVER"),
+              std::string::npos);
+    EXPECT_NE(dump.find("VolumeKeySwapEnabled: true"), std::string::npos);
+    EXPECT_NE(dump.find("SlateDeviceState: false"), std::string::npos);
+}
+
+TEST_F(KeyboardInputMapperUnitTest, SwapVolumeKeysConfiguration_InvalidValue) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation0", "invalid_value");
+
+    ASSERT_DEATH(createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                        AINPUT_SOURCE_KEYBOARD),
+                 "Invalid value for keyboard.swapVolumeKeys.rotation0: invalid_value");
+}
+
+TEST_F(KeyboardInputMapperUnitTest, DumpVolumeKeysAndTabletMode) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation0", "always");
+
+    mReaderConfiguration.isSlateDeviceState = true;
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    std::string dump;
+    mMapper->dump(dump);
+
+    EXPECT_NE(dump.find("VolumeKeySwapEnabled: true"), std::string::npos);
+    EXPECT_NE(dump.find("SlateDeviceState: true"), std::string::npos);
+
+    mReaderConfiguration.isSlateDeviceState = false;
+    reconfigureMapper(ARBITRARY_TIME, mReaderConfiguration,
+                      InputReaderConfiguration::Change::DEVICE_STATE);
+
+    dump.clear();
+    mMapper->dump(dump);
+    EXPECT_NE(dump.find("SlateDeviceState: false"), std::string::npos);
+}
+
+TEST_F(KeyboardInputMapperUnitTest, SwapVolumeKeys_InvalidRotation) {
+    SCOPED_FLAG_OVERRIDE(swap_volume_keys, true);
+
+    mPropertyMap.addProperty("keyboard.swapVolumeKeys.rotation0", "always");
+
+    mMapper = createInputMapper<KeyboardInputMapper>(*mDeviceContext, mReaderConfiguration,
+                                                     AINPUT_SOURCE_KEYBOARD);
+
+    // Set viewport with out-of-bounds orientation
+    DisplayViewport v = createPrimaryViewport(static_cast<ui::Rotation>(4));
+    mReaderConfiguration.setDisplayViewports({v});
+    reconfigureMapper(ARBITRARY_TIME, mReaderConfiguration,
+                         InputReaderConfiguration::Change::DISPLAY_INFO);
+
+    addKeyByEvdevCode(KEY_VOLUMEUP, AKEYCODE_VOLUME_UP);
+    ASSERT_DEATH(processKeyAndSync(ARBITRARY_TIME, KEY_VOLUMEUP, 1), "Invalid rotation index: 4");
 }
 
 } // namespace android

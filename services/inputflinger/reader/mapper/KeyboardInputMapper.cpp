@@ -20,6 +20,9 @@
 
 #include "KeyboardInputMapper.h"
 
+#include <sstream>
+
+#include <android-base/logging.h>
 #include <ftl/enum.h>
 #include <input/KeyboardClassifier.h>
 #include <input/PrintTools.h>
@@ -147,6 +150,8 @@ void KeyboardInputMapper::dump(std::string& dump) {
     dump += INDENT2 "Keyboard Input Mapper:\n";
     dumpParameters(dump);
     dump += INDENT3 "Orientation: " + ftl::enum_string(getOrientation()) + "\n";
+    dump += INDENT3 "VolumeKeySwapEnabled: " + constToString(isVolumeKeySwapEnabled()) + "\n";
+    dump += INDENT3 "SlateDeviceState: " + constToString(mIsSlateDeviceState) + "\n";
     dump += StringPrintf(INDENT3 "KeyDowns: %zu keys currently down\n", mKeyDowns.size());
     dump += StringPrintf(INDENT3 "MetaState: 0x%0x\n", mMetaState);
     dump += INDENT3 "KeyboardLayoutInfo: ";
@@ -163,8 +168,14 @@ std::optional<DisplayViewport> KeyboardInputMapper::findViewport(
         return getDeviceContext().getAssociatedViewport();
     }
 
-    // No associated display defined, try to find default display if orientationAware.
-    if (mParameters.orientationAware) {
+    const bool hasSwapVolumeKeys =
+            std::any_of(std::begin(mParameters.swapVolumeKeysModePerRotation),
+                        std::end(mParameters.swapVolumeKeysModePerRotation),
+                        [](SwapVolumeKeysMode mode) { return mode != SwapVolumeKeysMode::NEVER; });
+
+    // No associated display defined, try to find default display if orientationAware
+    // or volume key swapping is enabled.
+    if (mParameters.orientationAware || hasSwapVolumeKeys) {
         return readerConfig.getDisplayViewportByType(ViewportType::INTERNAL);
     }
 
@@ -183,6 +194,10 @@ std::list<NotifyArgs> KeyboardInputMapper::reconfigure(nsecs_t when,
 
     if (!changes.any() || changes.test(InputReaderConfiguration::Change::DISPLAY_INFO)) {
         mViewport = findViewport(config);
+    }
+
+    if (!changes.any() || changes.test(InputReaderConfiguration::Change::DEVICE_STATE)) {
+        mIsSlateDeviceState = config.isSlateDeviceState;
     }
 
     if (!changes.any() ||
@@ -206,6 +221,48 @@ std::list<NotifyArgs> KeyboardInputMapper::reconfigure(nsecs_t when,
     return out;
 }
 
+bool KeyboardInputMapper::isVolumeKeySwapEnabled() const {
+    if (!com::android::input::flags::swap_volume_keys()) {
+        return false;
+    }
+
+    size_t rotation = static_cast<size_t>(getOrientation());
+    if (rotation >= mParameters.swapVolumeKeysModePerRotation.size()) {
+        LOG_ALWAYS_FATAL("Invalid rotation index: %zu", rotation);
+    }
+
+    switch (mParameters.swapVolumeKeysModePerRotation[rotation]) {
+        case SwapVolumeKeysMode::ALWAYS:
+            return true;
+        case SwapVolumeKeysMode::SLATE_DEVICE_STATE:
+            return mIsSlateDeviceState;
+        case SwapVolumeKeysMode::NEVER:
+            return false;
+    }
+}
+
+int32_t KeyboardInputMapper::swapVolumeKey(int32_t keyCode) const {
+    switch (keyCode) {
+        case AKEYCODE_VOLUME_UP:
+        case AKEYCODE_VOLUME_DOWN:
+            break;
+        default:
+            return keyCode;
+    }
+
+    if (!isVolumeKeySwapEnabled()) {
+        return keyCode;
+    }
+
+    switch (keyCode) {
+        case AKEYCODE_VOLUME_UP:
+            return AKEYCODE_VOLUME_DOWN;
+        case AKEYCODE_VOLUME_DOWN:
+            return AKEYCODE_VOLUME_UP;
+    }
+    return keyCode;
+}
+
 bool KeyboardInputMapper::updateKeyboardLayoutOverlay() {
     std::shared_ptr<KeyCharacterMap> keyboardLayout =
             getDeviceContext()
@@ -221,12 +278,44 @@ void KeyboardInputMapper::configureParameters() {
     mParameters.orientationAware = config.getBool("keyboard.orientationAware").value_or(false);
     mParameters.handlesKeyRepeat = config.getBool("keyboard.handlesKeyRepeat").value_or(false);
     mParameters.doNotWakeByDefault = config.getBool("keyboard.doNotWakeByDefault").value_or(false);
+
+    if (!com::android::input::flags::swap_volume_keys()) {
+        return;
+    }
+
+    static const std::array<const char*, 4> kSwapVolumeKeysPropertyNames = {
+            "keyboard.swapVolumeKeys.rotation0",
+            "keyboard.swapVolumeKeys.rotation90",
+            "keyboard.swapVolumeKeys.rotation180",
+            "keyboard.swapVolumeKeys.rotation270",
+    };
+    for (size_t i = 0; i < kSwapVolumeKeysPropertyNames.size(); ++i) {
+        const std::optional<std::string> val = config.getString(kSwapVolumeKeysPropertyNames[i]);
+        if (val == "always") {
+            mParameters.swapVolumeKeysModePerRotation[i] = SwapVolumeKeysMode::ALWAYS;
+        } else if (val == "slateDeviceState") {
+            mParameters.swapVolumeKeysModePerRotation[i] = SwapVolumeKeysMode::SLATE_DEVICE_STATE;
+        } else if (val == "never" || !val) {
+            mParameters.swapVolumeKeysModePerRotation[i] = SwapVolumeKeysMode::NEVER;
+        } else {
+            LOG_ALWAYS_FATAL("Invalid value for %s: %s", kSwapVolumeKeysPropertyNames[i],
+                             val->c_str());
+        }
+    }
 }
 
 void KeyboardInputMapper::dumpParameters(std::string& dump) const {
-    dump += INDENT3 "Parameters:\n";
-    dump += INDENT4 "OrientationAware: " + constToString(mParameters.orientationAware) + "\n";
-    dump += INDENT4 "HandlesKeyRepeat: " + constToString(mParameters.handlesKeyRepeat) + "\n";
+    std::stringstream out;
+    out << INDENT3 "Parameters:\n";
+    out << INDENT4 "OrientationAware: " << constToString(mParameters.orientationAware) << "\n";
+    out << INDENT4 "HandlesKeyRepeat: " << constToString(mParameters.handlesKeyRepeat) << "\n";
+    out << INDENT4 "SwapVolumeKeys: rotation0="
+        << ftl::enum_string(mParameters.swapVolumeKeysModePerRotation[0])
+        << ", rotation90=" << ftl::enum_string(mParameters.swapVolumeKeysModePerRotation[1])
+        << ", rotation180=" << ftl::enum_string(mParameters.swapVolumeKeysModePerRotation[2])
+        << ", rotation270=" << ftl::enum_string(mParameters.swapVolumeKeysModePerRotation[3])
+        << "\n";
+    dump += out.str();
 }
 
 std::list<NotifyArgs> KeyboardInputMapper::reset(nsecs_t when) {
@@ -287,6 +376,9 @@ std::list<NotifyArgs> KeyboardInputMapper::processKey(nsecs_t when, nsecs_t read
         if (mParameters.orientationAware) {
             keyCode = rotateKeyCode(keyCode, getOrientation());
         }
+
+        // Swap volume keys if needed.
+        keyCode = swapVolumeKey(keyCode);
 
         // Add key down.
         if (keyDownIndex) {

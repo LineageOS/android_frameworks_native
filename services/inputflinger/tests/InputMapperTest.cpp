@@ -97,6 +97,8 @@ void InputMapperUnitTest::setSwitchState(int32_t state, std::set<int32_t> switch
     for (const auto& switchCode : switchCodes) {
         EXPECT_CALL(mMockEventHub, getSwitchState(EVENTHUB_ID, switchCode))
                 .WillRepeatedly(testing::Return(static_cast<int>(state)));
+        EXPECT_CALL(mMockInputReaderContext, getSwitchState(switchCode))
+                .WillRepeatedly(testing::Return(static_cast<int>(state)));
     }
 }
 
