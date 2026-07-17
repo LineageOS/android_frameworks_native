@@ -118,9 +118,10 @@ struct InputReaderConfiguration {
         // The axis remapping has changed.
         AXIS_REMAPPING = 1u << 17,
 
-        // The tablet mode has changed. To determine whether the device is currently in tablet
-        // mode, check the state of the SW_TABLET_MODE switch.
-        TABLET_MODE = 1u << 18,
+        // The device state has changed.
+        // Only device entering/exiting a slate state triggers this change. To check the state, read
+        // the isSlateDeviceState field.
+        DEVICE_STATE = 1u << 18,
     };
 
     // Gets the amount of time to disable virtual keys after the screen is touched
@@ -254,6 +255,9 @@ struct InputReaderConfiguration {
     // secondary action.
     bool mouseSwapPrimaryButtonEnabled;
 
+    // True if the device is currently in slate device state.
+    bool isSlateDeviceState;
+
     InputReaderConfiguration()
           : virtualKeyQuietTime(0),
             defaultPointerDisplayId(ui::LogicalDisplayId::DEFAULT),
@@ -279,7 +283,8 @@ struct InputReaderConfiguration {
             stylusButtonMotionEventsEnabled(true),
             stylusPointerIconEnabled(false),
             mouseReverseVerticalScrollingEnabled(false),
-            mouseSwapPrimaryButtonEnabled(false) {}
+            mouseSwapPrimaryButtonEnabled(false),
+            isSlateDeviceState(false) {}
 
     std::optional<DisplayViewport> getDisplayViewportByType(ViewportType type) const;
     std::optional<DisplayViewport> getDisplayViewportByUniqueId(const std::string& uniqueDisplayId)
