@@ -174,6 +174,7 @@
 #include "TunnelModeEnabledReporter.h"
 #include "Utils/Dumper.h"
 #include "WindowInfosListenerInvoker.h"
+#include "focus/FocusNavigator.h"
 
 #include <aidl/android/hardware/graphics/common/DisplayDecorationSupport.h>
 #include <aidl/android/hardware/graphics/composer3/DisplayCapability.h>
@@ -506,9 +507,10 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory, SkipInitializationTag)
                                                                 80)))),
         mDisplayEventListenerInvoker(sp<DisplayEventListenerInvoker>::make()),
         mWindowInfosListenerInvoker(sp<WindowInfosListenerInvoker>::make()),
+        mFocusNavigator(sp<FocusNavigator>::make()),
         mSkipPowerOnForQuiescent(base::GetBoolProperty("ro.boot.quiescent"s, false)),
-        mPowerIdleTimeoutMs(std::chrono::milliseconds(
-                sysprop::display_update_imminent_timeout_ms(80))) {
+        mPowerIdleTimeoutMs(
+                std::chrono::milliseconds(sysprop::display_update_imminent_timeout_ms(80))) {
     ALOGI("Using HWComposer service: %s", mHwcServiceName.c_str());
 }
 
@@ -5144,11 +5146,11 @@ void SurfaceFlinger::updateInputFlinger(VsyncId vsyncId, TimePoint frameTime) {
               this, visibleWindowsChanged, vsyncId, frameTime]() mutable {
                 SFTRACE_NAME("BackgroundExecutor::updateInputFlinger");
                 if (updateWindowInfo) {
+                    gui::WindowInfosUpdate update{std::move(windowInfos), std::move(displayInfos),
+                                                  ftl::to_underlying(vsyncId), frameTime.ns()};
+                    mFocusNavigator->onWindowInfosChanged(update);
                     mWindowInfosListenerInvoker
-                            ->windowInfosChanged(gui::WindowInfosUpdate{std::move(windowInfos),
-                                                                        std::move(displayInfos),
-                                                                        ftl::to_underlying(vsyncId),
-                                                                        frameTime.ns()},
+                            ->windowInfosChanged(std::move(update),
                                                  inputWindowCommands.releaseListeners(),
                                                  /* forceImmediateCall= */ visibleWindowsChanged ||
                                                          !inputWindowCommands.getFocusRequests()
@@ -11318,6 +11320,16 @@ binder::Status SurfaceComposerAIDL::resetForcedPacesetter() {
     }
 
     mFlinger->sfdo_resetForcedPacesetter();
+    return binder::Status::ok();
+}
+
+binder::Status SurfaceComposerAIDL::traverseFocusGroup(android::os::FocusDirection direction) {
+    status_t status = checkAccessPermission();
+    if (status != OK) {
+        return binderStatusFromStatusT(status);
+    }
+
+    mFlinger->mFocusNavigator->traverseFocusGroup(direction);
     return binder::Status::ok();
 }
 

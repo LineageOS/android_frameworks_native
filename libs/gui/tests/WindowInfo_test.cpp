@@ -85,6 +85,7 @@ TEST(WindowInfo, Parcelling) {
     i.focusTransferTarget = new BBinder();
     i.cloneLayerStackTransform = ui::Transform();
     i.cloneLayerStackTransform->set({5, -1, 100, 4, 0, 40, 0, 0, 1});
+    i.focusGroup = 12;
 
     Parcel p;
     i.writeToParcel(&p);
@@ -115,6 +116,7 @@ TEST(WindowInfo, Parcelling) {
     ASSERT_EQ(i.applicationInfo, i2.applicationInfo);
     ASSERT_EQ(i.focusTransferTarget, i2.focusTransferTarget);
     ASSERT_EQ(i.cloneLayerStackTransform, i2.cloneLayerStackTransform);
+    ASSERT_EQ(i.focusGroup, i2.focusGroup);
 }
 
 TEST(WindowInfo, ParcelNameTruncation) {

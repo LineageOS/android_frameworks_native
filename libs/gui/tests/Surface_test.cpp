@@ -23,6 +23,7 @@
 #include <android/gui/ISurfaceComposer.h>
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
+#include <android/os/FocusDirection.h>
 #include <binder/ProcessState.h>
 #include <com_android_graphics_libgui_flags.h>
 #include <gui/AidlUtil.h>
@@ -1217,6 +1218,10 @@ public:
     }
 
     binder::Status unregisterShader(const sp<IBinder>& shader) override {
+        return binder::Status::ok();
+    }
+
+    binder::Status traverseFocusGroup(android::os::FocusDirection /*direction*/) override {
         return binder::Status::ok();
     }
 

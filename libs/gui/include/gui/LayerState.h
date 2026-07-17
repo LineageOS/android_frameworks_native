@@ -203,7 +203,7 @@ struct TransparencyVerificationRequest : public Parcelable {
  * Used to communicate layer information between SurfaceFlinger and its clients.
  */
 struct layer_state_t {
-    using LayerChangedSet = BitSet<67>;
+    using LayerChangedSet = BitSet<68>;
 
     enum Permission {
         ACCESS_SURFACE_FLINGER = 0x1,
@@ -310,6 +310,7 @@ struct layer_state_t {
     static constexpr auto ePostProcessChanged = LayerChangedSet{64};
     static constexpr auto eBlurThrottlingTargetFpsChanged = LayerChangedSet{65};
     static constexpr auto eSurfaceControlsToVerifyTransparencyChanged = LayerChangedSet{66};
+    static constexpr auto eFocusGroupChanged = LayerChangedSet{67};
     // When adding a change flag, update LayerChangedSet to reflect new size requirement
 
     layer_state_t();
@@ -386,7 +387,8 @@ struct layer_state_t {
     static constexpr auto INPUT_CHANGES = layer_state_t::eAlphaChanged |
             layer_state_t::eInputInfoChanged | layer_state_t::eDropInputModeChanged |
             layer_state_t::eTrustedOverlayChanged | layer_state_t::eLayerStackChanged |
-            layer_state_t::eSurfaceControlsToVerifyTransparencyChanged;
+            layer_state_t::eSurfaceControlsToVerifyTransparencyChanged |
+            layer_state_t::eFocusGroupChanged;
 
     // Changes that affect the visible region on a display.
     static constexpr auto VISIBLE_REGION_CHANGES = layer_state_t::GEOMETRY_CHANGES |
@@ -450,6 +452,7 @@ struct layer_state_t {
     };
     sp<IBinder> surface;
     int32_t layerId;
+    int32_t focusGroup = 0;
     LayerChangedSet what;
     float x;
     float y;

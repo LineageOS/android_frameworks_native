@@ -29,6 +29,7 @@
 #include <android/gui/ISurfaceComposerClient.h>
 #include <android/gui/IWindowInfosListener.h>
 #include <android/gui/TrustedPresentationThresholds.h>
+#include <android/os/FocusDirection.h>
 #include <android/os/IInputConstants.h>
 #include <com_android_graphics_libgui_flags.h>
 #include <com_android_graphics_surfaceflinger_flags.h>
@@ -1060,6 +1061,18 @@ void SurfaceComposerClient::Transaction::clear() {
 
 uint64_t SurfaceComposerClient::Transaction::getId() {
     return mState.getId();
+}
+
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setFocusGroup(
+        const sp<SurfaceControl>& sc, int32_t focusGroup) {
+    layer_state_t* s = getLayerState(sc);
+    if (!s) {
+        mStatus = BAD_INDEX; // Set the transaction error status!
+        return *this;
+    }
+    s->what |= layer_state_t::eFocusGroupChanged;
+    s->focusGroup = focusGroup;
+    return *this;
 }
 
 std::vector<uint64_t> SurfaceComposerClient::Transaction::getMergedTransactionIds() {
@@ -3515,6 +3528,12 @@ sp<IBinder> SurfaceComposerClient::registerShader(const std::string& uniqueShade
 
 void SurfaceComposerClient::unregisterShader(const sp<IBinder> shader) {
     ComposerServiceAIDL::getComposerService()->unregisterShader(shader);
+}
+
+status_t SurfaceComposerClient::traverseFocusGroup(android::os::FocusDirection direction) {
+    binder::Status status =
+            ComposerServiceAIDL::getComposerService()->traverseFocusGroup(direction);
+    return statusTFromBinderStatus(status);
 }
 
 status_t SurfaceComposerClient::notifyPowerBoost(int32_t boostId) {

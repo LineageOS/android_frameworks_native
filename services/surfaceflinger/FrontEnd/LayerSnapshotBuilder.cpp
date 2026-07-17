@@ -1501,10 +1501,11 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     snapshot.inputInfo = requested.getWindowInfo();
     snapshot.layerIdsToVerifyTransparency = requested.layerIdsToVerifyTransparency;
     snapshot.touchCropId = requested.touchCropId;
-
     snapshot.inputInfo.id = static_cast<int32_t>(snapshot.uniqueSequence);
     snapshot.inputInfo.displayId =
             ui::LogicalDisplayId{static_cast<int32_t>(snapshot.outputFilter.layerStack.id)};
+    snapshot.inputInfo.focusGroup =
+            requested.focusGroup != 0 ? requested.focusGroup : parentSnapshot.inputInfo.focusGroup;
     snapshot.inputInfo.touchOcclusionMode = requested.hasInputInfo()
             ? requested.getWindowInfo().touchOcclusionMode
             : parentSnapshot.inputInfo.touchOcclusionMode;

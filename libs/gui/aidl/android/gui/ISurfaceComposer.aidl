@@ -30,6 +30,7 @@ import android.gui.DisplayPrimaries;
 import android.gui.DisplayState;
 import android.gui.DisplayStatInfo;
 import android.gui.DynamicDisplayInfo;
+import android.os.FocusDirection;
 import android.gui.FrameEvent;
 import android.gui.FrameStats;
 import android.gui.HdrConversionCapability;
@@ -740,4 +741,9 @@ interface ISurfaceComposer {
      * Requires root or android.permission.HARDWARE_TEST.
      */
     int getPhysicalDisplayPresentCount(in IBinder displayToken);
+
+    /**
+     * Requests focus transfer to another focus group in the given direction.
+     */
+    void traverseFocusGroup(FocusDirection direction);
 }
