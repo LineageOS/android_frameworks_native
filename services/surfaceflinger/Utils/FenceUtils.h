@@ -20,6 +20,8 @@
 #include <ui/Fence.h>
 #include <ui/FenceResult.h>
 
+#include <vector>
+
 namespace android {
 
 // TODO: measure if Fence::merge is cheaper
