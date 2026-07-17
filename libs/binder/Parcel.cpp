@@ -3162,14 +3162,16 @@ status_t Parcel::rpcSetDataReference(
                 return status;
             }
 
-            if (status_t status =
-                        rpcFields->mSession->state()->flushExcessBinderRefs(*rpcFields->mSession,
-                                                                            addr, binder);
-                status != OK) {
-                ALOGE("Failed to flushExcessBinderRefs: %s. Terminating.",
-                      statusToString(status).c_str());
-                (void)session.shutdownAndWait(false);
-                return status;
+            if (binder->remoteBinder() == nullptr) {
+                if (status_t status =
+                            rpcFields->mSession->state()->maybeSendDecStrong(*rpcFields->mSession,
+                                                                             addr, /*count=*/1);
+                    status != OK) {
+                    ALOGE("Failed to maybeSendDecStrong: %s. Terminating.",
+                          statusToString(status).c_str());
+                    (void)session.shutdownAndWait(false);
+                    return status;
+                }
             }
 
             rpcFields->maybeMakeImpl().mBinders.emplace(pos, std::move(binder));
