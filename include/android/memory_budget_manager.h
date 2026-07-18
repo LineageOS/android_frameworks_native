@@ -260,6 +260,136 @@ int AMemoryBudgetEvent_parseEvents(
     AMemoryBudgetEvent* _Nonnull out_event
 ) __INTRODUCED_IN(38);
 
+// LINT.IfChange(AMemoryBudgetResult)
+/**
+ * Result codes for:
+ * - AMemoryBudgetManager_setPackageBudgetBytes,
+ * - AMemoryBudgetManager_setProcessBudgetBytes,
+ * - AMemoryBudgetManager_getPackageBudgetBytes,
+ * - AMemoryBudgetManager_getProcessBudgetBytes,
+ * - AMemoryBudgetManager_clearPackageBudget,
+ * - AMemoryBudgetManager_clearProcessBudget.
+ *
+ * Introduced in API 38.
+ */
+typedef enum AMemoryBudgetResult : int32_t {
+    /** Operation completed successfully. */
+    AMEMORY_BUDGET_RESULT_SUCCESS = 0,
+    /** Memory limit is disabled. */
+    AMEMORY_BUDGET_RESULT_LIMIT_IS_DISABLED = -1,
+    /** Invalid argument (e.g., negative budget value). */
+    AMEMORY_BUDGET_RESULT_ERROR_INVALID_ARGUMENT = -2,
+    /**
+     * Permission denied (e.g., caller doesn't have privileges, or called from an isolated
+     * process).
+     */
+    AMEMORY_BUDGET_RESULT_ERROR_PERMISSION_DENIED = -3,
+    /** The requested budget exceeds either the manifest or physical system memory limit. */
+    AMEMORY_BUDGET_RESULT_ERROR_EXCEEDS_LIMIT = -4,
+    /** Error reading the package or process budget. */
+    AMEMORY_BUDGET_RESULT_ERROR_READING_BUDGET = -5,
+} AMemoryBudgetResult;
+// LINT.ThenChange(//frameworks/base/services/core/java/com/android/server/am/MemoryBudgetManagerService.java:MemoryBudgetStatus)
+
+/**
+ * Converts an {@link AMemoryBudgetResult} code to a user-readable string.
+ *
+ * @param result The result code to convert.
+ * @return A static string description of the result code, or "Unknown
+ *         AMemoryBudgetResult" if the code is unrecognized.
+ *
+ * Introduced in API 38.
+ */
+const char* _Nonnull AMemoryBudgetManager_resultToString(
+    AMemoryBudgetResult result
+) __INTRODUCED_IN(38);
+
+/**
+ * Sets the requested memory budget for this app package. The budget is subject
+ * to manifest and system limits.
+ *
+ * @param budget_bytes The requested budget in bytes
+ * @return an {@link AMemoryBudgetResult} indicating success or failure.
+ *         Returns AMEMORY_BUDGET_RESULT_ERROR_PERMISSION_DENIED if the calling process is
+ *         isolated.
+ *
+ * Introduced in API 38.
+ */
+AMemoryBudgetResult AMemoryBudgetManager_setPackageBudgetBytes(
+    uint64_t budget_bytes
+) __INTRODUCED_IN(38);
+
+/**
+ * Sets the requested memory budget for this app process. The budget is subject
+ * to manifest and system limits.
+ *
+ * @param budget_bytes The requested budget in bytes
+ * @return an {@link AMemoryBudgetResult} indicating success or failure.
+ *         Returns AMEMORY_BUDGET_RESULT_ERROR_PERMISSION_DENIED if the calling process is
+ *         isolated.
+ *
+ * Introduced in API 38.
+ */
+AMemoryBudgetResult AMemoryBudgetManager_setProcessBudgetBytes(
+    uint64_t budget_bytes
+) __INTRODUCED_IN(38);
+
+/**
+ * Gets the memory budget in bytes currently in effect for the package.
+ *
+ * @param budget_bytes Non-null pointer to which we will write the current budget.
+ *        The value pointed to by budget_bytes is only updated if this function
+ *        returns AMEMORY_BUDGET_RESULT_SUCCESS.
+ *
+ * @return AMEMORY_BUDGET_RESULT_SUCCESS on success, or a negative status or error
+ *         on failure (e.g., AMEMORY_BUDGET_RESULT_LIMIT_IS_DISABLED).
+ *
+ * Introduced in API 38.
+ */
+AMemoryBudgetResult AMemoryBudgetManager_getPackageBudgetBytes(
+    uint64_t* _Nonnull budget_bytes
+) __INTRODUCED_IN(38);
+
+/**
+ * Gets the memory budget in bytes currently in effect for the process.
+ *
+ * @param budget_bytes Non-null pointer to which we will write the current budget.
+ *        The value pointed to by budget_bytes is only updated if this function
+ *        returns AMEMORY_BUDGET_RESULT_SUCCESS.
+ *
+ * @return AMEMORY_BUDGET_RESULT_SUCCESS on success, or a negative status or error
+ *         on failure (e.g., AMEMORY_BUDGET_RESULT_LIMIT_IS_DISABLED).
+ *
+ * Introduced in API 38.
+ */
+AMemoryBudgetResult AMemoryBudgetManager_getProcessBudgetBytes(
+    uint64_t* _Nonnull budget_bytes
+) __INTRODUCED_IN(38);
+
+/**
+ * Clear the dynamic budget on the current package. It is not an error if there is no
+ * dynamic budget. Any manifest budget or system ceiling that was masked by the dynamic
+ * budget is resumed.
+ *
+ * @return AMEMORY_BUDGET_RESULT_SUCCESS success, or AMEMORY_BUDGET_RESULT_ERROR_PERMISSION_DENIED
+ *         when called from an isolated process.
+ *
+ * Introduced in API 38.
+ */
+AMemoryBudgetResult AMemoryBudgetManager_clearPackageBudget(void) __INTRODUCED_IN(38);
+
+/**
+ * Clear the dynamic budget on the current process. It is not an error if there is no
+ * dynamic budget. Any manifest budget or system ceiling that was masked by the dynamic
+ * budget is resumed.
+ *
+ * @return AMEMORY_BUDGET_RESULT_SUCCESS success, or AMEMORY_BUDGET_RESULT_ERROR_PERMISSION_DENIED
+ *         when called from an isolated process.
+ *
+ * Introduced in API 38.
+ */
+AMemoryBudgetResult AMemoryBudgetManager_clearProcessBudget(void) __INTRODUCED_IN(38);
+
 __END_DECLS
 
 #endif // ANDROID_MEMORY_BUDGET_MANAGER_H
