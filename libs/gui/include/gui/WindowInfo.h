@@ -242,6 +242,11 @@ struct WindowInfo : public Parcelable {
      */
     Region touchableRegion;
 
+    /*
+     * The focus group ID used to group windows together for directional focus navigation.
+     */
+    int32_t focusGroup = 0;
+
     TouchOcclusionMode touchOcclusionMode = TouchOcclusionMode::BLOCK_UNTRUSTED;
     Pid ownerPid = Pid::INVALID;
     Uid ownerUid = Uid::INVALID;

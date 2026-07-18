@@ -461,11 +461,9 @@ status_t BufferQueueConsumer::attachBuffer(int* outSlot,
             return NO_MEMORY;
         }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_CONSUMER_ATTACH_CALLBACK)
         if (mCore->mBufferAttachedCbEnabled) {
             listener = mCore->mConnectedProducerListener;
         }
-#endif
 
         mCore->mActiveBuffers.insert(found);
         *outSlot = found;
@@ -498,11 +496,9 @@ status_t BufferQueueConsumer::attachBuffer(int* outSlot,
         VALIDATE_CONSISTENCY();
     }
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_CONSUMER_ATTACH_CALLBACK)
     if (listener != nullptr) {
         listener->onBufferAttached();
     }
-#endif
 
     return NO_ERROR;
 }

@@ -174,6 +174,7 @@
 #include "TunnelModeEnabledReporter.h"
 #include "Utils/Dumper.h"
 #include "WindowInfosListenerInvoker.h"
+#include "focus/FocusNavigator.h"
 
 #include <aidl/android/hardware/graphics/common/DisplayDecorationSupport.h>
 #include <aidl/android/hardware/graphics/composer3/DisplayCapability.h>
@@ -506,9 +507,10 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory, SkipInitializationTag)
                                                                 80)))),
         mDisplayEventListenerInvoker(sp<DisplayEventListenerInvoker>::make()),
         mWindowInfosListenerInvoker(sp<WindowInfosListenerInvoker>::make()),
+        mFocusNavigator(sp<FocusNavigator>::make()),
         mSkipPowerOnForQuiescent(base::GetBoolProperty("ro.boot.quiescent"s, false)),
-        mPowerIdleTimeoutMs(std::chrono::milliseconds(
-                sysprop::display_update_imminent_timeout_ms(80))) {
+        mPowerIdleTimeoutMs(
+                std::chrono::milliseconds(sysprop::display_update_imminent_timeout_ms(80))) {
     ALOGI("Using HWComposer service: %s", mHwcServiceName.c_str());
 }
 
@@ -5144,11 +5146,11 @@ void SurfaceFlinger::updateInputFlinger(VsyncId vsyncId, TimePoint frameTime) {
               this, visibleWindowsChanged, vsyncId, frameTime]() mutable {
                 SFTRACE_NAME("BackgroundExecutor::updateInputFlinger");
                 if (updateWindowInfo) {
+                    gui::WindowInfosUpdate update{std::move(windowInfos), std::move(displayInfos),
+                                                  ftl::to_underlying(vsyncId), frameTime.ns()};
+                    mFocusNavigator->onWindowInfosChanged(update);
                     mWindowInfosListenerInvoker
-                            ->windowInfosChanged(gui::WindowInfosUpdate{std::move(windowInfos),
-                                                                        std::move(displayInfos),
-                                                                        ftl::to_underlying(vsyncId),
-                                                                        frameTime.ns()},
+                            ->windowInfosChanged(std::move(update),
                                                  inputWindowCommands.releaseListeners(),
                                                  /* forceImmediateCall= */ visibleWindowsChanged ||
                                                          !inputWindowCommands.getFocusRequests()
@@ -6678,14 +6680,14 @@ ftl::FinalizerStd SurfaceFlinger::makePowerModeAsyncFinalizer(PhysicalDisplayId 
     });
 }
 
-std::pair<ftl::Future<status_t>, ftl::FinalizerStd>
+std::pair<ftl::Future<status_t>, std::optional<ftl::FinalizerStd>>
 SurfaceFlinger::setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& display,
                                                  hal::PowerMode mode) {
     if (display->isVirtual()) {
         // TODO(b/241285876): This code path should not be reachable, so enforce this at compile
         // time.
         ALOGE("%s: Invalid operation on virtual display", __func__);
-        return {ftl::yield<status_t>(NO_ERROR), ftl::FinalizerStd()};
+        return {ftl::yield<status_t>(NO_ERROR), std::nullopt};
     }
 
     const auto displayId = display->getPhysicalId();
@@ -6693,7 +6695,7 @@ SurfaceFlinger::setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& displa
 
     const auto currentMode = display->getPowerMode();
     if (currentMode == mode) {
-        return {ftl::yield<status_t>(NO_ERROR), ftl::FinalizerStd()};
+        return {ftl::yield<status_t>(NO_ERROR), std::nullopt};
     }
 
     const auto physicalDisplayOpt = (ftl::FakeGuard(mStateLock), mPhysicalDisplays.get(displayId));
@@ -6703,7 +6705,7 @@ SurfaceFlinger::setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& displa
     // processDisplayChangesLocked() to process the rest in the next commit. Check that the
     // display still exists in SurfaceFlinger before setting the power mode.
     if (!physicalDisplayOpt.has_value()) {
-        return {ftl::yield<status_t>(NO_ERROR), ftl::FinalizerStd()};
+        return {ftl::yield<status_t>(NO_ERROR), std::nullopt};
     }
 
     const bool isInternalDisplay =
@@ -6902,7 +6904,7 @@ void SurfaceFlinger::setPowerMode(const sp<IBinder>& displayToken, int mode) {
     mPowerModeInProgressCount++;
     auto future = mScheduler->schedule([=, this]() FTL_FAKE_GUARD(kMainThreadContext)
                                                -> std::pair<ftl::Future<status_t>,
-                                                            ftl::FinalizerStd> {
+                                                            std::optional<ftl::FinalizerStd>> {
         SFTRACE_FORMAT("%s(%s)", whence, toString(powerMode).c_str());
         mSkipPowerOnForQuiescent = false;
         const auto display = FTL_FAKE_GUARD(mStateLock, getDisplayDeviceLocked(displayToken));
@@ -6914,7 +6916,7 @@ void SurfaceFlinger::setPowerMode(const sp<IBinder>& displayToken, int mode) {
                     ALOGD("Setting power mode %d for a dormant virtual display with token %p", mode,
                           displayToken.get());
                     state.initialPowerMode = powerMode;
-                    return {ftl::yield<status_t>(NO_ERROR), ftl::FinalizerStd()};
+                    return {ftl::yield<status_t>(NO_ERROR), std::nullopt};
                 }
             }
             ALOGE("Failed to set power mode %d for display token %p", mode, displayToken.get());
@@ -6928,19 +6930,22 @@ void SurfaceFlinger::setPowerMode(const sp<IBinder>& displayToken, int mode) {
                  (powerMode == hal::PowerMode::ON && currentMode == hal::PowerMode::OFF))) {
                 ALOGD("Setting power mode %d asynchronously for a physical display with token %p",
                       mode, displayToken.get());
-                return setPhysicalDisplayPowerModeAsync(display, powerMode);
+                auto [fut, fin] = setPhysicalDisplayPowerModeAsync(display, powerMode);
+                return {std::move(fut), std::move(fin)};
             } else {
                 ALOGD("Setting power mode %d synchronously for a physical display with token %p",
                       mode, displayToken.get());
                 setPhysicalDisplayPowerMode(display, powerMode);
             }
         }
-        return {ftl::yield<status_t>(NO_ERROR), ftl::FinalizerStd()};
+        return {ftl::yield<status_t>(NO_ERROR), std::nullopt};
     });
 
     auto [hwcFuture, finalizer] = future.get();
     hwcFuture.get();
-    mScheduler->schedule([c = std::move(finalizer)]() {}).wait();
+    if (finalizer.has_value()) {
+        mScheduler->schedule([c = std::move(*finalizer)]() {}).wait();
+    }
     mPowerModeInProgressCount--;
 }
 
@@ -11318,6 +11323,16 @@ binder::Status SurfaceComposerAIDL::resetForcedPacesetter() {
     }
 
     mFlinger->sfdo_resetForcedPacesetter();
+    return binder::Status::ok();
+}
+
+binder::Status SurfaceComposerAIDL::traverseFocusGroup(android::os::FocusDirection direction) {
+    status_t status = checkAccessPermission();
+    if (status != OK) {
+        return binderStatusFromStatusT(status);
+    }
+
+    mFlinger->mFocusNavigator->traverseFocusGroup(direction);
     return binder::Status::ok();
 }
 

@@ -33,6 +33,7 @@
 #include <android/gui/IJankListener.h>
 #include <android/gui/ISurfaceComposerClient.h>
 #include <android/ipcrenderbuffer/OoprServer.h>
+#include <android/os/FocusDirection.h>
 #include <common/FlagManager.h>
 #include <common/LayerFilter.h>
 #include <common/trace.h>
@@ -145,6 +146,7 @@ class TimeStats;
 class FrameTracer;
 class ScreenCapturer;
 class WindowInfosListenerInvoker;
+class FocusNavigator;
 
 using ::aidl::android::hardware::drm::HdcpLevels;
 using ::aidl::android::hardware::graphics::common::DisplayHotplugEvent;
@@ -384,6 +386,7 @@ private:
     friend class RefreshRateOverlay;
     friend class RegionSamplingThread;
     friend class SurfaceComposerAIDL;
+    friend class FocusNavigator;
 
     // For unit tests
     friend class TestableSurfaceFlinger;
@@ -759,7 +762,7 @@ private:
     // Returns a future for the slow hardware operation which can run on any
     // thread and a finalizer whose function must be scheduled on the main
     // thread.
-    [[nodiscard]] std::pair<ftl::Future<status_t>, ftl::FinalizerStd>
+    [[nodiscard]] std::pair<ftl::Future<status_t>, std::optional<ftl::FinalizerStd>>
     setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& display, hal::PowerMode mode)
             EXCLUDES(mStateLock, mModeTransitionMutex) REQUIRES(kMainThreadContext);
     [[nodiscard]] ftl::FinalizerStd makePowerModeAsyncFinalizer(PhysicalDisplayId displayId,
@@ -1675,6 +1678,7 @@ private:
     getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args) REQUIRES(kMainThreadContext);
 
     const sp<WindowInfosListenerInvoker> mWindowInfosListenerInvoker;
+    const sp<FocusNavigator> mFocusNavigator;
 
     // returns the framerate of the layer with the given sequence ID
     float getLayerFramerate(nsecs_t now, int32_t id) const {
@@ -1954,6 +1958,7 @@ public:
     binder::Status resetForcedPacesetter() override;
     binder::Status getPhysicalDisplayPresentCount(const sp<IBinder>& displayToken,
                                                   int* _aidl_return) override;
+    binder::Status traverseFocusGroup(android::os::FocusDirection direction) override;
     binder::Status registerShader(const sp<IBinder>& shaderToken,
                                   const std::string& uniqueShaderName,
                                   const std::string& shaderString) override;

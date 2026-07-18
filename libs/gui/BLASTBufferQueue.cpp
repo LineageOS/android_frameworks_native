@@ -49,8 +49,6 @@
 
 #include <android-base/thread_annotations.h>
 
-#include <com_android_graphics_libgui_flags.h>
-
 #include "AsyncWorker.h"
 
 using namespace com::android::graphics::libgui;
@@ -1505,12 +1503,10 @@ public:
                 });
     };
 
-#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(BQ_CONSUMER_ATTACH_CALLBACK)
     void onBufferAttached() override {
         AsyncProducerListenerWorker::getInstance().post(
                 [listener = mListener]() { listener->onBufferAttached(); });
     }
-#endif
 };
 
 // BufferReleaseReader is used to do blocking but interruptible reads from the buffer

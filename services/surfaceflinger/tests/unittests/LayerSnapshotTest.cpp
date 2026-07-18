@@ -119,6 +119,16 @@ protected:
         EXPECT_EQ(expectedVisibleLayerIdsInZOrder, actualVisibleLayerIdsInZOrder);
     }
 
+    void setFocusGroup(uint32_t id, int32_t focusGroup) {
+        std::vector<QueuedTransactionState> transactions;
+        transactions.emplace_back();
+        transactions.back().states.push_back({});
+        transactions.back().states.front().state.what = layer_state_t::eFocusGroupChanged;
+        transactions.back().states.front().layerId = id;
+        transactions.back().states.front().state.focusGroup = focusGroup;
+        mLifecycleManager.applyTransactions(transactions);
+    }
+
     LayerSnapshot* getSnapshot(uint32_t layerId) { return mSnapshotBuilder.getSnapshot(layerId); }
     LayerSnapshot* getSnapshot(const LayerHierarchy::TraversalPath path) {
         return mSnapshotBuilder.getSnapshot(path);
@@ -3018,6 +3028,38 @@ TEST_F(LayerSnapshotTest, ProtoVM_SelectiveFieldChangesMarkDirty) {
     ASSERT_NE(nullptr, snapshot);
     EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kIsOpaque)));
     EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kDataspace)));
+}
+
+TEST_F(LayerSnapshotTest, defaultFocusGroupIsZero) {
+    update(mSnapshotBuilder);
+    EXPECT_EQ(getSnapshot(1)->inputInfo.focusGroup, 0);
+    EXPECT_EQ(getSnapshot(11)->inputInfo.focusGroup, 0);
+    EXPECT_EQ(getSnapshot(111)->inputInfo.focusGroup, 0);
+}
+
+TEST_F(LayerSnapshotTest, propagateFocusGroup) {
+    setFocusGroup(1, 42);
+    update(mSnapshotBuilder);
+    EXPECT_EQ(getSnapshot(1)->inputInfo.focusGroup, 42);
+}
+
+TEST_F(LayerSnapshotTest, inheritFocusGroup) {
+    setFocusGroup(1, 42);
+    update(mSnapshotBuilder);
+    EXPECT_EQ(getSnapshot(11)->inputInfo.focusGroup, 42);
+    EXPECT_EQ(getSnapshot(12)->inputInfo.focusGroup, 42);
+    EXPECT_EQ(getSnapshot(111)->inputInfo.focusGroup, 42);
+}
+
+TEST_F(LayerSnapshotTest, overrideFocusGroup) {
+    setFocusGroup(1, 42);
+    setFocusGroup(11, 43);
+    update(mSnapshotBuilder);
+
+    EXPECT_EQ(getSnapshot(1)->inputInfo.focusGroup, 42);
+    EXPECT_EQ(getSnapshot(11)->inputInfo.focusGroup, 43);
+    EXPECT_EQ(getSnapshot(111)->inputInfo.focusGroup, 43);
+    EXPECT_EQ(getSnapshot(12)->inputInfo.focusGroup, 42);
 }
 
 } // namespace android::surfaceflinger::frontend
