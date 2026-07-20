@@ -353,17 +353,18 @@ SkiaRenderEngine::SkiaRenderEngine(Threaded threaded, PixelFormat pixelFormat,
         }
         case BlurAlgorithm::Gaussian: {
             ALOGD("Background Blurs Enabled (Gaussian algorithm)");
-            mBlurFilter = new GaussianBlurFilter(mRuntimeEffectManager);
+            mBlurFilter = std::make_unique<GaussianBlurFilter>(mRuntimeEffectManager);
             break;
         }
         case BlurAlgorithm::Kawase: {
             ALOGD("Background Blurs Enabled (Kawase algorithm)");
-            mBlurFilter = new KawaseBlurFilter(mRuntimeEffectManager);
+            mBlurFilter = std::make_unique<KawaseBlurFilter>(mRuntimeEffectManager);
             break;
         }
         case BlurAlgorithm::KawaseDualFilterV2: {
             ALOGD("Background Blurs Enabled (Kawase dual-filtering V2 algorithm)");
-            mBlurFilter = new KawaseBlurDualFilterV2(mRuntimeEffectManager, mCapture);
+            mBlurFilter = std::make_unique<KawaseBlurDualFilterV2>(mRuntimeEffectManager, mCapture,
+                                                                   mTextureCleanupMgr);
             break;
         }
     }
@@ -381,8 +382,13 @@ void SkiaRenderEngine::finishRenderingAndAbandonContexts() {
     std::lock_guard<std::mutex> lock(mRenderingMutex);
 
     if (mBlurFilter) {
-        delete mBlurFilter;
+        mBlurFilter.reset();
     }
+
+    // Release all cached textures and swapchains while the GPU contexts are still alive
+    mTextureCache.clear();
+    mActiveBlurSwapChains.clear();
+    mPersistentBlurCache.clear();
 
     // Leftover textures may hold refs to backend-specific Skia contexts, which must be released
     // before ~SkiaGpuContext is called.
@@ -421,6 +427,14 @@ void SkiaRenderEngine::useProtectedContext(bool useProtectedContext) {
 }
 
 void SkiaRenderEngine::abandonProtectedContext() {
+    for (auto& [_, chainPtr] : mActiveBlurSwapChains) {
+        if (chainPtr) {
+            for (int i = 0; i < kMaxSurfaces; i++) {
+                chainPtr->mProtectedTextures[i].reset();
+            }
+            chainPtr->mProtectedDisplaySize = ui::Size();
+        }
+    }
     if (mBlurFilter) {
         mBlurFilter->clearPreallocatedBuffers(mProtectedContext.get());
     }
@@ -1003,6 +1017,7 @@ void SkiaRenderEngine::drawLayersInternal(
     auto slice = panopticon::slice(panopticon::SliceType::CG_Re_drawLayers);
 
     std::lock_guard<std::mutex> lock(mRenderingMutex);
+    const uint64_t currentDisplayFrame = ++mDisplayFrameNumbers[display.namePlusId];
 
     if (buffer == nullptr) {
         ALOGE("No output buffer provided. Aborting GPU composition.");
@@ -1119,20 +1134,90 @@ void SkiaRenderEngine::drawLayersInternal(
                 break;
             }
         }
-        if (hasBlur && !display.physicalDisplay.isEmpty() &&
-            !mBlurFilter->areBuffersPreallocated(getActiveContext(),
-                                                 display.physicalDisplay.getSize())) {
-            ALOGE("Allocating %s blur surfaces during draw! Preallocation failed, or destination "
-                  "size (%dx%d) is bigger than the preallocated size from the last active display "
-                  "size change or the protected context was recovered",
-                  isProtected() ? "protected" : "unprotected",
-                  display.physicalDisplay.getSize().width,
-                  display.physicalDisplay.getSize().height);
-            if (mSupportsProtectedContextRecovery) {
-                getActiveContext()->setResourceCacheLimit(
-                        getSkiaCacheLimit(display.physicalDisplay.getSize(), mDefaultPixelFormat));
+        if (mBlurFilter && mBlurFilter->supportsPipelining()) {
+            bool shouldPreallocate = false;
+            const bool isProtectedContext = mInProtectedContext;
+
+            // Check if preallocation is required
+            const BlurSwapChainKey displayKey = {.displayId = display.namePlusId,
+                                                 .uniqueLayerId = std::nullopt,
+                                                 .regionIndex = -1};
+            auto& chainPtr = mActiveBlurSwapChains[displayKey];
+            if (!chainPtr) {
+                chainPtr = std::make_shared<LayerSwapChain>();
             }
-            mBlurFilter->preallocateBuffers(getActiveContext(), display.physicalDisplay.getSize());
+            chainPtr->mCurrentIsProtected = isProtectedContext;
+            chainPtr->mLastActiveTime = systemTime(CLOCK_MONOTONIC);
+
+            const bool isCorrectlyAllocated =
+                    mBlurFilter->areBuffersPreallocated(getActiveContext(),
+                                                        display.physicalDisplay.getSize(),
+                                                        chainPtr.get());
+            if (hasBlur && !display.physicalDisplay.isEmpty() && !isCorrectlyAllocated) {
+                // Try to steal from the wildcard preallocation ("") if available
+                const BlurSwapChainKey wildcardKey = {.displayId = "",
+                                                      .uniqueLayerId = std::nullopt,
+                                                      .regionIndex = -1};
+                auto it = mActiveBlurSwapChains.find(wildcardKey);
+                if (it != mActiveBlurSwapChains.end() && it->second &&
+                    mBlurFilter->areBuffersPreallocated(getActiveContext(),
+                                                        display.physicalDisplay.getSize(),
+                                                        it->second.get())) {
+                    // Trivial steal: just move the shared_ptr!
+                    chainPtr = std::move(it->second);
+                    chainPtr->mCurrentIsProtected = isProtectedContext;
+                    mActiveBlurSwapChains.erase(it);
+                    ALOGD("KDV2 Pipelined: Stole preallocated blur buffers from wildcard for "
+                          "display %s",
+                          display.namePlusId.c_str());
+                } else {
+                    shouldPreallocate = true;
+                }
+            }
+
+            if (shouldPreallocate) {
+                ALOGE("Allocating %s blur surfaces during draw! Preallocation failed, or "
+                      "destination "
+                      "size (%dx%d) is bigger than the preallocated size from the last active "
+                      "display "
+                      "size change or the protected context was recovered",
+                      isProtectedContext ? "protected" : "unprotected",
+                      display.physicalDisplay.getSize().width,
+                      display.physicalDisplay.getSize().height);
+                if (mSupportsProtectedContextRecovery) {
+                    getActiveContext()->setResourceCacheLimit(
+                            getSkiaCacheLimit(display.physicalDisplay.getSize(),
+                                              mDefaultPixelFormat));
+                }
+
+                auto newTextures = mBlurFilter->allocateBuffers(getActiveContext(),
+                                                                display.physicalDisplay.getSize(),
+                                                                isProtectedContext);
+
+                // Swap
+                if (!newTextures.empty()) {
+                    const BlurSwapChainKey displayKey = {.displayId = display.namePlusId,
+                                                         .uniqueLayerId = std::nullopt,
+                                                         .regionIndex = -1};
+                    auto& chainPtr = mActiveBlurSwapChains[displayKey];
+                    if (!chainPtr) {
+                        chainPtr = std::make_shared<LayerSwapChain>();
+                    }
+                    auto& chain = *chainPtr;
+                    const int32_t side = std::max(display.physicalDisplay.getSize().width,
+                                                  display.physicalDisplay.getSize().height);
+                    auto& texturesRef = isProtectedContext ? chain.mProtectedTextures
+                                                           : chain.mUnprotectedTextures;
+                    auto& displaySizeRef = isProtectedContext ? chain.mProtectedDisplaySize
+                                                              : chain.mUnprotectedDisplaySize;
+
+                    displaySizeRef = ui::Size(side, side);
+                    for (int i = 0; i < kMaxSurfaces; i++) {
+                        texturesRef[i] = std::move(newTextures[i]);
+                    }
+                    mBlurFilter->firstFrame(&chain);
+                }
+            }
         }
     }
 
@@ -1151,6 +1236,136 @@ void SkiaRenderEngine::drawLayersInternal(
     }
 
     nsecs_t currentTime = systemTime(CLOCK_MONOTONIC);
+    size_t activePipelinedBlurCount = 0;
+    std::optional<uint32_t> primaryBlurLayerId = std::nullopt;
+    float maxBlurArea = 0.0f;
+
+    if (mBlurFilter && mBlurFilter->supportsPipelining()) {
+        if (!display.skipBlurTracking && FlagManager::getInstance().kawase2_off_critical_path()) {
+            std::unordered_set<BlurSwapChainKey, BlurSwapChainKey::Hash> currentFrameBlurKeys;
+            for (const auto& checkLayer : layers) {
+                if (checkLayer.backgroundBlurRadius > 0 || checkLayer.blurRegions.size() > 0) {
+                    // Skip pipelined swap chains for low-fps/throttled blurs to let them use static
+                    // cache instead
+                    if (checkLayer.blurThrottlingTargetFps > 0 &&
+                        FlagManager::getInstance().lower_blur_fps()) {
+                        continue;
+                    }
+                    const float area = checkLayer.geometry.boundaries.getWidth() *
+                            checkLayer.geometry.boundaries.getHeight();
+                    if (!primaryBlurLayerId || area > maxBlurArea) {
+                        maxBlurArea = area;
+                        primaryBlurLayerId = checkLayer.uniqueLayerId;
+                    }
+                    if (checkLayer.backgroundBlurRadius > 0) {
+                        BlurSwapChainKey swapChainKey(display.namePlusId, checkLayer.uniqueLayerId,
+                                                      -1);
+                        currentFrameBlurKeys.insert(swapChainKey);
+                        auto& chainPtr = mActiveBlurSwapChains[swapChainKey];
+                        if (!chainPtr) {
+                            chainPtr = std::make_shared<LayerSwapChain>();
+                        }
+                        auto& chain = *chainPtr;
+                        chain.mCurrentIsProtected = mInProtectedContext;
+                        if (chain.mLastActiveFrameNumber + 1 != currentDisplayFrame) {
+                            ALOGV("KDV2 Track FirstFrame background: layerId=%u, swapChain=%p",
+                                  checkLayer.uniqueLayerId, &chain);
+                            mBlurFilter->firstFrame(&chain);
+                        }
+                        chain.mLastActiveFrameNumber = currentDisplayFrame;
+                    }
+                    for (size_t k = 0; k < checkLayer.blurRegions.size(); ++k) {
+                        if (checkLayer.blurRegions[k].blurRadius > 0) {
+                            BlurSwapChainKey swapChainKey(display.namePlusId,
+                                                          checkLayer.uniqueLayerId,
+                                                          static_cast<int32_t>(k));
+                            currentFrameBlurKeys.insert(swapChainKey);
+                            auto& chainPtr = mActiveBlurSwapChains[swapChainKey];
+                            if (!chainPtr) {
+                                chainPtr = std::make_shared<LayerSwapChain>();
+                            }
+                            auto& chain = *chainPtr;
+                            chain.mCurrentIsProtected = mInProtectedContext;
+                            if (chain.mLastActiveFrameNumber + 1 != currentDisplayFrame) {
+                                ALOGV("KDV2 Track FirstFrame sub-region: layerId=%u, "
+                                      "regionIndex=%d, "
+                                      "swapChain=%p",
+                                      checkLayer.uniqueLayerId, static_cast<int32_t>(k), &chain);
+                                mBlurFilter->firstFrame(&chain);
+                            }
+                            chain.mLastActiveFrameNumber = currentDisplayFrame;
+                        }
+                    }
+                }
+            }
+            activePipelinedBlurCount = currentFrameBlurKeys.size();
+            const bool canPipeline = activePipelinedBlurCount >= 1 && !display.skipBlurTracking &&
+                    FlagManager::getInstance().kawase2_off_critical_path();
+            if (!canPipeline) {
+                // If we bypass pipelining (e.g., during multi-blur or screenshot),
+                // the display-wide lag buffers will not be updated and will become stale.
+                // We must force re-priming when pipelining resumes to avoid displaying
+                // stale content (stale frame jump).
+                const BlurSwapChainKey displayKey = {.displayId = display.namePlusId,
+                                                     .uniqueLayerId = std::nullopt,
+                                                     .regionIndex = -1};
+                auto it = mActiveBlurSwapChains.find(displayKey);
+                if (it != mActiveBlurSwapChains.end() && it->second) {
+                    it->second->mInitialChainAcquired = false;
+                }
+            }
+            // Update last active time for all swap chains that are active in this frame
+            for (const auto& key : currentFrameBlurKeys) {
+                auto it = mActiveBlurSwapChains.find(key);
+                if (it != mActiveBlurSwapChains.end() && it->second) {
+                    it->second->mLastActiveTime = currentTime;
+                }
+            }
+
+            // Update the display-wide swap chain's active time to prevent it from being evicted
+            if (canPipeline) {
+                const BlurSwapChainKey displayKey = {.displayId = display.namePlusId,
+                                                     .uniqueLayerId = std::nullopt,
+                                                     .regionIndex = -1};
+                auto it = mActiveBlurSwapChains.find(displayKey);
+                if (it != mActiveBlurSwapChains.end() && it->second) {
+                    it->second->mLastActiveTime = currentTime;
+                }
+            }
+
+            // Evict swap chains that are no longer active in the current frame, have completed
+            // active pipelines, and have exceeded the inactivity timeout (90 seconds)
+            std::erase_if(mActiveBlurSwapChains, [&](const auto& entry) {
+                const auto& key = entry.first;
+                const auto& chainPtr = entry.second;
+                if (!chainPtr) {
+                    return true; // Evict nulls
+                }
+                const auto& chain = *chainPtr;
+                const int64_t inactivityDuration = currentTime - chain.mLastActiveTime;
+
+                // We use a dual-timeout policy:
+                // Inactive layer-specific metadata is evicted quickly (90s) to keep the map clean.
+                // Display-wide swapchains (which hold the actual VRAM textures) are kept alive
+                // longer (5m) to avoid reallocation jank on active displays, while acting as a
+                // safety net to reclaim VRAM if a display is disconnected.
+                const int64_t timeoutSeconds = key.uniqueLayerId.has_value() ? 90 : 300;
+                const int64_t timeoutThreshold =
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::seconds(timeoutSeconds))
+                                .count();
+                return currentFrameBlurKeys.find(key) == currentFrameBlurKeys.end() &&
+                        !chain.mNeedsPropagation && inactivityDuration > timeoutThreshold;
+            });
+        } else {
+            // Keep only the default preallocated swap chain for the current display if
+            // skipBlurTracking is true
+            std::erase_if(mActiveBlurSwapChains, [&](const auto& entry) {
+                return entry.first.uniqueLayerId.has_value() &&
+                        entry.first.displayId == display.namePlusId;
+            });
+        }
+    }
 
     for (const auto& layer : layers) {
         SFTRACE_FORMAT("DrawLayer: %s", layer.name.c_str());
@@ -1243,13 +1458,15 @@ void SkiaRenderEngine::drawLayersInternal(
                 // only the lowest layer will have blurImage populated earlier
                 if (!blurInput) {
                     bool requiresCrossFadeWithBlurInput = false;
-                    if (layer.backgroundBlurRadius > 0 &&
-                        layer.backgroundBlurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
-                        requiresCrossFadeWithBlurInput = true;
-                    }
-                    for (auto region : layer.blurRegions) {
-                        if (region.blurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
+                    if (!FlagManager::getInstance().kawase2_off_critical_path()) {
+                        if (layer.backgroundBlurRadius > 0 &&
+                            layer.backgroundBlurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
                             requiresCrossFadeWithBlurInput = true;
+                        }
+                        for (auto region : layer.blurRegions) {
+                            if (region.blurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
+                                requiresCrossFadeWithBlurInput = true;
+                            }
                         }
                     }
                     if (requiresCrossFadeWithBlurInput) {
@@ -1268,9 +1485,9 @@ void SkiaRenderEngine::drawLayersInternal(
                         : 0;
 
                 const auto generateBlurredImage = [&](uint32_t radius) -> sk_sp<SkImage> {
-                    BlurCacheKey key(display.namePlusId, layer.uniqueLayerId, radius);
                     // Reuse the cached blur result if the layer has blur throttling enabled and the
                     // cache is still valid.
+                    BlurCacheKey key(display.namePlusId, layer.uniqueLayerId, radius);
                     if (layer.blurThrottlingTargetFps > 0 &&
                         isBlurCacheValid(key, blurRect, currentTime, targetIntervalNs) &&
                         FlagManager::getInstance().lower_blur_fps()) {
@@ -1281,12 +1498,67 @@ void SkiaRenderEngine::drawLayersInternal(
 
                     SFTRACE_FORMAT("BlurCache Miss, uniqueLayerId: %u, BlurRadius: %u",
                                    layer.uniqueLayerId, radius);
+                    LayerSwapChain* swapChainPtr = nullptr;
+                    std::shared_ptr<LayerSwapChain> swapChainSp;
+                    if (mBlurFilter->supportsPipelining()) {
+                        if (!display.skipBlurTracking &&
+                            FlagManager::getInstance().kawase2_off_critical_path()) {
+                            if (activePipelinedBlurCount >= 1) {
+                                const BlurSwapChainKey preallocKey = {.displayId =
+                                                                              display.namePlusId,
+                                                                      .uniqueLayerId = std::nullopt,
+                                                                      .regionIndex = -1};
+                                auto it = mActiveBlurSwapChains.find(preallocKey);
+                                if (it != mActiveBlurSwapChains.end()) {
+                                    swapChainSp = it->second;
+                                }
+                                if (swapChainSp) {
+                                    swapChainPtr = swapChainSp.get();
+                                    if (layer.uniqueLayerId == primaryBlurLayerId) {
+                                        swapChainPtr->mScratchModeOnly = false;
+                                        const bool protTransition =
+                                                swapChainPtr->mCurrentIsProtected !=
+                                                mInProtectedContext;
+                                        swapChainPtr->mCurrentIsProtected = mInProtectedContext;
+                                        ALOGV("KDV2 Pipelined Primary Blur: Resolving layerId=%u "
+                                              "to preallocated display swapchain %p",
+                                              layer.uniqueLayerId, swapChainPtr);
+                                        // Reset if the layer changed, if the protection state
+                                        // transitioned, or if there was a significant gap in usage
+                                        // (tolerance of 3 frames)
+                                        constexpr uint64_t kFrameTolerance = 3;
+                                        const bool isNewSession = protTransition ||
+                                                (swapChainPtr->mCurrentLayerId !=
+                                                 layer.uniqueLayerId) ||
+                                                (currentDisplayFrame <
+                                                 swapChainPtr->mLastActiveFrameNumber) ||
+                                                (currentDisplayFrame -
+                                                         swapChainPtr->mLastActiveFrameNumber >
+                                                 kFrameTolerance);
+                                        if (isNewSession) {
+                                            swapChainPtr->mCurrentLayerId = layer.uniqueLayerId;
+                                            mBlurFilter->firstFrame(swapChainPtr);
+                                        }
+                                        swapChainPtr->mLastActiveFrameNumber = currentDisplayFrame;
+                                    } else {
+                                        swapChainPtr->mScratchModeOnly = true;
+                                        swapChainPtr->mCurrentIsProtected = mInProtectedContext;
+                                        ALOGV("KDV2 Multi-Blur Secondary: Borrowing preallocated "
+                                              "display swapchain %p in scratch mode for layerId=%u",
+                                              swapChainPtr, layer.uniqueLayerId);
+                                    }
+                                } else {
+                                    ALOGW("KDV2 Preallocated display swapchain not found!");
+                                }
+                            }
+                        }
+                    }
                     // Result is only valid until the next call to generateTemporaryImage (for a
                     // given BlurFilter). Safe to invalidate after all desired drawBlurRegion
                     // invocations have been made for a particular blurred SkImage.
                     sk_sp<SkImage> blurredImage =
                             mBlurFilter->generateTemporaryImage(context, display, radius, blurInput,
-                                                                blurRect);
+                                                                blurRect, swapChainPtr);
 
                     if (layer.blurThrottlingTargetFps > 0 &&
                         FlagManager::getInstance().lower_blur_fps() &&
@@ -1789,6 +2061,7 @@ void SkiaRenderEngine::drawLayersInternal(
 
     LOG_THREAD_STATE_AND_CRASH_IF(activeSurface != dstSurface);
 
+    sp<Fence> drawFenceCopy = Fence::NO_FENCE;
     auto res = flushAndSubmit(context, displayIdForTrace, options);
     if (res.has_value()) {
         auto drawFence = sp<Fence>::make(std::move(res.value()));
@@ -1803,9 +2076,46 @@ void SkiaRenderEngine::drawLayersInternal(
                 }
             }
         }
+        drawFenceCopy = drawFence;
         resultPromise->set_value(std::move(drawFence));
     } else {
         resultPromise->set_value(base::unexpected(res.error()));
+    }
+
+    // Trigger the asynchronous GPU work for the pipelined blurs.
+    //
+    // After the main composition commands are flushed and submitted, we record
+    // and submit the actual blur filtering passes (downsampling/upsampling)
+    // for the next frame.
+    //
+    // mBlurFilter->swapChains(&chain) rotates the double-buffered textures
+    // and records the blur draw commands into the current Skia GPU context.
+    //
+    // We inject a GPU wait (waitFence) on the main composition fence (drawFenceCopy).
+    // This ensures the GPU does not start the blur passes until the rendering of
+    // the source content (the layers behind the blur) is fully complete.
+    //
+    // flushAndSubmit sends the blur commands to the GPU.
+    // Because this work is queued after the main frame submission and we do not block the CPU
+    // on its completion, the GPU can execute these intensive blur passes asynchronously
+    // in the background, off the critical path of the next frame's CPU composition.
+    if (mBlurFilter && mBlurFilter->supportsPipelining() &&
+        FlagManager::getInstance().kawase2_off_critical_path()) {
+        std::vector<std::shared_ptr<LayerSwapChain>> chainsToPropagate;
+        for (auto& [_, chainPtr] : mActiveBlurSwapChains) {
+            if (chainPtr && chainPtr->mNeedsPropagation) {
+                chainsToPropagate.push_back(chainPtr);
+            }
+        }
+
+        for (const auto& chainPtr : chainsToPropagate) {
+            if (mBlurFilter->swapChains(chainPtr.get())) {
+                if (drawFenceCopy->isValid()) {
+                    waitFence(context, base::borrowed_fd(drawFenceCopy->get()), options);
+                }
+                flushAndSubmit(context, "KawaseBlurAsync", options);
+            }
+        }
     }
 
     if (mRenderDocCaptureNextFrame) {
@@ -1945,6 +2255,8 @@ void SkiaRenderEngine::drawShadow(SkCanvas* canvas,
 }
 
 void SkiaRenderEngine::onActiveDisplaySizeChanged(ui::Size size) {
+    std::lock_guard<std::mutex> lock(mRenderingMutex);
+    DeferTextureCleanup deferCleanup(mTextureCleanupMgr);
     const int skiaCacheLimit = getSkiaCacheLimit(size, mDefaultPixelFormat);
     if (FlagManager::getInstance().re_powered_off_displays_inform_cache_budgets()) {
         LOG_ALWAYS_FATAL_IF(skiaCacheLimit <= 0,
@@ -1961,25 +2273,70 @@ void SkiaRenderEngine::onActiveDisplaySizeChanged(ui::Size size) {
     // Start by resizing the current context's cache
     getActiveContext()->setResourceCacheLimit(skiaCacheLimit);
 
-    const bool shouldPreallocateBlurBuffers =
-            mBlurFilter != nullptr &&
-            !mBlurFilter->areBuffersPreallocated(getActiveContext(), size);
-    if (shouldPreallocateBlurBuffers) {
-        mBlurFilter->preallocateBuffers(getActiveContext(), size);
-    }
+    if (mBlurFilter && mBlurFilter->supportsPipelining()) {
+        bool shouldPreallocate = false;
+        const bool originalProtectedState = mInProtectedContext;
 
-    // If it is possible to switch contexts then we will repeat the same operations there
-    const bool originalProtectedState = mInProtectedContext;
-    useProtectedContext(!mInProtectedContext);
-    if (mInProtectedContext != originalProtectedState) {
-        getActiveContext()->setResourceCacheLimit(skiaCacheLimit);
-
-        if (shouldPreallocateBlurBuffers) {
-            mBlurFilter->preallocateBuffers(getActiveContext(), size);
+        // Check if preallocation is required
+        const BlurSwapChainKey preallocKey = {.displayId = "",
+                                              .uniqueLayerId = std::nullopt,
+                                              .regionIndex = -1};
+        auto& chainPtr = mActiveBlurSwapChains[preallocKey];
+        if (!chainPtr) {
+            chainPtr = std::make_shared<LayerSwapChain>();
         }
+        chainPtr->mCurrentIsProtected = originalProtectedState;
+        chainPtr->mLastActiveTime = systemTime(CLOCK_MONOTONIC);
+        shouldPreallocate =
+                !mBlurFilter->areBuffersPreallocated(getActiveContext(), size, chainPtr.get());
 
-        // Reset back to the initial context that was active when this method was called
-        useProtectedContext(originalProtectedState);
+        if (shouldPreallocate) {
+            // 1. Allocate unprotected buffers
+            useProtectedContext(false);
+            getActiveContext()->setResourceCacheLimit(skiaCacheLimit);
+            auto unprotectedTextures =
+                    mBlurFilter->allocateBuffers(getActiveContext(), size, false);
+
+            // 2. Allocate protected buffers if supported
+            std::vector<std::shared_ptr<AutoBackendTexture::LocalRef>> protectedTextures;
+            useProtectedContext(true);
+            if (mInProtectedContext) {
+                getActiveContext()->setResourceCacheLimit(skiaCacheLimit);
+                protectedTextures = mBlurFilter->allocateBuffers(getActiveContext(), size, true);
+            }
+
+            // Restore original state
+            useProtectedContext(originalProtectedState);
+
+            // 3. Swap
+            if (!unprotectedTextures.empty()) {
+                const BlurSwapChainKey preallocKey = {.displayId = "",
+                                                      .uniqueLayerId = std::nullopt,
+                                                      .regionIndex = -1};
+                auto& chainPtr = mActiveBlurSwapChains[preallocKey];
+                if (!chainPtr) {
+                    chainPtr = std::make_shared<LayerSwapChain>();
+                }
+                auto& chain = *chainPtr;
+
+                const int32_t side = std::max(size.width, size.height);
+
+                // Swap unprotected
+                chain.mUnprotectedDisplaySize = ui::Size(side, side);
+                for (int i = 0; i < kMaxSurfaces; i++) {
+                    chain.mUnprotectedTextures[i] = std::move(unprotectedTextures[i]);
+                }
+
+                // Swap protected
+                if (!protectedTextures.empty()) {
+                    chain.mProtectedDisplaySize = ui::Size(side, side);
+                    for (int i = 0; i < kMaxSurfaces; i++) {
+                        chain.mProtectedTextures[i] = std::move(protectedTextures[i]);
+                    }
+                }
+                mBlurFilter->firstFrame(&chain);
+            }
+        }
     }
 }
 

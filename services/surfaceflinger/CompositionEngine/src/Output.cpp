@@ -1584,6 +1584,11 @@ renderengine::DisplaySettings Output::generateClientCompositionDisplaySettings(
         clientCompositionDisplay.targetHdrSdrRatio =
                 getState().displayBrightnessNits / getState().sdrWhitePointNits;
     }
+
+    // By default, do not skip blur tracking during client composition.
+    // Derived classes (e.g., ScreenCaptureOutput) may override this.
+    clientCompositionDisplay.skipBlurTracking = false;
+
     return clientCompositionDisplay;
 }
 

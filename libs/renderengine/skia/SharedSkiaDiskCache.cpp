@@ -78,13 +78,14 @@ void SharedSkiaDiskCache::saveToDisk() {
 
     mSavePending = true;
 
-    std::thread deferredSaveThread([this]() {
+    mSaveThread = std::jthread([this]() {
         // The main thread contention we expect is between the lock here, in the
         // WriteToFile thread, and the lock in store. We get around this by using a
         // try_to_lock in store so we shouldn't really ever be waiting. Additionally,
         // we shouldn't be calling store that often, since it is gated on the (20s
         // and 7m) delays in the PipelineCallbackHandler, so we shouldn't actually
         // ever be dropping any data.
+
         std::lock_guard lock(mMutex);
 
         /*bool result =*/SerializedKeysProtoUtils::WriteToFile(mFilename, mDriverVersion,
@@ -96,7 +97,25 @@ void SharedSkiaDiskCache::saveToDisk() {
         ++mNumSaves;
         mSavePending = false;
     });
-    deferredSaveThread.detach();
+}
+
+void SharedSkiaDiskCache::resetForTesting() {
+    if (mSaveThread.joinable()) {
+        mSaveThread.join();
+    }
+
+    std::lock_guard lock(mMutex);
+    mInitialized = false;
+    mUnprotectedEpochOfSave = 0;
+    mUnprotectedKeys.clear();
+    mProtectedEpochOfSave = 0;
+    mProtectedKeys.clear();
+}
+
+void SharedSkiaDiskCache::waitForSaveThreadToFinish() {
+    if (mSaveThread.joinable()) {
+        mSaveThread.join();
+    }
 }
 
 bool SharedSkiaDiskCache::store(
