@@ -16,8 +16,9 @@
 use crate::device_events_handler::DeviceEventCallback;
 use crate::hid_device_native::HidDeviceNative;
 use android_hardware_hid::aidl::android::hardware::hid::{
-    AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo,
+    AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo, HidReportPacket::HidReportPacket,
 };
+use fmq::{MQDescriptor, SynchronizedReadWrite};
 
 use crate::error::{HidError, HidResult};
 use anyhow::Result;
@@ -243,6 +244,32 @@ impl HidManagerNative {
         let dev = self.hidraw_devices.lock().unwrap().get(&info.hidrawPath).cloned();
         if let Some(dev) = dev {
             dev.send_output_report(report, calling_uid)
+        } else {
+            Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
+        }
+    }
+
+    pub fn get_input_report_queue(
+        &self,
+        info: &HidDeviceInfo,
+        calling_uid: u32,
+    ) -> HidResult<MQDescriptor<HidReportPacket, SynchronizedReadWrite>> {
+        let dev = self.hidraw_devices.lock().unwrap().get(&info.hidrawPath).cloned();
+        if let Some(dev) = dev {
+            dev.get_input_report_queue(calling_uid)
+        } else {
+            Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
+        }
+    }
+
+    pub fn release_input_report_queue(
+        &self,
+        info: &HidDeviceInfo,
+        calling_uid: u32,
+    ) -> HidResult<()> {
+        let dev = self.hidraw_devices.lock().unwrap().get(&info.hidrawPath).cloned();
+        if let Some(dev) = dev {
+            dev.release_input_report_queue(calling_uid)
         } else {
             Err(HidError::DeviceNotFound(info.hidrawPath.clone()))
         }
@@ -803,5 +830,108 @@ mod tests {
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
         assert!(manager.get_devices().is_empty());
+    }
+
+    #[test]
+    fn test_get_input_report_queue_not_found() {
+        let manager = create_manager(HashMap::new(), Arc::new(MockHidDeviceNativeFactory::new()));
+
+        let device_info = HidDeviceInfo {
+            hidrawPath: "/dev/nonexistent".to_string(),
+            ..HidDeviceInfo::default()
+        };
+
+        let result = manager.get_input_report_queue(&device_info, 123);
+        assert!(result.is_err());
+        assert!(matches!(result.unwrap_err(), HidError::DeviceNotFound(_)));
+    }
+
+    #[test]
+    fn test_get_input_report_queue_found_but_not_open() {
+        let path = "/dev/hidraw0";
+        let device = create_fake_device("test_dev", path);
+        let mut devices = HashMap::new();
+        devices.insert(path.to_string(), device.clone());
+
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
+
+        let result = manager.get_input_report_queue(&device.device_info, 123);
+        assert!(result.is_err());
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
+    }
+
+    #[tokio::test]
+    async fn test_get_input_report_queue_found_and_open_success() {
+        if !android_hardware_input_flags::enable_hid_api_input_reports() {
+            return;
+        }
+        use crate::hid_device_native::{HidActiveSession, HidDeviceOwner};
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+        let path_str = "/dev/hidraw0".to_string();
+        let device = create_fake_device("test_dev", &path_str);
+
+        let (_writer, reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+        let mock_recipient = DeathRecipient::new(move || {});
+        let session = HidActiveSession {
+            fd: OwnedFd::from(reader),
+            owner: HidDeviceOwner { uid: 123, package_name: "com.example.app".to_string() },
+            token,
+            death_recipient: mock_recipient,
+            fmq: None,
+            fmq_cancel_tx: None,
+            fmq_terminating: false,
+        };
+        *device.session.lock().unwrap() = Some(session);
+
+        let mut devices = HashMap::new();
+        devices.insert(path_str.clone(), device.clone());
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
+
+        let desc = manager
+            .get_input_report_queue(&device.device_info, 123)
+            .expect("Failed to get input report queue");
+        assert!(desc.quantum > 0);
+    }
+
+    #[tokio::test]
+    async fn test_get_input_report_queue_found_and_open_wrong_uid() {
+        if !android_hardware_input_flags::enable_hid_api_input_reports() {
+            return;
+        }
+        use crate::hid_device_native::{HidActiveSession, HidDeviceOwner};
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+        let path_str = "/dev/hidraw0".to_string();
+        let device = create_fake_device("test_dev", &path_str);
+
+        let (_writer, reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+        let mock_recipient = DeathRecipient::new(move || {});
+        let session = HidActiveSession {
+            fd: OwnedFd::from(reader),
+            owner: HidDeviceOwner { uid: 123, package_name: "com.example.app".to_string() },
+            token,
+            death_recipient: mock_recipient,
+            fmq: None,
+            fmq_cancel_tx: None,
+            fmq_terminating: false,
+        };
+        *device.session.lock().unwrap() = Some(session);
+
+        let mut devices = HashMap::new();
+        devices.insert(path_str.clone(), device.clone());
+        let manager = create_manager(devices, Arc::new(MockHidDeviceNativeFactory::new()));
+
+        let result = manager.get_input_report_queue(&device.device_info, 456);
+        assert!(result.is_err());
+        assert!(matches!(result, Err(HidError::InvalidState(_))));
     }
 }
