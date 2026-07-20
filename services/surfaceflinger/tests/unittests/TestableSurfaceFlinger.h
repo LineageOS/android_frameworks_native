@@ -483,6 +483,11 @@ public:
         return mFlinger->setPhysicalDisplayPowerMode(display, mode);
     }
 
+    // Invoked on the main thread
+    void setPowerMode(const sp<IBinder>& displayToken, int mode) NO_THREAD_SAFETY_ANALYSIS {
+        mFlinger->setPowerMode(displayToken, mode);
+    }
+
     auto renderScreenImpl(const sp<DisplayDevice> display, const Rect sourceCrop,
                           ui::Dataspace dataspace,
                           std::vector<std::pair<Layer*, sp<LayerFE>>>& layers,
