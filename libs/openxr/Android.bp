@@ -29,12 +29,6 @@ license {
     ],
 }
 
-team {
-    name: "trendy_team_xr",
-    // go/trendy/manage/engineers/5004524353060864
-    trendy_team_id: "5004524353060864",
-}
-
 aconfig_declarations {
     name: "android.openxr.flags-aconfig",
     package: "android.openxr.flags",
@@ -50,14 +44,6 @@ cc_aconfig_library {
 java_aconfig_library {
     name: "android.openxr.flags-aconfig-java",
     aconfig_declarations: "android.openxr.flags-aconfig",
-    defaults: ["framework-minus-apex-aconfig-java-defaults"],
-}
-
-java_aconfig_library {
-    name: "android.openxr.flags-aconfig-java-host",
-    aconfig_declarations: "android.openxr.flags-aconfig",
-    host_supported: true,
-    defaults: ["framework-minus-apex-aconfig-java-defaults"],
 }
 
 cc_library_shared {
@@ -95,18 +81,4 @@ cc_library_shared {
         "libdl_android",
         "libjsoncpp",
     ],
-}
-
-ndk_library {
-    name: "libopenxr",
-    symbol_file: "openxr.map.txt",
-    first_version: "38",
-}
-
-prebuilt_etc {
-    name: "openxr_active_runtime.json",
-    src: "active_runtime.json",
-    sub_dir: "openxr/1",
-    filename: "active_runtime.json",
-    no_full_install: true,
 }
