@@ -287,14 +287,6 @@ WindowInfoHandle::WindowInfoHandle(const WindowInfoHandle& other) : mInfo(other.
 
 WindowInfoHandle::WindowInfoHandle(const WindowInfo& other) : mInfo(other) {}
 
-status_t WindowInfoHandle::writeToParcel(android::Parcel* parcel) const {
-    return mInfo.writeToParcel(parcel);
-}
-
-status_t WindowInfoHandle::readFromParcel(const android::Parcel* parcel) {
-    return mInfo.readFromParcel(parcel);
-}
-
 void WindowInfoHandle::releaseChannel() {
     mInfo.token.clear();
 }
