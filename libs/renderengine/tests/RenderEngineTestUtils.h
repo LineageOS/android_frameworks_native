@@ -16,7 +16,50 @@
 
 #pragma once
 
+#include <renderengine/RenderEngine.h>
+#include <ui/PixelFormat.h>
+#include <memory>
 #include <string>
+
+namespace android::renderengine {
+
+class RenderEngineFactory {
+public:
+    RenderEngineFactory(std::string name, RenderEngine::GraphicsApi api,
+                        RenderEngine::SkiaBackend backend)
+          : mName(name), mGraphicsApi(api), mSkiaBackend(backend) {}
+    virtual ~RenderEngineFactory() = default;
+
+    std::string name() { return mName; }
+    RenderEngine::GraphicsApi graphicsApi() { return mGraphicsApi; }
+    RenderEngine::SkiaBackend skiaBackend() { return mSkiaBackend; }
+
+    bool apiSupported() { return RenderEngine::canSupport(graphicsApi()); }
+
+    std::unique_ptr<RenderEngine> createRenderEngine(
+            RenderEngine::BlurAlgorithm blurAlgorithm = RenderEngine::BlurAlgorithm::Kawase) {
+        RenderEngineCreationArgs reCreationArgs =
+                RenderEngineCreationArgs::Builder()
+                        .setPixelFormat(static_cast<int>(ui::PixelFormat::RGBA_8888))
+                        .setImageCacheSize(1)
+                        .setEnableProtectedContext(false)
+                        .setPrecacheToneMapperShaderOnly(false)
+                        .setBlurAlgorithm(blurAlgorithm)
+                        .setContextPriority(RenderEngine::ContextPriority::Medium)
+                        .setThreaded(RenderEngine::Threaded::No)
+                        .setGraphicsApi(graphicsApi())
+                        .setSkiaBackend(skiaBackend())
+                        .build();
+        return RenderEngine::create(reCreationArgs);
+    }
+
+private:
+    std::string mName;
+    RenderEngine::GraphicsApi mGraphicsApi;
+    RenderEngine::SkiaBackend mSkiaBackend;
+};
+
+} // namespace android::renderengine
 
 namespace android::renderengine::testutils {
 

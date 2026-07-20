@@ -998,6 +998,14 @@ private:
         // Whether blur should be disabled, such as for region sampling
         bool disableBlur{false};
 
+        // If true, this screenshot should skip tracking blur swap chains.
+        // This ensures that we do not use pipelined (asynchronous) blur rendering,
+        // which introduces a 1-frame lag, and instead render the blur synchronously so it is
+        // fully captured in the screenshot.
+        // It also prevents the screenshot render from polluting the display's active
+        // blur swap chain history.
+        bool skipBlurTracking{false};
+
         // If true, screenshot is captured in grayscale
         bool isGrayscale{false};
 

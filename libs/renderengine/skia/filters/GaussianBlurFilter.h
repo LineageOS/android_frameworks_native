@@ -33,6 +33,8 @@ namespace skia {
 /**
  * This is an implementation of a Gaussian blur using Skia's built-in GaussianBlur filter.
  */
+struct LayerSwapChain;
+
 class GaussianBlurFilter: public BlurFilter {
 public:
     explicit GaussianBlurFilter(RuntimeEffectManager& effectManager);
@@ -41,7 +43,8 @@ public:
     // Execute blur, saving it to a texture
     sk_sp<SkImage> generateTemporaryImage(SkiaGpuContext* context, const DisplaySettings& display,
                                           const uint32_t radius, const sk_sp<SkImage> blurInput,
-                                          const SkRect& blurRect) const override;
+                                          const SkRect& blurRect,
+                                          LayerSwapChain* swapChain = nullptr) const override;
 };
 
 } // namespace skia

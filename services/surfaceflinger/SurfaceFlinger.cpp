@@ -9268,6 +9268,7 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
                                         .targetBrightness = targetBrightness,
                                         .layerAlpha = layerAlpha,
                                         .disableBlur = args.disableBlur,
+                                        .skipBlurTracking = args.skipBlurTracking,
                                         .treat170mAsSrgb = mTreat170mAsSrgb,
                                         .dimInGammaSpaceForEnhancedScreenshots =
                                                 dimInGammaSpaceForEnhancedScreenshots,

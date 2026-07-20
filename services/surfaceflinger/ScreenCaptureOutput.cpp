@@ -33,10 +33,12 @@ std::shared_ptr<ScreenCaptureOutput> createScreenCaptureOutput(ScreenCaptureOutp
             /* sourceCrop */ const Rect, ftl::Optional<DisplayIdVariant>,
             const compositionengine::Output::ColorProfile&,
             /* layerAlpha */ float,
-            /* disableBlur */ bool>(args.compositionEngine, args.sourceCrop, args.displayIdVariant,
-                                    args.colorProfile, args.layerAlpha, args.disableBlur,
-                                    args.dimInGammaSpaceForEnhancedScreenshots,
-                                    args.enableLocalTonemapping);
+            /* disableBlur */ bool,
+            /* skipBlurTracking */ bool>(args.compositionEngine, args.sourceCrop,
+                                         args.displayIdVariant, args.colorProfile, args.layerAlpha,
+                                         args.disableBlur, args.skipBlurTracking,
+                                         args.dimInGammaSpaceForEnhancedScreenshots,
+                                         args.enableLocalTonemapping);
     output->editState().isSecure = args.isSecure;
     output->editState().isProtected = args.buffer->getUsage() & GRALLOC_USAGE_PROTECTED;
     output->setCompositionEnabled(true);
@@ -64,12 +66,14 @@ std::shared_ptr<ScreenCaptureOutput> createScreenCaptureOutput(ScreenCaptureOutp
 ScreenCaptureOutput::ScreenCaptureOutput(
         const Rect sourceCrop, ftl::Optional<DisplayIdVariant> displayIdVariant,
         const compositionengine::Output::ColorProfile& colorProfile, float layerAlpha,
-        bool disableBlur, bool dimInGammaSpaceForEnhancedScreenshots, bool enableLocalTonemapping)
+        bool disableBlur, bool skipBlurTracking, bool dimInGammaSpaceForEnhancedScreenshots,
+        bool enableLocalTonemapping)
       : mSourceCrop(sourceCrop),
         mDisplayIdVariant(displayIdVariant),
         mColorProfile(colorProfile),
         mLayerAlpha(layerAlpha),
         mDisableBlur(disableBlur),
+        mSkipBlurTracking(skipBlurTracking),
         mDimInGammaSpaceForEnhancedScreenshots(dimInGammaSpaceForEnhancedScreenshots),
         mEnableLocalTonemapping(enableLocalTonemapping) {}
 
@@ -84,6 +88,9 @@ renderengine::DisplaySettings ScreenCaptureOutput::generateClientCompositionDisp
     auto clientCompositionDisplay =
             compositionengine::impl::Output::generateClientCompositionDisplaySettings(buffer);
     clientCompositionDisplay.clip = mSourceCrop;
+    // Override the default behavior (which is to not skip) with the configured value for this
+    // screen capture. This propagates the setting to RenderEngine via DisplaySettings.
+    clientCompositionDisplay.skipBlurTracking = mSkipBlurTracking;
 
     auto renderIntent = static_cast<ui::RenderIntent>(clientCompositionDisplay.renderIntent);
     if (mDimInGammaSpaceForEnhancedScreenshots && renderIntent != ui::RenderIntent::COLORIMETRIC &&

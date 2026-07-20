@@ -16,8 +16,9 @@
 
 use android_hardware_hid::aidl::android::hardware::hid::{
     AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo, HidDevicePermission::HidDevicePermission,
-    HidPermissionResult::HidPermissionResult, IHidDeviceListener::IHidDeviceListener,
-    IHidManager::IHidManagerAsyncServer, IHidPermissionCallback::BnHidPermissionCallback,
+    HidPermissionResult::HidPermissionResult, HidReportPacket::HidReportPacket,
+    IHidDeviceListener::IHidDeviceListener, IHidManager::IHidManagerAsyncServer,
+    IHidPermissionCallback::BnHidPermissionCallback,
     IHidPermissionCallback::IHidPermissionCallback, IHidPermissionManager::IHidPermissionManager,
 };
 use async_trait::async_trait;
@@ -25,6 +26,7 @@ use binder::{
     DeathRecipient, ExceptionCode, IBinder, Interface, Result as BinderResult, SpIBinder, Status,
     Strong, ThreadState,
 };
+use fmq::{MQDescriptor, SynchronizedReadWrite};
 use futures::stream::BoxStream;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::sync::{Arc, Mutex, Weak};
@@ -567,6 +569,35 @@ impl IHidManagerAsyncServer for HidManager {
         }
 
         Ok(())
+    }
+
+    async fn getInputReportQueue(
+        &self,
+        info: &HidDeviceInfo,
+    ) -> BinderResult<MQDescriptor<HidReportPacket, SynchronizedReadWrite>> {
+        if !android_hardware_input_flags::enable_hid_api_input_reports() {
+            return Err(Status::new_exception(
+                ExceptionCode::UNSUPPORTED_OPERATION,
+                Some(c"HID input reports are disabled"),
+            ));
+        }
+        let package_name = self.native_manager.get_device_owner_package(info);
+        self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
+        let calling_uid = ThreadState::get_calling_uid();
+        self.native_manager.get_input_report_queue(info, calling_uid).map_err(Into::into)
+    }
+
+    async fn releaseInputReportQueue(&self, info: &HidDeviceInfo) -> BinderResult<()> {
+        if !android_hardware_input_flags::enable_hid_api_input_reports() {
+            return Err(Status::new_exception(
+                ExceptionCode::UNSUPPORTED_OPERATION,
+                Some(c"HID input reports are disabled"),
+            ));
+        }
+        let package_name = self.native_manager.get_device_owner_package(info);
+        self.check_permission_and_enforce_revocation(info, package_name.as_deref())?;
+        let calling_uid = ThreadState::get_calling_uid();
+        self.native_manager.release_input_report_queue(info, calling_uid).map_err(Into::into)
     }
 }
 
@@ -1407,6 +1438,9 @@ mod tests {
             },
             token,
             death_recipient: mock_death_recipient,
+            fmq: None,
+            fmq_cancel_tx: None,
+            fmq_terminating: false,
         };
         *device.session.lock().unwrap() = Some(session);
 
@@ -1787,5 +1821,34 @@ mod tests {
             "com.example.app",
             &permission_key
         ));
+    }
+
+    #[tokio::test]
+    async fn test_get_input_report_queue_unsupported_when_flag_disabled() {
+        if android_hardware_input_flags::enable_hid_api_input_reports() {
+            return;
+        }
+        let native = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new_for_test(mock_checker, native).await;
+        let info = HidDeviceInfo::default();
+        let res = manager.getInputReportQueue(&info).await;
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err().exception_code(), binder::ExceptionCode::UNSUPPORTED_OPERATION);
+    }
+
+    #[tokio::test]
+    async fn test_get_input_report_queue_permission_check() {
+        if !android_hardware_input_flags::enable_hid_api_input_reports() {
+            return;
+        }
+        let native = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let mock_checker = Arc::new(MockPermissionChecker::new(true));
+        let manager = HidManager::new_for_test(mock_checker, native).await;
+        let info =
+            HidDeviceInfo { hidrawPath: "/dev/null".to_string(), ..HidDeviceInfo::default() };
+        let res = manager.getInputReportQueue(&info).await;
+        assert!(res.is_err());
+        assert_ne!(res.unwrap_err().exception_code(), binder::ExceptionCode::SECURITY);
     }
 }

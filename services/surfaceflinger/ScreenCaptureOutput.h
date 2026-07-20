@@ -38,6 +38,9 @@ struct ScreenCaptureOutputArgs {
     float targetBrightness;
     float layerAlpha;
     bool disableBlur;
+    // If true, RenderEngine will skip tracking blurs for this output during client composition.
+    // This is typically used for screenshots to avoid unnecessary blur tracking overhead.
+    bool skipBlurTracking;
     bool treat170mAsSrgb;
     bool dimInGammaSpaceForEnhancedScreenshots;
     bool isSecure = false;
@@ -53,7 +56,7 @@ class ScreenCaptureOutput : public compositionengine::impl::Output {
 public:
     ScreenCaptureOutput(const Rect sourceCrop, ftl::Optional<DisplayIdVariant> displayIdVariant,
                         const compositionengine::Output::ColorProfile& colorProfile,
-                        float layerAlpha, bool disableBlur,
+                        float layerAlpha, bool disableBlur, bool skipBlurTracking,
                         bool dimInGammaSpaceForEnhancedScreenshots, bool enableLocalTonemapping);
 
     void updateColorProfile(const compositionengine::CompositionRefreshArgs&) override;
@@ -76,6 +79,7 @@ private:
     const compositionengine::Output::ColorProfile& mColorProfile;
     const float mLayerAlpha;
     const bool mDisableBlur;
+    const bool mSkipBlurTracking;
     const bool mDimInGammaSpaceForEnhancedScreenshots;
     const bool mEnableLocalTonemapping;
 };

@@ -56,8 +56,7 @@ void write_to_cache(SharedSkiaDiskCache* cache, uint32_t epoch, uint32_t value,
     bool result = cache->store(/* isProtected= */ false, epoch, std::move(keys));
     ASSERT_EQ(result, expectedResult);
 
-    // This should be plenty for file I/O to finish
-    std::this_thread::sleep_for(100ms);
+    cache->waitForSaveThreadToFinish();
 }
 
 void read_from_cache(SharedSkiaDiskCache* cache, uint32_t epoch, uint32_t expectedValue,

@@ -22,6 +22,7 @@
 #include <SkSurface.h>
 
 #include "../compat/SkiaGpuContext.h"
+#include "LayerSwapChain.h"
 #include "RuntimeEffectManager.h"
 
 using namespace std;
@@ -47,7 +48,8 @@ public:
                                                   const DisplaySettings& display,
                                                   const uint32_t radius,
                                                   const sk_sp<SkImage> blurInput,
-                                                  const SkRect& blurRect) const = 0;
+                                                  const SkRect& blurRect,
+                                                  LayerSwapChain* swapChain = nullptr) const = 0;
 
     /**
      * Draw the blurred content (from the generate method) into the canvas.
@@ -66,12 +68,19 @@ public:
 
     float getMaxCrossFadeRadius() const;
 
-    virtual void preallocateBuffers(SkiaGpuContext* /* context */, ui::Size /* size */) {}
+    virtual std::vector<std::shared_ptr<AutoBackendTexture::LocalRef>> allocateBuffers(
+            SkiaGpuContext* /* context */, ui::Size /* size */, bool /* isProtected */ = false) {
+        return {};
+    }
     virtual bool areBuffersPreallocated(const SkiaGpuContext* /* context */,
-                                        ui::Size /* displaySize */) const {
+                                        ui::Size /* displaySize */,
+                                        LayerSwapChain* /* chain */ = nullptr) const {
         return true;
     }
     virtual void clearPreallocatedBuffers(SkiaGpuContext*) {}
+    virtual bool swapChains(LayerSwapChain* /* swapChain */ = nullptr) { return false; }
+    virtual void firstFrame(LayerSwapChain* /* swapChain */ = nullptr) {}
+    virtual bool supportsPipelining() const { return false; }
 
 private:
     // To avoid downscaling artifacts, we interpolate the blurred fbo with the full composited

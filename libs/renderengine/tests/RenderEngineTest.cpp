@@ -44,6 +44,7 @@
 #include "../skia/SkiaGLRenderEngine.h"
 #include "../skia/SkiaVkRenderEngine.h"
 #include "../threaded/RenderEngineThreaded.h"
+#include "RenderEngineTestUtils.h"
 
 constexpr int DEFAULT_DISPLAY_WIDTH = 128;
 constexpr int DEFAULT_DISPLAY_HEIGHT = 256;
@@ -64,70 +65,6 @@ static const auto kRemoveGreenAndMoveRedToGreenMat4 = mat4(0, 1, 0, 0,
 // clang-format on
 
 } // namespace
-
-class RenderEngineFactory {
-public:
-    virtual ~RenderEngineFactory() = default;
-
-    virtual std::string name() = 0;
-    virtual renderengine::RenderEngine::GraphicsApi graphicsApi() = 0;
-    virtual renderengine::RenderEngine::SkiaBackend skiaBackend() = 0;
-    bool apiSupported() { return renderengine::RenderEngine::canSupport(graphicsApi()); }
-    std::unique_ptr<renderengine::RenderEngine> createRenderEngine() {
-        renderengine::RenderEngineCreationArgs reCreationArgs =
-                renderengine::RenderEngineCreationArgs::Builder()
-                        .setPixelFormat(static_cast<int>(ui::PixelFormat::RGBA_8888))
-                        .setImageCacheSize(1)
-                        .setEnableProtectedContext(false)
-                        .setPrecacheToneMapperShaderOnly(false)
-                        .setBlurAlgorithm(renderengine::RenderEngine::BlurAlgorithm::Kawase)
-                        .setContextPriority(renderengine::RenderEngine::ContextPriority::Medium)
-                        .setThreaded(renderengine::RenderEngine::Threaded::No)
-                        .setGraphicsApi(graphicsApi())
-                        .setSkiaBackend(skiaBackend())
-                        .build();
-        return renderengine::RenderEngine::create(reCreationArgs);
-    }
-};
-
-class SkiaGLESRenderEngineFactory : public RenderEngineFactory {
-public:
-    std::string name() override { return "SkiaGLRenderEngineFactory"; }
-
-    renderengine::RenderEngine::GraphicsApi graphicsApi() {
-        return renderengine::RenderEngine::GraphicsApi::GL;
-    }
-
-    renderengine::RenderEngine::SkiaBackend skiaBackend() override {
-        return renderengine::RenderEngine::SkiaBackend::Ganesh;
-    }
-};
-
-class GaneshVkRenderEngineFactory : public RenderEngineFactory {
-public:
-    std::string name() override { return "GaneshVkRenderEngineFactory"; }
-
-    renderengine::RenderEngine::GraphicsApi graphicsApi() override {
-        return renderengine::RenderEngine::GraphicsApi::Vk;
-    }
-
-    renderengine::RenderEngine::SkiaBackend skiaBackend() override {
-        return renderengine::RenderEngine::SkiaBackend::Ganesh;
-    }
-};
-
-class GraphiteVkRenderEngineFactory : public RenderEngineFactory {
-public:
-    std::string name() override { return "GraphiteVkRenderEngineFactory"; }
-
-    renderengine::RenderEngine::GraphicsApi graphicsApi() override {
-        return renderengine::RenderEngine::GraphicsApi::Vk;
-    }
-
-    renderengine::RenderEngine::SkiaBackend skiaBackend() override {
-        return renderengine::RenderEngine::SkiaBackend::Graphite;
-    }
-};
 
 class RenderEngineTest : public ::testing::TestWithParam<std::shared_ptr<RenderEngineFactory>> {
 public:
@@ -1434,10 +1371,17 @@ void RenderEngineTest::drawShadowWithoutCaster(const FloatRect& castingBounds,
     invokeDraw(settings, layers);
 }
 
-INSTANTIATE_TEST_SUITE_P(PerRenderEngineType, RenderEngineTest,
-                         testing::Values(std::make_shared<SkiaGLESRenderEngineFactory>(),
-                                         std::make_shared<GaneshVkRenderEngineFactory>(),
-                                         std::make_shared<GraphiteVkRenderEngineFactory>()));
+INSTANTIATE_TEST_SUITE_P(
+        PerRenderEngineType, RenderEngineTest,
+        testing::Values(std::make_shared<RenderEngineFactory>("SkiaGLRenderEngineFactory",
+                                                              RenderEngine::GraphicsApi::GL,
+                                                              RenderEngine::SkiaBackend::Ganesh),
+                        std::make_shared<RenderEngineFactory>("GaneshVkRenderEngineFactory",
+                                                              RenderEngine::GraphicsApi::Vk,
+                                                              RenderEngine::SkiaBackend::Ganesh),
+                        std::make_shared<RenderEngineFactory>(
+                                "GraphiteVkRenderEngineFactory", RenderEngine::GraphicsApi::Vk,
+                                RenderEngine::SkiaBackend::Graphite)));
 
 TEST_P(RenderEngineTest, drawLayers_extenededSrgbWithGammaOetfDoesNotCrush) {
     if (!GetParam()->apiSupported()) {

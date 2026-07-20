@@ -35,6 +35,8 @@ namespace skia {
  * https://community.arm.com/cfs-file/__key/communityserver-blogs-components-weblogfiles/
  * 00-00-00-20-66/siggraph2015_2D00_mmg_2D00_marius_2D00_notes.pdf
  */
+struct LayerSwapChain;
+
 class KawaseBlurFilter: public BlurFilter {
 public:
     // Maximum number of render passes
@@ -46,7 +48,8 @@ public:
     // Execute blur, saving it to a texture
     sk_sp<SkImage> generateTemporaryImage(SkiaGpuContext* context, const DisplaySettings& display,
                                           const uint32_t radius, const sk_sp<SkImage> blurInput,
-                                          const SkRect& blurRect) const override;
+                                          const SkRect& blurRect,
+                                          LayerSwapChain* swapChain = nullptr) const override;
 
 private:
     sk_sp<SkRuntimeEffect> mBlurEffect;

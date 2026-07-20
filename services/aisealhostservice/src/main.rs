@@ -35,6 +35,7 @@ use aiseal_internal_service_aidl::aidl::com::android::internal::aiseal::IAiSealI
 use aisealhostservice_aidl::aidl::android::aiseal::IAiSealHostService::{
     BnAiSealHostService, IAiSealHostService,
 };
+use aiseal_internal_service_aidl::aidl::com::android::internal::aiseal::IAiSealSystemInternalService::IAiSealSystemInternalService;
 use android_os_permissions_aidl::aidl::android::os::IPermissionController::IPermissionController;
 use android_system_virtualizationcommon::aidl::android::system::virtualizationcommon::{
     ICEStoreKEK::{BnCEStoreKEK, ICEStoreKEK},
@@ -52,8 +53,8 @@ use android_system_virtualizationservice::aidl::android::system::virtualizations
 };
 use anyhow::{Context, Result, anyhow, bail};
 use binder::{
-    BinderFeatures, ExceptionCode, Interface, IntoBinderResult, ParcelFileDescriptor, ProcessState,
-    Strong, ThreadState, add_service,
+    BinderFeatures, DeathRecipient, ExceptionCode, IBinder, Interface, IntoBinderResult,
+    ParcelFileDescriptor, ProcessState, Strong, ThreadState, add_service,
 };
 use log::{error, info, warn};
 use rustutils::android::system_properties::PropertyWatcher;
@@ -273,8 +274,17 @@ fn try_main() -> Result<()> {
     add_service("aiseal_host", host_service.as_binder()).context("Registering host service")?;
 
     let internal_service = AiSealInternalService::new_binder(instance.clone());
-    add_service("aiseal_internal", internal_service.as_binder())
-        .context("Registering internal service")?;
+    let aiseal_system_service: Strong<dyn IAiSealSystemInternalService> =
+        binder::wait_for_interface("aiseal_system_internal")
+            .context("Failed to connect to AiSealSystemInternalService")?;
+    let mut on_system_server_death = DeathRecipient::new(move || {
+        error!("system_server (AiSealSystemInternalService) died, exiting aisealhostservice");
+        std::process::exit(1);
+    });
+    aiseal_system_service.as_binder().link_to_death(&mut on_system_server_death)?;
+    aiseal_system_service
+        .registerAiSealInternalService(&internal_service)
+        .context("Failed to register internal service")?;
 
     std::thread::spawn(move || {
         let reason = instance.wait_for_death();
