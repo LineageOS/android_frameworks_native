@@ -618,6 +618,9 @@ private:
                 selectorPtr(std::move(selectorPtr)),
                 schedulePtr(std::move(schedulePtr)),
                 targeterPtr(std::make_unique<FrameTargeter>(displayId, features)),
+                // Physical displays start OFF until setPowerMode(ON) is received.
+                // Virtual displays are created ON by default in SurfaceFlinger.
+                powerMode(isVirtualDisplayId(displayId) ? hal::PowerMode::ON : hal::PowerMode::OFF),
                 virtualDisplayRequestedRefreshRate(virtualDisplayRequestedRefreshRate) {}
 
         const DisplayIdVariant displayId;
@@ -629,7 +632,7 @@ private:
         VsyncSchedulePtr schedulePtr;
         FrameTargeterPtr targeterPtr;
 
-        hal::PowerMode powerMode = hal::PowerMode::OFF;
+        hal::PowerMode powerMode;
         bool isModeChangePending = false;
         const Fps virtualDisplayRequestedRefreshRate;
     };

@@ -2140,6 +2140,325 @@ FTL_FAKE_GUARD(kMainThreadContext) {
     EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId2));
 }
 
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplaySelectedWhenPhysicalOff)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    const DisplayModes virtualModes = makeModes(virtualMode120);
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(virtualModes, virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplaySelectedWhenPhysicalDoze)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    const DisplayModes virtualModes = makeModes(virtualMode120);
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(virtualModes, virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // Initial state: Physical display is pacesetter
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+
+    // Transition Physical display to DOZE (AOD)
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::DOZE);
+
+    // The Virtual Display should now be promoted to pacesetter!
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplaySelectedWhenPhysicalDozeSuspend)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    const DisplayModes virtualModes = makeModes(virtualMode120);
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(virtualModes, virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // Initial state: Physical display is pacesetter
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+
+    // Transition Physical display to DOZE_SUSPEND
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::DOZE_SUSPEND);
+
+    // The Virtual Display should now be promoted to pacesetter!
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplayNotSelectedWhenPhysicalOffAndFlagDisabled)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, false);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    const DisplayModes virtualModes = makeModes(virtualMode120);
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(virtualModes, virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // Because the flag is false, the Virtual Display is explicitly skipped in the selection
+    // loop. The fallback should just return the first physical display it finds.
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplayNotSelectedWhenPowerOff)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    // Register Virtual Display 1 (60Hz)
+    const ftl::NonNull<DisplayModePtr> virtualMode60 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 60_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    auto virtualSelector60 =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode60), virtualMode60->getId());
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector60, 60_Hz);
+
+    // Register Virtual Display 2 (120Hz)
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId2));
+    auto virtualSelector120 = std::make_shared<RefreshRateSelector>(makeModes(virtualMode120),
+                                                                    virtualMode120->getId());
+    mScheduler->registerDisplay(kVirtualDisplayId2, ui::DisplayConnectionType::Internal,
+                                virtualSelector120, 120_Hz);
+
+    // Initial state: Both VDs are ON. The higher frame rate VD (120Hz VD2) is selected as
+    // pacesetter.
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId2));
+
+    // Transition higher frame rate Virtual Display 2 (120Hz) to OFF
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId2, hal::PowerMode::OFF);
+
+    // Pacesetter selection should skip the OFF 120Hz VD2 and select the active 60Hz VD1!
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+
+    // Transition remaining Virtual Display 1 (60Hz) to OFF
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::OFF);
+
+    // Now that all VDs and physical displays are OFF, fallback should prefer physical display
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, PhysicalTakesPrecedenceOverVirtual)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    const DisplayModes virtualModes = makeModes(virtualMode120);
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(virtualModes, virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // Physical display at 60Hz should beat Virtual display at 120Hz.
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+}
+
+TEST_F(SelectPacesetterDisplayTest, TwoVirtualDisplaysHighestRefreshRateSelected)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode60 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 60_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    auto virtualSelector1 =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode60), virtualMode60->getId());
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector1, 60_Hz);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode120 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 120_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId2));
+    auto virtualSelector2 = std::make_shared<RefreshRateSelector>(makeModes(virtualMode120),
+                                                                  virtualMode120->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId2, ui::DisplayConnectionType::Internal,
+                                virtualSelector2, 120_Hz);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId2, hal::PowerMode::ON);
+
+    // Should select the 120Hz virtual display.
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId2));
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplayPacesetterRateAligned)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode120->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode30 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 30_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode30), virtualMode30->getId());
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector, 36_Hz);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+    EXPECT_EQ(30, virtualSelector->getActiveMode().fps.getIntValue());
+
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+    EXPECT_EQ(36, virtualSelector->getActiveMode().fps.getIntValue());
+}
+
+TEST_F(SelectPacesetterDisplayTest, MultipleVirtualDisplaysOneWithDefaultRate)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    // VD1 has requested refresh rate as 10Hz
+    const ftl::NonNull<DisplayModePtr> virtualMode10 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 10_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    auto virtualSelector1 =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode10), virtualMode10->getId());
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector1, 10_Hz);
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // VD2 has no requested refresh rate (defaults to 60_Hz)
+    const ftl::NonNull<DisplayModePtr> virtualMode60 = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 60_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId2));
+    auto virtualSelector2 =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode60), virtualMode60->getId());
+    mScheduler->registerDisplay(kVirtualDisplayId2, ui::DisplayConnectionType::Internal,
+                                virtualSelector2); // No fourth param, defaults to 60_Hz
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId2, hal::PowerMode::ON);
+
+    // Initial state: Physical display is pacesetter
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+
+    // Power off PD
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    // VD2 (60Hz default) should be selected over VD1 (10Hz)
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId2));
+    EXPECT_EQ(60, mScheduler->getPacesetterRefreshRate().getIntValue());
+}
+
+TEST_F(SelectPacesetterDisplayTest, VirtualDisplayNoRequestedRateFollowsPacesetter)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode120->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const ftl::NonNull<DisplayModePtr> virtualMode = ftl::as_non_null(
+            android::mock::createDisplayMode(DisplayModeId(0), 60_Hz, 0,
+                                             android::mock::kResolution1080p, kVirtualDisplayId1));
+    auto virtualSelector =
+            std::make_shared<RefreshRateSelector>(makeModes(virtualMode), virtualMode->getId());
+
+    // Register VD with invalid requested rate (meaning it has no requested rate)
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector, Fps::fromValue(-1.f));
+    mScheduler->setDisplayPowerMode(kVirtualDisplayId1, hal::PowerMode::ON);
+
+    // Step 1: When PD is 120Hz, VD should refresh at 120Hz.
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+    EXPECT_EQ(120, mScheduler->getPacesetterRefreshRate().getIntValue());
+    EXPECT_EQ(120, virtualSelector->getActiveMode().fps.getIntValue());
+
+    // Step 2: Transition PD to 60Hz. VD should follow it to 60Hz.
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()));
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+    EXPECT_EQ(60, mScheduler->getPacesetterRefreshRate().getIntValue());
+    EXPECT_EQ(60, virtualSelector->getActiveMode().fps.getIntValue());
+
+    // Step 3: Power off PD. VD becomes pacesetter and defaults to 60Hz.
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::OFF);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(),
+              std::make_optional<DisplayIdVariant>(kVirtualDisplayId1));
+    EXPECT_EQ(60, mScheduler->getPacesetterRefreshRate().getIntValue());
+    EXPECT_EQ(60, virtualSelector->getActiveMode().fps.getIntValue());
+}
+
 TEST_F(SchedulerTest, selectorPtrForLayerStack) FTL_FAKE_GUARD(kMainThreadContext) {
     SET_FLAG_FOR_TEST(flags::follower_arbitrary_refresh_rate_selection, true);
     SET_FLAG_FOR_TEST(flags::follower_arbitrary_refresh_rate_selection_platform, true);

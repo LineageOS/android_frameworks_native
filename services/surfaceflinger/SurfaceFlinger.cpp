@@ -4985,6 +4985,9 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
             display->disconnect();
             if (const auto virtualDisplayIdVariant = display->getVirtualDisplayIdVariant()) {
                 releaseVirtualDisplay(*virtualDisplayIdVariant);
+                if (FlagManager::getInstance().vd_aware_scheduler()) {
+                    mScheduler->unregisterDisplay(display->getDisplayIdVariant());
+                }
             }
 
             if (display->isRefreshable()) {
@@ -6892,6 +6895,12 @@ void SurfaceFlinger::setVirtualDisplayPowerMode(const sp<DisplayDevice>& display
     display->setPowerMode(static_cast<hal::PowerMode>(mode));
 
     applyOptimizationPolicy(__func__);
+
+    // Forward virtual display power state changes (ON/OFF) to the scheduler so it can
+    // dynamically re-evaluate pacesetter selection and VSYNC pacing.
+    if (FlagManager::getInstance().vd_aware_scheduler()) {
+        mScheduler->setDisplayPowerMode(display->getDisplayIdVariant(), mode);
+    }
 
     ALOGD("Finished setting power mode %d on virtual display %s", mode,
           to_string(displayId).c_str());
