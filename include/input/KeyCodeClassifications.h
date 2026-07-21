@@ -1,5 +1,5 @@
 /*
- * Copyright 2023 The Android Open Source Project
+ * Copyright 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,20 +22,20 @@
 namespace android {
 
 /** The set of all Android key codes that are required for a device to be classified as a D-pad. */
-static const std::set<int32_t> DPAD_REQUIRED_KEYCODES = {
+inline const std::set<int32_t> DPAD_REQUIRED_KEYCODES = {
         AKEYCODE_DPAD_UP,    AKEYCODE_DPAD_DOWN,   AKEYCODE_DPAD_LEFT,
         AKEYCODE_DPAD_RIGHT, AKEYCODE_DPAD_CENTER,
 };
 
 /** The set of all Android key codes that correspond to D-pad keys. */
-static const std::set<int32_t> DPAD_ALL_KEYCODES = {
+inline const std::set<int32_t> DPAD_ALL_KEYCODES = {
         AKEYCODE_DPAD_UP,       AKEYCODE_DPAD_DOWN,      AKEYCODE_DPAD_LEFT,
         AKEYCODE_DPAD_RIGHT,    AKEYCODE_DPAD_CENTER,    AKEYCODE_DPAD_UP_LEFT,
         AKEYCODE_DPAD_UP_RIGHT, AKEYCODE_DPAD_DOWN_LEFT, AKEYCODE_DPAD_DOWN_RIGHT,
 };
 
 /** The set of all Android key codes that correspond to gamepad buttons. */
-static const std::set<int32_t> GAMEPAD_KEYCODES = {
+inline const std::set<int32_t> GAMEPAD_KEYCODES = {
         AKEYCODE_BUTTON_A,      AKEYCODE_BUTTON_B,      AKEYCODE_BUTTON_C,    //
         AKEYCODE_BUTTON_X,      AKEYCODE_BUTTON_Y,      AKEYCODE_BUTTON_Z,    //
         AKEYCODE_BUTTON_L1,     AKEYCODE_BUTTON_R1,                           //
@@ -45,7 +45,7 @@ static const std::set<int32_t> GAMEPAD_KEYCODES = {
 };
 
 /** The set of all Android key codes that correspond to buttons (bit-switches) on a stylus. */
-static const std::set<int32_t> STYLUS_BUTTON_KEYCODES = {
+inline const std::set<int32_t> STYLUS_BUTTON_KEYCODES = {
         AKEYCODE_STYLUS_BUTTON_PRIMARY,
         AKEYCODE_STYLUS_BUTTON_SECONDARY,
         AKEYCODE_STYLUS_BUTTON_TERTIARY,

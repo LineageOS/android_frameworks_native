@@ -49,6 +49,7 @@
 #include <input/InputEventLabels.h>
 #include <input/KeyCharacterMap.h>
 #include <input/KeyCode.h>
+#include <input/KeyCodeClassifications.h>
 #include <input/KeyLayoutMap.h>
 #include <input/PrintTools.h>
 #include <input/VirtualKeyMap.h>
@@ -65,8 +66,6 @@
 #include <utility>
 
 #include "EventHub.h"
-
-#include "KeyCodeClassifications.h"
 
 #define INDENT "  "
 #define INDENT2 "    "

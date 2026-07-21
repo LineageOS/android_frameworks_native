@@ -18,52 +18,66 @@
 
 #include "NotifyArgs.h"
 
+#include <input/InputDeviceUsageSource.h>
 #include <linux/input.h>
 #include <statslog_inputflinger.h>
+#include <set>
+#include <vector>
 
 namespace android {
 
-/**
- * Enum representation of the InputDeviceUsageSource.
- */
-enum class InputDeviceUsageSource : int32_t {
-    UNKNOWN = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__UNKNOWN,
-    BUTTONS = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__BUTTONS,
-    KEYBOARD = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__KEYBOARD,
-    DPAD = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__DPAD,
-    GAMEPAD = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__GAMEPAD,
-    JOYSTICK = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__JOYSTICK,
-    MOUSE = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__MOUSE,
-    MOUSE_CAPTURED =
-            inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__MOUSE_CAPTURED,
-    TOUCHPAD = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__TOUCHPAD,
-    TOUCHPAD_CAPTURED =
-            inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__TOUCHPAD_CAPTURED,
-    ROTARY_ENCODER =
-            inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__ROTARY_ENCODER,
-    STYLUS_DIRECT = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__STYLUS_DIRECT,
-    STYLUS_INDIRECT =
-            inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__STYLUS_INDIRECT,
-    STYLUS_FUSED = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__STYLUS_FUSED,
-    TOUCH_NAVIGATION =
-            inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__TOUCH_NAVIGATION,
-    TOUCHSCREEN = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__TOUCHSCREEN,
-    TRACKBALL = inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__TRACKBALL,
+#define ASSERT_ENUM_EQUAL(name)                                             \
+    static_assert(static_cast<int32_t>(InputDeviceUsageSource::name) ==     \
+                  inputflinger::stats::INPUT_DEVICE_USAGE_REPORTED__USAGE_SOURCES__##name)
 
-    ftl_first = UNKNOWN,
-    ftl_last = TRACKBALL,
-    // Used by latency fuzzer
-    kMaxValue = ftl_last
-};
+ASSERT_ENUM_EQUAL(UNKNOWN);
+ASSERT_ENUM_EQUAL(BUTTONS);
+ASSERT_ENUM_EQUAL(KEYBOARD);
+ASSERT_ENUM_EQUAL(DPAD);
+ASSERT_ENUM_EQUAL(GAMEPAD);
+ASSERT_ENUM_EQUAL(JOYSTICK);
+ASSERT_ENUM_EQUAL(MOUSE);
+ASSERT_ENUM_EQUAL(MOUSE_CAPTURED);
+ASSERT_ENUM_EQUAL(TOUCHPAD);
+ASSERT_ENUM_EQUAL(TOUCHPAD_CAPTURED);
+ASSERT_ENUM_EQUAL(ROTARY_ENCODER);
+ASSERT_ENUM_EQUAL(STYLUS_DIRECT);
+ASSERT_ENUM_EQUAL(STYLUS_INDIRECT);
+ASSERT_ENUM_EQUAL(STYLUS_FUSED);
+ASSERT_ENUM_EQUAL(TOUCH_NAVIGATION);
+ASSERT_ENUM_EQUAL(TOUCHSCREEN);
+ASSERT_ENUM_EQUAL(TRACKBALL);
+
+#undef ASSERT_ENUM_EQUAL
 
 /** Returns the InputDeviceUsageSource that corresponds to the key event. */
-InputDeviceUsageSource getUsageSourceForKeyArgs(int32_t keyboardType, const NotifyKeyArgs&);
+inline InputDeviceUsageSource getUsageSourceForKeyArgs(int32_t keyboardType,
+                                                        const NotifyKeyArgs& keyArgs) {
+    return getUsageSourceForKey(keyArgs.source, keyArgs.keyCode, keyboardType);
+}
 
 /** Returns the InputDeviceUsageSources that correspond to the key event. */
-std::set<InputDeviceUsageSource> getUsageSourcesForKeyArgs(
-        const NotifyKeyArgs&, const std::vector<InputDeviceInfo>& inputDevices);
+inline std::set<InputDeviceUsageSource> getUsageSourcesForKeyArgs(
+        const NotifyKeyArgs& args, const std::vector<InputDeviceInfo>& inputDevices) {
+    int32_t keyboardType = AINPUT_KEYBOARD_TYPE_NONE;
+    for (const InputDeviceInfo& inputDevice : inputDevices) {
+        if (args.deviceId == inputDevice.getId()) {
+            keyboardType = inputDevice.getKeyboardType();
+            break;
+        }
+    }
+    return std::set{getUsageSourceForKeyArgs(keyboardType, args)};
+}
 
 /** Returns the InputDeviceUsageSources that correspond to the motion event. */
-std::set<InputDeviceUsageSource> getUsageSourcesForMotionArgs(const NotifyMotionArgs&);
+inline std::set<InputDeviceUsageSource> getUsageSourcesForMotionArgs(
+        const NotifyMotionArgs& motionArgs) {
+    std::set<InputDeviceUsageSource> sources;
+    for (uint32_t i = 0; i < motionArgs.getPointerCount(); i++) {
+        sources.emplace(getUsageSourceForMotion(motionArgs.source,
+                                                motionArgs.pointerProperties[i].toolType));
+    }
+    return sources;
+}
 
 } // namespace android
