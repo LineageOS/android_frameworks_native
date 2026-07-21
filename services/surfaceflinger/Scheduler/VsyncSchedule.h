@@ -133,7 +133,7 @@ private:
     friend class android::fuzz::SchedulerFuzzer;
 
     static TrackerPtr createTracker(ftl::NonNull<DisplayModePtr> modePtr, FeatureFlags features);
-    static DispatchPtr createDispatch(TrackerPtr);
+    static DispatchPtr createDispatch(TrackerPtr, bool recomputeVsyncBeforeDispatch);
     static ControllerPtr createController(DisplayIdVariant, VsyncTracker&, FeatureFlags);
 
     void enableHardwareVsyncLocked() REQUIRES(mHwVsyncLock);
