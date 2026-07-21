@@ -108,5 +108,4 @@ prebuilt_etc {
     src: "active_runtime.json",
     sub_dir: "openxr/1",
     filename: "active_runtime.json",
-    no_full_install: true,
 }

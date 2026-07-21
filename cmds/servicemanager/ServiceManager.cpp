@@ -260,22 +260,7 @@ static std::vector<std::string> getVintfUpdatableNames(const std::string& apexNa
 }
 
 static std::optional<std::string> getVintfAccessorName(const std::string& name) {
-    AidlName aname;
-    if (!AidlName::fill(name, &aname, false)) return std::nullopt;
-
-    std::optional<std::string> accessor;
-    forEachManifest([&](const ManifestWithDescription& mwd) {
-        mwd.manifest->forEachInstance([&](const auto& manifestInstance) {
-            if (manifestInstance.format() != vintf::HalFormat::AIDL) return true;
-            if (manifestInstance.package() != aname.package) return true;
-            if (manifestInstance.interface() != aname.iface) return true;
-            if (manifestInstance.instance() != aname.instance) return true;
-            accessor = manifestInstance.accessor();
-            return false; // break (libvintf uses opposite convention)
-        });
-        return false; // continue
-    });
-    return accessor;
+    return vintf::VintfObject::GetAidlAccessorName(name);
 }
 
 static std::optional<ConnectionInfo> getVintfConnectionInfo(const std::string& name) {

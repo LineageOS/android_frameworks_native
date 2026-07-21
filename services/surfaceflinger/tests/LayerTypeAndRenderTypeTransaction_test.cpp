@@ -1146,11 +1146,11 @@ TEST_P(LayerTypeAndRenderTypeTransactionTest, CropElevationShadowByParent) {
     Transaction().apply(true);
 
     ui::Size resolution = mRenderPathHarness.getRotatedResolution();
-    int x = resolution.width / 2;
-    int y = 500;
+    int x = std::min(resolution.width / 2, resolution.width - static_cast<int32_t>(parentSize));
+    int y = std::min(500, resolution.height - static_cast<int32_t>(parentSize));
 
-    if (resolution.width < x + static_cast<int32_t>(parentSize) ||
-        resolution.height < y + static_cast<int32_t>(parentSize)) {
+    if (resolution.width < static_cast<int32_t>(parentSize) ||
+        resolution.height < static_cast<int32_t>(parentSize)) {
         GTEST_SKIP() << "Skipping test because display resolution (" << resolution.width << "x"
                      << resolution.height << ") is too small to bound target dims";
     }
@@ -1161,7 +1161,6 @@ TEST_P(LayerTypeAndRenderTypeTransactionTest, CropElevationShadowByParent) {
             .reparent(child, parent)
             .setPosition(child, size, size)
             .setCrop(child, Rect(0, 0, size, size))
-            .setPosition(child, size, size)
             .setCornerRadius(child, 20.0f)
             .setShadowRadius(child, 20.0f)
             .apply(true);
@@ -1462,11 +1461,11 @@ TEST_P(RotatedVirtualDisplayTest, ElevationShadowHasCorrectOrientation) {
     Transaction().apply(true);
 
     ui::Size resolution = mRenderPathHarness.getRotatedResolution();
-    int x = resolution.width / 2;
-    int y = 500;
+    int x = std::min(resolution.width / 2, resolution.width - static_cast<int32_t>(parentSize));
+    int y = std::min(500, resolution.height - static_cast<int32_t>(parentSize));
 
-    if (resolution.width < x + static_cast<int32_t>(parentSize) ||
-        resolution.height < y + static_cast<int32_t>(parentSize)) {
+    if (resolution.width < static_cast<int32_t>(parentSize) ||
+        resolution.height < static_cast<int32_t>(parentSize)) {
         GTEST_SKIP() << "Skipping test because display resolution (" << resolution.width << "x"
                      << resolution.height << ") is too small to bound target dims";
     }
