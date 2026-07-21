@@ -3748,7 +3748,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
         mNotifyExpectedPresentMap[*physicalIdOpt].hintStatus =
                 NotifyExpectedPresentHintStatus::Start;
     }
-    onCompositionPresented(pacesetterId, frameTargeters, presentTime);
+    onCompositionPresented(pacesetterId, frameTargeters, presentTime, refreshArgs.outputs);
 
     const bool hadGpuComposited =
             multiDisplayUnion(mCompositionCoverage).test(CompositionCoverage::Gpu);
@@ -4014,37 +4014,94 @@ ui::Rotation SurfaceFlinger::getPhysicalDisplayOrientation(PhysicalDisplayId dis
     return ui::ROTATION_0;
 }
 
-void SurfaceFlinger::onCompositionPresented(DisplayIdVariant pacesetterId,
-                                            const scheduler::FrameTargeters& frameTargeters,
-                                            nsecs_t presentStartTime) {
+void SurfaceFlinger::onCompositionPresented(
+        DisplayIdVariant pacesetterId, const scheduler::FrameTargeters& frameTargeters,
+        nsecs_t presentStartTime,
+        const std::vector<std::shared_ptr<compositionengine::Output>>& outputs) {
     SFTRACE_CALL();
 
     ui::PhysicalDisplayMap<PhysicalDisplayId, std::shared_ptr<FenceTime>> presentFences;
     ui::PhysicalDisplayMap<PhysicalDisplayId, const sp<Fence>> gpuCompositionDoneFences;
 
-    for (const auto& [id, targeter] : frameTargeters) {
-        const auto physicalIdOpt = asPhysicalDisplayId(id);
-        if (!physicalIdOpt.has_value()) {
-            continue;
-        }
-        const auto physicalId = *physicalIdOpt;
-        auto presentFence = getHwComposer().getPresentFence(physicalId);
+    const bool isolateDisplayRefresh = FlagManager::getInstance().isolate_display_refresh();
 
-        if (id == pacesetterId) {
-            mTransactionCallbackInvoker.addPresentFence(presentFence);
-        }
+    if (!isolateDisplayRefresh) {
+        for (const auto& [id, targeter] : frameTargeters) {
+            const auto physicalIdOpt = asPhysicalDisplayId(id);
+            if (!physicalIdOpt.has_value()) {
+                continue;
+            }
+            const auto physicalId = *physicalIdOpt;
+            auto presentFence = getHwComposer().getPresentFence(physicalId);
 
-        if (auto fenceTime = targeter->setPresentFence(std::move(presentFence));
-            fenceTime->isValid()) {
-            presentFences.try_emplace(physicalId, std::move(fenceTime));
-        }
+            if (id == pacesetterId) {
+                mTransactionCallbackInvoker.addPresentFence(presentFence);
+            }
 
-        ftl::FakeGuard guard(mStateLock);
-        if (const auto display = getCompositionDisplayLocked(physicalId);
-            display && display->getState().usesClientComposition) {
-            gpuCompositionDoneFences
-                    .try_emplace(physicalId,
-                                 display->getRenderSurface()->getClientTargetAcquireFence());
+            if (auto fenceTime = targeter->setPresentFence(std::move(presentFence));
+                fenceTime->isValid()) {
+                presentFences.try_emplace(physicalId, std::move(fenceTime));
+            }
+
+            ftl::FakeGuard guard(mStateLock);
+            if (const auto display = getCompositionDisplayLocked(physicalId);
+                display && display->getState().usesClientComposition) {
+                gpuCompositionDoneFences
+                        .try_emplace(physicalId,
+                                     display->getRenderSurface()->getClientTargetAcquireFence());
+            }
+        }
+    } else {
+        auto isOutputPresented = [&](DisplayId id) {
+            return std::any_of(outputs.begin(), outputs.end(), [id](const auto& output) {
+                const auto outputId = output->getDisplayId();
+                return outputId && *outputId == id;
+            });
+        };
+
+        sp<Fence> transactionPresentFence = Fence::NO_FENCE;
+        if (isOutputPresented(asDisplayId(pacesetterId))) {
+            if (const auto physicalIdOpt = asPhysicalDisplayId(pacesetterId)) {
+                transactionPresentFence = getHwComposer().getPresentFence(*physicalIdOpt);
+            }
+        } else {
+            for (const auto& output : outputs) {
+                if (const auto displayIdOpt = output->getDisplayId()) {
+                    if (const auto physicalIdOpt =
+                                asPhysicalDisplayId(makeDisplayIdVariant(*displayIdOpt))) {
+                        transactionPresentFence = getHwComposer().getPresentFence(*physicalIdOpt);
+                        break;
+                    }
+                }
+            }
+        }
+        mTransactionCallbackInvoker.addPresentFence(transactionPresentFence);
+
+        for (const auto& [id, targeter] : frameTargeters) {
+            const auto physicalIdOpt = asPhysicalDisplayId(id);
+            if (!physicalIdOpt.has_value()) {
+                continue;
+            }
+            const auto physicalId = *physicalIdOpt;
+
+            if (!isOutputPresented(asDisplayId(id))) {
+                continue;
+            }
+
+            auto presentFence = getHwComposer().getPresentFence(physicalId);
+
+            if (auto fenceTime = targeter->setPresentFence(std::move(presentFence));
+                fenceTime->isValid()) {
+                presentFences.try_emplace(physicalId, std::move(fenceTime));
+            }
+
+            ftl::FakeGuard guard(mStateLock);
+            if (const auto display = getCompositionDisplayLocked(physicalId);
+                display && display->getState().usesClientComposition) {
+                gpuCompositionDoneFences
+                        .try_emplace(physicalId,
+                                     display->getRenderSurface()->getClientTargetAcquireFence());
+            }
         }
     }
 

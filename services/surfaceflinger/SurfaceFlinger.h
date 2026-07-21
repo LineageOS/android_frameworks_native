@@ -1200,8 +1200,11 @@ private:
     /*
      * Compositing
      */
-    void onCompositionPresented(DisplayIdVariant pacesetterId, const scheduler::FrameTargeters&,
-                                nsecs_t presentStartTime) REQUIRES(kMainThreadContext);
+    void onCompositionPresented(
+            DisplayIdVariant pacesetterId, const scheduler::FrameTargeters&,
+            nsecs_t presentStartTime,
+            const std::vector<std::shared_ptr<compositionengine::Output>>& outputs)
+            REQUIRES(kMainThreadContext);
 
     /*
      * Display management
