@@ -107,10 +107,15 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
     }
 
     for (auto& [layer, layerFE] : layers) {
-        ftl::Future<FenceResult> futureFence = layerFE->createReleaseFenceFuture();
-        if (layer) {
+        if (!layer) {
+            continue;
+        }
+
+        if (layer->hasBuffer()) {
+            ftl::Future<FenceResult> futureFence = layerFE->createReleaseFenceFuture();
             layer->prepareReleaseCallbacks(std::move(futureFence), ui::UNASSIGNED_LAYER_STACK);
         }
+        layer->onPresented(ui::UNASSIGNED_LAYER_STACK);
     }
 
     if (!bounds.isEmpty()) {
