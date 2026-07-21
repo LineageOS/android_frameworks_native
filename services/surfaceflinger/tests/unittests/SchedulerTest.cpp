@@ -1495,6 +1495,36 @@ TEST_F(SchedulerTest, isVsyncValid) {
     testing::Mock::VerifyAndClearExpectations(mockVsyncTracker.get());
 }
 
+TEST_F(SchedulerTest, isVsyncValidWithUnregisteredDisplaySchedule) {
+    ftl::FakeGuard guard(kMainThreadContext);
+    auto mockVsyncTracker = std::make_shared<android::mock::VSyncTracker>();
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()),
+                                mockVsyncTracker);
+    mScheduler->registerDisplay(kDisplayId2, ui::DisplayConnectionType::External,
+                                std::make_shared<RefreshRateSelector>(kDisplay2Modes,
+                                                                      kDisplay2Mode60->getId()),
+                                std::make_shared<android::mock::VSyncTracker>());
+    auto vsyncSchedule = mScheduler->getVsyncSchedule(kDisplayId1);
+    mScheduler->unregisterDisplay(kDisplayId1);
+
+    const uid_t uid = 1234;
+    const TimePoint expectedVsyncTime = TimePoint::fromNs(1'000'000'000);
+    const Fps frameRateOverride = 30_Hz;
+    mScheduler->setPreferredRefreshRateForUid({uid, frameRateOverride.getValue()});
+    ASSERT_EQ(nullptr, mScheduler->getVsyncSchedule(kDisplayId1));
+
+    EXPECT_CALL(*mockVsyncTracker, isVSyncInPhase(expectedVsyncTime.ns(), frameRateOverride))
+            .WillRepeatedly(Return(true));
+
+    // Calling isVsyncValid / throttleVsync with passed vsyncSchedule
+    // when getVsyncSchedule() is null uses the passed vsyncSchedule and succeeds.
+    EXPECT_TRUE(mScheduler->isVsyncValid(expectedVsyncTime, uid, vsyncSchedule));
+    EXPECT_FALSE(static_cast<IEventThreadCallback&>(*mScheduler)
+                         .throttleVsync(expectedVsyncTime, uid, vsyncSchedule));
+}
+
 TEST_F(SchedulerTest, nextFrameIntervalTest) {
     static constexpr size_t kHistorySize = 10;
     static constexpr size_t kMinimumSamplesForPrediction = 6;

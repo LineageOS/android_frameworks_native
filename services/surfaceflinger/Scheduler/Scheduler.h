@@ -343,7 +343,8 @@ public:
 
     // Returns true if a given vsync timestamp is considered valid vsync
     // for a given uid
-    bool isVsyncValid(TimePoint expectedVsyncTime, uid_t uid) const;
+    bool isVsyncValid(TimePoint expectedVsyncTime, uid_t uid,
+                      const std::shared_ptr<VsyncSchedule>& = nullptr) const;
 
     bool isVsyncInPhase(TimePoint expectedVsyncTime, Fps frameRate) const;
 
@@ -540,7 +541,7 @@ private:
     void emitPacesetterModeChangeIfNeeded() REQUIRES(mPolicyLock) EXCLUDES(mDisplayLock);
 
     // IEventThreadCallback overrides
-    bool throttleVsync(TimePoint, uid_t) override;
+    bool throttleVsync(TimePoint, uid_t, const std::shared_ptr<VsyncSchedule>& = nullptr) override;
     // Get frame interval
     Period getVsyncPeriod(uid_t) override EXCLUDES(mDisplayLock);
     void onExpectedPresentTimePosted(TimePoint expectedPresentTime) override EXCLUDES(mDisplayLock);
