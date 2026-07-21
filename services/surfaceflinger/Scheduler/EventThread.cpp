@@ -655,7 +655,7 @@ bool EventThread::shouldConsumeEvent(const DisplayEventReceiver::Event& event,
 
         const auto expectedPresentTime =
                 TimePoint::fromNs(event.vsync.vsyncData.preferredExpectedPresentationTime());
-        return mCallback.throttleVsync(expectedPresentTime, connection->mOwnerUid);
+        return mCallback.throttleVsync(expectedPresentTime, connection->mOwnerUid, mVsyncSchedule);
     };
 
     switch (event.header.type) {

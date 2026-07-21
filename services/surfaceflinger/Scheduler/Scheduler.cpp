@@ -499,7 +499,8 @@ std::optional<Fps> Scheduler::getFrameRateOverride(uid_t uid) const {
             .getFrameRateOverrideForUid(uid, supportsFrameRateOverrideByContent);
 }
 
-bool Scheduler::isVsyncValid(TimePoint expectedVsyncTime, uid_t uid) const {
+bool Scheduler::isVsyncValid(TimePoint expectedVsyncTime, uid_t uid,
+                             const std::shared_ptr<VsyncSchedule>& vsyncSchedule) const {
     const auto frameRate = getFrameRateOverride(uid);
     if (!frameRate.has_value()) {
         return true;
@@ -509,15 +510,21 @@ bool Scheduler::isVsyncValid(TimePoint expectedVsyncTime, uid_t uid) const {
         SFTRACE_FORMAT("%s uid: %d frameRate: %s", __func__, uid, to_string(*frameRate).c_str());
     }
 
-    return getVsyncSchedule()->getTracker().isVSyncInPhase(expectedVsyncTime.ns(), *frameRate);
+    const auto schedule = vsyncSchedule ? vsyncSchedule : getVsyncSchedule();
+    if (!schedule) {
+        return true;
+    }
+
+    return schedule->getTracker().isVSyncInPhase(expectedVsyncTime.ns(), *frameRate);
 }
 
 bool Scheduler::isVsyncInPhase(TimePoint expectedVsyncTime, Fps frameRate) const {
     return getVsyncSchedule()->getTracker().isVSyncInPhase(expectedVsyncTime.ns(), frameRate);
 }
 
-bool Scheduler::throttleVsync(android::TimePoint expectedPresentTime, uid_t uid) {
-    return !isVsyncValid(expectedPresentTime, uid);
+bool Scheduler::throttleVsync(android::TimePoint expectedPresentTime, uid_t uid,
+                              const std::shared_ptr<VsyncSchedule>& vsyncSchedule) {
+    return !isVsyncValid(expectedPresentTime, uid, vsyncSchedule);
 }
 
 Period Scheduler::getVsyncPeriod(uid_t uid) {
