@@ -152,8 +152,8 @@ public:
     };
 
     void registerDisplay(DisplayIdVariant, std::optional<ui::DisplayConnectionType>,
-                         RefreshRateSelectorPtr) REQUIRES(kMainThreadContext)
-            EXCLUDES(mDisplayLock);
+                         RefreshRateSelectorPtr, Fps virtualDisplayRequestedRefreshRate)
+            REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
     void unregisterDisplay(DisplayIdVariant) REQUIRES(kMainThreadContext)
             EXCLUDES(mDisplayLock, mPolicyLock);
 
@@ -482,7 +482,8 @@ private:
             EXCLUDES(mDisplayLock, mPolicyLock);
 
     void registerDisplayInternal(DisplayIdVariant, std::optional<ui::DisplayConnectionType>,
-                                 RefreshRateSelectorPtr, VsyncSchedulePtr)
+                                 RefreshRateSelectorPtr, VsyncSchedulePtr,
+                                 Fps virtualDisplayRequestedRefreshRate)
             REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
 
     struct Policy;
@@ -611,12 +612,13 @@ private:
     struct Display {
         Display(DisplayIdVariant displayId, std::optional<ui::DisplayConnectionType> connectionType,
                 RefreshRateSelectorPtr selectorPtr, VsyncSchedulePtr schedulePtr,
-                FeatureFlags features)
+                FeatureFlags features, Fps virtualDisplayRequestedRefreshRate)
               : displayId(displayId),
                 connectionType(connectionType),
                 selectorPtr(std::move(selectorPtr)),
                 schedulePtr(std::move(schedulePtr)),
-                targeterPtr(std::make_unique<FrameTargeter>(displayId, features)) {}
+                targeterPtr(std::make_unique<FrameTargeter>(displayId, features)),
+                virtualDisplayRequestedRefreshRate(virtualDisplayRequestedRefreshRate) {}
 
         const DisplayIdVariant displayId;
         // Virtual displays have std::nullopt for connectionType.
@@ -629,6 +631,7 @@ private:
 
         hal::PowerMode powerMode = hal::PowerMode::OFF;
         bool isModeChangePending = false;
+        const Fps virtualDisplayRequestedRefreshRate;
     };
 
     using DisplayRef = std::reference_wrapper<Display>;

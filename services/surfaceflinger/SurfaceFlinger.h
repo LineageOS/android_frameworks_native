@@ -1325,6 +1325,10 @@ private:
 
     void onNewPacesetterDisplay() REQUIRES(mStateLock, mModeTransitionMutex, kMainThreadContext);
 
+    // Helper to construct a RefreshRateSelector on-demand for virtual displays upon creation.
+    std::shared_ptr<scheduler::RefreshRateSelector> createVirtualDisplaySelector(
+            DisplayIdVariant displayId, ui::Size resolution, Fps requestedRate) const;
+
     /*
      * Debugging & dumpsys
      */
