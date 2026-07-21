@@ -64,3 +64,10 @@ flag {
   description: "Expose the KHR_swapchain_maintenance1 and KHR_surface_maintenance1 extensions"
   bug: "475589943"
 }
+
+flag {
+  name: "next_gen_vulkan_layers"
+  namespace: "gpu"
+  description: "Enable the next-generation Vulkan layer support"
+  bug: "537025887"
+}
