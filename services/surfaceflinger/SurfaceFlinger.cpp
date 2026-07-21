@@ -509,6 +509,7 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory, SkipInitializationTag)
         mWindowInfosListenerInvoker(sp<WindowInfosListenerInvoker>::make()),
         mFocusNavigator(sp<FocusNavigator>::make()),
         mSkipPowerOnForQuiescent(base::GetBoolProperty("ro.boot.quiescent"s, false)),
+        mMergeableHierarchyManager(*mCompositionEngine),
         mPowerIdleTimeoutMs(
                 std::chrono::milliseconds(sysprop::display_update_imminent_timeout_ms(80))) {
     ALOGI("Using HWComposer service: %s", mHwcServiceName.c_str());
@@ -3050,13 +3051,8 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
 
         {
             SFTRACE_NAME("MergeableHierarchyManager::constructSnapshots");
-            std::unique_ptr<compositionengine::CompositionEngine> compositionEngine =
-                    mFactory.createCompositionEngine();
-            compositionEngine->setRenderEngine(mRenderEngine.get());
-            compositionEngine->setHwComposer(mHWComposer.get());
-
             mMergeableHierarchyManager.constructSnapshots(mLayerSnapshotBuilder, args,
-                                                          *compositionEngine, mLegacyLayers);
+                                                          mLegacyLayers);
         }
     }
     {
@@ -7379,7 +7375,9 @@ void SurfaceFlinger::dumpVisibleFrontEnd(std::string& result) {
         << mLayerHierarchyBuilder.getHierarchy() << "\nOffscreen Hierarchy\n"
         << mLayerHierarchyBuilder.getOffscreenHierarchy() << "\n\n";
 
-    out << mMergeableHierarchyManager.dump() << "\n\n";
+    if (FlagManager::getInstance().frontend_caching_v0()) {
+        out << mMergeableHierarchyManager.dump() << "\n\n";
+    }
     result = out.str();
     dumpHwcLayersMinidump(result);
 }
@@ -7829,6 +7827,7 @@ status_t SurfaceFlinger::onTransact(uint32_t code, const Parcel& data, Parcel* r
             return PERMISSION_DENIED;
         }
         SFTRACE_FORMAT("onTransact (backdoor) code %" PRId32, code);
+        ALOGD("onTransact (backdoor) code %" PRId32, code);
         int n;
         switch (code) {
             case 1000: // Unused.

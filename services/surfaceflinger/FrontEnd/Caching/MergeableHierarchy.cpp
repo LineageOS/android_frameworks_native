@@ -15,6 +15,7 @@
  */
 
 #include <FrontEnd/LayerHierarchy.h>
+#include <utils/Log.h>
 #include <iterator>
 #include <optional>
 #include "FrontEnd/LayerSnapshot.h"
@@ -30,7 +31,8 @@ namespace android::surfaceflinger::frontend::caching {
 void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
                                            const LayerSnapshotBuilder::Args& args,
                                            compositionengine::CompositionEngine& compositionEngine,
-                                           std::unordered_map<uint32_t, sp<Layer>>& legacyLayers) {
+                                           std::unordered_map<uint32_t, sp<Layer>>& legacyLayers,
+                                           TexturePool& texturePool) {
     SFTRACE_CALL();
 
     if (mSnapshot) {
@@ -123,24 +125,11 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
     auto width = static_cast<uint32_t>(snapshotBounds.getWidth());
     auto height = static_cast<uint32_t>(snapshotBounds.getHeight());
 
-    auto buffer = sp<GraphicBuffer>::make(width, height, PIXEL_FORMAT_RGBA_8888, 1u,
-
-                                          static_cast<uint64_t>(GRALLOC_USAGE_HW_COMPOSER |
-                                                                GRALLOC_USAGE_HW_RENDER |
-                                                                GRALLOC_USAGE_HW_TEXTURE),
-                                          debugName);
-    auto status = buffer->initCheck();
-
-    if (status != OK) {
-        mSnapshot = nullptr;
-        return;
-    }
-
-    auto texture = std::make_shared<
-            renderengine::impl::
-                    ExternalTexture>(buffer, compositionEngine.getRenderEngine(),
-                                     renderengine::impl::ExternalTexture::Usage::WRITEABLE |
-                                             renderengine::impl::ExternalTexture::Usage::READABLE);
+    // Use texturePool instead of direct allocation
+    texturePool.setDisplaySize({width, height});
+    mTexture = texturePool.borrowTexture();
+    LOG_ALWAYS_FATAL_IF(mTexture->get()->getBuffer()->initCheck() != OK,
+                        "Failed to initialize texture buffer");
 
     auto layerStack = layers.front().second->mSnapshot->outputFilter.layerStack;
 
@@ -149,7 +138,7 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
                                     .colorProfile = {},
                                     .layerStack = layerStack,
                                     .sourceCrop = snapshotBounds,
-                                    .buffer = texture,
+                                    .buffer = mTexture->get(), // Use mTexture->get()
                                     .displayIdVariant = std::nullopt,
                                     .reqBufferSize = ui::Size(width, height),
                                     .sdrWhitePointNits = -1,
@@ -169,8 +158,6 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
         layerFes.emplace_back(layerFE);
     }
 
-    sp<LayerFE> firstLayer = layers.front().second;
-
     compositionengine::CompositionRefreshArgs refreshArgs{
             .outputs = {output},
             .layers = std::move(layerFes),
@@ -180,9 +167,9 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
     compositionEngine.present(refreshArgs);
 
     mSnapshot = std::make_unique<LayerSnapshot>(*rootSnapshot);
-    mSnapshot->externalTexture = texture;
+    mSnapshot->externalTexture = mTexture->get();
     mSnapshot->acquireFence = output->getRenderSurface()->getClientTargetAcquireFence();
-    mSnapshot->buffer = texture->getBuffer();
+    mSnapshot->buffer = mTexture->get()->getBuffer();
     mSnapshot->name.append(" (flattened)");
     mSnapshot->debugName.append(" (flattened)");
 
@@ -197,6 +184,13 @@ void MergeableHierarchy::constructSnapshot(LayerSnapshotBuilder& builder,
     // which would otherwise cause the compositor to rotate twice
     mSnapshot->geomBufferTransform = 0;
     mSnapshot->geomBufferUsesDisplayInverseTransform = false;
+}
+
+ui::LayerStack MergeableHierarchy::getLayerStack() const {
+    if (mRoot.hierarchy && mRoot.hierarchy->getLayer()) {
+        return mRoot.hierarchy->getLayer()->layerStack;
+    }
+    return ui::UNASSIGNED_LAYER_STACK;
 }
 
 void MergeableHierarchy::dump(std::ostream& out) const {
