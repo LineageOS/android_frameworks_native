@@ -527,6 +527,9 @@ private:
     [[nodiscard]] std::list<NotifyArgs> abortTouches(
             nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
             std::optional<ui::LogicalDisplayId> gestureDisplayId);
+    [[nodiscard]] std::list<NotifyArgs> abortHovers(
+            nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
+            std::optional<ui::LogicalDisplayId> currentGestureDisplayId);
 
     // Attempts to assign a pointer id to the external stylus. Returns true if the state should be
     // withheld from further processing while waiting for data from the stylus.
