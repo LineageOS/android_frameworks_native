@@ -875,9 +875,10 @@ bool Layer::setTransformToDisplayInverse(bool transformToDisplayInverse) {
 
 void Layer::releasePreviousBuffer() REQUIRES(mFlinger->mStateLock) {
     mReleasePreviousBuffer = true;
-    if (!mBufferInfo.mBuffer ||
-        (!mDrawingState.buffer->hasSameBuffer(*mBufferInfo.mBuffer) ||
-         mDrawingState.frameNumber != mBufferInfo.mFrameNumber)) {
+    bool previousBufferNeverLatched = !mBufferInfo.mBuffer ||
+            (!mDrawingState.buffer->hasSameBuffer(*mBufferInfo.mBuffer) ||
+             mDrawingState.frameNumber != mBufferInfo.mFrameNumber);
+    if (previousBufferNeverLatched) {
         // If mDrawingState has a buffer, and we are about to update again
         // before swapping to drawing state, then the first buffer will be
         // dropped and we should decrement the pending buffer count and
@@ -956,7 +957,11 @@ bool Layer::setBuffer(std::shared_ptr<renderengine::ExternalTexture>& buffer,
     SFTRACE_FORMAT("setBuffer %s - hasBuffer=%s", getDebugName(), (buffer ? "true" : "false"));
 
     if (mDrawingState.buffer) {
-        releasePreviousBuffer();
+        bool bufferUpdated = !buffer || !mDrawingState.buffer->hasSameBuffer(*buffer) ||
+                mDrawingState.frameNumber != bufferData.frameNumber;
+        if (!FlagManager::getInstance().no_release_on_noop_setbuffer() || bufferUpdated) {
+            releasePreviousBuffer();
+        }
     } else if (buffer) {
         // if we are latching a buffer for the first time then clear the mLastLatchTime since
         // we don't want to incorrectly classify a frame if we miss the desired present time.
