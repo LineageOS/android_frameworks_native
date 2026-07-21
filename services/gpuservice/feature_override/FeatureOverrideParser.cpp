@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <chrono>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <unordered_set>
@@ -57,16 +58,18 @@ gpuVendorIdMatches(const VkJsonInstance &vkJsonInstance,
     return vendorID == configVendorId;
 }
 
-bool
-conditionsMet(const VkJsonInstance &vkJsonInstance,
-              const android::FeatureConfig &featureConfig) {
+bool conditionsMet(std::optional<VkJsonInstance>& vkJsonInstance,
+                   const android::FeatureConfig& featureConfig) {
     bool gpuVendorIdMatch = false;
 
     if (featureConfig.mGpuVendorIDs.empty()) {
         gpuVendorIdMatch = true;
     } else {
+        if (!vkJsonInstance) {
+            vkJsonInstance = VkJsonGetInstance();
+        }
         for (const auto &gpuVendorID: featureConfig.mGpuVendorIDs) {
-            if (gpuVendorIdMatches(vkJsonInstance, gpuVendorID)) {
+            if (gpuVendorIdMatches(*vkJsonInstance, gpuVendorID)) {
                 gpuVendorIdMatch = true;
                 break;
             }
@@ -114,7 +117,8 @@ feature_override::FeatureOverrideProtos readFeatureConfigProtos(const std::strin
     return overridesProtos;
 }
 
-void parseConfigFile(const std::string& configFilePath, const VkJsonInstance& vkJsonInstance,
+void parseConfigFile(const std::string& configFilePath,
+                     std::optional<VkJsonInstance>& vkJsonInstance,
                      android::FeatureOverrides& outOverrides) {
     resetFeatureOverrides(outOverrides);
 
@@ -207,7 +211,7 @@ void FeatureOverrideParser::parseFeatureOverrides(const std::string& systemConfi
         return;
     }
 
-    const VkJsonInstance vkJsonInstance = VkJsonGetInstance();
+    std::optional<VkJsonInstance> vkJsonInstance;
 
     FeatureOverrides systemOverrides;
     if (!systemConfigFilePath.empty()) {
