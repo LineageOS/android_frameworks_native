@@ -78,7 +78,7 @@ cc_defaults {
         // Have clang emit complete debug_info.
         "-fstandalone-debug",
 
-        //"-DLOG_NDEBUG=0",
+        "-DLOG_NDEBUG=0",
     ],
 
     cppflags: [
@@ -163,5 +163,42 @@ cc_library_shared {
         "libvulkanallocator",
         "libvulkanflags",
         "libVulkanProperties",
+        "libvulkan_layers",
     ],
+}
+
+cc_library_static {
+    name: "libvulkan_layers",
+    defaults: ["libvulkan_defaults"],
+    srcs: [
+        "layers/LayerEnvironment.cpp",
+        "layers/DiscoveredLayerLibrary.cpp",
+        "layers/DiscoveredLayerLibraries.cpp",
+        "layers/IdentifiedLayer.cpp",
+        "layers/IdentifiedLayers.cpp",
+        "layers/EnabledLayers.cpp",
+    ],
+    header_libs: [
+        "vulkan_headers",
+        "libnativeloader-headers",
+        "libsurfaceflinger_headers",
+    ],
+    shared_libs: [
+        "libbase",
+        "libgraphicsenv",
+        "libziparchive",
+        "liblog",
+        "libutils",
+        "libnativebridge_lazy",
+    ],
+    export_include_dirs: ["layers"],
+
+    product_variables: {
+        // `debuggable` is set for eng and userdebug builds
+        debuggable: {
+            cflags: [
+                "-DANDROID_DEBUGGABLE",
+            ],
+        },
+    },
 }
