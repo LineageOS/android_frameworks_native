@@ -62,6 +62,7 @@ public:
     bool bugfix_force_recompute_content_requirements() const;
     bool bugfix_on_display_mode_changed_display_id() const;
     bool bugfix_resize_virtual_display_surfaces() const;
+    bool bugfix_vsync_predictor_phase_mismatch() const;
     bool color_transform_box_shadows_and_border() const;
     bool color_transform_translation() const;
     bool debug_gpu_present_times() const;
