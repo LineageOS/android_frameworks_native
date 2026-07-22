@@ -7,6 +7,9 @@
 // Initial Author: Mark Young <marky@lunarg.com>
 //
 
+#define ATRACE_TAG ATRACE_TAG_GRAPHICS
+#include <utils/Trace.h>
+
 #include "api_layer_interface.hpp"
 
 #include "loader_init_data.hpp"
@@ -30,6 +33,7 @@
 XrResult ApiLayerInterface::GetApiLayerProperties(const std::string& openxr_command,
                                                   uint32_t incoming_count, uint32_t* outgoing_count,
                                                   XrApiLayerProperties* api_layer_properties) {
+    ATRACE_NAME(__FUNCTION__);
     std::vector<std::unique_ptr<ApiLayerManifestFile>> manifest_files;
     uint32_t manifest_count = 0;
     // Validate props struct before proceeding
@@ -111,6 +115,7 @@ XrResult ApiLayerInterface::GetApiLayerProperties(const std::string& openxr_comm
 XrResult ApiLayerInterface::GetInstanceExtensionProperties(
         const std::string& openxr_command, const char* layer_name,
         std::vector<XrExtensionProperties>& extension_properties) {
+    ATRACE_NAME(__FUNCTION__);
     std::vector<std::unique_ptr<ApiLayerManifestFile>> manifest_files;
 
     // If a layer name is supplied, only use the information out of that one layer
@@ -166,6 +171,7 @@ XrResult ApiLayerInterface::LoadApiLayers(
         const std::string& openxr_command, uint32_t enabled_api_layer_count,
         const char* const* enabled_api_layer_names,
         std::vector<std::unique_ptr<ApiLayerInterface>>& api_layer_interfaces) {
+    ATRACE_NAME(__FUNCTION__);
     XrResult last_error = XR_SUCCESS;
     std::unordered_set<std::string> layers_already_found;
 
