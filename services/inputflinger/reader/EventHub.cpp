@@ -2460,6 +2460,12 @@ void EventHub::openDeviceLocked(const std::string& devicePath) {
         }
     }
 
+    for (const auto& device : mOpeningDevices) {
+        if (device->path == devicePath) {
+            return; // device is being registered
+        }
+    }
+
     char buffer[80];
 
     ALOGV("Opening device: %s", devicePath.c_str());
