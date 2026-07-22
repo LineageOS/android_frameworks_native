@@ -217,6 +217,10 @@ private:
     void vibrate(RawDeviceId, const VibrationElement&) override {}
     void cancelVibrate(RawDeviceId) override {}
     std::vector<int32_t> getVibratorIds(RawDeviceId deviceId) const override;
+    std::optional<int32_t> registerHapticWaveform(RawDeviceId deviceId, int32_t hidUsage,
+                                                  uint16_t intensity) override {
+        return std::nullopt;
+    }
 
     std::optional<int32_t> getBatteryCapacity(RawDeviceId, int32_t) const override;
     std::optional<int32_t> getBatteryStatus(RawDeviceId, int32_t) const override;

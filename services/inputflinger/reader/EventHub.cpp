@@ -1835,31 +1835,89 @@ std::string EventHub::AssociatedDevice::dump() const {
                         batteryInfos.size(), lightInfos.size());
 }
 
+std::optional<int32_t> EventHub::registerHapticWaveform(RawDeviceId deviceId, int32_t hidUsage,
+                                                        uint16_t intensity) {
+    // FF_HAPTIC is a force feedback effect type introduced in Linux kernel v6.17 for
+    // haptic touchpads. This guard ensures compilation compatibility with older kernel headers.
+#if defined(FF_HAPTIC)
+    std::scoped_lock _l(mLock);
+    Device* device = getDeviceLocked(deviceId);
+    if (device == nullptr || !device->hasValidFd()) {
+        ALOGE("Failed to register FF_HAPTIC: Invalid device or fd");
+        return std::nullopt;
+    }
+
+    struct ff_effect effect = {};
+    effect.type = FF_HAPTIC;
+    effect.id = -1;
+    effect.u.haptic.hid_usage = hidUsage;
+    effect.u.haptic.intensity = intensity;
+
+    if (ioctl(device->fd, EVIOCSFF, &effect) < 0) {
+        ALOGE("Failed to register FF_HAPTIC effect via ioctl: %s", strerror(errno));
+        return std::nullopt;
+    }
+    ALOGI("Successfully registered FF_HAPTIC effect via ioctl, effectId=%d", effect.id);
+    return effect.id;
+#else
+    ALOGE("Failed to register FF_HAPTIC: Kernel headers do not support FF_HAPTIC");
+    return std::nullopt;
+#endif
+}
+
 void EventHub::vibrate(RawDeviceId deviceId, const VibrationElement& element) {
     std::scoped_lock _l(mLock);
     Device* device = getDeviceLocked(deviceId);
     if (device != nullptr && device->hasValidFd()) {
         ff_effect effect;
         memset(&effect, 0, sizeof(effect));
-        effect.type = FF_RUMBLE;
-        effect.id = device->ffEffectId;
-        // evdev FF_RUMBLE effect only supports two channels of vibration.
-        effect.u.rumble.strong_magnitude = element.getMagnitude(FF_STRONG_MAGNITUDE_CHANNEL_IDX);
-        effect.u.rumble.weak_magnitude = element.getMagnitude(FF_WEAK_MAGNITUDE_CHANNEL_IDX);
-        effect.replay.length = element.duration.count();
-        effect.replay.delay = 0;
+
+        if (element.isHapticPrimitive()) {
+            // FF_HAPTIC is a force feedback effect type introduced in Linux kernel v6.17 for
+            // haptic touchpads. This guard ensures compilation compatibility with older kernel
+            // headers.
+#if defined(FF_HAPTIC)
+            effect.type = FF_HAPTIC;
+            effect.id = element.effectId.value_or(-1);
+            if (element.primitive == VibrationElement::Primitive::PRESS) {
+                effect.u.haptic.hid_usage = VibrationElement::WAVEFORM_PRESS;
+            } else if (element.primitive == VibrationElement::Primitive::RELEASE) {
+                effect.u.haptic.hid_usage = VibrationElement::WAVEFORM_RELEASE;
+            }
+            effect.u.haptic.intensity = element.magnitude;
+#else
+            ALOGE("Failed to vibrate FF_HAPTIC: Kernel headers do not support FF_HAPTIC");
+            return;
+#endif
+        } else {
+            effect.type = FF_RUMBLE;
+            effect.id = device->ffEffectId;
+            // evdev FF_RUMBLE effect only supports two channels of vibration.
+            effect.u.rumble.strong_magnitude =
+                    element.getMagnitude(FF_STRONG_MAGNITUDE_CHANNEL_IDX);
+            effect.u.rumble.weak_magnitude = element.getMagnitude(FF_WEAK_MAGNITUDE_CHANNEL_IDX);
+            effect.replay.length = element.duration.count();
+            effect.replay.delay = 0;
+        }
+
         if (ioctl(device->fd, EVIOCSFF, &effect)) {
             ALOGW("Could not upload force feedback effect to device %s due to error %d.",
                   device->identifier.name.c_str(), errno);
             return;
         }
-        device->ffEffectId = effect.id;
+        if (!element.isHapticPrimitive()) {
+            device->ffEffectId = effect.id;
+        }
 
         struct input_event ev;
         ev.input_event_sec = 0;
         ev.input_event_usec = 0;
         ev.type = EV_FF;
-        ev.code = device->ffEffectId;
+        if (element.isHapticPrimitive()) {
+            ev.code = element.effectId.value_or(-1);
+        } else {
+            ev.code = device->ffEffectId;
+        }
         ev.value = 1;
         if (write(device->fd, &ev, sizeof(ev)) != sizeof(ev)) {
             ALOGW("Could not start force feedback effect on device %s due to error %d.",
@@ -2673,6 +2731,10 @@ void EventHub::openDeviceLocked(const std::string& devicePath) {
 
     // Check whether this device supports the vibrator.
     if (device->ffBitmask.test(FF_RUMBLE)) {
+        device->classes |= InputDeviceClass::VIBRATOR;
+    }
+    if (device->ffBitmask.test(FF_HAPTIC) &&
+        com::android::input::flags::enable_host_controlled_touchpad_haptics()) {
         device->classes |= InputDeviceClass::VIBRATOR;
     }
 
