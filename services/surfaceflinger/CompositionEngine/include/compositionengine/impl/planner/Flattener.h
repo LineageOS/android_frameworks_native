@@ -83,6 +83,8 @@ public:
 
         static const constexpr bool kDefaultEnableExcludedProtectedLayers = false;
 
+        static constexpr size_t kDefaultMaxLowPriorityDeferralAttempts = 6;
+
         // Threshold for determing whether a layer is active. A layer whose properties, including
         // the buffer, have not changed in at least this time is considered inactive and is
         // therefore a candidate for flattening.
@@ -107,6 +109,9 @@ public:
         // Toggles allowing layer caching when protected layers exist but are excluded from the
         // cache itself.
         const bool mEnableExcludedProtectedLayers;
+
+        // Maximum number of consecutive frames a low priority layer buffer update can be deferred.
+        const size_t mMaxLowPriorityDeferralAttempts = kDefaultMaxLowPriorityDeferralAttempts;
     };
 
     // Constants not yet backed by a sysprop
@@ -193,24 +198,23 @@ private:
                 const bool requiresHolePunch =
                         mHolePunchCandidate && mHolePunchCandidate->requiresHolePunch();
 
-                const bool isOopr = mStart->getLayerCount() == 1 &&
-                        mStart->getFirstLayer().getState()->getRenderCommandBufferFrameId() > 0;
+                auto isOopr = [](auto set) {
+                    return set->getLayerCount() == 1 &&
+                            set->getFirstLayer().getState()->getRenderCommandBufferFrameId() > 0;
+                };
 
-                if (!requiresHolePunch && mBlurringLayer == nullptr && !isOopr) {
-                    // If we don't require a hole punch, blur or oopr, then
-                    // treat solid color layers at the front to be "cheap", so remove them
+                if (!requiresHolePunch && mBlurringLayer == nullptr) {
+                    // Treat solid color layers at the front as "cheap" and remove them
                     // from the candidate cached set.
                     while (mNumSets > 1 && mStart->getLayerCount() == 1 &&
-                           mStart->getFirstLayer().getBuffer() == nullptr &&
-                           mStart->getFirstLayer().getState()->getRenderCommandBufferFrameId() ==
-                                   0) {
+                           mStart->getFirstLayer().getBuffer() == nullptr && !isOopr(mStart)) {
                         mStart++;
                         mNumSets--;
                     }
 
-                    // Only allow for single cached sets if a hole punch, blur or oopr is required.
-                    // None of these are true if we're here.
-                    if (mNumSets <= 1) {
+                    // Only allow single cached sets if a hole punch, blur, oopr is required, or the
+                    // set is stale.
+                    if (mNumSets <= 1 && !isOopr(mStart) && !mStart->isStale()) {
                         return std::nullopt;
                     }
                 }
