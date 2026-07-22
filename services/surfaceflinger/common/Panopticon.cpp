@@ -36,9 +36,13 @@ thread_local ftl::SmallMap<std::string, std::shared_ptr<Panopticon>, 10> sPanopt
 // Stack of Panopticons to exclusively trace.
 // When this is empty, then all panopticons are traced.
 thread_local ftl::SmallVector<std::shared_ptr<Panopticon>, 10> sExclusiveStack;
+thread_local uint32_t sSuppressionCounter = 0;
 
 template <std::invocable<Summary&> F>
 void report(F reporter) {
+    if (sSuppressionCounter > 0) {
+        return;
+    }
     if (!sExclusiveStack.empty()) {
         const auto& panopticon = sExclusiveStack.back();
         reporter(panopticon->editSummary());
@@ -217,6 +221,23 @@ void ExclusiveToken::cleanup() {
     }
 }
 
+SuppressionToken::SuppressionToken() {
+    sSuppressionCounter++;
+    mNeedsCleanup = true;
+}
+
+void SuppressionToken::cleanup() {
+    if (mNeedsCleanup) {
+        LOG_ALWAYS_FATAL_IF(sSuppressionCounter == 0, "sSuppressionCounter underflow");
+        sSuppressionCounter--;
+        mNeedsCleanup = false;
+    }
+}
+
+SuppressionToken suppress() {
+    return SuppressionToken();
+}
+
 void make(std::string id, Source source, int64_t vsyncId) {
     SFTRACE_CALL();
     if (auto panopticon = sPanopticons.get(id.c_str()); panopticon) {
@@ -229,6 +250,9 @@ void make(std::string id, Source source, int64_t vsyncId) {
 }
 
 std::shared_ptr<PanopticonRegistration> share() {
+    if (sSuppressionCounter > 0) {
+        return std::make_shared<PanopticonRegistration>("", nullptr);
+    }
     std::string view = "";
 
     if (!sExclusiveStack.empty()) {
@@ -247,6 +271,9 @@ std::shared_ptr<PanopticonRegistration> share() {
 }
 
 std::shared_ptr<PanopticonRegistration> share(const std::string& id) {
+    if (sSuppressionCounter > 0) {
+        return std::make_shared<PanopticonRegistration>("", nullptr);
+    }
     if (auto panopticon = sPanopticons.get(id.c_str()); panopticon) {
         return std::make_shared<PanopticonRegistration>(id, *panopticon);
     }
@@ -255,6 +282,9 @@ std::shared_ptr<PanopticonRegistration> share(const std::string& id) {
 
 PanopticonRegistrations share(Ids ids) {
     PanopticonRegistrations registrations;
+    if (sSuppressionCounter > 0) {
+        return registrations;
+    }
     for (const auto& id : ids) {
         if (auto panopticon = sPanopticons.get(id.c_str()); panopticon) {
             registrations.emplace_back(std::make_shared<PanopticonRegistration>(id, *panopticon));
@@ -282,6 +312,9 @@ ExclusiveToken exclusive(std::string id) {
 
 SliceTokens slice(SliceType sliceType) {
     SliceTokens tokens;
+    if (sSuppressionCounter > 0) {
+        return tokens;
+    }
     if (!sExclusiveStack.empty()) {
         const auto& panopticon = sExclusiveStack.back();
         tokens.push_back(panopticon->makeSlice(sliceType));

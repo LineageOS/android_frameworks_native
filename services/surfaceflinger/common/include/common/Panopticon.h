@@ -236,6 +236,26 @@ private:
     void cleanup();
 };
 
+class SuppressionToken {
+public:
+    SuppressionToken();
+    ~SuppressionToken() { cleanup(); }
+
+    // ban copies
+    SuppressionToken(const SuppressionToken&) = delete;
+    SuppressionToken& operator=(const SuppressionToken&) = delete;
+    SuppressionToken(SuppressionToken&& other) {
+        mNeedsCleanup = other.mNeedsCleanup;
+        other.mNeedsCleanup = false;
+    }
+    SuppressionToken& operator=(SuppressionToken&& other) = delete;
+
+private:
+    bool mNeedsCleanup = false;
+
+    void cleanup();
+};
+
 // Bunch o' typedefs for common containers that are "reasonably" sized
 using PanopticonRegistrations = ftl::SmallVector<std::shared_ptr<PanopticonRegistration>, 10>;
 using SliceTokens = ftl::SmallVector<SliceToken, 10>;
@@ -255,6 +275,8 @@ PanopticonRegistrations share(Ids ids);
 
 // Registers this id for *exclusive* tracing. must have first called registrate.
 [[nodiscard]] ExclusiveToken exclusive(std::string id);
+
+[[nodiscard]] SuppressionToken suppress();
 
 // Creates a trace slice. Similar to SFTRACE_CALL OR SFTRACE_NAME
 [[nodiscard]] SliceTokens slice(SliceType sliceType);
