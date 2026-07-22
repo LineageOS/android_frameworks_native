@@ -3547,6 +3547,7 @@ std::future<void> SurfaceFlinger::offloadGpuCompositedDisplays(
                 for (const auto& registration : registrations) {
                     registration->start();
                 }
+                // CompositionEngine::present terminates the Panopticons started above.
                 mOffloadedCompositionEngine->present(offloadedRefreshArgs);
                 promise->set_value();
             }});

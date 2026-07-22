@@ -1209,7 +1209,7 @@ void Output::prepareFrame() {
 ftl::Future<std::monostate> Output::presentFrameAndReleaseLayersAsync(bool flushEvenWhenDisabled) {
     return ftl::Future<bool>(mHwComposerAsyncWorker->send([this, flushEvenWhenDisabled,
                                                            registration = panopticon::share()]() {
-               registration->start();
+               const auto& exclusiveToken = registration->exclusive();
                presentFrameAndReleaseLayers(flushEvenWhenDisabled);
                return true;
            }))
@@ -1219,7 +1219,7 @@ ftl::Future<std::monostate> Output::presentFrameAndReleaseLayersAsync(bool flush
 std::future<bool> Output::chooseCompositionStrategyAsync(
         std::optional<android::HWComposer::DeviceRequestedChanges>* changes) {
     return mHwComposerAsyncWorker->send([&, changes, registration = panopticon::share()]() {
-        registration->start();
+        const auto& exclusiveToken = registration->exclusive();
         return chooseCompositionStrategy(changes);
     });
 }
