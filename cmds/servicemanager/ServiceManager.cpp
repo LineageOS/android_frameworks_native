@@ -260,6 +260,10 @@ static std::vector<std::string> getVintfUpdatableNames(const std::string& apexNa
 }
 
 static std::optional<std::string> getVintfAccessorName(const std::string& name) {
+    AidlName aname;
+    // validate the format of the name before calling into libvintf to improve
+    // performance for common cases that we know aren't in the VINTF manifest
+    if (!AidlName::fill(name, &aname, true)) return std::nullopt;
     return vintf::VintfObject::GetAidlAccessorName(name);
 }
 
