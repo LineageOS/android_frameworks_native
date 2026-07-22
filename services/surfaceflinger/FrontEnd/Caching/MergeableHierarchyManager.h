@@ -98,6 +98,7 @@ private:
     struct UpdatePayload {
         nsecs_t lastUpdateTimeIncludingChilderen;
         bool containsMergedHierarchy;
+        bool containsCursor;
     };
     UpdatePayload update(const LayerHierarchy* hierarchy,
                          std::vector<HierarchyEntry>& topHierarchies,
