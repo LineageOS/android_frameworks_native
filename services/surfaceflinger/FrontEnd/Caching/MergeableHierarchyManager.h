@@ -99,6 +99,7 @@ private:
         nsecs_t lastUpdateTimeIncludingChilderen;
         bool containsMergedHierarchy;
         bool containsCursor;
+        bool containsProtected;
     };
     UpdatePayload update(const LayerHierarchy* hierarchy,
                          std::vector<HierarchyEntry>& topHierarchies,
