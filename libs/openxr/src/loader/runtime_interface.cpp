@@ -8,7 +8,11 @@
 // Initial Author: Mark Young <marky@lunarg.com>
 //
 
+#define ATRACE_TAG ATRACE_TAG_GRAPHICS
+#include <utils/Trace.h>
+
 #include "runtime_interface.hpp"
+
 #include "xr_environment.h"
 
 #define LOG_TAG "OpenXR-Loader"
@@ -33,6 +37,7 @@ XrResult RuntimeInterface::TryLoadingSingleRuntime(
         const std::string& openxr_command, const XrNegotiateLoaderInfo* loader_info_override,
         const android::XrRuntimeEnvironment& runtime_environment,
         XrNegotiateRuntimeRequest* runtime_request) {
+    ATRACE_NAME(__FUNCTION__);
     LoaderPlatformLibraryHandle runtime_library =
             LoaderPlatformLibraryOpen(runtime_environment.runtime_soname,
                                       runtime_environment.library_namespace);
@@ -220,6 +225,7 @@ XrResult RuntimeInterface::TryLoadingSingleRuntime(
 XrResult RuntimeInterface::LoadRuntime(const std::string& openxr_command,
                                        const XrNegotiateLoaderInfo* loader_info,
                                        XrNegotiateRuntimeRequest* runtime_request) {
+    ATRACE_NAME(__FUNCTION__);
     // If something's already loaded, we're done here.
     if (GetInstance() != nullptr) {
         return XR_SUCCESS;
@@ -247,6 +253,7 @@ XrResult RuntimeInterface::LoadRuntime(const std::string& openxr_command,
 }
 
 void RuntimeInterface::UnloadRuntime(const std::string& openxr_command) {
+    ATRACE_NAME(__FUNCTION__);
     if (GetInstance()) {
         LoaderLogger::
                 LogInfoMessage(openxr_command,
@@ -257,6 +264,7 @@ void RuntimeInterface::UnloadRuntime(const std::string& openxr_command) {
 
 XrResult RuntimeInterface::GetInstanceProcAddr(XrInstance instance, const char* name,
                                                PFN_xrVoidFunction* function) {
+    ATRACE_NAME(__FUNCTION__);
     return GetInstance()->_get_instance_proc_addr(instance, name, function);
 }
 
@@ -299,6 +307,7 @@ RuntimeInterface::~RuntimeInterface() {
 
 void RuntimeInterface::GetInstanceExtensionProperties(
         std::vector<XrExtensionProperties>& extension_properties) {
+    ATRACE_NAME(__FUNCTION__);
     std::vector<XrExtensionProperties> runtime_extension_properties;
     PFN_xrEnumerateInstanceExtensionProperties rt_xrEnumerateInstanceExtensionProperties;
     _get_instance_proc_addr(XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties",
@@ -339,6 +348,7 @@ void RuntimeInterface::GetInstanceExtensionProperties(
 }
 
 XrResult RuntimeInterface::CreateInstance(const XrInstanceCreateInfo* info, XrInstance* instance) {
+    ATRACE_NAME(__FUNCTION__);
     XrResult res = XR_SUCCESS;
     bool create_succeeded = false;
     PFN_xrCreateInstance rt_xrCreateInstance;
@@ -369,6 +379,7 @@ XrResult RuntimeInterface::CreateInstance(const XrInstanceCreateInfo* info, XrIn
 }
 
 XrResult RuntimeInterface::DestroyInstance(XrInstance instance) {
+    ATRACE_NAME(__FUNCTION__);
     if (XR_NULL_HANDLE != instance) {
         // Destroy the dispatch table for this instance first
         {
