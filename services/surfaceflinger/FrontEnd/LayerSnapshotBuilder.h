@@ -82,6 +82,7 @@ public:
         OoprServer* ooprServer = nullptr;
         uint32_t exclusionMask = 0;
         ShaderRegistry* shaderRegistry = nullptr;
+        bool isProtoVmTracingActive = false;
     };
     LayerSnapshotBuilder();
 
@@ -127,8 +128,9 @@ public:
     uint32_t getPrimaryDisplayRotationFlags(
             const ui::DisplayMap<ui::LayerStack, frontend::DisplayInfo>& displays) const;
 
-    void writeSnapshotsToPatch(com::android::internal::pbzero::LayersPatchProto* msg);
-    void clearDirtyMasks();
+    void writeSnapshotsToPatch(com::android::internal::pbzero::LayersPatchProto* msg,
+                               const LayerLifecycleManager& manager, uint32_t traceFlags = 0);
+    void clearTracingState();
     bool hasDirtySnapshots() const;
 
 private:
@@ -183,6 +185,7 @@ private:
             mNeedsTouchableRegionCrop;
     std::vector<std::unique_ptr<LayerSnapshot>> mSnapshots;
     std::vector<std::unique_ptr<LayerSnapshot>> mMergedSnapshots;
+    std::vector<uint32_t> mDestroyedSnapshotIds;
     bool mResortSnapshots = false;
     int mNumInterestingSnapshots = 0;
     bool mHasMirrorRequests = false;

@@ -238,6 +238,51 @@ public:
 
     void setCrop(uint32_t id, const Rect& crop) { setCrop(id, crop.toFloatRect()); }
 
+    void setTransparentRegion(uint32_t id, const Region& region) {
+        ResolvedComposerState state;
+        state.layerId = id;
+        state.state.what = layer_state_t::eTransparentRegionChanged;
+        state.state.updateTransparentRegion(region);
+
+        QueuedTransactionState transaction;
+        transaction.states.push_back(std::move(state));
+
+        std::vector<QueuedTransactionState> transactions;
+        transactions.push_back(std::move(transaction));
+
+        mLifecycleManager.applyTransactions(transactions);
+    }
+
+    void setDestinationFrame(uint32_t id, const Rect& destinationFrame) {
+        ResolvedComposerState state;
+        state.layerId = id;
+        state.state.what = layer_state_t::eDestinationFrameChanged;
+        state.state.destinationFrame = destinationFrame;
+
+        QueuedTransactionState transaction;
+        transaction.states.push_back(std::move(state));
+
+        std::vector<QueuedTransactionState> transactions;
+        transactions.push_back(std::move(transaction));
+
+        mLifecycleManager.applyTransactions(transactions);
+    }
+
+    void setCornerRadii(uint32_t id, const gui::CornerRadii& radii) {
+        ResolvedComposerState state;
+        state.layerId = id;
+        state.state.what = layer_state_t::eCornerRadiusChanged;
+        state.state.cornerRadii = radii;
+
+        QueuedTransactionState transaction;
+        transaction.states.push_back(std::move(state));
+
+        std::vector<QueuedTransactionState> transactions;
+        transactions.push_back(std::move(transaction));
+
+        mLifecycleManager.applyTransactions(transactions);
+    }
+
     void setFlags(uint32_t id, uint32_t mask, uint32_t flags) {
         std::vector<QueuedTransactionState> transactions;
         transactions.emplace_back();

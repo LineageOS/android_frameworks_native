@@ -212,7 +212,6 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     char classifyCompositionForDebug(
             const compositionengine::LayerFE::HwcLayerDebugState& hwcState) const;
     bool hasPreviousBuffer = false;
-    void writeToPatch(com::android::internal::pbzero::LayersPatchProto* root);
 };
 
 } // namespace android::surfaceflinger::frontend

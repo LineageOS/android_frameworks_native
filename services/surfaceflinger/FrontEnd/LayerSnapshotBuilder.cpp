@@ -18,6 +18,7 @@
 #include "FrontEnd/LayerCreationArgs.h"
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 #include "FrontEnd/LayerSnapshot.h"
+#include "Tracking/ProtozeroWriters.h"
 #include "ui/Transform.h"
 
 #include <numeric>
@@ -806,6 +807,11 @@ void LayerSnapshotBuilder::updateSnapshots(const Args& args) {
         if (!destroySnapshot) {
             it++;
             continue;
+        }
+
+        if (args.isProtoVmTracingActive) {
+            mDestroyedSnapshotIds.push_back(it->get()->uniqueSequence);
+            mHasDirtySnapshots = true;
         }
 
         mPathToSnapshot.erase(traversalPath);
@@ -1959,16 +1965,26 @@ bool LayerSnapshotBuilder::updateMirrorLayerCrops(const Args& args) {
 }
 
 void LayerSnapshotBuilder::writeSnapshotsToPatch(
-        com::android::internal::pbzero::LayersPatchProto* msg) {
+        com::android::internal::pbzero::LayersPatchProto* msg, const LayerLifecycleManager& manager,
+        uint32_t traceFlags) {
     for (auto& snapshot : mSnapshots) {
         if (snapshot->dirtyMask.any()) {
-            snapshot->writeToPatch(msg);
+            const RequestedLayerState* requested = manager.getLayerFromId(snapshot->path.id);
+            if (requested != nullptr) {
+                writeSnapshotToPatch(msg, *snapshot, *requested, traceFlags);
+            }
             snapshot->dirtyMask.reset();
         }
     }
+
+    for (uint32_t destroyedId : mDestroyedSnapshotIds) {
+        msg->add_deleted_layer_ids(static_cast<int32_t>(destroyedId));
+    }
+    mDestroyedSnapshotIds.clear();
 }
 
-void LayerSnapshotBuilder::clearDirtyMasks() {
+void LayerSnapshotBuilder::clearTracingState() {
+    mDestroyedSnapshotIds.clear();
     for (auto& snapshot : mSnapshots) {
         snapshot->dirtyMask.reset();
     }

@@ -1151,7 +1151,7 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
                                 kMainThreadContext) {
                             auto patch = takeInitialLayersPatchProto(traceFlags, TimePoint::now(),
                                                                      mLastCommittedVsyncId, true);
-                            mLayerSnapshotBuilder.clearDirtyMasks();
+                            mLayerSnapshotBuilder.clearTracingState();
                             onLayersPatch(std::move(patch));
                         }));
             });
@@ -3041,7 +3041,8 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
                          ? &mMergeableHierarchyManager
                          : nullptr,
                  .ooprServer = mOoprServer.get(),
-                 .shaderRegistry = mShaderRegistry.get()};
+                 .shaderRegistry = mShaderRegistry.get(),
+                 .isProtoVmTracingActive = mLayerTracing.isProtoVmTracingActive()};
 
     if (FlagManager::getInstance().frontend_caching_v0()) {
         {
@@ -3148,15 +3149,6 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
         }
     });
 
-    for (auto& destroyedLayer : mLayerLifecycleManager.getDestroyedLayers()) {
-        mLegacyLayers.erase(destroyedLayer->id);
-    }
-
-    {
-        SFTRACE_NAME("LayerLifecycleManager:commitChanges");
-        mLayerLifecycleManager.commitChanges();
-    }
-
     if (mLayerTracing.isProtoVmTracingActive() && mLayerSnapshotBuilder.hasDirtySnapshots()) {
         SFTRACE_NAME("LayersPatchSerialization");
         protozero::HeapBuffered<com::android::internal::pbzero::LayersPatchProto> patchMsg;
@@ -3164,12 +3156,23 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
         patchMsg->set_elapsed_realtime_nanos(frameTimeNs);
         patchMsg->set_where(mVisibleRegionsDirty ? "visibleRegionsDirty" : "bufferLatched");
 
-        mLayerSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get());
+        mLayerSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get(), mLayerLifecycleManager,
+                                                    mLayerTracing.getProtoVmTracingFlags());
         const auto serializedData = patchMsg.SerializeAsArray();
         if (!serializedData.empty()) {
             mLayerTracing.writePatchBytesToPerfetto(serializedData.data(), serializedData.size(),
                                                     frameTimeNs);
         }
+    }
+
+    for (const std::unique_ptr<frontend::RequestedLayerState>& destroyedLayer :
+         mLayerLifecycleManager.getDestroyedLayers()) {
+        mLegacyLayers.erase(destroyedLayer->id);
+    }
+
+    {
+        SFTRACE_NAME("LayerLifecycleManager:commitChanges");
+        mLayerLifecycleManager.commitChanges();
     }
 
     // enter boot animation on first buffer latch
@@ -10181,7 +10184,8 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
                             .skipRoundCornersWhenProtected =
                                     !getRenderEngine().supportsProtectedContent(),
                             .ooprServer = mOoprServer.get(),
-                            .shaderRegistry = mShaderRegistry.get()};
+                            .shaderRegistry = mShaderRegistry.get(),
+                            .isProtoVmTracingActive = mLayerTracing.isProtoVmTracingActive()};
 
         frontend::LayerSnapshotBuilder::Args builderArgs = defaultArgs;
         builderArgs.excludeLayerIds = args.excludeLayerIds;
