@@ -772,6 +772,15 @@ std::list<NotifyArgs> InputDevice::cancelVibrate(int32_t token) {
     return out;
 }
 
+bool InputDevice::registerHapticWaveform(VibrationElement::Primitive primitive,
+                                         uint16_t intensity) {
+    bool result = false;
+    for_each_mapper([&result, primitive, intensity](InputMapper& mapper) {
+        result |= mapper.registerHapticWaveform(primitive, intensity);
+    });
+    return result;
+}
+
 bool InputDevice::isVibrating() {
     bool vibrating = false;
     for_each_mapper([&vibrating](InputMapper& mapper) { vibrating |= mapper.isVibrating(); });

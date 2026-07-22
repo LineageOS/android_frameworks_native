@@ -112,7 +112,8 @@ protected:
     void SetUp() override { mVsyncPeriod = VSYNC_PERIOD; }
 
     // IEventThreadCallback overrides
-    bool throttleVsync(TimePoint, uid_t) override;
+    bool throttleVsync(TimePoint, uid_t,
+                       const std::shared_ptr<scheduler::VsyncSchedule>& = nullptr) override;
     Period getVsyncPeriod(uid_t) override;
     void resync(ResyncCaller) override;
     void onExpectedPresentTimePosted(TimePoint) override;
@@ -212,7 +213,8 @@ EventThreadTest::~EventThreadTest() {
     EXPECT_TRUE(mVSyncCallbackUnregisterRecorder.waitForCall().has_value());
 }
 
-bool EventThreadTest::throttleVsync(android::TimePoint expectedVsyncTimestamp, uid_t uid) {
+bool EventThreadTest::throttleVsync(android::TimePoint expectedVsyncTimestamp, uid_t uid,
+                                    const std::shared_ptr<scheduler::VsyncSchedule>&) {
     mThrottleVsyncCallRecorder.recordCall(expectedVsyncTimestamp.ns(), uid);
     return (uid == mThrottledConnectionUid);
 }

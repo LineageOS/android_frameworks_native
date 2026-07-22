@@ -152,8 +152,8 @@ public:
     };
 
     void registerDisplay(DisplayIdVariant, std::optional<ui::DisplayConnectionType>,
-                         RefreshRateSelectorPtr) REQUIRES(kMainThreadContext)
-            EXCLUDES(mDisplayLock);
+                         RefreshRateSelectorPtr, Fps virtualDisplayRequestedRefreshRate)
+            REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
     void unregisterDisplay(DisplayIdVariant) REQUIRES(kMainThreadContext)
             EXCLUDES(mDisplayLock, mPolicyLock);
 
@@ -343,7 +343,8 @@ public:
 
     // Returns true if a given vsync timestamp is considered valid vsync
     // for a given uid
-    bool isVsyncValid(TimePoint expectedVsyncTime, uid_t uid) const;
+    bool isVsyncValid(TimePoint expectedVsyncTime, uid_t uid,
+                      const std::shared_ptr<VsyncSchedule>& = nullptr) const;
 
     bool isVsyncInPhase(TimePoint expectedVsyncTime, Fps frameRate) const;
 
@@ -482,7 +483,8 @@ private:
             EXCLUDES(mDisplayLock, mPolicyLock);
 
     void registerDisplayInternal(DisplayIdVariant, std::optional<ui::DisplayConnectionType>,
-                                 RefreshRateSelectorPtr, VsyncSchedulePtr)
+                                 RefreshRateSelectorPtr, VsyncSchedulePtr,
+                                 Fps virtualDisplayRequestedRefreshRate)
             REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
 
     struct Policy;
@@ -539,7 +541,7 @@ private:
     void emitPacesetterModeChangeIfNeeded() REQUIRES(mPolicyLock) EXCLUDES(mDisplayLock);
 
     // IEventThreadCallback overrides
-    bool throttleVsync(TimePoint, uid_t) override;
+    bool throttleVsync(TimePoint, uid_t, const std::shared_ptr<VsyncSchedule>& = nullptr) override;
     // Get frame interval
     Period getVsyncPeriod(uid_t) override EXCLUDES(mDisplayLock);
     void onExpectedPresentTimePosted(TimePoint expectedPresentTime) override EXCLUDES(mDisplayLock);
@@ -611,12 +613,16 @@ private:
     struct Display {
         Display(DisplayIdVariant displayId, std::optional<ui::DisplayConnectionType> connectionType,
                 RefreshRateSelectorPtr selectorPtr, VsyncSchedulePtr schedulePtr,
-                FeatureFlags features)
+                FeatureFlags features, Fps virtualDisplayRequestedRefreshRate)
               : displayId(displayId),
                 connectionType(connectionType),
                 selectorPtr(std::move(selectorPtr)),
                 schedulePtr(std::move(schedulePtr)),
-                targeterPtr(std::make_unique<FrameTargeter>(displayId, features)) {}
+                targeterPtr(std::make_unique<FrameTargeter>(displayId, features)),
+                // Physical displays start OFF until setPowerMode(ON) is received.
+                // Virtual displays are created ON by default in SurfaceFlinger.
+                powerMode(isVirtualDisplayId(displayId) ? hal::PowerMode::ON : hal::PowerMode::OFF),
+                virtualDisplayRequestedRefreshRate(virtualDisplayRequestedRefreshRate) {}
 
         const DisplayIdVariant displayId;
         // Virtual displays have std::nullopt for connectionType.
@@ -627,8 +633,9 @@ private:
         VsyncSchedulePtr schedulePtr;
         FrameTargeterPtr targeterPtr;
 
-        hal::PowerMode powerMode = hal::PowerMode::OFF;
+        hal::PowerMode powerMode;
         bool isModeChangePending = false;
+        const Fps virtualDisplayRequestedRefreshRate;
     };
 
     using DisplayRef = std::reference_wrapper<Display>;

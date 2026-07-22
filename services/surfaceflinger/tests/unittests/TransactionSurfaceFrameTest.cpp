@@ -364,7 +364,7 @@ public:
         auto acquireFence2 = fenceFactory.createFenceTimeForTest(fence2);
         auto dropStartTime1 = systemTime();
         bufferData.acquireFence = fence2;
-        bufferData.frameNumber = 1;
+        bufferData.frameNumber = 2;
         bufferData.flags |= BufferData::BufferDataChange::fenceChanged;
         bufferData.flags |= BufferData::BufferDataChange::frameNumberChanged;
         std::shared_ptr<renderengine::ExternalTexture> externalTexture2 = std::make_shared<
@@ -387,7 +387,7 @@ public:
         auto acquireFence3 = fenceFactory.createFenceTimeForTest(fence3);
         auto dropStartTime2 = systemTime();
         bufferData.acquireFence = fence3;
-        bufferData.frameNumber = 1;
+        bufferData.frameNumber = 3;
         bufferData.flags |= BufferData::BufferDataChange::fenceChanged;
         bufferData.flags |= BufferData::BufferDataChange::frameNumberChanged;
         std::shared_ptr<renderengine::ExternalTexture> externalTexture3 = std::make_shared<
@@ -437,7 +437,7 @@ public:
             sp<Fence> fence(sp<Fence>::make());
             BufferData bufferData;
             bufferData.acquireFence = fence;
-            bufferData.frameNumber = 1;
+            bufferData.frameNumber = static_cast<uint64_t>(i);
             bufferData.flags |= BufferData::BufferDataChange::fenceChanged;
             bufferData.flags |= BufferData::BufferDataChange::frameNumberChanged;
             std::shared_ptr<renderengine::ExternalTexture> externalTexture = std::make_shared<

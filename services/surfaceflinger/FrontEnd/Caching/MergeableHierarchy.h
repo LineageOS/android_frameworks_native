@@ -18,9 +18,15 @@
 
 #include <utils/Timers.h>
 #include <memory>
+#include <unordered_map>
 #include <vector>
+#include "FrontEnd/Caching/TexturePool.h"
 #include "FrontEnd/LayerSnapshotBuilder.h"
 #include "compositionengine/CompositionEngine.h"
+
+namespace android {
+class Layer;
+}
 
 namespace android::surfaceflinger::frontend {
 
@@ -52,9 +58,12 @@ public:
 
     uint32_t getId() const { return mRoot.layerId; }
 
+    ui::LayerStack getLayerStack() const;
+
     void constructSnapshot(LayerSnapshotBuilder& builder, const LayerSnapshotBuilder::Args& args,
                            compositionengine::CompositionEngine& compositionEngine,
-                           std::unordered_map<uint32_t, sp<Layer>>& legacyLayers);
+                           std::unordered_map<uint32_t, sp<Layer>>& legacyLayers,
+                           TexturePool& texturePool);
 
     std::unique_ptr<LayerSnapshot> getSnapshotCopy() const {
         if (!mSnapshot) {
@@ -62,7 +71,7 @@ public:
         }
 
         return std::make_unique<LayerSnapshot>(*mSnapshot);
-    };
+    }
 
     void dump(std::ostream& out) const;
 
@@ -71,6 +80,7 @@ public:
 private:
     HierarchyState mRoot;
     std::unique_ptr<LayerSnapshot> mSnapshot = nullptr;
+    std::shared_ptr<TexturePool::AutoTexture> mTexture = nullptr;
 };
 
 } // namespace caching

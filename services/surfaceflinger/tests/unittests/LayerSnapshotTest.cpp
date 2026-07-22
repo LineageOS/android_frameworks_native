@@ -2985,7 +2985,7 @@ TEST_F(LayerSnapshotTest, ProtoVM_InitialCreationMarksAllDirty) {
     EXPECT_TRUE(getSnapshot(999)->dirtyMask.test(static_cast<size_t>(TrackedField::kName)));
     EXPECT_TRUE(getSnapshot(999)->dirtyMask.test(static_cast<size_t>(TrackedField::kOwnerUid)));
 
-    mSnapshotBuilder.clearDirtyMasks();
+    mSnapshotBuilder.clearTracingState();
     update(mSnapshotBuilder);
     mLifecycleManager.commitChanges();
     EXPECT_FALSE(mSnapshotBuilder.hasDirtySnapshots());
@@ -3017,7 +3017,7 @@ TEST_F(LayerSnapshotTest, ProtoVM_SelectiveFieldChangesMarkDirty) {
     setAlpha(/*id=*/1, /*alpha=*/0.5f);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
 
-    mSnapshotBuilder.clearDirtyMasks();
+    mSnapshotBuilder.clearTracingState();
 
     setFlags(/*id=*/1, layer_state_t::eLayerOpaque, layer_state_t::eLayerOpaque);
     setDataspace(/*id=*/1, ui::Dataspace::DISPLAY_P3);
@@ -3060,6 +3060,54 @@ TEST_F(LayerSnapshotTest, overrideFocusGroup) {
     EXPECT_EQ(getSnapshot(11)->inputInfo.focusGroup, 43);
     EXPECT_EQ(getSnapshot(111)->inputInfo.focusGroup, 43);
     EXPECT_EQ(getSnapshot(12)->inputInfo.focusGroup, 42);
+}
+
+TEST_F(LayerSnapshotTest, ProtoVM_RequestedFieldsMarkDirty) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+    mSnapshotBuilder.clearTracingState();
+
+    // Trigger changes in requested fields
+    setZ(/*id=*/1, 10);
+    setCrop(/*id=*/1, Rect(0, 0, 100, 200));
+    setFlags(/*id=*/1, layer_state_t::eLayerSecure, layer_state_t::eLayerSecure);
+    setColor(/*id=*/1, half3(0.5_hf, 0.5_hf, 0.5_hf));
+    setPosition(/*id=*/1, 10, 20);
+    setBuffer(/*id=*/1,
+              std::make_shared<renderengine::mock::FakeExternalTexture>(/*width=*/1U, /*height=*/1U,
+                                                                        /*bufferId=*/1ULL,
+                                                                        HAL_PIXEL_FORMAT_RGBA_8888,
+                                                                        /*usage=*/0ULL));
+    setTransparentRegion(/*id=*/1, Region(Rect(0, 0, 10, 10)));
+    setMatrix(/*id=*/1, 1.0f, 0.0f, 0.0f, 1.0f);
+    setDestinationFrame(/*id=*/1, Rect(0, 0, 50, 50));
+    setCornerRadii(/*id=*/1, gui::CornerRadii{1.0f, 1.0f, 1.0f, 1.0f});
+    setGameMode(/*id=*/1, gui::GameMode::Unsupported);
+    reparentRelativeLayer(/*id=*/1, /*relativeParentId=*/2);
+    setSystemContentPriority(/*id=*/1, 5);
+
+    // Reparenting layer 1 to be relative to 2 moves layer 1 and its subtree
+    // (1, 11, 111, 12, 121, 122, 1221, 13) to be after layer 2 in Z-order.
+    // Original Z-order: {1, 11, 111, 12, 121, 122, 1221, 13, 2}
+    UPDATE_AND_VERIFY(mSnapshotBuilder, {2, 1, 11, 111, 12, 121, 122, 1221, 13});
+
+    const auto* snapshot = getSnapshot(/*id=*/1);
+    ASSERT_NE(nullptr, snapshot);
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kZ)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kCrop)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kFlags)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kRequestedColor)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kRequestedPosition)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kBuffer)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kTransparentRegion)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kRequestedTransform)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kDestinationFrame)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kRequestedCornerRadii)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kMetadata)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kIsRelativeOf)));
+    EXPECT_TRUE(
+            snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kSystemContentPriority)));
 }
 
 } // namespace android::surfaceflinger::frontend

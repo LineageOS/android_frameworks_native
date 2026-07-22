@@ -39,14 +39,12 @@ struct Visitor : V... {
 
 } // namespace
 
-std::shared_ptr<input_trace::InputTracingBackendInterface> createInputTracingBackendIfEnabled(
-        JavaVM* vm) {
+std::shared_ptr<InputTracingBackendInterface> createInputTracingBackendIfEnabled(JavaVM* vm) {
     static const bool isDebuggable = base::GetBoolProperty("ro.debuggable", false);
     if (!isDebuggable) {
         return nullptr;
     }
-    return std::make_shared<input_trace::impl::ThreadedBackend<
-            input_trace::impl::PerfettoBackend>>(input_trace::impl::PerfettoBackend(), vm);
+    return std::make_shared<ThreadedBackend<PerfettoBackend>>(PerfettoBackend(), vm);
 }
 
 // --- ThreadedBackend ---

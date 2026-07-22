@@ -331,10 +331,6 @@ public:
      */
     void releaseChannel();
 
-    // Not override since this class is not derrived from Parcelable.
-    status_t readFromParcel(const android::Parcel* parcel);
-    status_t writeToParcel(android::Parcel* parcel) const;
-
     bool operator==(const WindowInfoHandle& rhs) const { return mInfo == rhs.mInfo; }
     bool operator!=(const WindowInfoHandle&) const = default;
 

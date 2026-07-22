@@ -1896,6 +1896,15 @@ FpsRange RefreshRateSelector::getFrameRateCategoryRange(FrameRateCategory catego
     }
 }
 
+Fps RefreshRateSelector::getDivisorAlignedRate(Fps pacesetterRate, Fps requestedRate) {
+    if (!requestedRate.isValid() || requestedRate.getValue() <= 0.f) {
+        return pacesetterRate;
+    }
+    const float ratio = pacesetterRate.getValue() / requestedRate.getValue();
+    const int divisor = std::max(1, static_cast<int>(std::ceil(ratio - 1e-4f)));
+    return Fps::fromValue(pacesetterRate.getValue() / divisor);
+}
+
 } // namespace android::scheduler
 
 // TODO(b/129481165): remove the #pragma below and fix conversion issues

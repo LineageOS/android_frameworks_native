@@ -735,6 +735,47 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
     if (renderCommandBufferFrameId) {
         forceClientComposition = true;
     }
+
+    // Mark changed requested fields for tracking
+    if (forceUpdate || requested.what & layer_state_t::eLayerChanged) {
+        mark(TrackedField::kZ);
+    }
+    if (forceUpdate || requested.what & layer_state_t::ePositionChanged) {
+        mark(TrackedField::kRequestedPosition);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eMatrixChanged) {
+        mark(TrackedField::kRequestedTransform);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eDestinationFrameChanged) {
+        mark(TrackedField::kDestinationFrame);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eColorChanged) {
+        mark(TrackedField::kRequestedColor);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eCornerRadiusChanged) {
+        mark(TrackedField::kRequestedCornerRadii);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eFlagsChanged) {
+        mark(TrackedField::kFlags);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eCropChanged) {
+        mark(TrackedField::kCrop);
+    }
+    if (forceUpdate || requested.changes.test(RequestedLayerState::Changes::Metadata)) {
+        mark(TrackedField::kMetadata);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eRelativeLayerChanged) {
+        mark(TrackedField::kIsRelativeOf);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eBufferChanged) {
+        mark(TrackedField::kBuffer);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eTransparentRegionChanged) {
+        mark(TrackedField::kTransparentRegion);
+    }
+    if (forceUpdate || requested.what & layer_state_t::eSystemContentPriorityChanged) {
+        mark(TrackedField::kSystemContentPriority);
+    }
 }
 
 char LayerSnapshot::classifyCompositionForDebug(
@@ -784,42 +825,6 @@ char LayerSnapshot::classifyCompositionForDebug(
         return static_cast<char>(std::toupper(code));
     } else {
         return code;
-    }
-}
-
-void LayerSnapshot::writeToPatch(com::android::internal::pbzero::LayersPatchProto* root) {
-    auto* msg = root->add_layers();
-    msg->set_id(static_cast<int32_t>(uniqueSequence));
-
-    // Write snapshot fields
-    if (dirtyMask.test(static_cast<size_t>(TrackedField::kType))) {
-        msg->set_type("Layer");
-    }
-    if (dirtyMask.test(static_cast<size_t>(TrackedField::kSequence))) {
-        msg->set_original_id(static_cast<uint32_t>(sequence.get()));
-    }
-    if (dirtyMask.test(static_cast<size_t>(TrackedField::kOwnerUid))) {
-        msg->set_owner_uid(static_cast<uint32_t>(uid.get()));
-    }
-    if (dirtyMask.test(static_cast<size_t>(TrackedField::kIsOpaque))) {
-        msg->set_is_opaque(contentOpaque.get());
-    }
-    if (dirtyMask.test(static_cast<size_t>(TrackedField::kTrustedOverlay))) {
-        msg->set_trusted_overlay(
-                static_cast<com::android::internal::pbzero::TrustedOverlay>(trustedOverlay.get()));
-        msg->set_is_trusted_overlay(trustedOverlay.get() == gui::TrustedOverlay::ENABLED);
-    }
-    if (dirtyMask.test(static_cast<size_t>(TrackedField::kInvalidate))) {
-        msg->set_invalidate(contentDirty.get());
-    }
-    if (dirtyMask.test(static_cast<size_t>(TrackedField::kBackgroundBlurRadius))) {
-        msg->set_background_blur_radius(backgroundBlurRadius.get());
-    }
-    if (dirtyMask.test(static_cast<size_t>(TrackedField::kIsProtected))) {
-        msg->set_is_protected(hasProtectedContent.get());
-    }
-    if (dirtyMask.test(static_cast<size_t>(TrackedField::kDataspace))) {
-        msg->set_dataspace(dataspaceDetails(static_cast<android_dataspace>(dataspace.get())));
     }
 }
 

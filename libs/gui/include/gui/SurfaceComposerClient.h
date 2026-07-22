@@ -23,6 +23,8 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include <android-base/result.h>
 #include <binder/IBinder.h>
@@ -1202,8 +1204,8 @@ protected:
 
     std::unordered_map<CallbackId, CallbackTranslation, CallbackIdHash> mCallbacks
             GUARDED_BY(mMutex);
-    std::unordered_map<ReleaseCallbackId, ReleaseBufferCallback, ReleaseBufferCallbackIdHash>
-            mReleaseBufferCallbacks GUARDED_BY(mMutex);
+    std::vector<std::pair<ReleaseCallbackId, ReleaseBufferCallback>> mReleaseBufferCallbacks
+            GUARDED_BY(mMutex);
 
     // This is protected by mSurfaceStatsListenerMutex, but GUARDED_BY isn't supported for
     // std::recursive_mutex
@@ -1258,7 +1260,8 @@ public:
     void onTrustedPresentationChanged(int id, bool presentedWithinThresholds) override;
 
 private:
-    ReleaseBufferCallback popReleaseBufferCallbackLocked(const ReleaseCallbackId&) REQUIRES(mMutex);
+    std::vector<ReleaseBufferCallback> popReleaseBufferCallbackLocked(const ReleaseCallbackId&)
+            REQUIRES(mMutex);
     static sp<TransactionCompletedListener> sInstance;
 };
 

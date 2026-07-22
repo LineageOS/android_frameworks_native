@@ -1899,6 +1899,9 @@ Dumpstate::RunStatus Dumpstate::dumpstate() {
     DumpFile("BINDER STATS", binder_logs_dir + "/stats");
     DumpFile("BINDER STATE", binder_state_path);
 
+    RunDumpsys("BINDER STATS CONSUMER (TOP 16 BINDER SPAM)", {"binder_stats_consumer"},
+               CommandOptions::WithTimeout(10).Build());
+
     ds.AddDir(SNAPSHOTCTL_LOG_DIR, false);
 
     if (ds.dump_pool_) {

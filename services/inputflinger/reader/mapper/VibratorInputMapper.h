@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <unordered_map>
+
 #include "InputMapper.h"
 
 namespace android {
@@ -38,9 +40,12 @@ public:
     virtual bool isVibrating() override;
     virtual std::vector<int32_t> getVibratorIds() override;
     [[nodiscard]] std::list<NotifyArgs> timeoutExpired(nsecs_t when) override;
+
     virtual void dump(std::string& dump) override;
+    bool registerHapticWaveform(VibrationElement::Primitive primitive, uint16_t intensity) override;
 
 private:
+    std::unordered_map<VibrationElement::Primitive, int32_t> mCachedEffectIds;
     bool mVibrating;
     VibrationSequence mSequence;
     ssize_t mRepeat;

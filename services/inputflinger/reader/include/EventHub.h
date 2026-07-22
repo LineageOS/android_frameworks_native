@@ -369,6 +369,8 @@ public:
     virtual void vibrate(RawDeviceId deviceId, const VibrationElement& effect) = 0;
     virtual void cancelVibrate(RawDeviceId deviceId) = 0;
     virtual std::vector<int32_t> getVibratorIds(RawDeviceId deviceId) const = 0;
+    virtual std::optional<int32_t> registerHapticWaveform(RawDeviceId deviceId, int32_t hidUsage,
+                                                          uint16_t intensity) = 0;
 
     /* Query battery level. */
     virtual std::optional<int32_t> getBatteryCapacity(RawDeviceId deviceId,
@@ -600,6 +602,8 @@ public:
     void vibrate(RawDeviceId deviceId, const VibrationElement& effect) override final;
     void cancelVibrate(RawDeviceId deviceId) override final;
     std::vector<int32_t> getVibratorIds(RawDeviceId deviceId) const override final;
+    std::optional<int32_t> registerHapticWaveform(RawDeviceId deviceId, int32_t hidUsage,
+                                                  uint16_t intensity) override final;
 
     void wake() override final;
 

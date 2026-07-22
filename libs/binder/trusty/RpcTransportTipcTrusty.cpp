@@ -194,11 +194,15 @@ public:
     }
 
     status_t interruptableReadFully(
-            FdTrigger* /*fdTrigger*/, iovec* iovs, int niovs,
+            FdTrigger* fdTrigger, iovec* iovs, int niovs,
             const std::optional<SmallFunction<status_t()>>& /*altPoll*/,
             std::vector<std::variant<unique_fd, borrowed_fd>>* ancillaryFds) override {
         if (niovs < 0) {
             return BAD_VALUE;
+        }
+
+        if (fdTrigger != nullptr && fdTrigger->isTriggered()) {
+            return DEAD_OBJECT;
         }
 
         // If iovs has one or more empty vectors at the end and

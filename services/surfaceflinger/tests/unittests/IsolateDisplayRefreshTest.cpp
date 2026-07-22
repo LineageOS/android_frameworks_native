@@ -176,5 +176,24 @@ TEST_F(IsolateDisplayRefreshTest, testFlagEnabledOnlyVirtualDirty) {
     mFlinger.commit(true);
 }
 
+TEST_F(IsolateDisplayRefreshTest, testFlagEnabledPhysicalDisplayIsolatedWhenDirtyRegionEmpty) {
+    SET_FLAG_FOR_TEST(flags::isolate_display_refresh, true);
+
+    constexpr hal::HWDisplayId kPhysicalDisplayHwcId = PhysicalDisplay::HWC_DISPLAY_ID;
+    constexpr hal::HWDisplayId kVirtualDisplayHwcId = VirtualDisplay::HWC_DISPLAY_ID;
+
+    // Physical display with empty dirtyRegion should NOT be presented even if
+    // mVisibleRegionsDirty is true.
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kPhysicalDisplayHwcId, _, _, _, _, _, _, _))
+            .Times(0);
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kVirtualDisplayHwcId, _, _, _, _, _, _, _))
+            .WillOnce(Return(hal::Error::NONE));
+
+    mFlinger.mutableVisibleRegionsDirty() = true;
+    mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect(0, 0, 10, 10));
+    mPhysicalDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+
+    mFlinger.commit(true);
+}
 } // namespace
 } // namespace android

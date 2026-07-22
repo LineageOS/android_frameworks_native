@@ -419,6 +419,16 @@ flag {
 } # move_focus_resolver
 
 flag {
+  name: "no_release_on_noop_setbuffer"
+  namespace: "window_surfaces"
+  description: "Ensure SF does not call the release callback when replacing a Layer's buffer with the same buffer and frame number"
+  bug: "536084699"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # no_release_on_noop_setbuffer
+
+flag {
   name: "no_vsyncs_on_screen_off"
   namespace: "core_graphics"
   description: "Stop vsync / Choreographer callbacks to apps when the screen is off"

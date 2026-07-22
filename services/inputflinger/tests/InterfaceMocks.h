@@ -178,6 +178,8 @@ public:
     MOCK_METHOD(void, cancelVibrate, (int32_t deviceId), (override));
 
     MOCK_METHOD(std::vector<int32_t>, getVibratorIds, (int32_t deviceId), (const, override));
+    MOCK_METHOD(std::optional<int32_t>, registerHapticWaveform,
+                (int32_t deviceId, int32_t hidUsage, uint16_t intensity), (override));
     MOCK_METHOD(std::optional<int32_t>, getBatteryCapacity, (int32_t deviceId, int32_t batteryId),
                 (const, override));
 

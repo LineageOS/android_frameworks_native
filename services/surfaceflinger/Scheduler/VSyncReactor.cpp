@@ -152,6 +152,19 @@ void VSyncReactor::onDisplayModeChanged(ftl::NonNull<DisplayModePtr> modePtr, bo
     std::lock_guard lock(mMutex);
     mLastHwVsync.reset();
 
+    if (FlagManager::getInstance().vd_aware_scheduler() && isVirtualDisplayId(mId)) {
+        mTracker.setDisplayModePtr(modePtr);
+        // Virtual Displays are synthetic and do not receive HW VSync samples.
+        // We must manually trigger resetModel() so the VSyncPredictor updates its
+        // internal rate map with the new idealPeriod() and seeds a fresh timestamp.
+        mTracker.resetModel();
+        endPeriodTransition();
+        setIgnorePresentFencesInternal(false);
+        mMoreSamplesNeeded = false;
+        mDisplayModeId = modePtr->getId();
+        return;
+    }
+
     // kernel idle timer is not applicable for VRR
     const bool supportKernelIdleTimer = mSupportKernelIdleTimer && !modePtr->getVrrConfig();
     if (!supportKernelIdleTimer && mTracker.isCurrentMode(modePtr) && !force) {

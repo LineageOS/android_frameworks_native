@@ -32,6 +32,19 @@ enum class TrackedField : size_t {
     kDataspace,
     kBackgroundBlurRadius,
     kIsProtected,
+    kZ,
+    kFlags,
+    kRequestedColor,
+    kRequestedTransform,
+    kRequestedPosition,
+    kCrop,
+    kDestinationFrame,
+    kRequestedCornerRadii,
+    kIsRelativeOf,
+    kMetadata,
+    kBuffer, // For PixelFormat, ActiveBuffer, BufferTransform, CurrFrame
+    kTransparentRegion,
+    kSystemContentPriority,
 };
 
 /**
