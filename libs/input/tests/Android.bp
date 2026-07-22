@@ -20,6 +20,7 @@ cc_test {
         "InputConsumer_test.cpp",
         "InputDevice_test.cpp",
         "InputEvent_test.cpp",
+        "InputJankTracker_test.cpp",
         "InputPublisherAndConsumerNoResampling_test.cpp",
         "InputPublisherAndConsumer_test.cpp",
         "InputVerifier_test.cpp",
