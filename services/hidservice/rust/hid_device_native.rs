@@ -169,6 +169,13 @@ pub struct HidDeviceNative {
     pub session: Arc<Mutex<Option<HidActiveSession>>>,
 }
 
+#[cfg(test)]
+impl HidDeviceNative {
+    pub fn new_for_test(device_info: HidDeviceInfo) -> Self {
+        Self { device_info, session: std::sync::Arc::new(std::sync::Mutex::new(None)) }
+    }
+}
+
 impl HidDeviceNative {
     /// Create a HidDeviceNative object from a hidraw device path
     pub fn from_path(path: &str) -> Result<Self> {
@@ -718,19 +725,16 @@ mod tests {
     }
 
     fn create_fake_device(name: &str, path: &str) -> HidDeviceNative {
-        HidDeviceNative {
-            device_info: HidDeviceInfo {
-                vendorId: 0x1234,
-                productId: 0x5678,
-                physicalAddress: "fake".to_string(),
-                uniqueId: "fake".to_string(),
-                reportDescriptor: vec![0x01],
-                transport: HidTransport::USB,
-                name: name.to_string(),
-                hidrawPath: path.to_string(),
-            },
-            session: Arc::new(Mutex::new(None)),
-        }
+        HidDeviceNative::new_for_test(HidDeviceInfo {
+            vendorId: 0x1234,
+            productId: 0x5678,
+            physicalAddress: "fake".to_string(),
+            uniqueId: "fake".to_string(),
+            reportDescriptor: vec![0x01],
+            transport: HidTransport::USB,
+            name: name.to_string(),
+            hidrawPath: path.to_string(),
+        })
     }
 
     #[test]

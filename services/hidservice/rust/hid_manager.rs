@@ -803,10 +803,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         let native_manager = HidManagerNative::new(stream).await;
         // Insert the initial device.
@@ -840,10 +837,10 @@ mod tests {
 
         // Simulate a live hotplug event.
         let new_path = "/dev/hidraw1".to_string();
-        let device1 = HidDeviceNative {
-            device_info: HidDeviceInfo { hidrawPath: new_path.clone(), ..HidDeviceInfo::default() },
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device1 = HidDeviceNative::new_for_test(HidDeviceInfo {
+            hidrawPath: new_path.clone(),
+            ..HidDeviceInfo::default()
+        });
         native_manager.insert_device_for_test(&new_path, device1);
 
         // Verify the listener receives the live callback.
@@ -975,10 +972,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
@@ -1045,10 +1039,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
@@ -1115,10 +1106,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
@@ -1185,10 +1173,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
@@ -1299,10 +1284,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         // Create HidManagerNative using public constructor and inject device
         let native_manager = create_native_manager_for_test().await;
@@ -1371,10 +1353,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         // Create HidManagerNative using public constructor and inject device
         let native_manager = create_native_manager_for_test().await;
@@ -1438,10 +1417,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         // 2. Inject an active open session owned by UID 10000
         let fd: OwnedFd = File::open("/dev/null").unwrap().into();
@@ -1544,10 +1520,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
         let native_manager = create_native_manager_for_test().await;
@@ -1580,8 +1553,7 @@ mod tests {
 
         let path_str = "fake_hidraw0".to_string();
         let info = HidDeviceInfo { hidrawPath: path_str.clone(), ..HidDeviceInfo::default() };
-        let device =
-            HidDeviceNative { device_info: info.clone(), session: Arc::new(Mutex::new(None)) };
+        let device = HidDeviceNative::new_for_test(info.clone());
         native_manager.insert_device_for_test(&path_str, device);
 
         let manager = HidManager::new_for_test(mock_checker, native_manager).await;
@@ -1614,8 +1586,7 @@ mod tests {
 
         let path_str = "fake_hidraw0".to_string();
         let info = HidDeviceInfo { hidrawPath: path_str.clone(), ..HidDeviceInfo::default() };
-        let device =
-            HidDeviceNative { device_info: info.clone(), session: Arc::new(Mutex::new(None)) };
+        let device = HidDeviceNative::new_for_test(info.clone());
         native_manager.insert_device_for_test(&path_str, device);
 
         let manager = HidManager::new_for_test(mock_checker, native_manager).await;
@@ -1697,10 +1668,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         // Create HidManagerNative using public constructor and inject device
         let native_manager = create_native_manager_for_test().await;
@@ -1786,10 +1754,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
