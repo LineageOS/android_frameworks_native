@@ -61,9 +61,7 @@ VsyncSchedule::VsyncSchedule(ftl::NonNull<DisplayModePtr> modePtr, FeatureFlags 
       : mId(modePtr->getDisplayIdVariant()),
         mRequestHardwareVsync(std::move(requestHardwareVsync)),
         mTracker(createTracker(modePtr, features)),
-        mDispatch(createDispatch(mTracker,
-                                 FlagManager::getInstance().recompute_vsync_before_dispatch() &&
-                                         modePtr->getVrrConfig().has_value())),
+        mDispatch(createDispatch(mTracker)),
         mController(createController(modePtr->getDisplayIdVariant(), *mTracker, features)),
         mTracer(features.test(Feature::kTracePredictedVsync)
                         ? std::make_unique<PredictedVsyncTracer>(mDispatch)
@@ -143,8 +141,7 @@ VsyncSchedule::TrackerPtr VsyncSchedule::createTracker(ftl::NonNull<DisplayModeP
                                             minSamples, kDiscardOutlierPercent);
 }
 
-VsyncSchedule::DispatchPtr VsyncSchedule::createDispatch(TrackerPtr tracker,
-                                                         bool recomputeVsyncBeforeDispatch) {
+VsyncSchedule::DispatchPtr VsyncSchedule::createDispatch(TrackerPtr tracker) {
     using namespace std::chrono_literals;
 
     // TODO(b/144707443): Tune constants.
@@ -153,8 +150,7 @@ VsyncSchedule::DispatchPtr VsyncSchedule::createDispatch(TrackerPtr tracker,
 
     return std::make_unique<VSyncDispatchTimerQueue>(std::make_unique<Timer>(), std::move(tracker),
                                                      kGroupDispatchWithin.count(),
-                                                     kSnapToSameVsyncWithin.count(),
-                                                     recomputeVsyncBeforeDispatch);
+                                                     kSnapToSameVsyncWithin.count());
 }
 
 VsyncSchedule::ControllerPtr VsyncSchedule::createController(DisplayIdVariant id,

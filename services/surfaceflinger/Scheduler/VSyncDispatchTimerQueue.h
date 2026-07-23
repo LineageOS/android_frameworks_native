@@ -124,10 +124,8 @@ public:
     //                                  should be grouped into one wakeup.
     // \param[in] minVsyncDistance      The minimum distance between two vsync estimates before the
     //                                  vsyncs are considered the same vsync event.
-    // \param[in] recomputeVsyncBeforeDispatch  Whether to recompute vsync before dispatch.
     VSyncDispatchTimerQueue(std::unique_ptr<TimeKeeper>, VsyncSchedule::TrackerPtr,
-                            nsecs_t timerSlack, nsecs_t minVsyncDistance,
-                            bool recomputeVsyncBeforeDispatch = true);
+                            nsecs_t timerSlack, nsecs_t minVsyncDistance);
     ~VSyncDispatchTimerQueue();
 
     CallbackToken registerCallback(Callback, std::string callbackName) final;
@@ -164,7 +162,6 @@ private:
     VsyncSchedule::TrackerPtr mTracker;
     nsecs_t const mTimerSlack;
     nsecs_t const mMinVsyncDistance;
-    const bool mRecomputeVsyncBeforeDispatch;
 
     CallbackToken mCallbackToken GUARDED_BY(mMutex);
 
