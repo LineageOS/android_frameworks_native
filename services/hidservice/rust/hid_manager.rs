@@ -1822,17 +1822,63 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_get_input_report_queue_permission_check() {
+    async fn test_get_input_report_queue_permission_denied() {
         if !android_hardware_input_flags::enable_hid_api_input_reports() {
             return;
         }
-        let native = create_native_manager_for_test().await;
+
+        let mock_checker = Arc::new(MockPermissionChecker::new(false));
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
+
+        let info = HidDeviceInfo::default();
+        let result = manager.getInputReportQueue(&info).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+    }
+
+    #[tokio::test]
+    async fn test_get_input_report_queue_permission_granted() {
+        use crate::hid_device_native::HidDeviceNative;
+        use std::fs::File;
+
+        if !android_hardware_input_flags::enable_hid_api_input_reports() {
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let native_manager = create_native_manager_for_test().await;
+        let info = HidDeviceInfo { hidrawPath: path_str.clone(), ..HidDeviceInfo::default() };
+        let device = HidDeviceNative::new_for_test(info.clone());
+        native_manager.insert_device_for_test(&path_str, device);
+
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new_for_test(mock_checker, native).await;
-        let info =
-            HidDeviceInfo { hidrawPath: "/dev/null".to_string(), ..HidDeviceInfo::default() };
-        let res = manager.getInputReportQueue(&info).await;
-        assert!(res.is_err());
-        assert_ne!(res.unwrap_err().exception_code(), binder::ExceptionCode::SECURITY);
+        let manager = HidManager::new_for_test(mock_checker.clone(), native_manager).await;
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+
+        let calling_uid = binder::ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let permission_key = HidManager::get_device_permission_key(&info);
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
+
+        manager.open(&info, "com.example.app", &token).await.expect("Failed to open");
+
+        let result = manager.getInputReportQueue(&info).await;
+        if let Err(e) = result {
+            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
     }
 }
