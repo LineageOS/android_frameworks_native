@@ -302,7 +302,7 @@ void trace(sp<Fence> fence) {
     static gui::FenceMonitor sMonitor("RE Completion");
     sMonitor.queueFence(std::move(fence),
                         [registration = panopticon::share()](std::function<void()> inner) {
-                            registration->start();
+                            auto exclusive = registration->exclusive();
                             auto slice = panopticon::slice(panopticon::SliceType::CG_Re_gpu);
                             inner();
                         });

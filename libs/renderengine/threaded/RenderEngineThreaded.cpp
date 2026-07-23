@@ -311,7 +311,7 @@ ftl::Future<FenceResult> RenderEngineThreaded::drawLayers(
                 [resultPromise, display, layers, buffer, fd, options,
                  registration = panopticon::share()](renderengine::RenderEngine& instance) {
                     SFTRACE_NAME("REThreaded::drawLayers");
-                    registration->start();
+                    auto exclusive = registration->exclusive();
                     instance.updateProtectedContext(layers, {buffer.get()});
                     instance.drawLayersInternal(std::move(resultPromise), display, layers, buffer,
                                                 base::unique_fd(fd), options);

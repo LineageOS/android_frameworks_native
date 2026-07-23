@@ -30,34 +30,25 @@ std::string_view validateAndStringify(SliceType type) {
     return *name;
 }
 
-// lol imagine having to debug this
+// Manually managed list of Panopticons active on this thread.
+// When sExclusiveStack is null, then all Panopticons in this list are traced.
 thread_local ftl::SmallMap<std::string, std::shared_ptr<Panopticon>, 10> sPanopticons;
-// Stack of IDs to exclusively trace.
+// Stack of Panopticons to exclusively trace.
 // When this is empty, then all panopticons are traced.
-thread_local Ids sExclusiveIdStack;
-
-std::optional<SliceToken> slice(std::string id, SliceType sliceType) {
-    if (auto panopticon = sPanopticons.get(id.c_str()); panopticon) {
-        return panopticon->get()->makeSlice(sliceType);
-    }
-
-    return std::nullopt;
-}
-
-template <std::invocable<Summary&> F>
-void report(std::string id, F reporter) {
-    if (auto panopticon = sPanopticons.get(id.c_str()); panopticon) {
-        reporter(panopticon->get()->editSummary());
-    }
-}
+thread_local ftl::SmallVector<std::shared_ptr<Panopticon>, 10> sExclusiveStack;
+thread_local uint32_t sSuppressionCounter = 0;
 
 template <std::invocable<Summary&> F>
 void report(F reporter) {
-    if (sExclusiveIdStack.size() > 0) {
-        report(sExclusiveIdStack.back(), reporter);
+    if (sSuppressionCounter > 0) {
+        return;
+    }
+    if (!sExclusiveStack.empty()) {
+        const auto& panopticon = sExclusiveStack.back();
+        reporter(panopticon->editSummary());
     } else {
-        for (const auto& [id, _] : sPanopticons) {
-            report(id, reporter);
+        for (const auto& [_, panopticon] : sPanopticons) {
+            reporter(panopticon->editSummary());
         }
     }
 }
@@ -195,39 +186,60 @@ void Slice::terminate(std::string_view track) {
 }
 
 SliceToken::SliceToken(SliceType type, const std::shared_ptr<Panopticon>& parent)
-      : mType(type), mKey(parent->getKey()), mSliceCookie(++parent->mTracingCookie) {
+      : mType(type), mPanopticon(parent), mSliceCookie(++parent->mTracingCookie) {
     parent->sliceForType(mType).init(parent->getTrackName(), mType, mSliceCookie);
 }
 
 SliceToken::~SliceToken() {
-    if (mKey != "") {
-        if (auto panopticon = sPanopticons.get(mKey.c_str()); panopticon) {
-            panopticon->get()->sliceForType(mType).terminate(panopticon->get()->getTrackName());
-        }
+    if (mPanopticon) {
+        mPanopticon->sliceForType(mType).terminate(mPanopticon->getTrackName());
     }
 }
 
 void PanopticonRegistration::start() {
+    SFTRACE_CALL();
     if (mPanopticon) {
         sPanopticons.try_emplace(mId, std::move(mPanopticon));
     }
 }
 
-PanopticonRegistration::~PanopticonRegistration() {
-    sPanopticons.erase(mId);
+ExclusiveToken PanopticonRegistration::exclusive() const {
+    return ExclusiveToken(std::move(mPanopticon));
 }
 
-ExclusiveToken::ExclusiveToken(std::string id) {
-    sExclusiveIdStack.emplace_back(std::move(id));
-}
-
-void ExclusiveToken::cleanup() {
-    if (!mMovedFrom) {
-        sExclusiveIdStack.pop_back();
+ExclusiveToken::ExclusiveToken(std::shared_ptr<Panopticon> panopticon) {
+    if (panopticon) {
+        sExclusiveStack.emplace_back(std::move(panopticon));
+        mNeedsCleanup = true;
     }
 }
 
+void ExclusiveToken::cleanup() {
+    if (mNeedsCleanup) {
+        sExclusiveStack.pop_back();
+        mNeedsCleanup = false;
+    }
+}
+
+SuppressionToken::SuppressionToken() {
+    sSuppressionCounter++;
+    mNeedsCleanup = true;
+}
+
+void SuppressionToken::cleanup() {
+    if (mNeedsCleanup) {
+        LOG_ALWAYS_FATAL_IF(sSuppressionCounter == 0, "sSuppressionCounter underflow");
+        sSuppressionCounter--;
+        mNeedsCleanup = false;
+    }
+}
+
+SuppressionToken suppress() {
+    return SuppressionToken();
+}
+
 void make(std::string id, Source source, int64_t vsyncId) {
+    SFTRACE_CALL();
     if (auto panopticon = sPanopticons.get(id.c_str()); panopticon) {
         ALOGV("Clobbering metrics for: %s, %s", id.c_str(),
               panopticon->get()->getSourceName().data());
@@ -238,58 +250,77 @@ void make(std::string id, Source source, int64_t vsyncId) {
 }
 
 std::shared_ptr<PanopticonRegistration> share() {
+    if (sSuppressionCounter > 0) {
+        return std::make_shared<PanopticonRegistration>("", nullptr);
+    }
     std::string view = "";
 
-    if (sExclusiveIdStack.size() > 0) {
-        view = sExclusiveIdStack.back();
+    if (!sExclusiveStack.empty()) {
+        const auto& panopticon = sExclusiveStack.back();
+        return std::make_shared<PanopticonRegistration>("", panopticon);
     } else if (sPanopticons.size() == 1) {
         view = sPanopticons.begin()->first;
     }
 
     if (view != "") {
-        if (auto panopticon = sPanopticons.get(view); panopticon) {
-            return std::make_shared<PanopticonRegistration>(std::move(view), panopticon->get());
+        if (auto panopticon = sPanopticons.get(view.c_str()); panopticon) {
+            return std::make_shared<PanopticonRegistration>(std::move(view), *panopticon);
         }
+    }
+    return std::make_shared<PanopticonRegistration>("", nullptr);
+}
+
+std::shared_ptr<PanopticonRegistration> share(const std::string& id) {
+    if (sSuppressionCounter > 0) {
+        return std::make_shared<PanopticonRegistration>("", nullptr);
+    }
+    if (auto panopticon = sPanopticons.get(id.c_str()); panopticon) {
+        return std::make_shared<PanopticonRegistration>(id, *panopticon);
     }
     return std::make_shared<PanopticonRegistration>("", nullptr);
 }
 
 PanopticonRegistrations share(Ids ids) {
     PanopticonRegistrations registrations;
+    if (sSuppressionCounter > 0) {
+        return registrations;
+    }
     for (const auto& id : ids) {
-        if (auto panopticon = sPanopticons.get(id); panopticon) {
-            registrations.emplace_back(
-                    std::make_shared<PanopticonRegistration>(id, panopticon->get()));
+        if (auto panopticon = sPanopticons.get(id.c_str()); panopticon) {
+            registrations.emplace_back(std::make_shared<PanopticonRegistration>(id, *panopticon));
         }
     }
     return registrations;
 }
 
 void terminate(std::string id) {
+    SFTRACE_CALL();
     sPanopticons.erase(std::move(id));
 }
 
 void terminate() {
+    SFTRACE_CALL();
     sPanopticons.clear();
 }
 
 ExclusiveToken exclusive(std::string id) {
-    return ExclusiveToken(std::move(id));
+    if (auto panopticon = sPanopticons.get(id.c_str()); panopticon) {
+        return ExclusiveToken(std::move(*panopticon));
+    }
+    return ExclusiveToken(nullptr);
 }
 
 SliceTokens slice(SliceType sliceType) {
     SliceTokens tokens;
-    if (sExclusiveIdStack.size() > 0) {
-        auto token = slice(sExclusiveIdStack.back(), sliceType);
-        if (token) {
-            tokens.push_back(std::move(*token));
-        }
+    if (sSuppressionCounter > 0) {
+        return tokens;
+    }
+    if (!sExclusiveStack.empty()) {
+        const auto& panopticon = sExclusiveStack.back();
+        tokens.push_back(panopticon->makeSlice(sliceType));
     } else {
-        for (const auto& [id, _] : sPanopticons) {
-            auto token = slice(id, sliceType);
-            if (token) {
-                tokens.push_back(std::move(*token));
-            }
+        for (const auto& [_, panopticon] : sPanopticons) {
+            tokens.push_back(panopticon->makeSlice(sliceType));
         }
     }
     return tokens;
