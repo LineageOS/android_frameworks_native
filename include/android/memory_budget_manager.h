@@ -134,6 +134,10 @@ typedef enum __attribute__((flag_enum)) AMemoryBudgetWatcherEventMask : int32_t 
 /**
  * Container for parsed cgroup v2 memory.events.
  *
+ * For process cgroups, this corresponds to events affecting this process.
+ * For package cgroups, this is the sum of all events affecting processes
+ * that belong to this application.
+ *
  * Introduced in API 38.
  */
 typedef struct AMemoryBudgetEvent {
@@ -228,6 +232,7 @@ AMemoryBudgetWatcher* _Nullable AMemoryBudgetWatcher_create(
 
 /**
  * Halts monitoring memory.events and reclaims allocated system structures.
+ * This is safe to call at any time, including from AMemoryBudgetWatcher_onEventsCallback.
  *
  * @param watcher Non-null tracker handle returned from an earlier call to
  *                AMemoryBudgetWatcher_create.
@@ -295,7 +300,7 @@ typedef enum AMemoryBudgetResult : int32_t {
  * Converts an {@link AMemoryBudgetResult} code to a user-readable string.
  *
  * @param result The result code to convert.
- * @return A static string description of the result code, or "Unknown
+ * @return A UTF-8 encoded static string description of the result code, or "Unknown
  *         AMemoryBudgetResult" if the code is unrecognized.
  *
  * Introduced in API 38.
