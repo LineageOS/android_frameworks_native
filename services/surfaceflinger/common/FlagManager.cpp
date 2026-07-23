@@ -130,6 +130,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off);
     DUMP_ACONFIG_FLAG(bugfix_force_recompute_content_requirements);
     DUMP_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id);
+    DUMP_ACONFIG_FLAG(bugfix_vsync_predictor_phase_mismatch);
     DUMP_ACONFIG_FLAG(color_transform_translation);
     DUMP_ACONFIG_FLAG(color_transform_box_shadows_and_border);
     DUMP_ACONFIG_FLAG(debug_gpu_present_times);
@@ -330,6 +331,7 @@ FLAG_MANAGER_ACONFIG_FLAG(bugfix_clear_present_fence_when_display_off, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_force_recompute_content_requirements, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_on_display_mode_changed_display_id, "");
 FLAG_MANAGER_ACONFIG_FLAG(bugfix_resize_virtual_display_surfaces, "");
+FLAG_MANAGER_ACONFIG_FLAG(bugfix_vsync_predictor_phase_mismatch, "");
 FLAG_MANAGER_ACONFIG_FLAG(color_transform_box_shadows_and_border, "");
 FLAG_MANAGER_ACONFIG_FLAG(color_transform_translation, "");
 FLAG_MANAGER_ACONFIG_FLAG(disable_transparent_region_hint,

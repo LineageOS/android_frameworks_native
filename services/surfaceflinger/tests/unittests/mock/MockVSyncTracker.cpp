@@ -24,6 +24,7 @@ VSyncTracker::~VSyncTracker() = default;
 
 VSyncTracker::VSyncTracker() {
     ON_CALL(*this, minFramePeriod()).WillByDefault(Return(Period::fromNs(0)));
+    ON_CALL(*this, isVsyncValid(testing::_, testing::_)).WillByDefault(Return(true));
 }
 
 } // namespace android::mock

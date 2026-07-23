@@ -562,21 +562,25 @@ std::optional<Fps> Scheduler::getFrameRateOverride(uid_t uid) const {
 
 bool Scheduler::isVsyncValid(TimePoint expectedVsyncTime, uid_t uid,
                              const std::shared_ptr<VsyncSchedule>& vsyncSchedule) const {
-    const auto frameRate = getFrameRateOverride(uid);
-    if (!frameRate.has_value()) {
-        return true;
-    }
-
-    if (CC_UNLIKELY(SFTRACE_ENABLED())) {
-        SFTRACE_FORMAT("%s uid: %d frameRate: %s", __func__, uid, to_string(*frameRate).c_str());
-    }
-
     const auto schedule = vsyncSchedule ? vsyncSchedule : getVsyncSchedule();
     if (!schedule) {
         return true;
     }
 
-    return schedule->getTracker().isVSyncInPhase(expectedVsyncTime.ns(), *frameRate);
+    if (!FlagManager::getInstance().bugfix_vsync_predictor_phase_mismatch()) {
+        const auto frameRate = getFrameRateOverride(uid);
+        if (!frameRate.has_value()) {
+            return true;
+        }
+
+        if (CC_UNLIKELY(SFTRACE_ENABLED())) {
+            SFTRACE_FORMAT("%s uid: %d frameRate: %s", __func__, uid,
+                           to_string(*frameRate).c_str());
+        }
+
+        return schedule->getTracker().isVSyncInPhase(expectedVsyncTime.ns(), *frameRate);
+    }
+    return schedule->getTracker().isVsyncValid(expectedVsyncTime, uid);
 }
 
 bool Scheduler::isVsyncInPhase(TimePoint expectedVsyncTime, Fps frameRate) const {
@@ -703,6 +707,9 @@ void Scheduler::onFrameRateOverridesChanged() {
     if (const auto physicalIdOpt = asPhysicalDisplayId(pacesetterId)) {
         auto [pacesetterMode, overrides] = getFrameRateOverrides();
         const auto vsyncConfigSet = getVsyncConfigsForRefreshRate(pacesetterMode.fps);
+        if (FlagManager::getInstance().bugfix_vsync_predictor_phase_mismatch()) {
+            getVsyncSchedule()->getTracker().setFrameRateOverrides(overrides);
+        }
         mEventThread->onModeAndFrameRateOverridesChanged(*physicalIdOpt, pacesetterMode,
                                                          std::move(overrides),
                                                          pacesetterSelectorPtr()
@@ -1460,7 +1467,13 @@ bool Scheduler::updateFrameRateOverridesLocked(GlobalSignals consideredSignals,
 
     // Note that RefreshRateSelector::supportsFrameRateOverrideByContent is checked when querying
     // the FrameRateOverrideMappings rather than here.
-    return mFrameRateOverrideMappings.updateFrameRateOverridesByContent(frameRateOverrides);
+    const bool changed =
+            mFrameRateOverrideMappings.updateFrameRateOverridesByContent(frameRateOverrides);
+    if (changed && FlagManager::getInstance().bugfix_vsync_predictor_phase_mismatch()) {
+        const auto [_, overrides] = getFrameRateOverrides();
+        getVsyncSchedule()->getTracker().setFrameRateOverrides(overrides);
+    }
+    return changed;
 }
 
 RefreshRateSelector* Scheduler::selectorPtrForLayerStack(ui::LayerStack stack) const {

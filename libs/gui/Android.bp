@@ -180,7 +180,6 @@ cc_library_static {
     srcs: [
         ":android_gui_aidl",
         ":guiconstants_aidl",
-        ":inputconstants_aidl",
         "DisplayInfo.cpp",
         "WindowInfo.cpp",
         "WindowInfosUpdate.cpp",
@@ -199,7 +198,12 @@ cc_library_static {
     ],
 
     static_libs: [
+        "inputconstants-cpp",
         "libui-types",
+    ],
+
+    export_static_lib_headers: [
+        "inputconstants-cpp",
     ],
 
     aidl: {
@@ -308,6 +312,7 @@ cc_library_static {
     ],
 
     static_libs: [
+        "inputconstants-cpp",
         "libui-types",
         "libgui_window_info_static",
         "libguiflags",
@@ -324,7 +329,6 @@ filegroup {
     srcs: [
         ":framework_native_aidl_binder",
         ":framework_native_aidl_gui",
-        ":inputconstants_aidl",
         ":libgui_bufferqueue_sources",
         "AsyncWorker.cpp",
         "BitTube.cpp",
@@ -422,6 +426,7 @@ cc_defaults {
     ],
 
     static_libs: [
+        "inputconstants-cpp",
         "libgui_aidl_static",
         "libgui_window_info_static",
         "libguiflags",
@@ -511,8 +516,11 @@ cc_library_static {
 
     srcs: [
         ":libgui_frame_event_aidl",
-        ":inputconstants_aidl",
         ":libgui_bufferqueue_sources",
+    ],
+
+    static_libs: [
+        "inputconstants-cpp",
     ],
 
     aidl: {

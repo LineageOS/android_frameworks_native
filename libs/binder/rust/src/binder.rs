@@ -34,8 +34,10 @@ use core::ops::Deref;
 use core::ptr;
 use downcast_rs::{DowncastSync, impl_downcast};
 
+#[cfg(all(feature = "std", not(android_ndk)))]
+use std::io::Read;
 #[cfg(feature = "std")]
-use std::io::{Read, Write};
+use std::io::Write;
 #[cfg(feature = "std")]
 use std::os::fd::AsRawFd;
 
@@ -302,6 +304,7 @@ pub trait IBinderInternal: IBinder {
 
     ///  Allow the binder to inherit realtime scheduling policies from its caller.
     ///  This must be called before the object is sent to another process. Not thread safe.
+    #[cfg(not(android_ndk))]
     fn set_inherit_rt(&mut self, enable: bool);
 
     /// Dump this object to the given file handle
@@ -873,6 +876,7 @@ pub struct BinderFeatures {
     pub set_requesting_sid: bool,
     ///  Allow the binder to inherit realtime scheduling policies from its caller.
     ///  This must be called before the object is sent to another process. Not thread safe.
+    #[cfg(not(android_ndk))]
     pub set_inherit_rt: bool,
     // Ensure that clients include a ..BinderFeatures::default() to preserve backwards compatibility
     // when new fields are added. #[non_exhaustive] doesn't work because it prevents struct
@@ -1154,7 +1158,9 @@ macro_rules! declare_binder_interface {
 
                 #[cfg(not(any(android_vndk, android_ndk)))]
                 $crate::binder_impl::IBinderInternal::set_requesting_sid(&mut binder, features.set_requesting_sid);
-                $crate::binder_impl::IBinderInternal::set_inherit_rt(&mut binder, features.set_inherit_rt);
+
+                #[cfg(not(android_ndk))]
+		$crate::binder_impl::IBinderInternal::set_inherit_rt(&mut binder, features.set_inherit_rt);
                 $crate::Strong::new(alloc::boxed::Box::new(binder))
             }
 

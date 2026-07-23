@@ -71,6 +71,7 @@ enum class SliceType : int32_t {
     ftl_last = CG_Skia_submit
 };
 
+class ExclusiveToken;
 class Panopticon;
 
 // Tracks a perfetto slice
@@ -114,7 +115,7 @@ public:
 
 private:
     SliceType mType;
-    std::string mKey;
+    std::shared_ptr<Panopticon> mPanopticon;
     int32_t mSliceCookie;
 
     friend class Panopticon;
@@ -176,8 +177,6 @@ private:
         return mSlices[static_cast<size_t>(ftl::to_underlying(type))];
     }
 
-    std::string_view getKey() { return mKey; }
-
     std::string_view getTrackName() { return mTrack.data(); }
 
     SliceType topSlice() {
@@ -198,7 +197,9 @@ public:
 
     void start();
 
-    ~PanopticonRegistration();
+    [[nodiscard]] ExclusiveToken exclusive() const;
+
+    ~PanopticonRegistration() = default;
 
     // ban copies and moves
     PanopticonRegistration(const PanopticonRegistration&) = delete;
@@ -213,15 +214,15 @@ private:
 
 class ExclusiveToken {
 public:
-    ExclusiveToken(std::string id);
+    ExclusiveToken(std::shared_ptr<Panopticon> panopticon);
     ~ExclusiveToken() { cleanup(); }
 
     // ban copies
     ExclusiveToken(const ExclusiveToken&) = delete;
     ExclusiveToken& operator=(const ExclusiveToken&) = delete;
     ExclusiveToken(ExclusiveToken&& other) {
-        mMovedFrom = other.mMovedFrom;
-        other.mMovedFrom = true;
+        mNeedsCleanup = other.mNeedsCleanup;
+        other.mNeedsCleanup = false;
     }
     // This operator is deleted, since it seems difficult to use correctly with
     // our current `cleanup` implementation; see discussion on
@@ -230,7 +231,27 @@ public:
     ExclusiveToken& operator=(ExclusiveToken&& other) = delete;
 
 private:
-    bool mMovedFrom = false;
+    bool mNeedsCleanup = false;
+
+    void cleanup();
+};
+
+class SuppressionToken {
+public:
+    SuppressionToken();
+    ~SuppressionToken() { cleanup(); }
+
+    // ban copies
+    SuppressionToken(const SuppressionToken&) = delete;
+    SuppressionToken& operator=(const SuppressionToken&) = delete;
+    SuppressionToken(SuppressionToken&& other) {
+        mNeedsCleanup = other.mNeedsCleanup;
+        other.mNeedsCleanup = false;
+    }
+    SuppressionToken& operator=(SuppressionToken&& other) = delete;
+
+private:
+    bool mNeedsCleanup = false;
 
     void cleanup();
 };
@@ -247,15 +268,17 @@ void make(std::string id, Source source, int64_t vsyncId);
 void make(Ids ids, Source source, int64_t vsyncId);
 
 // "Borrows" a Panopticon for sharing to a new thread. Typical usage is to call
-// PanopticonRegistration::register immediately after hopping to the new thread. Do not retain this
-// PanopticonRegistration on the original thread.
+// PanopticonRegistration::exclusive immediately after hopping to the new thread.
 std::shared_ptr<PanopticonRegistration> share();
+std::shared_ptr<PanopticonRegistration> share(const std::string& id);
 PanopticonRegistrations share(Ids ids);
 
 // Registers this id for *exclusive* tracing. must have first called registrate.
 [[nodiscard]] ExclusiveToken exclusive(std::string id);
 
-// Creates a trace slice. Simlar to SFTRACE_CALL OR SFTRACE_NAME
+[[nodiscard]] SuppressionToken suppress();
+
+// Creates a trace slice. Similar to SFTRACE_CALL OR SFTRACE_NAME
 [[nodiscard]] SliceTokens slice(SliceType sliceType);
 
 void reportGpuRenderedLayers(int32_t value);
