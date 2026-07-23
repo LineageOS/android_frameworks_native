@@ -19,6 +19,7 @@
 #include <log/log.h>
 
 #include <algorithm>
+#include <array>
 #include <cinttypes>
 #include <cstdint>
 #include <format>
@@ -70,6 +71,41 @@ void logCallbackData(const VkDeviceMemoryReportCallbackDataEXT* data,
 
 } // namespace
 
+VulkanMemoryTracker::VulkanMemoryTracker(
+        const bool isEnabled, const bool isProtectedContext,
+        const VkPhysicalDeviceMemoryProperties* physicalDeviceMemoryProperties)
+      : mIsEnabled(isEnabled),
+        mIsProtectedContext(isProtectedContext),
+        mPhysicalDeviceMemoryProperties(physicalDeviceMemoryProperties),
+        mImportedGpuMemory(std::string("RE ") + (isProtectedContext ? "ProtCtx VkMem-" : "VkMem-") +
+                           "Imported") {
+    std::vector<std::vector<VkMemoryPropertyFlags>> applicableMemPropFlags(
+            mPhysicalDeviceMemoryProperties->memoryHeapCount);
+    for (int typeIndex = 0; typeIndex < mPhysicalDeviceMemoryProperties->memoryTypeCount;
+         typeIndex++) {
+        const VkMemoryType memoryType = mPhysicalDeviceMemoryProperties->memoryTypes[typeIndex];
+        applicableMemPropFlags[memoryType.heapIndex].emplace_back(memoryType.propertyFlags);
+    }
+
+    mAllocatedGpuMemoryPerHeap.reserve(mPhysicalDeviceMemoryProperties->memoryHeapCount);
+    for (int heapIndex = 0; heapIndex < mPhysicalDeviceMemoryProperties->memoryHeapCount;
+         heapIndex++) {
+        bool supportsAProtMemType = false;
+        for (VkMemoryPropertyFlags memoryPropertyFlags : applicableMemPropFlags[heapIndex]) {
+            if ((memoryPropertyFlags & VK_MEMORY_PROPERTY_PROTECTED_BIT) ==
+                VK_MEMORY_PROPERTY_PROTECTED_BIT) {
+                supportsAProtMemType = true;
+                break;
+            }
+        }
+        std::string traceName = "RE " +
+                std::string(isProtectedContext ? "ProtCtx VkMem-" : "VkMem-") + "Heap" +
+                std::to_string(heapIndex) + (supportsAProtMemType ? " (Prot)" : "");
+        mAllocatedGpuMemoryPerHeap.emplace_back(std::move(applicableMemPropFlags[heapIndex]),
+                                                supportsAProtMemType, std::move(traceName));
+    }
+}
+
 VKAPI_ATTR void VKAPI_CALL VulkanMemoryTracker::DeviceMemoryReportCallback(
         const VkDeviceMemoryReportCallbackDataEXT* data, void* userData) {
     VulkanMemoryTracker* tracker = static_cast<VulkanMemoryTracker*>(userData);
@@ -78,6 +114,10 @@ VKAPI_ATTR void VKAPI_CALL VulkanMemoryTracker::DeviceMemoryReportCallback(
 
 void VulkanMemoryTracker::deviceMemoryReportCallbackImpl(
         const VkDeviceMemoryReportCallbackDataEXT* data) {
+    if (!mIsEnabled.load(std::memory_order_relaxed)) {
+        return;
+    }
+
     const bool isProtectedContext = mIsProtectedContext;
     // Triggers if addMemory/subtractMemory has a fatal error.
     ThreadStateCrashLogger callbackDataCrashLogger(
@@ -89,12 +129,9 @@ void VulkanMemoryTracker::deviceMemoryReportCallbackImpl(
     if (VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATION_FAILED_EXT == data->type) [[unlikely]] {
         {
             std::lock_guard callbackLock(mAllocationCallbackMutex);
-            if (mNumFailedAllocPerHeap.size() <= data->heapIndex) {
-                SFTRACE_FORMAT("Resizing mNumFailedAllocPerHeap from %zu to %zu",
-                               mNumFailedAllocPerHeap.size(), data->heapIndex + 1);
-                mNumFailedAllocPerHeap.resize(data->heapIndex + 1);
-            }
-            mNumFailedAllocPerHeap[data->heapIndex]++;
+            LOG_THREAD_STATE_AND_CRASH_IF(mAllocatedGpuMemoryPerHeap.size() <= data->heapIndex,
+                                          "Driver gave bad heap index");
+            mAllocatedGpuMemoryPerHeap[data->heapIndex].recordFailedAlloc();
         }
 
         // Must not hold mAllocationCallbackMutex, as a ThreadStateCrashLogger added higher up the
@@ -110,10 +147,12 @@ void VulkanMemoryTracker::deviceMemoryReportCallbackImpl(
             objectIdAndHandle(data->memoryObjectId, data->objectHandle);
     switch (data->type) {
         case VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATE_EXT:
-            if (mAllocatedGpuMemoryPerHeap.size() <= data->heapIndex) {
-                SFTRACE_FORMAT("Resizing mAllocatedGpuMemoryPerHeap from %zu to %zu",
-                               mAllocatedGpuMemoryPerHeap.size(), data->heapIndex + 1);
-                mAllocatedGpuMemoryPerHeap.resize(data->heapIndex + 1);
+            if (data->heapIndex >= mAllocatedGpuMemoryPerHeap.size()) {
+                ALOGE("Heap index of Vulkan allocation is out of bounds! Disabling memory "
+                      "tracking");
+                logCallbackData(data, isProtectedContext);
+                mIsEnabled.store(false, std::memory_order_relaxed);
+                return;
             }
             memoryMap = &mAllocatedGpuMemoryPerHeap[data->heapIndex];
             mAllocatedGpuObjectToHeapMapping[objectIdAndHandle] = data->heapIndex;
@@ -142,48 +181,32 @@ void VulkanMemoryTracker::deviceMemoryReportCallbackImpl(
             break;
     }
 
+    bool memoryChangeSucceeded = false;
     switch (data->type) {
         case VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATE_EXT:
         case VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_IMPORT_EXT:
-            memoryMap->addMemory(data->objectType, data->memoryObjectId, data->objectHandle,
-                                 data->size);
+            memoryChangeSucceeded = memoryMap->addMemory(data->objectType, data->memoryObjectId,
+                                                         data->objectHandle, data->size);
             break;
         case VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_FREE_EXT:
         case VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_UNIMPORT_EXT:
-            memoryMap->subtractMemory(data->objectType, data->memoryObjectId, data->objectHandle);
+            memoryChangeSucceeded =
+                    memoryMap->subtractMemory(data->objectType, data->memoryObjectId,
+                                              data->objectHandle);
             break;
         [[unlikely]] default:
             LOG_THREAD_STATE_AND_CRASH("Unhandled VkDeviceMemoryReportEventTypeEXT");
             break;
     }
 
-#ifdef VERBOSE_MEMORY_DEBUGGING
-    const VkDeviceSize newTotalSize = 0;
-    switch (data->type) {
-        case VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATE_EXT:
-        case VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_FREE_EXT:
-            if (isProtectedContext) {
-                SFTRACE_INT64("RE-VkAllocMem-protectedCtx", newTotalSize);
-            } else {
-                SFTRACE_INT64("RE-VkAllocMem-unprotectedCtx", newTotalSize);
-            }
-            break;
-        case VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_IMPORT_EXT:
-        case VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_UNIMPORT_EXT:
-            if (isProtectedContext) {
-                SFTRACE_INT64("RE-VkImportMem-protectedCtx", newTotalSize);
-            } else {
-                SFTRACE_INT64("RE-VkImportMem-unprotectedCtx", newTotalSize);
-            }
-            break;
-        default:
-            break;
+    if (memoryChangeSucceeded) {
+        SFTRACE_INT64(memoryMap->getTraceName().c_str(),
+                      static_cast<int64_t>(memoryMap->getTotal()));
     }
-#endif // VERBOSE_MEMORY_DEBUGGING
 };
 
 void VulkanMemoryTracker::setVkObjectLabelImpl(uint64_t objectHandle, const char* label) {
-    if (!mIsLabelTrackingEnabled) {
+    if (!mIsEnabled.load(std::memory_order_relaxed)) {
         return;
     }
 
@@ -207,7 +230,7 @@ void VulkanMemoryTracker::setVkObjectLabelImpl(uint64_t objectHandle, const char
 }
 
 void VulkanMemoryTracker::unsetVkObjectLabelImpl(uint64_t objectHandle) {
-    if (!mIsLabelTrackingEnabled) {
+    if (!mIsEnabled.load(std::memory_order_relaxed)) {
         return;
     }
 
@@ -219,9 +242,60 @@ void VulkanMemoryTracker::unsetVkObjectLabelImpl(uint64_t objectHandle) {
     }
 }
 
+// NO_THREAD_SAFETY_ANALYSIS is safe here because:
+// 1. The container mAllocatedGpuMemoryPerHeap is immutable after construction.
+// 2. Memory totals of individual heaps are atomic and safe to read lock-free.
+void VulkanMemoryTracker::traceTotalBytesPerHeap(const skgpu::VulkanMemoryAllocator* skiaVma) const
+        NO_THREAD_SAFETY_ANALYSIS {
+    if (!mIsEnabled.load(std::memory_order_relaxed)) {
+        return;
+    }
+
+    for (int heapIndex = 0; heapIndex < mPhysicalDeviceMemoryProperties->memoryHeapCount;
+         heapIndex++) {
+        const VulkanMemoryTracker::HeapMemoryMap& memoryMap = mAllocatedGpuMemoryPerHeap[heapIndex];
+        const VkDeviceSize heapBytes = memoryMap.getTotal();
+        // Skip refreshing trace value if zero (while still allowing for delta updates to trace a
+        // return to zero elsewhere).
+        if (heapBytes) {
+            SFTRACE_INT64(memoryMap.getTraceName().c_str(), static_cast<int64_t>(heapBytes));
+        }
+    }
+    const VkDeviceSize importedBytes = mImportedGpuMemory.getTotal();
+    if (importedBytes) {
+        SFTRACE_INT64(mImportedGpuMemory.getTraceName().c_str(),
+                      static_cast<int64_t>(importedBytes));
+    }
+
+    // TODO(b/535175078): enable something like this all the time after exposing the cheaper
+    // vmaGetHeapBudgets through Skia.
+#ifdef VERBOSE_MEMORY_DEBUGGING
+    if (skiaVma) {
+        const auto vmaTotals = skiaVma->totalAllocatedAndUsedMemory();
+        if (vmaTotals.first) {
+            if (mIsProtectedContext) {
+                SFTRACE_INT64("RE ProtCtx VMA-Allocated", static_cast<int64_t>(vmaTotals.first));
+                SFTRACE_INT64("RE ProtCtx VMA-Used", static_cast<int64_t>(vmaTotals.second));
+            } else {
+                SFTRACE_INT64("RE VMA-Allocated", static_cast<int64_t>(vmaTotals.first));
+                SFTRACE_INT64("RE VMA-Used", static_cast<int64_t>(vmaTotals.second));
+            }
+        }
+    }
+#endif
+}
+
 // Context-specific memory report
-void VulkanMemoryTracker::appendMemoryReportToDump(
+bool VulkanMemoryTracker::appendMemoryReportToDump(
         std::string& result, const skgpu::VulkanMemoryAllocator* skiaVma) const {
+    if (!mIsEnabled.load(std::memory_order_relaxed)) {
+        StringAppendF(&result,
+                      "Vulkan memory tracking (%s) disabled. This could be due to device "
+                      "configuration, lacking support, or a driver error.\n",
+                      mIsProtectedContext ? "protected context" : "unprotected context");
+        return false;
+    }
+
     std::lock_guard callbackLock(mAllocationCallbackMutex);
     std::lock_guard labelLock(mAllocationLabelMutex);
 
@@ -236,9 +310,12 @@ void VulkanMemoryTracker::appendMemoryReportToDump(
     }
     StringAppendF(&result, "    Overall GPU memory allocated: %" PRIu64 " B (~%.2f MiB)\n",
                   totalAllocatedBytes, bytesToMib(totalAllocatedBytes));
-    StringAppendF(&result,
-                  "     - NOTE: might be inflated by imported memory: %" PRIu64 " B (~%.2f MiB)\n",
-                  mImportedGpuMemory.getTotal(), bytesToMib(mImportedGpuMemory.getTotal()));
+    if (totalAllocatedBytes > mImportedGpuMemory.getTotal()) {
+        StringAppendF(&result,
+                      "     - NOTE: might be inflated by imported memory: %" PRIu64
+                      " B (~%.2f MiB)\n",
+                      mImportedGpuMemory.getTotal(), bytesToMib(mImportedGpuMemory.getTotal()));
+    }
 
     // TODO(b/495884438): consider exposing more granular data from VMA.
     if (skiaVma) {
@@ -248,17 +325,10 @@ void VulkanMemoryTracker::appendMemoryReportToDump(
                       " (~%.2f MiB)\n",
                       vmaTotals.first, bytesToMib(vmaTotals.first), vmaTotals.second,
                       bytesToMib(vmaTotals.second));
+        StringAppendF(&result,
+                      "     - NOTE: might be inflated by non-physical/lazy allocations.\n");
     } else {
         StringAppendF(&result, "    VMA totals: unavailable\n");
-    }
-
-    // Process heap metadata
-    std::vector<std::vector<VkMemoryPropertyFlags>> applicableMemPropFlags(
-            mPhysicalDeviceMemoryProperties->memoryHeapCount);
-    for (int typeIndex = 0; typeIndex < mPhysicalDeviceMemoryProperties->memoryTypeCount;
-         typeIndex++) {
-        const VkMemoryType memoryType = mPhysicalDeviceMemoryProperties->memoryTypes[typeIndex];
-        applicableMemPropFlags[memoryType.heapIndex].push_back(memoryType.propertyFlags);
     }
 
     // High-level metadata per-heap
@@ -273,42 +343,41 @@ void VulkanMemoryTracker::appendMemoryReportToDump(
                       "     - Heap %d: max size=%" PRIu64 " (~%.2f MiB), VkMemoryHeapFlagBits=%b, "
                       "VkMemoryPropertyFlagBits=[",
                       heapIndex, heap.size, bytesToMib(heap.size), heap.flags);
-        const auto& memPropFlagList = applicableMemPropFlags[heapIndex];
-        for (int memPropFlagsIndex = 0; memPropFlagsIndex < memPropFlagList.size() - 1;
+        const auto& memPropFlagList = mAllocatedGpuMemoryPerHeap[heapIndex].getVkMemTypes();
+        for (int memPropFlagsIndex = 0; memPropFlagsIndex < memPropFlagList.size();
              memPropFlagsIndex++) {
-            StringAppendF(&result, "%b, ", memPropFlagList[memPropFlagsIndex]);
+            StringAppendF(&result, "%b%s", memPropFlagList[memPropFlagsIndex],
+                          (memPropFlagsIndex + 1 == memPropFlagList.size()) ? "" : ", ");
         }
-        StringAppendF(&result, "%b]\n", memPropFlagList.back());
+        StringAppendF(&result, "]\n");
     }
 
     // Per-heap failures are reported before each heap, to make it faster to see where a failure
     // occurred. Note: failures are currently treated as fatal, so there can only ever be <= 1 entry
     // here. :)
-    StringAppendF(&result, "    Num failed allocations per heap: [%s",
-                  mNumFailedAllocPerHeap.empty() ? "" : "\n");
-    for (int heapIndex = 0; heapIndex < mNumFailedAllocPerHeap.size(); heapIndex++) {
-        StringAppendF(&result, "      Heap %d: %" PRIu64 " failed\n", heapIndex,
-                      mNumFailedAllocPerHeap[heapIndex]);
+    const bool anyAllocFailed =
+            std::any_of(mAllocatedGpuMemoryPerHeap.begin(), mAllocatedGpuMemoryPerHeap.end(),
+                        [](const HeapMemoryMap& map) { return map.getNumFailedAlloc() > 0; });
+    StringAppendF(&result, "    Num failed allocations per heap: [%s", anyAllocFailed ? "\n" : "");
+    if (anyAllocFailed) {
+        for (int heapIndex = 0; heapIndex < mAllocatedGpuMemoryPerHeap.size(); heapIndex++) {
+            const uint64_t numFailed = mAllocatedGpuMemoryPerHeap[heapIndex].getNumFailedAlloc();
+            if (numFailed > 0) {
+                StringAppendF(&result, "      Heap %d: %" PRIu64 " failed\n", heapIndex, numFailed);
+            }
+        }
     }
-    StringAppendF(&result, "%s]\n", mNumFailedAllocPerHeap.empty() ? "" : "    ");
+    StringAppendF(&result, "%s]\n", anyAllocFailed ? "    " : "");
 
     // Dump each map of heap *allocations*, but not imported memory.
     StringAppendF(&result,
-                  "    Allocated GPU memory per heap (NOTE: might be inflated by double-tracking "
-                  "of imported memory): [\n");
+                  "    Allocated GPU memory per heap (NOTE: might be inflated on some drivers from "
+                  "double-tracking imported memory): [\n");
     for (int heapIndex = 0; heapIndex < mAllocatedGpuMemoryPerHeap.size(); heapIndex++) {
-        bool supportsProtected = false;
-        for (VkMemoryPropertyFlags memoryPropertyFlags : applicableMemPropFlags[heapIndex]) {
-            if ((memoryPropertyFlags & VK_MEMORY_PROPERTY_PROTECTED_BIT) ==
-                VK_MEMORY_PROPERTY_PROTECTED_BIT) {
-                supportsProtected = true;
-                break;
-            }
-        }
+        const HeapMemoryMap& map = mAllocatedGpuMemoryPerHeap[heapIndex];
         StringAppendF(&result, "      Heap %d%s:\n", heapIndex,
-                      supportsProtected ? " (supports protected)" : "");
-        mAllocatedGpuMemoryPerHeap[heapIndex].appendMemoryMapToDump(mGpuObjectHandleStaticLabelPtrs,
-                                                                    result);
+                      map.supportsAProtMemType() ? " (supports protected)" : "");
+        map.appendMemoryMapToDump(mGpuObjectHandleStaticLabelPtrs, result);
     }
     StringAppendF(&result, "    ]\n");
 
@@ -318,13 +387,14 @@ void VulkanMemoryTracker::appendMemoryReportToDump(
     mImportedGpuMemory.appendMemoryMapToDump(mGpuObjectHandleStaticLabelPtrs, result);
     StringAppendF(&result, "    ]\n");
     StringAppendF(&result, "] End Vk memory report\n");
+    return true;
 }
 
 uint64_t VulkanMemoryTracker::GpuMemoryMap::getTotal() const {
-    return mTotalCurrentBytes;
+    return mTotalCurrentBytes.load(std::memory_order_relaxed);
 }
 
-void VulkanMemoryTracker::GpuMemoryMap::addMemory(VkObjectType type, uint64_t memoryObjectId,
+bool VulkanMemoryTracker::GpuMemoryMap::addMemory(VkObjectType type, uint64_t memoryObjectId,
                                                   uint64_t objectHandle, VkDeviceSize size) {
     ObjectTypeMemoryMap* thisTypesData;
     switch (type) {
@@ -356,17 +426,19 @@ void VulkanMemoryTracker::GpuMemoryMap::addMemory(VkObjectType type, uint64_t me
               "%" PRIu64 ")",
               memoryObjectId, reinterpret_cast<void*>(static_cast<uintptr_t>(objectHandle)),
               objectToSizeEntry->second, type, size);
-        return;
+        return false;
     }
     thisTypesData->mObjectMap.emplace(objectIdAndHandle, size);
     thisTypesData->mTypeTotalBytes += size;
-    mTotalCurrentBytes += size;
-    mTotalHwmBytes = std::max(mTotalHwmBytes, mTotalCurrentBytes);
+    VkDeviceSize currentBytes =
+            mTotalCurrentBytes.fetch_add(size, std::memory_order_relaxed) + size;
+    mTotalHwmBytes = std::max(mTotalHwmBytes, currentBytes);
     mTotalEverSummedBytes += size;
     mTotalEverSummedCount++;
+    return true;
 }
 
-void VulkanMemoryTracker::GpuMemoryMap::subtractMemory(VkObjectType type, uint64_t memoryObjectId,
+bool VulkanMemoryTracker::GpuMemoryMap::subtractMemory(VkObjectType type, uint64_t memoryObjectId,
                                                        uint64_t objectHandle) {
     ObjectTypeMemoryMap* thisTypesData;
     switch (type) {
@@ -393,12 +465,13 @@ void VulkanMemoryTracker::GpuMemoryMap::subtractMemory(VkObjectType type, uint64
               " (handle:%p) is not tracked! Cannot "
               "subtract memory (type: %i)",
               memoryObjectId, reinterpret_cast<void*>(static_cast<uintptr_t>(objectHandle)), type);
-        return;
+        return false;
     }
     const VkDeviceSize size = iter->second;
     thisTypesData->mObjectMap.erase(iter);
     thisTypesData->mTypeTotalBytes -= size;
-    mTotalCurrentBytes -= size;
+    mTotalCurrentBytes.fetch_sub(size, std::memory_order_relaxed);
+    return true;
 }
 
 void VulkanMemoryTracker::GpuMemoryMap::ObjectTypeMemoryMap::appendTotalAndObjectsToReport(
@@ -454,10 +527,11 @@ void VulkanMemoryTracker::GpuMemoryMap::ObjectTypeMemoryMap::appendTotalAndObjec
 void VulkanMemoryTracker::GpuMemoryMap::appendMemoryMapToDump(
         const std::unordered_map<uint64_t, const char*>& gpuObjectHandleLabels,
         std::string& result) const {
+    VkDeviceSize currentBytes = mTotalCurrentBytes.load(std::memory_order_relaxed);
     StringAppendF(&result,
                   "        Totals: currentBytes=%" PRIu64 " (~%.2f MiB), hwmBytes=%" PRIu64
                   " (~%.2f MiB), everBytes=%" PRIu64 " (~%.2f MiB), everCount=%" PRIu64 "\n",
-                  mTotalCurrentBytes, bytesToMib(mTotalCurrentBytes), mTotalHwmBytes,
+                  currentBytes, bytesToMib(currentBytes), mTotalHwmBytes,
                   bytesToMib(mTotalHwmBytes), mTotalEverSummedBytes,
                   bytesToMib(mTotalEverSummedBytes), mTotalEverSummedCount);
 

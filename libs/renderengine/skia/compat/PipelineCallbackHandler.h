@@ -23,6 +23,7 @@
 #include <include/gpu/graphite/ContextOptions.h>
 #include <include/gpu/graphite/PrecompileContext.h>
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <span>
@@ -70,6 +71,8 @@ public:
     bool hasSerializedKeysFromDisk() const { return !mKeysFromFile.empty(); }
     std::span<const SerializedKeyInfo> serializedKeysFromDisk() const { return mKeysFromFile; }
 
+    void traceAllUsageStats();
+
 protected:
     friend class PipelineCallbackHandlerTestUtils;
 
@@ -81,6 +84,13 @@ protected:
 
     void prepopulate(const std::string& label, uint32_t uniqueKeyHash, sk_sp<SkData> serializedKey,
                      uint32_t epoch) EXCLUSIVE_LOCKS_REQUIRED(mMutex);
+
+    // Assumes that "uses" never decreases for a given pipeline, and that this is never called
+    // twice with the same number of uses for a given pipeline.
+    // TODO: track precompile (PaintOptions) vs. prewarm vs. on-demand vs. SerializedKey cache (and
+    // valid combinations therein)
+    void deriveAndTraceUsageStats(const uint32_t uses, const bool alreadyInMap);
+    void traceUsageStat(const bool areUsedPipelines, const uint32_t count);
 
     // This is held as a unique_ptr in 'mMap' to simplify sorting in report() and to provide
     // a stable std::string* for the PipelineKey to use.
@@ -153,6 +163,9 @@ protected:
     // guarded by the mutex.
     const std::vector<SerializedKeyInfo> mKeysFromFile;
     const std::chrono::time_point<std::chrono::steady_clock> mStartTime;
+
+    std::atomic<uint32_t> mNumUsedPipelines{0};
+    std::atomic<uint32_t> mNumUnusedPipelines{0};
 
     // Even when 'mPipelineAddedSinceLastSave' is true the next constant will be used to space out
     // saves to reduce disk thrashing.

@@ -88,6 +88,17 @@ base::expected<base::unique_fd, status_t> GaneshVkRenderEngine::flushAndSubmit(
         const ftl::Flags<DrawingOptions> /*options*/) {
     sk_sp<GrDirectContext> grContext = context->grDirectContext();
     VulkanInterface& vi = getVulkanInterface(isProtected());
+
+    // Ensures previously collected (non-zero) memory stats are present in traces.
+    // Specifically called *before* other non-trivial submit work to establish a baseline, so that
+    // subsequent incremental changes can be correlated against trace slices. Always trace stats for
+    // both contexts (if supported), as unfreed remnants of e.g. past protected usage may still be
+    // contributing to memory usage.
+    getVulkanInterface(/*protectedContext=*/false).traceMemoryStats();
+    if (supportsProtectedContent()) {
+        getVulkanInterface(/*protectedContext=*/true).traceMemoryStats();
+    }
+
     VkSemaphore semaphore = vi.createExportableSemaphore();
     GrBackendSemaphore backendSemaphore = GrBackendSemaphores::MakeVk(semaphore);
 
