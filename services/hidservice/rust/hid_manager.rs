@@ -120,9 +120,10 @@ impl HidManager {
     pub async fn new(
         permission_checker: Arc<dyn PermissionChecker>,
         stream: BoxStream<'static, DeviceEvent>,
+        focus_tracker: Arc<crate::focus_tracker::FocusTracker>,
     ) -> Self {
         HidManager {
-            native_manager: HidManagerNative::new(stream).await,
+            native_manager: HidManagerNative::new(stream, focus_tracker).await,
             listener_map: Arc::new(Mutex::new(BTreeMap::new())),
             permission_checker,
             permission_store: permission_store::PermissionStore::new(),
@@ -623,7 +624,11 @@ mod tests {
     use super::*;
     async fn create_native_manager_for_test() -> HidManagerNative {
         use futures::StreamExt;
-        HidManagerNative::new(futures::stream::empty().boxed()).await
+        HidManagerNative::new(
+            futures::stream::empty().boxed(),
+            Arc::new(crate::focus_tracker::FocusTracker::new_for_test()),
+        )
+        .await
     }
     use crate::permission::MockPermissionChecker;
     use android_hardware_hid::aidl::android::hardware::hid::IHidDeviceListener::{
@@ -666,7 +671,12 @@ mod tests {
     async fn create_initialized_manager(enabled: bool) -> HidManager {
         let (tx, rx) = mpsc::unbounded_channel();
         let stream = UnboundedReceiverStream::new(rx).boxed();
-        let manager = HidManager::new(Arc::new(MockPermissionChecker::new(enabled)), stream).await;
+        let manager = HidManager::new(
+            Arc::new(MockPermissionChecker::new(enabled)),
+            stream,
+            Arc::new(crate::focus_tracker::FocusTracker::new_for_test()),
+        )
+        .await;
 
         // Send InitDone to unblock wait_until_initialized()
         tx.send(DeviceEvent {
@@ -805,7 +815,11 @@ mod tests {
 
         let device = HidDeviceNative::new_for_test(device_info.clone());
 
-        let native_manager = HidManagerNative::new(stream).await;
+        let native_manager = HidManagerNative::new(
+            stream,
+            Arc::new(crate::focus_tracker::FocusTracker::new_for_test()),
+        )
+        .await;
         // Insert the initial device.
         native_manager.insert_device_for_test(&path_str, device);
 
@@ -1216,7 +1230,14 @@ mod tests {
         let stream = UnboundedReceiverStream::new(rx).boxed();
 
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = Arc::new(HidManager::new(mock_checker, stream).await);
+        let manager = Arc::new(
+            HidManager::new(
+                mock_checker,
+                stream,
+                Arc::new(crate::focus_tracker::FocusTracker::new_for_test()),
+            )
+            .await,
+        );
 
         let manager_clone = manager.clone();
         let (result_tx, mut result_rx) = mpsc::unbounded_channel();

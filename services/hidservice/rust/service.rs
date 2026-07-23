@@ -25,6 +25,7 @@ use binder_tokio::TokioRuntime;
 use tokio::runtime::Handle;
 
 use futures::StreamExt;
+use hidservice::focus_tracker::FocusTracker;
 use hidservice::hid_manager::HidManager;
 use hidservice::permission::RealPermissionChecker;
 use std::sync::Arc;
@@ -60,7 +61,12 @@ async fn main() -> Result<()> {
     binder::register_lazy_service(
         "hid",
         BnHidManager::new_async_binder(
-            HidManager::new(Arc::new(RealPermissionChecker::new()?), stream.boxed()).await,
+            HidManager::new(
+                Arc::new(RealPermissionChecker::new()?),
+                stream.boxed(),
+                Arc::new(FocusTracker::new()),
+            )
+            .await,
             TokioRuntime(Handle::current()),
             BinderFeatures::default(),
         )

@@ -39,10 +39,12 @@ pub trait HidDeviceNativeFactory {
     fn create_from_path(&self, path: &str) -> Result<HidDeviceNative>;
 }
 
-struct DeviceFactory;
+struct DeviceFactory {
+    focus_tracker: Arc<crate::focus_tracker::FocusTracker>,
+}
 impl HidDeviceNativeFactory for DeviceFactory {
     fn create_from_path(&self, path: &str) -> Result<HidDeviceNative> {
-        HidDeviceNative::from_path(path)
+        HidDeviceNative::from_path(path, self.focus_tracker.clone())
     }
 }
 /// Trait for native HID device listeners.
@@ -66,10 +68,13 @@ pub struct HidManagerNative {
 
 impl HidManagerNative {
     /// Returns an instance of HidManagerNative
-    pub async fn new(stream: BoxStream<'static, DeviceEvent>) -> Self {
+    pub async fn new(
+        stream: BoxStream<'static, DeviceEvent>,
+        focus_tracker: Arc<crate::focus_tracker::FocusTracker>,
+    ) -> Self {
         let instance = HidManagerNative {
             hidraw_devices: Arc::new(Mutex::new(HashMap::new())),
-            factory: Arc::new(DeviceFactory),
+            factory: Arc::new(DeviceFactory { focus_tracker }),
             listeners: Arc::new(Mutex::new(Vec::new())),
             initialized: Arc::new(Mutex::new(false)),
             init_notifier: Arc::new(tokio::sync::Notify::new()),
@@ -792,7 +797,11 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let stream = UnboundedReceiverStream::new(rx).boxed();
 
-        let manager = HidManagerNative::new(stream).await;
+        let manager = HidManagerNative::new(
+            stream,
+            Arc::new(crate::focus_tracker::FocusTracker::new_for_test()),
+        )
+        .await;
 
         // Insert a fake device to be removed
         let path = "/dev/hidraw0";
