@@ -1134,7 +1134,10 @@ void SkiaRenderEngine::drawLayersInternal(
                 break;
             }
         }
-        if (mBlurFilter && mBlurFilter->supportsPipelining()) {
+        // Offscreen passes (e.g. screenshots, layer caching, region sampling) set
+        // skipBlurTracking = true. Do not allocate or steal pipelined LayerSwapChains
+        // for offscreen passes, as they run synchronously and would leak unused textures.
+        if (mBlurFilter && mBlurFilter->supportsPipelining() && !display.skipBlurTracking) {
             bool shouldPreallocate = false;
             const bool isProtectedContext = mInProtectedContext;
 
@@ -1354,8 +1357,13 @@ void SkiaRenderEngine::drawLayersInternal(
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
                                 std::chrono::seconds(timeoutSeconds))
                                 .count();
-                return currentFrameBlurKeys.find(key) == currentFrameBlurKeys.end() &&
-                        !chain.mNeedsPropagation && inactivityDuration > timeoutThreshold;
+                const bool timedOut = inactivityDuration > timeoutThreshold;
+                // If a frame composition pass was interrupted or aborted after setting
+                // mNeedsPropagation = true, reset it on timeout to prevent permanent VRAM leaks.
+                if (timedOut && chainPtr->mNeedsPropagation) {
+                    chainPtr->mNeedsPropagation = false;
+                }
+                return currentFrameBlurKeys.find(key) == currentFrameBlurKeys.end() && timedOut;
             });
         } else {
             // Keep only the default preallocated swap chain for the current display if
