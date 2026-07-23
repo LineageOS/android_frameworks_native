@@ -315,8 +315,10 @@ std::list<NotifyArgs> TouchInputMapper::reconfigure(nsecs_t when,
     }
 
     if (changes.any() && resetNeeded) {
-        // Touches should be aborted using the previous display id, so that the stream is consistent
+        // Touches and hovers should be aborted using the previous display id, so that the
+        // stream is consistent
         out += abortTouches(when, when, /*policyFlags=*/{}, previousDisplayId);
+        out += abortHovers(when, when, /*policyFlags=*/{}, previousDisplayId);
         out += reset(when);
 
         // Send reset, unless this is the first time the device has been configured,
@@ -1256,6 +1258,8 @@ void TouchInputMapper::updateAffineTransformation() {
 std::list<NotifyArgs> TouchInputMapper::reset(nsecs_t when) {
     std::list<NotifyArgs> out = cancelTouch(when, when);
 
+    out += abortHovers(when, when, /*policyFlags=*/{}, std::nullopt);
+
     mCursorButtonAccumulator.reset(getDeviceContext());
     mTouchButtonAccumulator.reset();
 
@@ -1264,7 +1268,6 @@ std::list<NotifyArgs> TouchInputMapper::reset(nsecs_t when) {
     mCurrentCookedState.clear();
     mLastRawState.clear();
     mLastCookedState.clear();
-    mSentHoverEnter = false;
     mHavePointerIds = false;
     mCurrentMotionAborted = false;
     mDownTime = 0;
@@ -1925,19 +1928,30 @@ std::list<NotifyArgs> TouchInputMapper::dispatchTouches(nsecs_t when, nsecs_t re
 
 std::list<NotifyArgs> TouchInputMapper::dispatchHoverExit(nsecs_t when, nsecs_t readTime,
                                                           ftl::Flags<PolicyFlag> policyFlags) {
-    std::list<NotifyArgs> out;
     if (mSentHoverEnter &&
         (mCurrentCookedState.cookedPointerData.hoveringIdBits !=
                  mLastCookedState.cookedPointerData.hoveringIdBits ||
          !mCurrentCookedState.cookedPointerData.touchingIdBits.isEmpty())) {
+        return abortHovers(when, readTime, policyFlags, std::nullopt);
+    }
+    return {};
+}
+
+std::list<NotifyArgs> TouchInputMapper::abortHovers(
+        nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
+        std::optional<ui::LogicalDisplayId> currentGestureDisplayId) {
+    std::list<NotifyArgs> out;
+    if (mSentHoverEnter) {
         int32_t metaState = getContext()->getGlobalMetaState();
-        out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
-                                     AMOTION_EVENT_ACTION_HOVER_EXIT, 0, {}, metaState,
-                                     mLastCookedState.buttonState,
+        out.push_back(dispatchMotion(when, readTime, policyFlags,
+                                     currentGestureDisplayId.value_or(resolveDisplayId()),
+                                     AMOTION_EVENT_ACTION_HOVER_EXIT, /*actionButton=*/0,
+                                     /*flags=*/{}, metaState, mLastCookedState.buttonState,
                                      mLastCookedState.cookedPointerData.pointerProperties,
                                      mLastCookedState.cookedPointerData.pointerCoords,
                                      mLastCookedState.cookedPointerData.idToIndex,
-                                     mLastCookedState.cookedPointerData.hoveringIdBits, -1));
+                                     mLastCookedState.cookedPointerData.hoveringIdBits,
+                                     /*changedId=*/-1));
         mSentHoverEnter = false;
     }
     return out;
