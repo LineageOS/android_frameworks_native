@@ -54,3 +54,14 @@ rust_test {
     defaults: ["cpustatsd_defaults"],
     test_suites: ["device-tests"],
 }
+
+cc_test {
+    name: "cpustatsd_e2e_test",
+    srcs: ["tests/CpustatsDaemonE2eTest.cpp"],
+    shared_libs: [
+        "libbase",
+        "liblog",
+    ],
+    require_root: true,
+    test_suites: ["device-tests"],
+}

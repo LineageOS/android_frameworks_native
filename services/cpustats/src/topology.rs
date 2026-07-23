@@ -22,7 +22,6 @@ use std::path::Path;
 pub use crate::x86::setup_x86_perf_events;
 
 /// Details about a discovered CPU core.
-#[expect(dead_code)]
 #[derive(Debug, Clone)]
 pub struct CpuInfo {
     /// The logical CPU index (e.g. 0, 1, 2...).

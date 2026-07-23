@@ -41,6 +41,9 @@ fn main() -> Result<()> {
     let cpus = topology::parse_topology()?;
     let num_cpus = topology::get_cpu_count();
     log::info!("Parsed topology: {} active cpus out of {} possible", cpus.len(), num_cpus);
+    for cpu in &cpus {
+        log::debug!("CPU {} is in cluster {}", cpu.id, cpu.cluster_id);
+    }
 
     let mut rb_handles = Vec::new();
     for i in 0..num_cpus {
@@ -78,10 +81,19 @@ fn main() -> Result<()> {
         }
     }
 
-    // This event_processor is instantiated here to prepare for the epoll loop implementation
-    // in the next commit, where it will be used to synchronize cross-CPU events and batch updates.
-    let _event_processor =
-        std::rc::Rc::new(std::cell::RefCell::new(epoll_loop::EventProcessor::new()));
+    let failures_map = if epoll_loop::CHECK_RINGBUF_FAILURES {
+        libbpf_rs::MapHandle::from_pinned_path(
+            "/sys/fs/bpf/cpustats/map_cpustats_cpustats_ringbuf_reserve_failures_map",
+        )
+        .ok()
+    } else {
+        None
+    };
 
+    // The event processor synchronizes cross-CPU events and batch updates.
+    let processor = std::rc::Rc::new(std::cell::RefCell::new(epoll_loop::EventProcessor::new(
+        num_cpus as usize,
+    )));
+    epoll_loop::run_epoll_loop(rb_handles, processor, failures_map)?;
     Ok(())
 }
