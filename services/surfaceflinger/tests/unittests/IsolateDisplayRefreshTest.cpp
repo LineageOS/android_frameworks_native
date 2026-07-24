@@ -195,5 +195,39 @@ TEST_F(IsolateDisplayRefreshTest, testFlagEnabledPhysicalDisplayIsolatedWhenDirt
 
     mFlinger.commit(true);
 }
+
+TEST_F(IsolateDisplayRefreshTest, testFlagEnabledSecondaryPhysicalDisplayPresentFenceFallback) {
+    SET_FLAG_FOR_TEST(flags::isolate_display_refresh, true);
+
+    constexpr hal::HWDisplayId kPrimaryDisplayHwcId = PhysicalDisplay::HWC_DISPLAY_ID;
+    constexpr hal::HWDisplayId kSecondaryDisplayHwcId = OuterDisplayVariant::HWC_DISPLAY_ID;
+
+    OuterDisplayVariant::injectHwcDisplay<hal::PowerMode::ON>(this);
+    auto secondaryInjector = OuterDisplayVariant::makeFakeExistingDisplayInjector(this);
+    secondaryInjector.setPowerMode(hal::PowerMode::ON);
+    auto secondaryDisplay = secondaryInjector.inject();
+
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kSecondaryDisplayHwcId, _, _, _, _, _, _, _))
+            .WillOnce(DoAll(SetArgPointee<6>(dup(0)), SetArgPointee<7>(1u),
+                            Return(hal::Error::NONE)));
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kPrimaryDisplayHwcId, _, _, _, _, _, _, _))
+            .Times(0);
+
+    EXPECT_CALL(*mComposer, destroyLayer(_, _)).WillRepeatedly(Return(hal::Error::NONE));
+
+    auto mockFrameTimeline = mFlinger.getMockFrameTimeline();
+    EXPECT_CALL(*mockFrameTimeline, setSfPresent(_, _, _))
+            .WillOnce([](nsecs_t, const std::shared_ptr<FenceTime>& presentFence,
+                         const std::shared_ptr<FenceTime>&) {
+                EXPECT_NE(presentFence, FenceTime::NO_FENCE);
+                EXPECT_TRUE(presentFence->isValid());
+            });
+
+    secondaryDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect(0, 0, 10, 10));
+    mPhysicalDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+    mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+
+    mFlinger.commit(true);
+}
 } // namespace
 } // namespace android

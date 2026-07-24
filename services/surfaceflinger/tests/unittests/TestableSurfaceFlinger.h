@@ -210,6 +210,10 @@ public:
 
     TimeStats& getTimeStats() { return *mFlinger->mTimeStats; }
 
+    mock::FrameTimeline* getMockFrameTimeline() {
+        return static_cast<mock::FrameTimeline*>(mFlinger->mFrameTimeline.get());
+    }
+
     void setupScheduler(std::unique_ptr<scheduler::VsyncController> vsyncController,
                         std::shared_ptr<scheduler::VSyncTracker> vsyncTracker,
                         std::unique_ptr<EventThread> appEventThread,
