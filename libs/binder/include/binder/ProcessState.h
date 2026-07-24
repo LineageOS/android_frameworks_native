@@ -188,7 +188,9 @@ private:
     int mDriverFD;
     void* mVMStart;
 
-    // Number of threads waiting for a thread to become available.
+    mutable std::mutex mOnThreadAvailableLock;
+    std::condition_variable mOnThreadAvailableCondVar;
+    // Number of threads waiting on `mOnThreadAvailableCondVar`.
     std::atomic_int64_t mOnThreadAvailableWaiting = 0;
 
     // Number of binder threads current executing a command.
