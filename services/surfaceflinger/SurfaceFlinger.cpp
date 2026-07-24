@@ -4135,6 +4135,25 @@ void SurfaceFlinger::onCompositionPresented(
                         .value_or(FenceTime::NO_FENCE);
     }
 
+    // Currently FrameTimeline is only populated for the pacesetter display, but when
+    // isolate_display_refresh is enabled, a clean pacesetter display is not presented.
+    // To keep having valid jank callbacks on secondary displays, we associate a different
+    // presented display's present fence as the pacesetter display.
+    if (isolateDisplayRefresh && pacesetterPresentFenceTime == FenceTime::NO_FENCE) {
+        for (const auto& [physicalId, fenceTime] : presentFences) {
+            if (fenceTime && fenceTime != FenceTime::NO_FENCE) {
+                pacesetterPresentFenceTime = fenceTime;
+                pacesetterGpuCompositionDoneFenceTime =
+                        gpuCompositionDoneFences.get(physicalId)
+                                .transform([](sp<Fence> fence) {
+                                    return std::make_shared<FenceTime>(std::move(fence));
+                                })
+                                .value_or(FenceTime::NO_FENCE);
+                break;
+            }
+        }
+    }
+
     const TimePoint presentTime = TimePoint::now();
 
     // Set presentation information before calling Layer::releasePendingBuffer, such that jank
