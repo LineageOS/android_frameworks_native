@@ -28,4 +28,8 @@ enum CompositionFilterFlag {
      * Indicates that the layer should be skipped on unsecure mirrored displays.
      */
     FLAG_SKIP_ON_UNSECURE_MIRRORED_DISPLAY = 1 << 4,
+    /**
+     * Indicates that the layer should be under Data Leak Prevention screenshot control.
+     */
+    FLAG_DATA_LEAK_PREVENTION_SCREENSHOT = 1 << 5,
 }
