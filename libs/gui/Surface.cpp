@@ -860,6 +860,12 @@ int Surface::dequeueBuffer(sp<GraphicBuffer>* buffer, int* fenceFd) {
 
     Mutex::Autolock lock(mMutex);
 
+    if (mDequeuedSlots.count(buf) > 0) {
+        SURF_LOGE("dequeueBuffer: IGraphicBufferProducer returned already dequeued slot %d", buf);
+        mGraphicBufferProducer->cancelBuffer(buf, fence);
+        return FAILED_TRANSACTION;
+    }
+
     // Write this while holding the mutex
     mLastDequeueStartTime = startTime;
 
@@ -915,6 +921,7 @@ int Surface::dequeueBuffer(sp<GraphicBuffer>* buffer, int* fenceFd) {
         mSharedBufferHasBeenQueued = false;
     }
 
+    mQueueInProgressSlots.erase(buf);
     mDequeuedSlots.insert(buf);
 
     return OK;
@@ -1063,6 +1070,28 @@ int Surface::dequeueBuffers(std::vector<BatchBuffer>* buffers) {
                      output.slot);
     }
 
+    bool duplicateFound = false;
+    int badSlot = -1;
+    {
+        Mutex::Autolock lock(mMutex);
+        std::unordered_set<int> batchSlots;
+        for (const auto& output : dequeueOutput) {
+            if (mDequeuedSlots.count(output.slot) > 0 || batchSlots.count(output.slot) > 0) {
+                duplicateFound = true;
+                badSlot = output.slot;
+                break;
+            }
+            batchSlots.insert(output.slot);
+        }
+    }
+
+    if (duplicateFound) {
+        mGraphicBufferProducer->cancelBuffers(cancelBufferInputs, &cancelBufferOutputs);
+        SURF_LOGE("%s: IGraphicBufferProducer returned already dequeued slot %d", __FUNCTION__,
+                  badSlot);
+        return FAILED_TRANSACTION;
+    }
+
     Mutex::Autolock lock(mMutex);
 
     // Write this while holding the mutex
@@ -1145,6 +1174,7 @@ int Surface::dequeueBuffers(std::vector<BatchBuffer>* buffers) {
         }
 
         buffers->at(batchIdx).buffer = gbuf.get();
+        mQueueInProgressSlots.erase(slot);
         mDequeuedSlots.insert(slot);
     }
     return OK;
@@ -1434,6 +1464,8 @@ status_t Surface::queueBufferImpl(const sp<GraphicBuffer>& buffer, const sp<Fenc
         }
 
         igbpInput.slot = slot;
+        mDequeuedSlots.erase(slot);
+        mQueueInProgressSlots.insert(slot);
     }
     nsecs_t now = systemTime();
     // Drop the lock temporarily while we touch the underlying producer. In the case of a local
@@ -1448,6 +1480,9 @@ status_t Surface::queueBufferImpl(const sp<GraphicBuffer>& buffer, const sp<Fenc
     {
         Mutex::Autolock lock(mMutex);
 
+        bool reused = (mQueueInProgressSlots.count(slot) == 0);
+        mQueueInProgressSlots.erase(slot);
+
         if (igbpOutput.bufferReplaced) {
             mLastReplacedFrameId = igbpOutput.bufferReplacedFrameId;
         }
@@ -1456,7 +1491,13 @@ status_t Surface::queueBufferImpl(const sp<GraphicBuffer>& buffer, const sp<Fenc
             SURF_LOGE("queueBuffer: error queuing buffer, %d", err);
         }
 
-        onBufferQueuedLocked(slot, fence, igbpOutput);
+        if (err == OK) {
+            onBufferQueuedLocked(slot, fence, igbpOutput, reused);
+        } else {
+            if (!reused) {
+                mDequeuedSlots.insert(slot);
+            }
+        }
     }
 
     if (surfaceOutput != nullptr) {
@@ -1487,11 +1528,13 @@ void Surface::applyGrallocMetadataLocked(
 }
 
 void Surface::onBufferQueuedLocked(int slot, const sp<Fence>& fence,
-                                   const IGraphicBufferProducer::QueueBufferOutput& output) {
-    mDequeuedSlots.erase(slot);
-    if (mSlots[slot].requiresFreeOnReturn) {
-        mSlots[slot].buffer = nullptr;
-        mSlots[slot].requiresFreeOnReturn = false;
+                                   const IGraphicBufferProducer::QueueBufferOutput& output,
+                                   bool reused) {
+    if (!reused) {
+        if (mSlots[slot].requiresFreeOnReturn) {
+            mSlots[slot].buffer = nullptr;
+            mSlots[slot].requiresFreeOnReturn = false;
+        }
     }
 
     if (mEnableFrameTimestamps) {
@@ -1607,6 +1650,8 @@ int Surface::queueBuffers(const std::vector<BatchQueuedBuffer>& buffers,
             input.slot = i;
             bufferFences[batchIdx] = input.fence;
             igbpQueueBufferInputs[batchIdx] = input;
+            mDequeuedSlots.erase(i);
+            mQueueInProgressSlots.insert(i);
         }
     }
     nsecs_t now = systemTime();
@@ -1623,8 +1668,18 @@ int Surface::queueBuffers(const std::vector<BatchQueuedBuffer>& buffers,
         }
 
         for (size_t batchIdx = 0; batchIdx < numBuffers; batchIdx++) {
-            onBufferQueuedLocked(bufferSlots[batchIdx], bufferFences[batchIdx],
-                                 igbpQueueBufferOutputs[batchIdx]);
+            int slot = bufferSlots[batchIdx];
+            bool reused = (mQueueInProgressSlots.count(slot) == 0);
+            mQueueInProgressSlots.erase(slot);
+
+            if (err == OK) {
+                onBufferQueuedLocked(slot, bufferFences[batchIdx], igbpQueueBufferOutputs[batchIdx],
+                                     reused);
+            } else {
+                if (!reused) {
+                    mDequeuedSlots.insert(slot);
+                }
+            }
         }
     }
 
@@ -2645,6 +2700,23 @@ int Surface::attachBuffer(const sp<GraphicBuffer>& graphicBuffer) {
         }
         return result;
     }
+    if (attachedSlot < 0 || attachedSlot >= (int)mSlots.size()) {
+        SURF_LOGE("attachBuffer: IGraphicBufferProducer returned invalid slot number %d",
+                  attachedSlot);
+        if (mAutoGenerationUpdate) {
+            graphicBuffer->mGenerationNumber = priorGeneration;
+        }
+        return FAILED_TRANSACTION;
+    }
+    if (mDequeuedSlots.count(attachedSlot) > 0) {
+        SURF_LOGE("attachBuffer: IGraphicBufferProducer returned already dequeued slot %d",
+                  attachedSlot);
+        mGraphicBufferProducer->detachBuffer(attachedSlot);
+        if (mAutoGenerationUpdate) {
+            graphicBuffer->mGenerationNumber = priorGeneration;
+        }
+        return FAILED_TRANSACTION;
+    }
     if (mReportRemovedBuffers && (mSlots[attachedSlot].buffer != nullptr)) {
         mRemovedBuffers.push_back(mSlots[attachedSlot].buffer);
     }
@@ -2980,22 +3052,24 @@ void Surface::freeUndequeuedBuffersLocked() {
 void Surface::clearBuffersForDisconnectLocked() {
     ATRACE_CALL();
     SURF_LOGV("Surface::clearBuffersForDisconnectLocked");
-    if (!mDequeuedSlots.empty()) {
-        SURF_LOGE("%s: %zu buffers were freed while being dequeued!", __FUNCTION__,
-                  mDequeuedSlots.size());
+    if (!mDequeuedSlots.empty() || !mQueueInProgressSlots.empty()) {
+        SURF_LOGE("%s: %zu buffers were freed while being dequeued! (%zu in progress)",
+                  __FUNCTION__, mDequeuedSlots.size(), mQueueInProgressSlots.size());
     }
     for (int i = 0; i < (int)mSlots.size(); i++) {
         // Since we're ANW contractually oblicates us to be responsible for a reference to a
         // dequeued buffer, hold onto a reference to the buffer even though we're disconnecting.
         // This is especially important in the case of when some client is using ANW and someone
         // else, having a reference to the Surface, disconnects it.
-        if (mDequeuedSlots.contains(i)) {
+        if (mDequeuedSlots.contains(i) || mQueueInProgressSlots.contains(i)) {
             mLeakedBuffers.insert(mSlots[i].buffer);
         }
         mSlots[i].buffer = nullptr;
         mSlots[i].dirtyRegion.clear();
         mSlots[i].requiresFreeOnReturn = false;
     }
+    mDequeuedSlots.clear();
+    mQueueInProgressSlots.clear();
 }
 
 status_t Surface::getAndFlushBuffersFromSlots(const std::vector<int32_t>& slots,
@@ -3014,8 +3088,8 @@ status_t Surface::getAndFlushBuffersFromSlots(const std::vector<int32_t>& slots,
             SURF_LOGW("%s: Discarded slot %d doesn't contain buffer!", __FUNCTION__, i);
             continue;
         }
-        // Don't flush currently dequeued buffers
-        if (mDequeuedSlots.count(i) > 0) {
+        // Don't flush currently dequeued or queue-in-progress buffers
+        if (mDequeuedSlots.count(i) > 0 || mQueueInProgressSlots.count(i) > 0) {
             continue;
         }
         outBuffers->push_back(mSlots[i].buffer);

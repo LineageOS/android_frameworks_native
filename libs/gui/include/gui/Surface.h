@@ -694,7 +694,7 @@ protected:
             const IGraphicBufferProducer::QueueBufferInput& queueBufferInput);
 
     void onBufferQueuedLocked(int slot, const sp<Fence>& fence,
-                              const IGraphicBufferProducer::QueueBufferOutput& output)
+                              const IGraphicBufferProducer::QueueBufferOutput& output, bool reused)
             REQUIRES(mMutex);
 
     struct BufferSlot {
@@ -928,6 +928,9 @@ protected:
 
     // Buffers that are successfully dequeued/attached and handed to clients
     std::unordered_set<int> mDequeuedSlots;
+
+    // Buffers that are currently being queued to the producer
+    std::unordered_set<int> mQueueInProgressSlots;
 
     // Indicates whether this surface holds the mouse cursor, and subsequently determines whether
     // the GRALLOC_USAGE_CURSOR usage flag should be set on the buffer created when this surface is

@@ -29,6 +29,9 @@ namespace android::renderengine::skia {
 
 using ::testing::ContainsRegex;
 using ::testing::HasSubstr;
+using ::testing::IsEmpty;
+using ::testing::IsTrue;
+using ::testing::Not;
 
 class VulkanMemoryTrackerTest : public ::testing::Test {
 protected:
@@ -189,6 +192,27 @@ TEST_F(VulkanMemoryTrackerTest, MixedOperations) {
     mTracker->appendMemoryReportToDump(report, nullptr);
     EXPECT_THAT(report, HasSubstr("Overall GPU memory allocated: 300"));
     EXPECT_THAT(report, ContainsRegex(R"(Imported GPU memory: \[\s*Totals: currentBytes=0)"));
+}
+
+TEST_F(VulkanMemoryTrackerTest, BadHeapIndexDisablesTracking) {
+    simulateCallback(VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATE_EXT, 1, 1024,
+                     VK_OBJECT_TYPE_DEVICE_MEMORY, 10, 0);
+    std::string report;
+    EXPECT_THAT(mTracker->appendMemoryReportToDump(report, nullptr), IsTrue());
+    EXPECT_THAT(report, Not(IsEmpty()));
+
+    // Should disable tracking due to bad heap index
+    simulateCallback(VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATE_EXT, 2, 1024,
+                     VK_OBJECT_TYPE_DEVICE_MEMORY, 20,
+                     mPhysicalDeviceMemoryProperties.memoryHeapCount);
+    report.clear();
+    EXPECT_THAT(mTracker->appendMemoryReportToDump(report, nullptr), Not(IsTrue()));
+
+    // Subsequent calls should not be tracked (but should not crash)
+    simulateCallback(VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATE_EXT, 3, 1024,
+                     VK_OBJECT_TYPE_DEVICE_MEMORY, 30, 0);
+    report.clear();
+    EXPECT_THAT(mTracker->appendMemoryReportToDump(report, nullptr), Not(IsTrue()));
 }
 
 } // namespace android::renderengine::skia

@@ -115,6 +115,7 @@ void PipelineCallbackHandler::add(skgpu::graphite::ContextOptions::PipelineCache
             // Pre-existing Pipeline - just update its usage(s)
             iter->second->mUses++;
             iter->second->mLastUsageEpoch = mCurrentEpoch;
+            deriveAndTraceUsageStats(iter->second->mUses, /*alreadyInMap=*/true);
         }
     } else {
         mPipelineAddedSinceLastSave = true;
@@ -139,6 +140,7 @@ void PipelineCallbackHandler::add(skgpu::graphite::ContextOptions::PipelineCache
                 std::make_unique<PipelineData>(label, creationTime, std::move(serializedKey),
                                                mCurrentEpoch, uses, fromPrecompile, mInWarmup);
 
+        deriveAndTraceUsageStats(newData->mUses, /*alreadyInMap=*/false);
         mMap.emplace(
                 std::make_pair(PipelineKey(&newData->mLabel, uniqueKeyHash), std::move(newData)));
     }
@@ -325,6 +327,13 @@ void PipelineCallbackHandler::reset() {
     std::lock_guard<std::mutex> guard(mMutex);
 
     mMap.clear();
+
+    if (mNumUsedPipelines.exchange(0, std::memory_order_relaxed) > 0) {
+        traceUsageStat(/*areUsedPipelines=*/true, 0);
+    }
+    if (mNumUnusedPipelines.exchange(0, std::memory_order_relaxed) > 0) {
+        traceUsageStat(/*areUsedPipelines=*/false, 0);
+    }
 }
 
 void PipelineCallbackHandler::prepopulate(
@@ -339,6 +348,45 @@ void PipelineCallbackHandler::prepopulate(
             this->prepopulate(label, uniqueKeyHash, key.mSerializedKey, key.mLastUsageEpoch);
         }
     }
+    mNumUnusedPipelines.store(static_cast<uint32_t>(mMap.size()), std::memory_order_relaxed);
+}
+
+void PipelineCallbackHandler::traceAllUsageStats() {
+    uint32_t numUsed = mNumUsedPipelines.load(std::memory_order_relaxed);
+    uint32_t numUnused = mNumUnusedPipelines.load(std::memory_order_relaxed);
+    if (numUsed) {
+        traceUsageStat(/*areUsedPipelines=*/true, numUsed);
+    }
+    if (numUnused) {
+        traceUsageStat(/*areUsedPipelines=*/false, numUnused);
+    }
+}
+
+// See assumptions about "uses" call pattern in declaration.
+void PipelineCallbackHandler::deriveAndTraceUsageStats(const uint32_t uses,
+                                                       const bool alreadyInMap) {
+    if (uses == 0) {
+        if (!alreadyInMap) {
+            uint32_t numUnused = mNumUnusedPipelines.fetch_add(1, std::memory_order_relaxed) + 1;
+            traceUsageStat(/*areUsedPipelines=*/false, numUnused);
+        }
+    } else if (uses == 1) {
+        if (alreadyInMap) {
+            uint32_t numUnused = mNumUnusedPipelines.fetch_sub(1, std::memory_order_relaxed) - 1;
+            traceUsageStat(/*areUsedPipelines=*/false, numUnused);
+        }
+        uint32_t numUsed = mNumUsedPipelines.fetch_add(1, std::memory_order_relaxed) + 1;
+        traceUsageStat(/*areUsedPipelines=*/true, numUsed);
+    } else {
+        return;
+    }
+}
+
+void PipelineCallbackHandler::traceUsageStat(const bool areUsedPipelines, const uint32_t count) {
+    const char* trackName = mIsProtected
+            ? (areUsedPipelines ? "RE ProtCtx Pipelines-numUsed" : "RE ProtCtx Pipelines-numUnused")
+            : (areUsedPipelines ? "RE Pipelines-numUsed" : "RE Pipelines-numUnused");
+    SFTRACE_INT(trackName, static_cast<int32_t>(count));
 }
 
 } // namespace android::renderengine::skia

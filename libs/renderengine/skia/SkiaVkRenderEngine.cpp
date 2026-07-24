@@ -57,8 +57,9 @@ static void sSetupVulkanInterface(bool protectedInterfaceCanTeardown) {
     if (!sProtectedContentVulkanInterface.isInitialized()) {
         ftl::Flags<VulkanInterfaceOptions> options =
             VulkanInterfaceOptions::ProtectedContentEnabled;
-        if (protectedInterfaceCanTeardown)
+        if (protectedInterfaceCanTeardown) {
             options |= VulkanInterfaceOptions::ProtectedInterfaceRecoverable;
+        }
 
         sProtectedContentVulkanInterface.init(options);
         if (!sProtectedContentVulkanInterface.isInitialized()) {

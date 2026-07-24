@@ -365,6 +365,8 @@ void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
              VK_VERSION_PATCH(physicalDeviceApiVersion));
     }
 
+    vkGetPhysicalDeviceMemoryProperties(physicalDevice, &mPhysicalDeviceMemoryProperties);
+
     // Check for syncfd support. Bail if we cannot both import and export them.
     VkPhysicalDeviceExternalSemaphoreInfo semInfo = {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO,
@@ -616,8 +618,6 @@ void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
                                                  (uint32_t)graphicsQueueIndex, 0};
     vkGetDeviceQueue2(device, &deviceQueueInfo2, &graphicsQueue);
 
-    vkGetPhysicalDeviceMemoryProperties(physicalDevice, &mPhysicalDeviceMemoryProperties);
-
     VK_GET_DEV_PROC(device, DeviceWaitIdle);
     VK_GET_DEV_PROC(device, DestroyDevice);
     mFuncs.vkDeviceWaitIdle = vkDeviceWaitIdle;
@@ -743,8 +743,14 @@ void VulkanInterface::appendVulkanInfoToDump(std::string& result) const {
 }
 
 void VulkanInterface::appendMemoryReportToDump(std::string& result) const {
-    if (isInitialized() && FlagManager::getInstance().renderengine_track_vulkan_gpu_memory()) {
+    if (isInitialized()) {
         mMemoryTracker->appendMemoryReportToDump(result, mSkiaVma.get());
+    }
+}
+
+void VulkanInterface::traceMemoryStats() const {
+    if (isInitialized()) {
+        mMemoryTracker->traceTotalBytesPerHeap(mSkiaVma.get());
     }
 }
 

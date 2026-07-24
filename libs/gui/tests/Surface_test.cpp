@@ -3883,4 +3883,94 @@ TEST_F(SurfaceRemoteBBQTest, ViewSurfaceParcelWithBLASTBufferQueue) {
     EXPECT_EQ(mockControlHandle, parceledSurface.surfaceControlHandle);
 }
 
+TEST_F(SurfaceTest, DequeueBufferRejectsDuplicateSlots) {
+    sp<mock::GraphicBufferProducer> mockProducer(new mock::GraphicBufferProducer);
+    sp<Surface> surface = new Surface(mockProducer);
+
+    EXPECT_CALL(*mockProducer, connect(testing::_, testing::_, testing::_, testing::_))
+            .WillOnce(testing::Invoke([](const sp<IProducerListener>&, int, bool,
+                                         IGraphicBufferProducer::QueueBufferOutput* output) {
+                output->width = 32;
+                output->height = 32;
+                output->nextFrameNumber = 1;
+                output->maxBufferCount = 4;
+                output->isSlotExpansionAllowed = true;
+                return NO_ERROR;
+            }));
+
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+
+    int slot1 = 5;
+    sp<Fence> fence1 = Fence::NO_FENCE;
+
+    EXPECT_CALL(*mockProducer,
+                dequeueBuffer(testing::_, testing::_, testing::_, testing::_, testing::_,
+                              testing::_, testing::_, testing::_))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<0>(slot1),
+                                     testing::SetArgPointee<1>(fence1),
+                                     testing::Return(
+                                             IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION)))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<0>(slot1),
+                                     testing::SetArgPointee<1>(fence1),
+                                     testing::Return(
+                                             IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION)));
+
+    sp<GraphicBuffer> gb1(new GraphicBuffer(32, 32, 1, 1));
+    EXPECT_CALL(*mockProducer, requestBuffer(slot1, testing::_))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<1>(gb1), testing::Return(NO_ERROR)));
+
+    sp<GraphicBuffer> buffer1 = nullptr;
+    sp<Fence> fence1_out = nullptr;
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer1, &fence1_out));
+    ASSERT_NE(nullptr, buffer1);
+
+    sp<GraphicBuffer> buffer2 = nullptr;
+    sp<Fence> fence2_out = nullptr;
+    ASSERT_EQ(FAILED_TRANSACTION, surface->dequeueBuffer(&buffer2, &fence2_out));
+}
+
+TEST_F(SurfaceTest, AttachBufferRejectsDuplicateSlots) {
+    sp<mock::GraphicBufferProducer> mockProducer(new mock::GraphicBufferProducer);
+    sp<Surface> surface = new Surface(mockProducer);
+
+    EXPECT_CALL(*mockProducer, connect(testing::_, testing::_, testing::_, testing::_))
+            .WillOnce(testing::Invoke([](const sp<IProducerListener>&, int, bool,
+                                         IGraphicBufferProducer::QueueBufferOutput* output) {
+                output->width = 32;
+                output->height = 32;
+                output->nextFrameNumber = 1;
+                output->maxBufferCount = 4;
+                output->isSlotExpansionAllowed = true;
+                return NO_ERROR;
+            }));
+
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, nullptr));
+
+    int slot1 = 5;
+    sp<Fence> fence1 = Fence::NO_FENCE;
+    EXPECT_CALL(*mockProducer,
+                dequeueBuffer(testing::_, testing::_, testing::_, testing::_, testing::_,
+                              testing::_, testing::_, testing::_))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<0>(slot1),
+                                     testing::SetArgPointee<1>(fence1),
+                                     testing::Return(
+                                             IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION)));
+
+    sp<GraphicBuffer> gb1(new GraphicBuffer(32, 32, 1, 1));
+    EXPECT_CALL(*mockProducer, requestBuffer(slot1, testing::_))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<1>(gb1), testing::Return(NO_ERROR)));
+
+    sp<GraphicBuffer> buffer1 = nullptr;
+    sp<Fence> fence1_out = nullptr;
+    ASSERT_EQ(NO_ERROR, surface->dequeueBuffer(&buffer1, &fence1_out));
+
+    sp<GraphicBuffer> gb2(new GraphicBuffer(32, 32, 1, 1));
+    EXPECT_CALL(*mockProducer, attachBuffer(testing::_, testing::_))
+            .WillOnce(testing::DoAll(testing::SetArgPointee<0>(slot1), testing::Return(NO_ERROR)));
+
+    EXPECT_CALL(*mockProducer, detachBuffer(slot1)).WillOnce(testing::Return(NO_ERROR));
+
+    ASSERT_EQ(FAILED_TRANSACTION, surface->attachBuffer(gb2));
+}
+
 } // namespace android

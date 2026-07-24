@@ -21,22 +21,19 @@
 #include <math/HashCombine.h>
 #include <vulkan/vulkan_core.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
 namespace android::renderengine::skia {
 
 class VulkanMemoryTracker {
 public:
-    VulkanMemoryTracker(const bool isLabelTrackingEnabled, const bool isProtectedContext,
-                        const VkPhysicalDeviceMemoryProperties* physicalDeviceMemoryProperties)
-          : mIsLabelTrackingEnabled(isLabelTrackingEnabled),
-            mIsProtectedContext(isProtectedContext),
-            mPhysicalDeviceMemoryProperties(physicalDeviceMemoryProperties),
-            mAllocatedGpuMemoryPerHeap(physicalDeviceMemoryProperties->memoryHeapCount),
-            mNumFailedAllocPerHeap(physicalDeviceMemoryProperties->memoryHeapCount) {}
+    VulkanMemoryTracker(const bool isEnabled, const bool isProtectedContext,
+                        const VkPhysicalDeviceMemoryProperties* physicalDeviceMemoryProperties);
 
     // VKAPI macros required for 32 vs. 64 bit portability.
     static VKAPI_ATTR void VKAPI_CALL
@@ -56,7 +53,8 @@ public:
         unsetVkObjectLabelImpl(reinterpret_cast<uint64_t>(vkObjectHandle));
     }
 
-    void appendMemoryReportToDump(std::string& result,
+    void traceTotalBytesPerHeap(const skgpu::VulkanMemoryAllocator* skiaVma) const;
+    bool appendMemoryReportToDump(std::string& result,
                                   const skgpu::VulkanMemoryAllocator* skiaVma) const;
 
 private:
@@ -66,13 +64,47 @@ private:
 
     class GpuMemoryMap {
     public:
+        GpuMemoryMap(std::string traceName = "") : mTraceName(std::move(traceName)) {}
+        GpuMemoryMap(GpuMemoryMap&& other) noexcept
+              : mTraceName(std::move(other.mTraceName)),
+                mTotalCurrentBytes(other.mTotalCurrentBytes.load(std::memory_order_relaxed)),
+                mTotalHwmBytes(other.mTotalHwmBytes),
+                mTotalEverSummedBytes(other.mTotalEverSummedBytes),
+                mTotalEverSummedCount(other.mTotalEverSummedCount)
+#define X(NAME) , m##NAME(std::move(other.m##NAME))
+#include "VkObjectTypeXMacro.inl"
+#undef X
+        {
+        }
+
+        GpuMemoryMap& operator=(GpuMemoryMap&& other) noexcept {
+            if (this != &other) {
+                mTraceName = std::move(other.mTraceName);
+                mTotalCurrentBytes.store(other.mTotalCurrentBytes.load(std::memory_order_relaxed),
+                                         std::memory_order_relaxed);
+                mTotalHwmBytes = other.mTotalHwmBytes;
+                mTotalEverSummedBytes = other.mTotalEverSummedBytes;
+                mTotalEverSummedCount = other.mTotalEverSummedCount;
+#define X(NAME) m##NAME = std::move(other.m##NAME);
+#include "VkObjectTypeXMacro.inl"
+#undef X
+            }
+            return *this;
+        }
+
+        GpuMemoryMap(const GpuMemoryMap&) = delete;
+        GpuMemoryMap& operator=(const GpuMemoryMap&) = delete;
+
         VkDeviceSize getTotal() const;
-        void addMemory(VkObjectType type, uint64_t memoryObjectId, uint64_t objectHandle,
+        bool addMemory(VkObjectType type, uint64_t memoryObjectId, uint64_t objectHandle,
                        VkDeviceSize size);
-        void subtractMemory(VkObjectType type, uint64_t memoryObjectId, uint64_t objectHandle);
+        bool subtractMemory(VkObjectType type, uint64_t memoryObjectId, uint64_t objectHandle);
         void appendMemoryMapToDump(
                 const std::unordered_map<uint64_t, const char*>& gpuObjectHandleLabels,
                 std::string& result) const;
+        const std::string& getTraceName() const {
+            return mTraceName;
+        }
 
         // The same underlying memoryObjectId may be imported multiple times without intermediate
         // unimports, as the same AHB could be mapped to different textures. Therefore, objectHandle
@@ -84,7 +116,9 @@ private:
             }
         };
 
-    private:
+    protected:
+        std::string mTraceName;
+
         struct ObjectTypeMemoryMap {
             void appendTotalAndObjectsToReport(
                     const std::unordered_map<uint64_t, const char*>& gpuObjectHandleLabels,
@@ -94,7 +128,7 @@ private:
             std::unordered_map<ObjectIdAndHandle, VkDeviceSize, ObjectIdAndHandleHash> mObjectMap;
         };
 
-        VkDeviceSize mTotalCurrentBytes = 0;
+        std::atomic<VkDeviceSize> mTotalCurrentBytes{0}; // Atomic to allow for lock-free tracing
         VkDeviceSize mTotalHwmBytes = 0;
         VkDeviceSize mTotalEverSummedBytes = 0;
         uint64_t mTotalEverSummedCount = 0;
@@ -102,9 +136,31 @@ private:
         // ObjectTypeMemoryMap for each VkObjectType
 #define X(NAME) ObjectTypeMemoryMap m##NAME;
 #include "VkObjectTypeXMacro.inl"
+#undef X
     };
 
-    const bool mIsLabelTrackingEnabled;
+    class HeapMemoryMap : public GpuMemoryMap {
+    public:
+        HeapMemoryMap(std::vector<VkMemoryPropertyFlags> vkMemTypes, bool supportsAProtMemType,
+                      std::string traceName)
+              : GpuMemoryMap(std::move(traceName)),
+                mVkMemTypes(std::move(vkMemTypes)),
+                mSupportsAProtMemType(supportsAProtMemType) {}
+        HeapMemoryMap(HeapMemoryMap&&) noexcept = default;
+        HeapMemoryMap& operator=(HeapMemoryMap&&) noexcept = default;
+
+        const std::vector<VkMemoryPropertyFlags>& getVkMemTypes() const { return mVkMemTypes; }
+        bool supportsAProtMemType() const { return mSupportsAProtMemType; }
+        uint64_t getNumFailedAlloc() const { return mNumFailedAlloc; }
+        void recordFailedAlloc() { mNumFailedAlloc++; }
+
+    private:
+        std::vector<VkMemoryPropertyFlags> mVkMemTypes;
+        bool mSupportsAProtMemType;
+        uint64_t mNumFailedAlloc = 0;
+    };
+
+    std::atomic<bool> mIsEnabled;
     const bool mIsProtectedContext;
     const VkPhysicalDeviceMemoryProperties* mPhysicalDeviceMemoryProperties;
 
@@ -112,9 +168,8 @@ private:
     std::unordered_map<GpuMemoryMap::ObjectIdAndHandle, uint32_t,
                        GpuMemoryMap::ObjectIdAndHandleHash>
             mAllocatedGpuObjectToHeapMapping GUARDED_BY(mAllocationCallbackMutex);
-    std::vector<GpuMemoryMap> mAllocatedGpuMemoryPerHeap GUARDED_BY(mAllocationCallbackMutex);
+    std::vector<HeapMemoryMap> mAllocatedGpuMemoryPerHeap GUARDED_BY(mAllocationCallbackMutex);
     GpuMemoryMap mImportedGpuMemory GUARDED_BY(mAllocationCallbackMutex);
-    std::vector<uint64_t> mNumFailedAllocPerHeap GUARDED_BY(mAllocationCallbackMutex);
 
     mutable std::mutex mAllocationLabelMutex;
     // These strings are NOT owned by VulkanMemoryTracker, and must remain valid until they're no
