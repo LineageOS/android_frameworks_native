@@ -422,6 +422,9 @@ testing::AssertionResult validateVendorOverrides(const FeatureOverrides& overrid
             if (!cfg.mEnabled) {
                 return testing::AssertionFailure() << "globalOverridesVendorOnly should be enabled";
             }
+        } else if (cfg.mFeatureName == "globalOverrides2" ||
+                   cfg.mFeatureName == "globalOverrides3") {
+            // Retained system global feature overrides
         } else {
             return testing::AssertionFailure() << "unrecognized global override features";
         }
