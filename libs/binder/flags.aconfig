@@ -13,3 +13,11 @@ flag {
     is_fixed_read_only: true
     bug: "458340205"
 }
+
+flag {
+    name: "invalidate_permission_cache"
+    namespace: "private_compute"
+    description: "Guard the PermissionCache system property invalidation logic"
+    is_fixed_read_only: true
+    bug: "537888584"
+}
