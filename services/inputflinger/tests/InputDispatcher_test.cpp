@@ -711,8 +711,8 @@ TEST_F(InputDispatcherTest, NotifyKey_InteractiveDisplay_SetsInteractiveFlag) {
     NotifyKeyArgs args = generateKeyArgs(AKEY_EVENT_ACTION_DOWN, ui::LogicalDisplayId::DEFAULT);
     mDispatcher->notifyKey(args);
 
-    mFakePolicy->assertInterceptKeyPolicyFlags(POLICY_FLAG_TRUSTED | POLICY_FLAG_INTERACTIVE |
-                                               POLICY_FLAG_PASS_TO_USER);
+    mFakePolicy->assertInterceptKeyPolicyFlags(PolicyFlag::TRUSTED | PolicyFlag::INTERACTIVE |
+                                               PolicyFlag::PASS_TO_USER);
 }
 
 TEST_F(InputDispatcherTest, NotifyKey_NonInteractiveDisplay_DoesNotSetInteractiveFlag) {
@@ -725,7 +725,7 @@ TEST_F(InputDispatcherTest, NotifyKey_NonInteractiveDisplay_DoesNotSetInteractiv
     NotifyKeyArgs args = generateKeyArgs(AKEY_EVENT_ACTION_DOWN, ui::LogicalDisplayId::DEFAULT);
     mDispatcher->notifyKey(args);
 
-    mFakePolicy->assertInterceptKeyPolicyFlags(POLICY_FLAG_TRUSTED | POLICY_FLAG_PASS_TO_USER);
+    mFakePolicy->assertInterceptKeyPolicyFlags(PolicyFlag::TRUSTED | PolicyFlag::PASS_TO_USER);
 }
 
 TEST_F(InputDispatcherTest, NotifyMotion_InteractiveDisplay_SkipsPolicyCall) {
@@ -752,7 +752,7 @@ TEST_F(InputDispatcherTest, NotifyMotion_NonInteractiveDisplay_DoesNotSetInterac
                                                ui::LogicalDisplayId::DEFAULT);
     mDispatcher->notifyMotion(args);
 
-    mFakePolicy->assertInterceptMotionPolicyFlags(POLICY_FLAG_TRUSTED | POLICY_FLAG_PASS_TO_USER);
+    mFakePolicy->assertInterceptMotionPolicyFlags(PolicyFlag::TRUSTED | PolicyFlag::PASS_TO_USER);
 }
 
 TEST_F(InputDispatcherTest, SetInputWindow_SingleWindowTouch) {

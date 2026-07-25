@@ -17,6 +17,7 @@
 #pragma once
 
 #include <android-base/result.h>
+#include <ftl/flags.h>
 #include <input/InputDevice.h>
 
 #include <stdint.h>
@@ -71,8 +72,8 @@ public:
     static base::Result<std::shared_ptr<KeyLayoutMap>> loadContents(const std::string& filename,
                                                                     const char* contents);
 
-    status_t mapKey(int32_t scanCode, int32_t usageCode,
-            int32_t* outKeyCode, uint32_t* outFlags) const;
+    status_t mapKey(int32_t scanCode, int32_t usageCode, int32_t* outKeyCode,
+                    ftl::Flags<PolicyFlag>* outFlags) const;
     std::vector<int32_t> findScanCodesForKey(int32_t keyCode) const;
     std::optional<int32_t> findScanCodeForLed(int32_t ledCode) const;
     std::vector<int32_t> findUsageCodesForKey(int32_t keyCode) const;
@@ -91,7 +92,7 @@ private:
 
     struct Key {
         int32_t keyCode;
-        uint32_t flags;
+        ftl::Flags<PolicyFlag> flags;
     };
 
     struct Led {
