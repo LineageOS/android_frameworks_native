@@ -102,8 +102,6 @@ public:
 
 class VirtualMouse : public VirtualInputDevice {
 public:
-    // Expose to share with VirtualStylus.
-    static const std::map<int, UinputAction> BUTTON_ACTION_MAPPING;
     VirtualMouse(android::base::unique_fd fd);
     virtual ~VirtualMouse() override;
     bool writeButtonEvent(int32_t androidButtonCode, int32_t androidAction,
@@ -149,9 +147,12 @@ public:
     bool writeTouchEvent(int32_t pointerId, int32_t toolType, int32_t action, float locationX,
                          float locationY, float pressure, float majorAxisSize,
                          std::chrono::nanoseconds eventTime);
+    bool writeButtonEvent(int32_t androidButtonCode, int32_t androidAction,
+                          std::chrono::nanoseconds eventTime);
     bool writeSync(std::chrono::nanoseconds eventTime);
 
 private:
+    static const std::map<int, int> BUTTON_CODE_MAPPING;
     /* The set of active touch pointers on this device.
      * We only allow pointer id to go up to MAX_POINTERS because the maximum slots of
      * virtual touchpad is set up with MAX_POINTERS. Note that in other cases Android
