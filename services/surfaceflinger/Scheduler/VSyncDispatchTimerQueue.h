@@ -127,7 +127,7 @@ public:
     // \param[in] recomputeVsyncBeforeDispatch  Whether to recompute vsync before dispatch.
     VSyncDispatchTimerQueue(std::unique_ptr<TimeKeeper>, VsyncSchedule::TrackerPtr,
                             nsecs_t timerSlack, nsecs_t minVsyncDistance,
-                            bool recomputeVsyncBeforeDispatch = true);
+                            bool recomputeVsyncBeforeDispatch);
     ~VSyncDispatchTimerQueue();
 
     CallbackToken registerCallback(Callback, std::string callbackName) final;
