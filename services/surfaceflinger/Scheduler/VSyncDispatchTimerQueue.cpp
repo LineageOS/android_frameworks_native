@@ -25,7 +25,6 @@
 
 #include <scheduler/TimeKeeper.h>
 
-#include <common/FlagManager.h>
 #include "VSyncDispatchTimerQueue.h"
 #include "VSyncTracker.h"
 
@@ -268,11 +267,13 @@ void VSyncDispatchTimerQueueEntry::dump(std::string& result) const {
 
 VSyncDispatchTimerQueue::VSyncDispatchTimerQueue(std::unique_ptr<TimeKeeper> tk,
                                                  VsyncSchedule::TrackerPtr tracker,
-                                                 nsecs_t timerSlack, nsecs_t minVsyncDistance)
+                                                 nsecs_t timerSlack, nsecs_t minVsyncDistance,
+                                                 bool recomputeVsyncBeforeDispatch)
       : mTimeKeeper(std::move(tk)),
         mTracker(std::move(tracker)),
         mTimerSlack(timerSlack),
-        mMinVsyncDistance(minVsyncDistance) {}
+        mMinVsyncDistance(minVsyncDistance),
+        mRecomputeVsyncBeforeDispatch(recomputeVsyncBeforeDispatch) {}
 
 VSyncDispatchTimerQueue::~VSyncDispatchTimerQueue() {
     std::lock_guard lock(mMutex);
@@ -370,7 +371,7 @@ void VSyncDispatchTimerQueue::timerCallback() {
                 nsecs_t vsyncTimestamp = oldVsync;
                 nsecs_t deadlineTimestamp = oldDeadline;
 
-                if (FlagManager::getInstance().recompute_vsync_before_dispatch()) {
+                if (mRecomputeVsyncBeforeDispatch) {
                     const nsecs_t readyDuration = oldVsync - oldDeadline;
                     // Recompute the VSync time using the hardware model. Searching from half a
                     // period back finds the closest pulse. Using the previous frame's time
