@@ -1555,6 +1555,8 @@ bool InputDispatcher::enqueueInboundEventLocked(std::unique_ptr<EventEntry> newE
             if (mTracer) {
                 ensureEventTraced(motionEntry);
             }
+            updateLastHoverEventsLocked(
+                    std::static_pointer_cast<const MotionEntry>(mInboundQueue.back()));
             if (shouldPruneInboundQueueLocked(motionEntry)) {
                 mNextUnblockedEvent = mInboundQueue.back();
                 needWake = true;
@@ -1622,6 +1624,39 @@ void InputDispatcher::requeueHoverEventsLocked(
         LOG(INFO) << "Re-enqueuing synthetic HOVER_MOVE for display " << displayId.toString()
                   << " to re-evaluate hover state.";
         enqueueInboundEventLocked(std::move(newEntry));
+    }
+}
+
+void InputDispatcher::updateLastHoverEventsLocked(const std::shared_ptr<const MotionEntry>& entry) {
+    if (!isFromSource(entry->source, AINPUT_SOURCE_CLASS_POINTER) ||
+        IdGenerator::getSource(entry->id) != IdGenerator::Source::INPUT_READER) {
+        return;
+    }
+
+    const int32_t maskedAction = MotionEvent::getActionMasked(entry->action);
+    const ui::LogicalDisplayId displayId = entry->displayId;
+
+    switch (maskedAction) {
+        case AMOTION_EVENT_ACTION_HOVER_ENTER:
+        case AMOTION_EVENT_ACTION_HOVER_MOVE: {
+            auto displayIt = mLastHoverEvents.find(displayId);
+            if (displayIt != mLastHoverEvents.end() &&
+                displayIt->second->deviceId != entry->deviceId) {
+                LOG(WARNING) << "Hovering device changed unexpectedly on display "
+                             << displayId.val() << ". Expected " << displayIt->second->deviceId
+                             << ", got " << entry->deviceId;
+            }
+            mLastHoverEvents[displayId] = entry;
+            break;
+        }
+        case AMOTION_EVENT_ACTION_HOVER_EXIT: {
+            auto displayIt = mLastHoverEvents.find(displayId);
+            if (displayIt != mLastHoverEvents.end() &&
+                displayIt->second->deviceId == entry->deviceId) {
+                mLastHoverEvents.erase(displayIt);
+            }
+            break;
+        }
     }
 }
 
@@ -2398,32 +2433,6 @@ bool InputDispatcher::dispatchMotionLocked(nsecs_t currentTime,
     InputEventInjectionResult injectionResult;
     if (isPointerEvent) {
         // Pointer event.  (eg. touchscreen)
-        const int32_t maskedAction = MotionEvent::getActionMasked(entry->action);
-        const ui::LogicalDisplayId displayId = entry->displayId;
-
-        // Track the latest hover event on each display.
-        switch (maskedAction) {
-            case AMOTION_EVENT_ACTION_HOVER_ENTER:
-            case AMOTION_EVENT_ACTION_HOVER_MOVE: {
-                auto displayIt = mLastHoverEvents.find(displayId);
-                if (displayIt != mLastHoverEvents.end() &&
-                    displayIt->second->deviceId != entry->deviceId) {
-                    LOG(WARNING) << "Hovering device changed unexpectedly on display "
-                                 << displayId.val() << ". Expected " << displayIt->second->deviceId
-                                 << ", got " << entry->deviceId;
-                }
-                mLastHoverEvents[displayId] = entry;
-                break;
-            }
-            case AMOTION_EVENT_ACTION_HOVER_EXIT: {
-                auto displayIt = mLastHoverEvents.find(displayId);
-                if (displayIt != mLastHoverEvents.end() &&
-                    displayIt->second->deviceId == entry->deviceId) {
-                    mLastHoverEvents.erase(displayIt);
-                }
-                break;
-            }
-        }
 
         if (mDragState &&
             (entry->action & AMOTION_EVENT_ACTION_MASK) == AMOTION_EVENT_ACTION_POINTER_DOWN) {
