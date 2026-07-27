@@ -100,6 +100,7 @@ private:
         bool containsMergedHierarchy;
         bool containsCursor;
         bool containsProtected;
+        bool containsHdr;
     };
     UpdatePayload update(const LayerHierarchy* hierarchy,
                          std::vector<HierarchyEntry>& topHierarchies,
