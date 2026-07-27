@@ -36,6 +36,56 @@ PUBLIC_LIBRARIES = [
     "libaaudio",
 ]
 
+// LLNDK libraries are entrypoints of vendor processes any of which
+// can start before APEXes.
+// Official LLNDK libraries from system/etc/llndk.libraries.txt
+LLNDK_LIBRARIES = [
+    "libEGL",
+    "libGLESv1_CM",
+    "libGLESv2",
+    "libGLESv3",
+    "libRS",
+    "libandroid_net",
+    "libapexsupport",
+    "libavf",
+    "libbinder_ndk",
+    "libc",
+    "libcamera_metadata",
+    "libcgrouprc",
+    "libclang_rt.asan",
+    // libclang_rt.hwasan is a sanitizer library available only on arm64 and disabled on non-arm64 targets (e.g. x86_64).
+    // Since it has no additional deps and only used as "exclude" while LLNDK libraries are automatically excluded,
+    // let's simply ignore it from LLNDK libraries instead of complex conditionals.
+    // "libclang_rt.hwasan",
+    "libcom.android.tethering.connectivity_native",
+    "libdl",
+    "libft2",
+    "liblog",
+    "libm",
+    "libmediandk",
+    "libnativewindow",
+    "libneuralnetworks",
+    "libnpumanager",
+    "libselinux",
+    "libsync",
+    "libvendorsupport",
+    "libvndksupport",
+    "libvulkan",
+    "libwrapfd",
+]
+
+// Starts before apex activation (including bootstrap: true binaries)
+EARLY_PROCESSES = [
+    "init_second_stage",
+    "apexd",
+    "servicemanager",
+    "modprobe",
+    "secilc",
+    "fsck.f2fs",
+    "e2fsck",
+    "vold", // vold depends on i18n apex (bootstrap-apex), but starts before normal apexes
+]
+
 // libzygote_bundle is to provide a consolidated library for zygote-forked processes.
 cc_library_bundle {
     name: "libzygote_bundle",
@@ -45,6 +95,23 @@ cc_library_bundle {
         // Extra shared libraries loaded by ZygoteInit
         "libcompiler_rt", // if !config.disable_renderscript
     ] + JNI_LIBRARIES + PUBLIC_LIBRARIES,
+
+    // The zygote bundle can't have any libs used by early processes or LLNDK libs.
+    // Otherwise, they will depend on the zygote bundle and crash when they start
+    // before APEXes are mounted.
+
+    exclude_root_modules: [
+        // Always opened by libc.so, bundling this or its dependencies will cause "all" processes
+        // to depend on the bundle.
+        "libnetd_client",
+    ] + LLNDK_LIBRARIES,
+
+    multilib: {
+        first: {
+            // Early processes run before APEX activation on primary platform architecture
+            exclude_root_modules: EARLY_PROCESSES,
+        },
+    },
 
     exclude_bundled_libs: [
         "ld-android",
