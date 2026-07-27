@@ -38,4 +38,14 @@ cc_fuzz {
         "libbase",
         "libbpf_minimal",
     ],
+    fuzz_config: {
+        cc: [
+            "android-perfmonitor@google.com",
+        ],
+        componentid: 158088,
+        vector: "local_privileges_required",
+        service_privilege: "privileged",
+        users: "multi_user",
+        fuzzed_code_usage: "shipped",
+    },
 }
