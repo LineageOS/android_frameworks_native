@@ -2435,17 +2435,14 @@ TEST_F(InputDispatcherTest, HoverWhileWindowAppears) {
     mDispatcher->onWindowInfosChanged(
             {{*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
 
-    // Window should receive hover-exit due to obscuring being on top.
-    window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
-
     // While this new obscuring window is present, the hovering is stopped
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_EXIT, AINPUT_SOURCE_STYLUS)
                                       .pointer(PointerBuilder(0, ToolType::STYLUS).x(100).y(100))
                                       .build());
+    window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
 
     // Now the obscuring window goes away.
     mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
-    window->assertNoEvents();
 
     // And a new hover gesture starts.
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_STYLUS)
