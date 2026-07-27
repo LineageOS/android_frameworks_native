@@ -169,13 +169,20 @@ pub struct HidDeviceNative {
     pub session: Arc<Mutex<Option<HidActiveSession>>>,
 }
 
+#[cfg(test)]
+impl HidDeviceNative {
+    pub fn new_for_test(device_info: HidDeviceInfo) -> Self {
+        Self { device_info, session: std::sync::Arc::new(std::sync::Mutex::new(None)) }
+    }
+}
+
 impl HidDeviceNative {
     /// Create a HidDeviceNative object from a hidraw device path
     pub fn from_path(path: &str) -> Result<Self> {
-        Self::create_device_from_path(path, &IoctlHidrawReader)
+        Self::from_path_with_reader(path, &IoctlHidrawReader)
     }
 
-    pub fn create_device_from_path(path: &str, reader: &dyn HidrawDataReader) -> Result<Self> {
+    pub fn from_path_with_reader(path: &str, reader: &dyn HidrawDataReader) -> Result<Self> {
         match OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(path) {
             Ok(file) => {
                 // SAFETY:
@@ -718,23 +725,20 @@ mod tests {
     }
 
     fn create_fake_device(name: &str, path: &str) -> HidDeviceNative {
-        HidDeviceNative {
-            device_info: HidDeviceInfo {
-                vendorId: 0x1234,
-                productId: 0x5678,
-                physicalAddress: "fake".to_string(),
-                uniqueId: "fake".to_string(),
-                reportDescriptor: vec![0x01],
-                transport: HidTransport::USB,
-                name: name.to_string(),
-                hidrawPath: path.to_string(),
-            },
-            session: Arc::new(Mutex::new(None)),
-        }
+        HidDeviceNative::new_for_test(HidDeviceInfo {
+            vendorId: 0x1234,
+            productId: 0x5678,
+            physicalAddress: "fake".to_string(),
+            uniqueId: "fake".to_string(),
+            reportDescriptor: vec![0x01],
+            transport: HidTransport::USB,
+            name: name.to_string(),
+            hidrawPath: path.to_string(),
+        })
     }
 
     #[test]
-    fn test_create_device_from_path_success() {
+    fn test_from_path_with_reader_success() {
         let dir = tempdir().unwrap();
         let file_path = dir.path().join("hidraw0");
         File::create(&file_path).unwrap();
@@ -757,7 +761,7 @@ mod tests {
         });
 
         let device =
-            HidDeviceNative::create_device_from_path(file_path.to_str().unwrap(), &mock_reader)
+            HidDeviceNative::from_path_with_reader(file_path.to_str().unwrap(), &mock_reader)
                 .unwrap();
 
         assert_eq!(device.device_info.name, "Mock");
@@ -804,7 +808,7 @@ mod tests {
     #[test]
     fn test_from_path_open_failure() {
         let mock_reader = MockHidrawDataReader::new();
-        let result = HidDeviceNative::create_device_from_path("/non/existent/path", &mock_reader);
+        let result = HidDeviceNative::from_path_with_reader("/non/existent/path", &mock_reader);
         assert!(result.is_err());
     }
 

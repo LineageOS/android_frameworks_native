@@ -621,6 +621,10 @@ impl IHidPermissionCallback for HidPermissionCallback {
 #[cfg(test)]
 mod tests {
     use super::*;
+    async fn create_native_manager_for_test() -> HidManagerNative {
+        use futures::StreamExt;
+        HidManagerNative::new(futures::stream::empty().boxed()).await
+    }
     use crate::permission::MockPermissionChecker;
     use android_hardware_hid::aidl::android::hardware::hid::IHidDeviceListener::{
         BnHidDeviceListener, IHidDeviceListener,
@@ -734,7 +738,9 @@ mod tests {
     #[tokio::test]
     async fn test_get_devices_permission_denied() {
         let mock_checker = Arc::new(MockPermissionChecker::new(false));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let result = manager.getDevices().await;
         assert!(result.is_err());
         let status = result.unwrap_err();
@@ -744,7 +750,9 @@ mod tests {
     #[tokio::test]
     async fn test_get_devices_permission_granted() {
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let result = manager.getDevices().await;
         if let Err(e) = result {
             assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
@@ -795,10 +803,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         let native_manager = HidManagerNative::new(stream).await;
         // Insert the initial device.
@@ -832,10 +837,10 @@ mod tests {
 
         // Simulate a live hotplug event.
         let new_path = "/dev/hidraw1".to_string();
-        let device1 = HidDeviceNative {
-            device_info: HidDeviceInfo { hidrawPath: new_path.clone(), ..HidDeviceInfo::default() },
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device1 = HidDeviceNative::new_for_test(HidDeviceInfo {
+            hidrawPath: new_path.clone(),
+            ..HidDeviceInfo::default()
+        });
         native_manager.insert_device_for_test(&new_path, device1);
 
         // Verify the listener receives the live callback.
@@ -846,7 +851,9 @@ mod tests {
     #[tokio::test]
     async fn test_unregister_listener_permission_denied() {
         let mock_checker = Arc::new(MockPermissionChecker::new(false));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let listener: Strong<dyn IHidDeviceListener> =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
         let result = manager.unregisterListener(&listener).await;
@@ -858,7 +865,9 @@ mod tests {
     #[tokio::test]
     async fn test_unregister_listener_permission_granted() {
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let listener: Strong<dyn IHidDeviceListener> =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default());
         let result = manager.unregisterListener(&listener).await;
@@ -870,7 +879,9 @@ mod tests {
     #[tokio::test]
     async fn test_open_permission_denied() {
         let mock_checker = Arc::new(MockPermissionChecker::new(false));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let token =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
                 .as_binder();
@@ -885,7 +896,9 @@ mod tests {
     #[tokio::test]
     async fn test_open_permission_granted() {
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let token =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
                 .as_binder();
@@ -910,7 +923,9 @@ mod tests {
     #[tokio::test]
     async fn test_open_empty_package_name_fails() {
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let token =
             BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
                 .as_binder();
@@ -925,7 +940,9 @@ mod tests {
     #[tokio::test]
     async fn test_close_permission_denied() {
         let mock_checker = Arc::new(MockPermissionChecker::new(false));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let info = HidDeviceInfo::default();
         let result = manager.close(&info).await;
         assert!(result.is_err());
@@ -937,7 +954,6 @@ mod tests {
     async fn test_close_permission_granted() {
         use crate::hid_device_native::HidDeviceNative;
         use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
-        use futures::StreamExt;
         use std::fs::File;
 
         let dir = tempfile::tempdir().unwrap();
@@ -956,12 +972,9 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
 
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
@@ -993,7 +1006,9 @@ mod tests {
     #[tokio::test]
     async fn test_send_feature_report_permission_denied() {
         let mock_checker = Arc::new(MockPermissionChecker::new(false));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let info = HidDeviceInfo::default();
         let report = AidlReport::default();
         let result = manager.sendFeatureReport(&info, &report).await;
@@ -1006,7 +1021,6 @@ mod tests {
     async fn test_send_feature_report_permission_granted() {
         use crate::hid_device_native::HidDeviceNative;
         use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
-        use futures::StreamExt;
         use std::fs::File;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1025,12 +1039,9 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
 
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
@@ -1063,7 +1074,9 @@ mod tests {
     #[tokio::test]
     async fn test_get_feature_report_permission_denied() {
         let mock_checker = Arc::new(MockPermissionChecker::new(false));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let info = HidDeviceInfo::default();
         let result = manager.getFeatureReport(&info, 1).await;
         assert!(result.is_err());
@@ -1075,7 +1088,6 @@ mod tests {
     async fn test_get_feature_report_permission_granted() {
         use crate::hid_device_native::HidDeviceNative;
         use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
-        use futures::StreamExt;
         use std::fs::File;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1094,12 +1106,9 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
 
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
@@ -1131,7 +1140,9 @@ mod tests {
     #[tokio::test]
     async fn test_send_output_report_permission_denied() {
         let mock_checker = Arc::new(MockPermissionChecker::new(false));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
         let info = HidDeviceInfo::default();
         let report = AidlReport::default();
         let result = manager.sendOutputReport(&info, &report).await;
@@ -1144,7 +1155,6 @@ mod tests {
     async fn test_send_output_report_permission_granted() {
         use crate::hid_device_native::HidDeviceNative;
         use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
-        use futures::StreamExt;
         use std::fs::File;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1163,12 +1173,9 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
 
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
@@ -1258,7 +1265,6 @@ mod tests {
     async fn test_permission_revocation_closes_device() {
         use crate::hid_device_native::HidDeviceNative;
         use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
-        use futures::StreamExt;
         use std::fs::File;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1278,13 +1284,10 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         // Create HidManagerNative using public constructor and inject device
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
 
         // Create HidManager with MockPermissionChecker (initially succeeding)
@@ -1331,7 +1334,6 @@ mod tests {
     async fn test_client_death_closes_device() {
         use crate::hid_device_native::HidDeviceNative;
         use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
-        use futures::StreamExt;
         use std::fs::File;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1351,13 +1353,10 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         // Create HidManagerNative using public constructor and inject device
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
 
         // Create HidManager with MockPermissionChecker
@@ -1398,7 +1397,6 @@ mod tests {
     async fn test_unauthorized_close_does_not_remove_death_recipient() {
         use crate::hid_device_native::{HidActiveSession, HidDeviceNative, HidDeviceOwner};
         use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
-        use futures::StreamExt;
         use std::fs::File;
         use std::os::fd::OwnedFd;
 
@@ -1419,10 +1417,7 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         // 2. Inject an active open session owned by UID 10000
         let fd: OwnedFd = File::open("/dev/null").unwrap().into();
@@ -1445,7 +1440,7 @@ mod tests {
         *device.session.lock().unwrap() = Some(session);
 
         // Create HidManagerNative using public constructor and inject device
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
 
         // Create HidManager with MockPermissionChecker (initially succeeding)
@@ -1525,13 +1520,10 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
         let manager = HidManager::new_for_test(mock_checker, native_manager.clone()).await;
 
@@ -1557,12 +1549,11 @@ mod tests {
         use crate::hid_device_native::HidDeviceNative;
 
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
 
         let path_str = "fake_hidraw0".to_string();
         let info = HidDeviceInfo { hidrawPath: path_str.clone(), ..HidDeviceInfo::default() };
-        let device =
-            HidDeviceNative { device_info: info.clone(), session: Arc::new(Mutex::new(None)) };
+        let device = HidDeviceNative::new_for_test(info.clone());
         native_manager.insert_device_for_test(&path_str, device);
 
         let manager = HidManager::new_for_test(mock_checker, native_manager).await;
@@ -1591,12 +1582,11 @@ mod tests {
         use crate::hid_device_native::HidDeviceNative;
 
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
 
         let path_str = "fake_hidraw0".to_string();
         let info = HidDeviceInfo { hidrawPath: path_str.clone(), ..HidDeviceInfo::default() };
-        let device =
-            HidDeviceNative { device_info: info.clone(), session: Arc::new(Mutex::new(None)) };
+        let device = HidDeviceNative::new_for_test(info.clone());
         native_manager.insert_device_for_test(&path_str, device);
 
         let manager = HidManager::new_for_test(mock_checker, native_manager).await;
@@ -1623,7 +1613,9 @@ mod tests {
     #[tokio::test]
     async fn test_is_permission_granted_isolated() {
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new(mock_checker.clone(), futures::stream::empty().boxed()).await;
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
 
         let calling_uid = binder::ThreadState::get_calling_uid();
         let user_id = multiuser_get_user_id(calling_uid);
@@ -1657,7 +1649,6 @@ mod tests {
     async fn test_api_enforce_permission_revocation() {
         use crate::hid_device_native::HidDeviceNative;
         use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
-        use futures::StreamExt;
         use std::fs::File;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1677,13 +1668,10 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
         // Create HidManagerNative using public constructor and inject device
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
 
         // Create HidManager with MockPermissionChecker
@@ -1748,7 +1736,6 @@ mod tests {
     async fn test_session_permission_allows_reports_and_close() {
         use crate::hid_device_native::HidDeviceNative;
         use android_hardware_hid::aidl::android::hardware::hid::HidTransport::HidTransport;
-        use futures::StreamExt;
         use std::fs::File;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1767,12 +1754,9 @@ mod tests {
             hidrawPath: path_str.clone(),
         };
 
-        let device = HidDeviceNative {
-            device_info: device_info.clone(),
-            session: Arc::new(Mutex::new(None)),
-        };
+        let device = HidDeviceNative::new_for_test(device_info.clone());
 
-        let native_manager = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native_manager = create_native_manager_for_test().await;
         native_manager.insert_device_for_test(&path_str, device);
 
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
@@ -1828,7 +1812,7 @@ mod tests {
         if android_hardware_input_flags::enable_hid_api_input_reports() {
             return;
         }
-        let native = HidManagerNative::new(futures::stream::empty().boxed()).await;
+        let native = create_native_manager_for_test().await;
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
         let manager = HidManager::new_for_test(mock_checker, native).await;
         let info = HidDeviceInfo::default();
@@ -1838,17 +1822,63 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_get_input_report_queue_permission_check() {
+    async fn test_get_input_report_queue_permission_denied() {
         if !android_hardware_input_flags::enable_hid_api_input_reports() {
             return;
         }
-        let native = HidManagerNative::new(futures::stream::empty().boxed()).await;
+
+        let mock_checker = Arc::new(MockPermissionChecker::new(false));
+        let manager =
+            HidManager::new_for_test(mock_checker.clone(), create_native_manager_for_test().await)
+                .await;
+
+        let info = HidDeviceInfo::default();
+        let result = manager.getInputReportQueue(&info).await;
+        assert!(result.is_err());
+        let status = result.unwrap_err();
+        assert_eq!(status.exception_code(), binder::ExceptionCode::SECURITY);
+    }
+
+    #[tokio::test]
+    async fn test_get_input_report_queue_permission_granted() {
+        use crate::hid_device_native::HidDeviceNative;
+        use std::fs::File;
+
+        if !android_hardware_input_flags::enable_hid_api_input_reports() {
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("hidraw0");
+        File::create(&file_path).unwrap();
+        let path_str = file_path.to_str().unwrap().to_string();
+
+        let native_manager = create_native_manager_for_test().await;
+        let info = HidDeviceInfo { hidrawPath: path_str.clone(), ..HidDeviceInfo::default() };
+        let device = HidDeviceNative::new_for_test(info.clone());
+        native_manager.insert_device_for_test(&path_str, device);
+
         let mock_checker = Arc::new(MockPermissionChecker::new(true));
-        let manager = HidManager::new_for_test(mock_checker, native).await;
-        let info =
-            HidDeviceInfo { hidrawPath: "/dev/null".to_string(), ..HidDeviceInfo::default() };
-        let res = manager.getInputReportQueue(&info).await;
-        assert!(res.is_err());
-        assert_ne!(res.unwrap_err().exception_code(), binder::ExceptionCode::SECURITY);
+        let manager = HidManager::new_for_test(mock_checker.clone(), native_manager).await;
+        let token =
+            BnHidDeviceListener::new_binder(MockListener, binder::BinderFeatures::default())
+                .as_binder();
+
+        let calling_uid = binder::ThreadState::get_calling_uid();
+        let user_id = multiuser_get_user_id(calling_uid);
+        let permission_key = HidManager::get_device_permission_key(&info);
+        manager.permission_store.grant_permission(
+            user_id,
+            "com.example.app",
+            &permission_key,
+            "Mock Device",
+        );
+
+        manager.open(&info, "com.example.app", &token).await.expect("Failed to open");
+
+        let result = manager.getInputReportQueue(&info).await;
+        if let Err(e) = result {
+            assert_ne!(e.exception_code(), binder::ExceptionCode::SECURITY);
+        }
     }
 }
