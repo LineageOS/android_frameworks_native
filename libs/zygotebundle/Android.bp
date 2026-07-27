@@ -53,7 +53,6 @@ cc_library_bundle {
         // Inject_bssl_hash libs
         "libcrypto",
         // Libs with symbol conflicts
-        "libgui",
         "libharfbuzz_ng",
         "libharfbuzz_subset",
         "libandroid_runtime",
