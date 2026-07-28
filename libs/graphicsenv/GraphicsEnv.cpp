@@ -220,7 +220,7 @@ bool GraphicsEnv::isDebuggable() {
     bool appDebuggable = prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) > 0;
 
     // This flag is set only in `debuggable` builds of the platform
-#if defined(__ANDROID_DEBUGGABLE__)
+#if defined(ANDROID_DEBUGGABLE)
     bool platformDebuggable = true;
 #else
     bool platformDebuggable = false;
