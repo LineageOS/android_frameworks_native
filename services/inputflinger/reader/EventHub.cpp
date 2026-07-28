@@ -39,7 +39,6 @@
 // #define LOG_NDEBUG 0
 #include <android-base/file.h>
 #include <android-base/parseint.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <com_android_input_flags.h>
 #include <cutils/properties.h>
@@ -70,8 +69,6 @@
 #define INDENT "  "
 #define INDENT2 "    "
 #define INDENT3 "      "
-
-using android::base::StringPrintf;
 
 namespace android {
 
@@ -201,7 +198,7 @@ static std::string sha1(const std::string& in) {
 
     std::string out;
     for (size_t i = 0; i < SHA_DIGEST_LENGTH; i++) {
-        out += StringPrintf("%02x", digest[i]);
+        out += std::format("{:02x}", digest[i]);
     }
     return out;
 }
@@ -1725,14 +1722,14 @@ bool EventHub::setKeyboardLayoutOverlay(RawDeviceId deviceId,
 
 static std::string generateDescriptor(InputDeviceIdentifier& identifier) {
     std::string rawDescriptor;
-    rawDescriptor += StringPrintf(":%04x:%04x:", identifier.vendor, identifier.product);
+    rawDescriptor += std::format(":{:04x}:{:04x}:", identifier.vendor, identifier.product);
     // TODO add handling for USB devices to not uniqueify kbs that show up twice
     if (!identifier.uniqueId.empty()) {
         rawDescriptor += "uniqueId:";
         rawDescriptor += identifier.uniqueId;
     }
     if (identifier.nonce != 0) {
-        rawDescriptor += StringPrintf("nonce:%04x", identifier.nonce);
+        rawDescriptor += std::format("nonce:{:04x}", identifier.nonce);
     }
 
     if (identifier.vendor == 0 && identifier.product == 0) {
@@ -1831,8 +1828,8 @@ EventHub::AssociatedDevice::AssociatedDevice(const std::filesystem::path& sysfsR
         kernelWakeupEventCountPath(findWakeupEventCountPath(sysfsRootPath)) {}
 
 std::string EventHub::AssociatedDevice::dump() const {
-    return StringPrintf("path=%s, numBatteries=%zu, numLight=%zu", sysfsRootPath.c_str(),
-                        batteryInfos.size(), lightInfos.size());
+    return std::format("path={}, numBatteries={}, numLight={}", sysfsRootPath.c_str(),
+                       batteryInfos.size(), lightInfos.size());
 }
 
 std::optional<int32_t> EventHub::registerHapticWaveform(RawDeviceId deviceId, int32_t hidUsage,
@@ -2498,7 +2495,7 @@ void EventHub::reportDeviceAddedForStatisticsLocked(const InputDeviceIdentifier&
 
     std::string obfuscatedId;
     for (size_t i = 0; i < OBFUSCATED_LENGTH; i++) {
-        obfuscatedId += StringPrintf("%02x", digest[i]);
+        obfuscatedId += std::format("{:02x}", digest[i]);
     }
 
     android::inputflinger::stats::stats_write(android::inputflinger::stats::INPUTDEVICE_REGISTERED,
@@ -3318,30 +3315,30 @@ void EventHub::dump(std::string& dump) const {
     { // acquire lock
         std::scoped_lock _l(mLock);
 
-        dump += StringPrintf(INDENT "BuiltInKeyboardId: %d\n", mBuiltInKeyboardId);
+        dump += std::format(INDENT "BuiltInKeyboardId: {}\n", mBuiltInKeyboardId);
 
         dump += INDENT "Devices:\n";
 
         for (const auto& [id, device] : mDevices) {
             if (mBuiltInKeyboardId == device->id) {
-                dump += StringPrintf(INDENT2 "%d: %s (aka device 0 - built-in keyboard)\n",
-                                     device->id, device->identifier.name.c_str());
+                dump += std::format(INDENT2 "{}: {} (aka device 0 - built-in keyboard)\n",
+                                    device->id, device->identifier.name.c_str());
             } else {
-                dump += StringPrintf(INDENT2 "%d: %s\n", device->id,
-                                     device->identifier.name.c_str());
+                dump += std::format(INDENT2 "{}: {}\n", device->id,
+                                    device->identifier.name.c_str());
             }
             dump += INDENT3 "Classes: " + device->classes.string() + "\n";
             dump += INDENT3 "Path: " + device->path + "\n";
             dump += INDENT3 "Enabled: " + constToString(device->enabled) + "\n";
             dump += INDENT3 "Descriptor: " + device->identifier.descriptor + "\n";
             dump += INDENT3 "Location: " + device->identifier.location + "\n";
-            dump += StringPrintf(INDENT3 "ControllerNumber: %d\n", device->controllerNumber);
+            dump += std::format(INDENT3 "ControllerNumber: {}\n", device->controllerNumber);
             dump += INDENT3 "UniqueId: " + device->identifier.uniqueId + "\n";
-            dump += StringPrintf(INDENT3 "Identifier: bus=0x%04x, vendor=0x%04x, "
-                                         "product=0x%04x, version=0x%04x, bluetoothAddress=%s\n",
-                                 device->identifier.bus, device->identifier.vendor,
-                                 device->identifier.product, device->identifier.version,
-                                 toString(device->identifier.bluetoothAddress).c_str());
+            dump += std::format(INDENT3 "Identifier: bus=0x{:04x}, vendor=0x{:04x}, "
+                                        "product=0x{:04x}, version=0x{:04x}, bluetoothAddress={}\n",
+                                device->identifier.bus, device->identifier.vendor,
+                                device->identifier.product, device->identifier.version,
+                                toString(device->identifier.bluetoothAddress));
             dump += INDENT3 "KeyLayoutFile: " + device->keyMap.keyLayoutFile + "\n";
             dump += INDENT3 "KeyCharacterMapFile: " + device->keyMap.keyCharacterMapFile + "\n";
             if (device->associatedDevice && device->associatedDevice->layoutInfo) {
@@ -3383,10 +3380,10 @@ void EventHub::dump(std::string& dump) const {
                     if (!axisValues.empty()) {
                         axisValues += ", ";
                     }
-                    axisValues += StringPrintf("%s=%d",
-                                               InputEventLookup::getLinuxEvdevLabel(EV_ABS, axis, 0)
-                                                       .code.c_str(),
-                                               state.value);
+                    axisValues += std::format("{}={}",
+                                              InputEventLookup::getLinuxEvdevLabel(EV_ABS, axis, 0)
+                                                      .code.c_str(),
+                                              state.value);
                 }
                 dump += INDENT3 "AbsState: " + axisValues + "\n";
             }
