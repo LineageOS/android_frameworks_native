@@ -102,6 +102,9 @@ struct OutputCompositionState {
     // by the FE until composition happens, at which point it is cleared.
     Region dirtyRegion;
 
+    // TODO(b/382316478): Clean up geometryDirty tracking when unifying dirtyRegion calculation.
+    bool geometryDirty{false};
+
     // The logical coordinates for the undefined region for the display.
     // The undefined region is internal to the composition engine. It is
     // updated every time the geometry changes.
