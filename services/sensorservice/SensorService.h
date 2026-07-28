@@ -77,10 +77,10 @@
 
 namespace android {
 
-// Custom hasher for sp<ISensorClientListener>
-struct SensorClientListenerHasher {
-    size_t operator()(const sp<hardware::sensor::ISensorClientListener>& listener) const {
-        return std::hash<hardware::sensor::ISensorClientListener*>()(listener.get());
+// Custom hasher for sp<IBinder>
+struct IBinderHash {
+    size_t operator()(const sp<IBinder>& binder) const {
+        return std::hash<IBinder*>()(binder.get());
     }
 };
 
@@ -409,8 +409,7 @@ private:
      */
     void onClientDied(const sp<hardware::sensor::ISensorClientListener>& listener);
     void onClientFrozenStateChange(pid_t pid, bool isFrozen);
-    status_t unregisterClientListener(
-            const sp<android::hardware::sensor::ISensorClientListener>& listener);
+    status_t unregisterClientListener(const sp<IBinder>& binder);
 
     bool isPidFrozen(pid_t pid);
 
@@ -664,8 +663,7 @@ private:
 
     // List of death receipients to clean up dead client listeners
     mutable Mutex mBinderStateRecipientsLock;
-    std::unordered_map<sp<hardware::sensor::ISensorClientListener>, sp<ClientStateRecipient>,
-                       SensorClientListenerHasher>
+    std::unordered_map<sp<IBinder>, sp<ClientStateRecipient>, IBinderHash>
             mBinderStateRecipients GUARDED_BY(mBinderStateRecipientsLock);
 
     // WARNING: these SensorEventConnection instances must not be promoted to sp, except via
