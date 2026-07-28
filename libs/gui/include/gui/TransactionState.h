@@ -20,6 +20,7 @@
 #include <android/gui/TransactionBarrier.h>
 #include <binder/Parcelable.h>
 #include <gui/LayerState.h>
+#include <gui/OoprTransaction.h>
 #include <gui/PidUid.h>
 #include <unistd.h>
 
@@ -105,6 +106,7 @@ public:
     std::vector<ComposerState> mComposerStates = {};
     std::vector<DisplayState> mDisplayStates = {};
     std::vector<gui::TransactionBarrier> mBarriers = {};
+    gui::OoprTransaction mOoprTransaction = {};
     // This is a client-provided PID. It should only be used for FrameTimeline
     // because it can be spoofed by the client.
     gui::Pid mOriginPidForFrameTimeline = gui::Pid::INVALID;

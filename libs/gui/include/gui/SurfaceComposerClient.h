@@ -576,6 +576,7 @@ public:
         std::vector<uint64_t> getMergedTransactionIds();
 
         status_t apply(bool synchronous = false, bool oneWay = false);
+        Transaction& addOoprTransaction(const gui::OoprTransaction& transaction);
         // Merge another transaction in to this one, clearing other
         // as if it had been applied.
         Transaction& merge(Transaction&& other);

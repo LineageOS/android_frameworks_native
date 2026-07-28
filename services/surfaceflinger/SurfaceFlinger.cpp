@@ -72,7 +72,6 @@
 #include <gui/AidlUtil.h>
 #include <gui/BufferQueue.h>
 #include <gui/DebugEGLImageTracker.h>
-#include <gui/GraphicBuffersRegisterInfo.h>
 #include <gui/IProducerListener.h>
 #include <gui/LayerMetadata.h>
 #include <gui/LayerState.h>
@@ -3305,7 +3304,6 @@ bool SurfaceFlinger::commit(DisplayIdVariant pacesetterId,
     if (mPendingDrainFuture.valid()) {
         mPendingDrainFuture.get();
     }
-    mOoprServer->processPendingOperations();
 
     // Composite if transactions were committed, or if requested by HWC.
     bool mustComposite = mMustComposite.exchange(false);
@@ -5870,6 +5868,8 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
                                              const sp<IBinder>& applyToken) {
     SFTRACE_CALL();
 
+    mOoprServer->handleOoprTransaction(applyToken, transactionState.mOoprTransaction);
+
     IPCThreadState* ipc = IPCThreadState::self();
     const int originPid = ipc->getCallingPid();
     const int originUid = ipc->getCallingUid();
@@ -6048,11 +6048,6 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
             }
         }
     }
-    return NO_ERROR;
-}
-
-status_t SurfaceFlinger::registerGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info) {
-    mOoprServer->queueRegisterGraphicBuffers(info);
     return NO_ERROR;
 }
 

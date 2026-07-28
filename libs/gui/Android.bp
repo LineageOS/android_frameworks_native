@@ -243,7 +243,6 @@ filegroup {
         "android/gui/InputApplicationInfo.aidl",
         "android/gui/WindowInfo.aidl",
         "android/gui/WindowInfosUpdate.aidl",
-        "aidl/android/gui/GraphicBuffersRegisterInfo.aidl",
     ],
 }
 
@@ -342,7 +341,7 @@ filegroup {
         "FenceMonitor.cpp",
         "Flags.cpp",
         "GLConsumer.cpp",
-        "GraphicBuffersRegisterInfo.cpp",
+        "OoprTransaction.cpp",
         "IGraphicBufferProducer.cpp",
         "IProducerListener.cpp",
         "ISurfaceComposer.cpp",
