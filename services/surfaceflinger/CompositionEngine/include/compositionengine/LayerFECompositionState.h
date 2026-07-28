@@ -96,10 +96,10 @@ public:
     UnboundedSupportFloatRect() : mIsUnbounded(true) {}
     explicit UnboundedSupportFloatRect(const FloatRect& rect) : mValue(rect), mIsUnbounded(false) {}
 
-    bool isUnbounded() const { return mIsUnbounded; }
+    bool isUnbounded() const { return mIsUnbounded.get(); }
 
     FloatRect toFloatRect() const {
-        return mIsUnbounded ? mUnboundedValue : mValue;
+        return mIsUnbounded.get() ? mUnboundedValue.get() : mValue.get();
     }
 
     void setValue(const FloatRect& rect) {
@@ -156,9 +156,9 @@ public:
     }
 
 private:
-    FloatRect mValue;
-    FloatRect mUnboundedValue = kDefaultUnboundedRect;
-    bool mIsUnbounded = true;
+    TrackedPrimitive<FloatRect, TrackedField::kBounds> mValue;
+    TrackedPrimitive<FloatRect, TrackedField::kBounds> mUnboundedValue{kDefaultUnboundedRect};
+    TrackedPrimitive<bool, TrackedField::kBounds> mIsUnbounded{true};
 
     static constexpr FloatRect kDefaultUnboundedRect = {-50000.f, -50000.f, 50000.f, 50000.f};
 };
@@ -180,7 +180,7 @@ struct LayerFECompositionState {
      */
 
     // The filter that determines which outputs include this layer
-    LayerFilter outputFilter;
+    TrackedLayerFilter<TrackedField::kLayerStack> outputFilter;
 
     // If false, this layer should not be considered visible
     bool isVisible{true};
@@ -204,7 +204,7 @@ struct LayerFECompositionState {
     bool isTextureSamplingBehind{false};
 
     // The transform from layer local coordinates to composition coordinates
-    ui::Transform geomLayerTransform;
+    TrackedTransform<TrackedField::kPosition, TrackedField::kTransform> geomLayerTransform;
 
     // The inverse of the layer transform
     ui::Transform geomInverseLayerTransform;
@@ -263,7 +263,7 @@ struct LayerFECompositionState {
     // The buffer and related state
     sp<GraphicBuffer> buffer;
     sp<Fence> acquireFence = Fence::NO_FENCE;
-    Region surfaceDamage;
+    TrackedRegion<TrackedField::kDamageRegion> surfaceDamage;
     uint64_t frameNumber = 0;
 
     // Most recent frameId for the RenderCommandBuffer path when using
@@ -277,7 +277,7 @@ struct LayerFECompositionState {
     bool sidebandStreamHasFrame{false};
 
     // The color for this layer
-    half4 color;
+    TrackedColor<TrackedField::kColor> color;
 
     /*
      * Per-frame presentation state
@@ -294,7 +294,7 @@ struct LayerFECompositionState {
     HdrMetadata hdrMetadata;
 
     // The color transform
-    mat4 colorTransform;
+    TrackedPrimitive<mat4, TrackedField::kColorTransform> colorTransform;
     bool colorTransformIsIdentity{true};
 
     // True if the layer has protected content

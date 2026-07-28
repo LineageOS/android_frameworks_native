@@ -47,25 +47,25 @@ struct RoundedCornerState {
     RoundedCornerState() = default;
 
     // Rounded rectangle in local layer coordinate space.
-    FloatRect cropRect = FloatRect();
+    TrackedPrimitive<FloatRect, TrackedField::kCornerRadiusCrop> cropRect{FloatRect()};
     // Radius of the rounded rectangle drawn by SurfaceFlinger during composition.
-    gui::CornerRadii sfDrawnRadii;
+    TrackedCornerRadii<TrackedField::kCornerRadii> sfDrawnRadii;
     // Radius of the rounded rectangle as requested by the client.
     gui::CornerRadii requestedRadii;
     // Radius of the rounded rectangle drawn by the client into the buffer.
-    gui::CornerRadii clientDrawnRadii;
+    TrackedCornerRadii<TrackedField::kClientDrawnCornerRadii> clientDrawnRadii;
     // Radius of the rounded rectangle reported to client, which may be clipped.
     gui::CornerRadii reportedRadii;
     // The radius used as the source for children to inherit from.
-    gui::CornerRadii effectiveRadii;
+    TrackedCornerRadii<TrackedField::kEffectiveRadii> effectiveRadii;
 
     bool disableClientDrawnRadii = false;
     bool wouldBeOpaque = false;
 
-    bool hasClientDrawnRadius() const { return !clientDrawnRadii.isEmpty(); }
+    bool hasClientDrawnRadius() const { return !clientDrawnRadii.get().isEmpty(); }
     bool hasRequestedRadius() const { return !requestedRadii.isEmpty(); }
-    bool hasSfDrawnRadius() const { return !sfDrawnRadii.isEmpty(); }
-    bool hasEffectiveRadii() const { return !effectiveRadii.isEmpty(); }
+    bool hasSfDrawnRadius() const { return !sfDrawnRadii.get().isEmpty(); }
+    bool hasEffectiveRadii() const { return !effectiveRadii.get().isEmpty(); }
 
     bool operator==(const RoundedCornerState&) const = default;
 };
@@ -103,12 +103,12 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     // geomLayerCrop of the parent but in local space.
     FloatRect parentGeomLayerCrop;
 
-    FloatRect transformedBounds;
+    TrackedPrimitive<FloatRect, TrackedField::kScreenBounds> transformedBounds;
     Rect transformedBoundsWithoutTransparentRegion;
     bool premultipliedAlpha;
     ui::Transform parentTransform;
     Rect bufferSize;
-    FloatRect croppedBufferSize;
+    TrackedPrimitive<FloatRect, TrackedField::kSourceBounds> croppedBufferSize;
     std::shared_ptr<renderengine::ExternalTexture> externalTexture;
     gui::LayerMetadata layerMetadata;
     gui::LayerMetadata relativeLayerMetadata;

@@ -483,7 +483,9 @@ private:
     int64_t mFramesSinceBufferUpdate = 0;
 
     OutputLayerState<half4, LayerStateField::SolidColor>
-            mSolidColor{[](auto layer) { return layer->getLayerFE().getCompositionState()->color; },
+            mSolidColor{[](auto layer) {
+                            return layer->getLayerFE().getCompositionState()->color.get();
+                        },
                         [](const half4& vec) {
                             std::stringstream stream;
                             stream << vec;

@@ -130,8 +130,8 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     layerSettings.uniqueLayerId = mSnapshot->uniqueSequence;
     if (mSnapshot->parentRoundedCorner.hasRequestedRadius()) {
         layerSettings.geometry.otherRoundedCornersRadii =
-                mSnapshot->parentRoundedCorner.sfDrawnRadii;
-        layerSettings.geometry.otherCrop = mSnapshot->parentRoundedCorner.cropRect;
+                mSnapshot->parentRoundedCorner.sfDrawnRadii.get();
+        layerSettings.geometry.otherCrop = mSnapshot->parentRoundedCorner.cropRect.get();
     } else {
         layerSettings.geometry.otherCrop = mSnapshot->parentGeomLayerCrop;
     }
@@ -140,21 +140,21 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
             (FlagManager::getInstance().disable_transparent_region_hint())
             ? mSnapshot->geomLayerBounds
             : reduce(mSnapshot->geomLayerBounds, mSnapshot->transparentRegionHint);
-    layerSettings.geometry.positionTransform = mSnapshot->geomLayerTransform.asMatrix4();
+    layerSettings.geometry.positionTransform = mSnapshot->geomLayerTransform.get().asMatrix4();
 
     // skip drawing content if the targetSettings indicate the content will be occluded
     const bool drawContent = targetSettings.realContentIsVisible || targetSettings.clearContent;
     layerSettings.skipContentDraw = !drawContent;
 
     if (!mSnapshot->colorTransformIsIdentity) {
-        layerSettings.colorTransform = mSnapshot->colorTransform;
+        layerSettings.colorTransform = mSnapshot->colorTransform.get();
     }
 
     const auto& roundedCornerState = mSnapshot->roundedCorner;
-    layerSettings.geometry.roundedCornersRadii = roundedCornerState.sfDrawnRadii;
-    layerSettings.geometry.roundedCornersCrop = roundedCornerState.cropRect;
+    layerSettings.geometry.roundedCornersRadii = roundedCornerState.sfDrawnRadii.get();
+    layerSettings.geometry.roundedCornersCrop = roundedCornerState.cropRect.get();
     layerSettings.isOpaqueWithClientRoundedCorners = roundedCornerState.wouldBeOpaque;
-    layerSettings.geometry.clientDrawnCornersRadii = roundedCornerState.clientDrawnRadii;
+    layerSettings.geometry.clientDrawnCornersRadii = roundedCornerState.clientDrawnRadii.get();
 
     layerSettings.alpha = mSnapshot->alpha;
     layerSettings.sourceDataspace = mSnapshot->dataspace.get();
@@ -205,7 +205,7 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
     if (fillsColor() && !hasBufferOrSidebandStream()) {
         // If fill bounds are occluded or the fill color is invalid skip the fill settings.
         if (targetSettings.realContentIsVisible) {
-            layerSettings.source.solidColor = mSnapshot->color.rgb;
+            layerSettings.source.solidColor = mSnapshot->color.get().rgb;
         }
         return layerSettings;
     }
@@ -282,7 +282,7 @@ void LayerFE::prepareBufferStateClientComposition(
     layerSettings.sequence = mSnapshot->sequence.get();
 
     const bool useFiltering = targetSettings.needsFiltering ||
-                              mSnapshot->geomLayerTransform.needsBilinearFiltering();
+            mSnapshot->geomLayerTransform.get().needsBilinearFiltering();
 
     // Query the texture matrix given our current filtering mode.
     float textureMatrix[16];
@@ -409,8 +409,8 @@ bool LayerFE::hasBufferOrSidebandStream() const {
 }
 
 bool LayerFE::fillsColor() const {
-    return mSnapshot->color.r >= 0.0_hf && mSnapshot->color.g >= 0.0_hf &&
-            mSnapshot->color.b >= 0.0_hf;
+    return mSnapshot->color.get().r >= 0.0_hf && mSnapshot->color.get().g >= 0.0_hf &&
+            mSnapshot->color.get().b >= 0.0_hf;
 }
 
 bool LayerFE::hasBlur() const {

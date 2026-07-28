@@ -16,12 +16,10 @@
 
 #pragma once
 
-#include <android/tracing/winscope/common/corner_radii.pbzero.h>
-#include <android/tracing/winscope/common/rect.pbzero.h>
-#include <android/tracing/winscope/surfaceflinger_common.pbzero.h>
 #include <gui/CornerRadii.h>
 #include <gui/LayerMetadata.h>
 #include <layerproto/LayerProtoHeader.h>
+#include <math/mat4.h>
 #include <renderengine/ExternalTexture.h>
 #include <ui/DebugUtils.h>
 #include <ui/Rect.h>
@@ -38,10 +36,11 @@ inline void writeTransformProto(com::android::internal::pbzero::TransformProto* 
     const uint32_t type = transform.getType() | (transform.getOrientation() << 8);
     sub->set_type(static_cast<int32_t>(type));
     if (type & (ui::Transform::SCALE | ui::Transform::UNKNOWN)) {
+        // matches LayerProtoHelper implementation
         sub->set_dsdx(transform.dsdx());
-        sub->set_dtdx(transform.dtdx());
-        sub->set_dsdy(transform.dsdy());
-        sub->set_dtdy(transform.dtdy());
+        sub->set_dtdx(transform.dtdy());
+        sub->set_dsdy(transform.dtdx());
+        sub->set_dtdy(transform.dsdy());
     }
 }
 
@@ -67,12 +66,11 @@ inline void writeRegionProto(com::android::internal::pbzero::RegionProto* sub,
     }
 }
 
-inline void writeColorProto(com::android::internal::pbzero::ColorProto* sub, float r, float g,
-                            float b, float a) {
-    sub->set_r(r);
-    sub->set_g(g);
-    sub->set_b(b);
-    sub->set_a(a);
+inline void writeColorProto(com::android::internal::pbzero::ColorProto* sub, const half4& color) {
+    sub->set_r(color.rgb.r);
+    sub->set_g(color.rgb.g);
+    sub->set_b(color.rgb.b);
+    sub->set_a(color.a);
 }
 
 inline void writeCornerRadiiProto(com::android::internal::pbzero::CornerRadiiProto* sub,
@@ -97,13 +95,20 @@ inline void writeActiveBufferProto(com::android::internal::pbzero::ActiveBufferP
                                    const renderengine::ExternalTexture& buffer) {
     sub->set_width(buffer.getWidth());
     sub->set_height(buffer.getHeight());
-    sub->set_stride(buffer.getBuffer()->getStride());
+    sub->set_stride(static_cast<uint32_t>(buffer.getUsage()));
     sub->set_format(buffer.getPixelFormat());
+}
+
+inline void writeColorTransformProto(com::android::internal::pbzero::ColorTransformProto* sub,
+                                     const mat4& colorTransform) {
+    sub->AppendBytes(com::android::internal::pbzero::ColorTransformProto::kValFieldNumber,
+                     &colorTransform[0][0], sizeof(float) * 16);
 }
 
 inline void writeSnapshotToPatch(com::android::internal::pbzero::LayersPatchProto* root,
                                  const LayerSnapshot& snapshot,
-                                 const RequestedLayerState& requested, uint32_t traceFlags) {
+                                 const RequestedLayerState& requested, int32_t parentId,
+                                 int32_t relativeParentId, uint32_t traceFlags) {
     auto* msg = root->add_layers();
     msg->set_id(static_cast<int32_t>(snapshot.uniqueSequence));
 
@@ -138,6 +143,76 @@ inline void writeSnapshotToPatch(com::android::internal::pbzero::LayersPatchProt
         msg->set_dataspace(
                 dataspaceDetails(static_cast<android_dataspace>(snapshot.dataspace.get())));
     }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kSourceBounds))) {
+        auto* sbMsg = msg->BeginNestedMessage<com::android::internal::pbzero::FloatRectProto>(
+                com::android::internal::pbzero::LayerProto::kSourceBoundsFieldNumber);
+        writeRectProto(sbMsg, snapshot.croppedBufferSize.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kScreenBounds))) {
+        auto* sbMsg = msg->BeginNestedMessage<com::android::internal::pbzero::FloatRectProto>(
+                com::android::internal::pbzero::LayerProto::kScreenBoundsFieldNumber);
+        writeRectProto(sbMsg, snapshot.transformedBounds.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kBounds))) {
+        auto* boundsMsg = msg->BeginNestedMessage<com::android::internal::pbzero::FloatRectProto>(
+                com::android::internal::pbzero::LayerProto::kBoundsFieldNumber);
+        writeRectProto(boundsMsg, snapshot.geomLayerBounds.toFloatRect());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kCornerRadiusCrop))) {
+        auto* crCropMsg = msg->BeginNestedMessage<com::android::internal::pbzero::FloatRectProto>(
+                com::android::internal::pbzero::LayerProto::kCornerRadiusCropFieldNumber);
+        writeRectProto(crCropMsg, snapshot.roundedCorner.cropRect.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kLayerStack))) {
+        msg->set_layer_stack(snapshot.outputFilter.get().layerStack.id);
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kParent))) {
+        msg->set_parent(parentId);
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kZOrderRelativeOf))) {
+        msg->set_z_order_relative_of(relativeParentId);
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kCornerRadii))) {
+        auto* crMsg = msg->BeginNestedMessage<com::android::internal::pbzero::CornerRadiiProto>(
+                com::android::internal::pbzero::LayerProto::kCornerRadiiFieldNumber);
+        writeCornerRadiiProto(crMsg, snapshot.roundedCorner.sfDrawnRadii.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kClientDrawnCornerRadii))) {
+        auto* crMsg = msg->BeginNestedMessage<com::android::internal::pbzero::CornerRadiiProto>(
+                com::android::internal::pbzero::LayerProto::kClientDrawnCornerRadiiFieldNumber);
+        writeCornerRadiiProto(crMsg, snapshot.roundedCorner.clientDrawnRadii.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kEffectiveRadii))) {
+        auto* crMsg = msg->BeginNestedMessage<com::android::internal::pbzero::CornerRadiiProto>(
+                com::android::internal::pbzero::LayerProto::kEffectiveRadiiFieldNumber);
+        writeCornerRadiiProto(crMsg, snapshot.roundedCorner.effectiveRadii.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kColorTransform)) &&
+        requested.hasColorTransform) {
+        auto* ctMsg = msg->BeginNestedMessage<com::android::internal::pbzero::ColorTransformProto>(
+                com::android::internal::pbzero::LayerProto::kColorTransformFieldNumber);
+        writeColorTransformProto(ctMsg, snapshot.colorTransform.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kPosition))) {
+        auto* posMsg = msg->BeginNestedMessage<com::android::internal::pbzero::PositionProto>(
+                com::android::internal::pbzero::LayerProto::kPositionFieldNumber);
+        writePositionProto(posMsg, snapshot.geomLayerTransform.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kTransform))) {
+        auto* transMsg = msg->BeginNestedMessage<com::android::internal::pbzero::TransformProto>(
+                com::android::internal::pbzero::LayerProto::kTransformFieldNumber);
+        writeTransformProto(transMsg, snapshot.geomLayerTransform.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kColor))) {
+        auto* colorMsg = msg->BeginNestedMessage<com::android::internal::pbzero::ColorProto>(
+                com::android::internal::pbzero::LayerProto::kColorFieldNumber);
+        writeColorProto(colorMsg, snapshot.color.get());
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kDamageRegion))) {
+        auto* damageMsg = msg->BeginNestedMessage<com::android::internal::pbzero::RegionProto>(
+                com::android::internal::pbzero::LayerProto::kDamageRegionFieldNumber);
+        writeRegionProto(damageMsg, snapshot.surfaceDamage.get());
+    }
 
     // Write requested fields
     if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kName))) {
@@ -156,8 +231,7 @@ inline void writeSnapshotToPatch(com::android::internal::pbzero::LayersPatchProt
     if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kRequestedColor))) {
         auto* colorMsg = msg->BeginNestedMessage<com::android::internal::pbzero::ColorProto>(
                 com::android::internal::pbzero::LayerProto::kRequestedColorFieldNumber);
-        writeColorProto(colorMsg, requested.color.r, requested.color.g, requested.color.b,
-                        requested.color.a);
+        writeColorProto(colorMsg, requested.color);
     }
     if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kRequestedTransform))) {
         auto* transformMsg =
@@ -214,6 +288,9 @@ inline void writeSnapshotToPatch(com::android::internal::pbzero::LayersPatchProt
     }
     if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kSystemContentPriority))) {
         msg->set_system_content_priority(requested.systemContentPriority);
+    }
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kShadowRadius))) {
+        msg->set_shadow_radius(requested.shadowRadius);
     }
 }
 

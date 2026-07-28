@@ -400,7 +400,8 @@ void LayerProtoFromSnapshotGenerator::writeHierarchyToProto(
     if (mTraceFlags & LayerTracing::TRACE_COMPOSITION) {
         auto it = mLegacyLayers.find(layer.id);
         if (it != mLegacyLayers.end()) {
-            it->second->writeCompositionStateToProto(layerProto, snapshot->outputFilter.layerStack);
+            it->second->writeCompositionStateToProto(layerProto,
+                                                     snapshot->outputFilter.get().layerStack);
         }
     }
 
@@ -417,7 +418,7 @@ void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* 
                                             const frontend::RequestedLayerState& requestedState,
                                             const frontend::LayerSnapshot& snapshot,
                                             uint32_t traceFlags) {
-    const ui::Transform transform = snapshot.geomLayerTransform;
+    const ui::Transform transform = snapshot.geomLayerTransform.get();
     auto buffer = requestedState.externalTexture;
     if (buffer != nullptr) {
         LayerProtoHelper::writeToProto(*buffer,
@@ -431,10 +432,12 @@ void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* 
             dataspaceDetails(static_cast<android_dataspace>(snapshot.dataspace.get())));
     layerInfo->set_curr_frame(requestedState.bufferData->frameNumber);
     layerInfo->set_background_blur_radius(snapshot.backgroundBlurRadius.get());
-    LayerProtoHelper::writeCornerRadiiToProto(snapshot.roundedCorner.sfDrawnRadii.topLeft.x,
-                                              snapshot.roundedCorner.sfDrawnRadii.topRight.x,
-                                              snapshot.roundedCorner.sfDrawnRadii.bottomLeft.x,
-                                              snapshot.roundedCorner.sfDrawnRadii.bottomRight.x,
+    LayerProtoHelper::writeCornerRadiiToProto(snapshot.roundedCorner.sfDrawnRadii.get().topLeft.x,
+                                              snapshot.roundedCorner.sfDrawnRadii.get().topRight.x,
+                                              snapshot.roundedCorner.sfDrawnRadii.get()
+                                                      .bottomLeft.x,
+                                              snapshot.roundedCorner.sfDrawnRadii.get()
+                                                      .bottomRight.x,
                                               [&]() { return layerInfo->mutable_corner_radii(); });
     LayerProtoHelper::writeCornerRadiiToProto(snapshot.roundedCorner.requestedRadii.topLeft.x,
                                               snapshot.roundedCorner.requestedRadii.topRight.x,
@@ -444,18 +447,20 @@ void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* 
                                                   return layerInfo
                                                           ->mutable_requested_corner_radii();
                                               });
-    LayerProtoHelper::writeCornerRadiiToProto(snapshot.roundedCorner.clientDrawnRadii.topLeft.x,
-                                              snapshot.roundedCorner.clientDrawnRadii.topRight.x,
-                                              snapshot.roundedCorner.clientDrawnRadii.bottomLeft.x,
-                                              snapshot.roundedCorner.clientDrawnRadii.bottomRight.x,
-                                              [&]() { return
-                                                layerInfo->mutable_client_drawn_corner_radii(); });
-    LayerProtoHelper::writeCornerRadiiToProto(snapshot.roundedCorner.effectiveRadii.topLeft.x,
-                                              snapshot.roundedCorner.effectiveRadii.topRight.x,
-                                              snapshot.roundedCorner.effectiveRadii.bottomLeft.x,
-                                              snapshot.roundedCorner.effectiveRadii.bottomRight.x,
-                                              [&]() { return
-                                                layerInfo->mutable_effective_radii(); });
+    LayerProtoHelper::
+            writeCornerRadiiToProto(snapshot.roundedCorner.clientDrawnRadii.get().topLeft.x,
+                                    snapshot.roundedCorner.clientDrawnRadii.get().topRight.x,
+                                    snapshot.roundedCorner.clientDrawnRadii.get().bottomLeft.x,
+                                    snapshot.roundedCorner.clientDrawnRadii.get().bottomRight.x,
+                                    [&]() {
+                                        return layerInfo->mutable_client_drawn_corner_radii();
+                                    });
+    LayerProtoHelper::
+            writeCornerRadiiToProto(snapshot.roundedCorner.effectiveRadii.get().topLeft.x,
+                                    snapshot.roundedCorner.effectiveRadii.get().topRight.x,
+                                    snapshot.roundedCorner.effectiveRadii.get().bottomLeft.x,
+                                    snapshot.roundedCorner.effectiveRadii.get().bottomRight.x,
+                                    [&]() { return layerInfo->mutable_effective_radii(); });
     layerInfo->set_is_trusted_overlay(snapshot.trustedOverlay == gui::TrustedOverlay::ENABLED);
     // TODO(b/339701674) update protos
     LayerProtoHelper::writeToProtoDeprecated(transform, layerInfo->mutable_transform());
@@ -463,18 +468,18 @@ void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* 
                                            [&]() { return layerInfo->mutable_position(); });
     LayerProtoHelper::writeToProto(snapshot.geomLayerBounds,
                                    [&]() { return layerInfo->mutable_bounds(); });
-    LayerProtoHelper::writeToProto(snapshot.surfaceDamage,
+    LayerProtoHelper::writeToProto(snapshot.surfaceDamage.get(),
                                    [&]() { return layerInfo->mutable_damage_region(); });
     if (requestedState.hasColorTransform) {
-        LayerProtoHelper::writeToProto(snapshot.colorTransform,
+        LayerProtoHelper::writeToProto(snapshot.colorTransform.get(),
                                        layerInfo->mutable_color_transform());
     }
 
-    LayerProtoHelper::writeToProto(snapshot.croppedBufferSize,
+    LayerProtoHelper::writeToProto(snapshot.croppedBufferSize.get(),
                                    [&]() { return layerInfo->mutable_source_bounds(); });
-    LayerProtoHelper::writeToProto(snapshot.transformedBounds,
+    LayerProtoHelper::writeToProto(snapshot.transformedBounds.get(),
                                    [&]() { return layerInfo->mutable_screen_bounds(); });
-    LayerProtoHelper::writeToProto(snapshot.roundedCorner.cropRect,
+    LayerProtoHelper::writeToProto(snapshot.roundedCorner.cropRect.get(),
                                    [&]() { return layerInfo->mutable_corner_radius_crop(); });
     layerInfo->set_shadow_radius(snapshot.shadowSettings.length);
 
@@ -490,7 +495,7 @@ void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* 
     LayerProtoHelper::writeToProto(requestedState.getTransparentRegion(),
                                    [&]() { return layerInfo->mutable_transparent_region(); });
 
-    layerInfo->set_layer_stack(snapshot.outputFilter.layerStack.id);
+    layerInfo->set_layer_stack(snapshot.outputFilter.get().layerStack.id);
     layerInfo->set_z(requestedState.z);
 
     ui::Transform requestedTransform = requestedState.getTransform(0);
@@ -505,7 +510,8 @@ void LayerProtoHelper::writeSnapshotToProto(com::android::internal::LayerProto* 
     if (requestedState.externalTexture)
         layerInfo->set_pixel_format(
                 decodePixelFormat(requestedState.externalTexture->getPixelFormat()));
-    LayerProtoHelper::writeToProto(snapshot.color, [&]() { return layerInfo->mutable_color(); });
+    LayerProtoHelper::writeToProto(snapshot.color.get(),
+                                   [&]() { return layerInfo->mutable_color(); });
     LayerProtoHelper::writeToProto(requestedState.color,
                                    [&]() { return layerInfo->mutable_requested_color(); });
     layerInfo->set_flags(requestedState.flags);
