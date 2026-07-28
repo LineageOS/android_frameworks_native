@@ -172,7 +172,7 @@ struct OutputLayerSourceCropTest : public OutputLayerTest {
     }
 
     FloatRect calculateOutputSourceCrop() {
-        mLayerFEState.geomInverseLayerTransform = mLayerFEState.geomLayerTransform.inverse();
+        mLayerFEState.geomInverseLayerTransform = mLayerFEState.geomLayerTransform.get().inverse();
 
         return mOutputLayer.calculateOutputSourceCrop(ui::Transform::RotationFlags::ROT_0);
     }
@@ -280,7 +280,7 @@ struct OutputLayerDisplayFrameTest : public OutputLayerTest {
     }
 
     Rect calculateOutputDisplayFrame() {
-        mLayerFEState.geomInverseLayerTransform = mLayerFEState.geomLayerTransform.inverse();
+        mLayerFEState.geomInverseLayerTransform = mLayerFEState.geomLayerTransform.get().inverse();
 
         return mOutputLayer.calculateOutputDisplayFrame();
     }

@@ -235,9 +235,9 @@ void Layer::updateTrustedPresentationState(const DisplayDevice* display,
                 mLastComputedTrustedPresentationState =
                         computeTrustedPresentationState(snapshot->geomLayerBounds,
                                                         snapshot->sourceBounds(), coveredRegion,
-                                                        snapshot->transformedBounds,
+                                                        snapshot->transformedBounds.get(),
                                                         snapshot->alpha,
-                                                        snapshot->geomLayerTransform,
+                                                        snapshot->geomLayerTransform.get(),
                                                         mTrustedPresentationThresholds);
             } else {
                 ALOGE("CoveredRegionExcludingDisplayOverlays was not set for %s. Don't compute "
@@ -1701,7 +1701,7 @@ void Layer::setIsSmallDirty(frontend::LayerSnapshot* snapshot) {
         return;
     }
 
-    Rect bounds = snapshot->surfaceDamage.getBounds();
+    Rect bounds = snapshot->surfaceDamage.get().getBounds();
     if (!bounds.isValid()) {
         snapshot->isSmallDirty = false;
         return;

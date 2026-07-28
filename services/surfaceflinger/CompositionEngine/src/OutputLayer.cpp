@@ -276,7 +276,7 @@ Rect OutputLayer::calculateInitialCrop() const {
             : reduce(layerState.geomLayerBounds, layerState.transparentRegionHint);
 
     const Rect& viewport = getOutput().getState().layerStackSpace.getContent();
-    const ui::Transform& layerTransform = layerState.geomLayerTransform;
+    const ui::Transform& layerTransform = layerState.geomLayerTransform.get();
     const ui::Transform& inverseLayerTransform = layerState.geomInverseLayerTransform;
     // Transform to screen space.
     activeCropFloat = layerTransform.transform(activeCropFloat);
@@ -380,7 +380,7 @@ Rect OutputLayer::calculateOutputDisplayFrame() const {
     // Convert from layer space to layerStackSpace
     // apply the layer's transform, followed by the display's global transform
     // here we're guaranteed that the layer's transform preserves rects
-    const ui::Transform& layerTransform = layerState.geomLayerTransform;
+    const ui::Transform& layerTransform = layerState.geomLayerTransform.get();
     Region activeTransparentRegion = (FlagManager::getInstance().disable_transparent_region_hint())
             ? layerTransform.transform(Region())
             : layerTransform.transform(layerState.transparentRegionHint);
@@ -441,7 +441,7 @@ uint32_t OutputLayer::calculateOutputRelativeBufferTransform(
      * 3) layer orientation (screen orientation)
      * (NOTE: the matrices are multiplied in reverse order)
      */
-    const ui::Transform& layerTransform = layerState.geomLayerTransform;
+    const ui::Transform& layerTransform = layerState.geomLayerTransform.get();
     const ui::Transform displayTransform{outputState.transform};
     const ui::Transform bufferTransform{layerState.geomBufferTransform};
     ui::Transform transform(displayTransform * layerTransform * bufferTransform);
@@ -922,7 +922,7 @@ void OutputLayer::writeOutputDependentPerFrameStateToHWC(HWC2::Layer* hwcLayer) 
 void OutputLayer::writeOutputIndependentPerFrameStateToHWC(
         HWC2::Layer* hwcLayer, const LayerFECompositionState& outputIndependentState,
         Composition compositionType, bool skipLayer) {
-    switch (auto error = hwcLayer->setColorTransform(outputIndependentState.colorTransform)) {
+    switch (auto error = hwcLayer->setColorTransform(outputIndependentState.colorTransform.get())) {
         case hal::Error::NONE:
             break;
         case hal::Error::UNSUPPORTED:
@@ -936,12 +936,12 @@ void OutputLayer::writeOutputIndependentPerFrameStateToHWC(
     const Region& surfaceDamage = getState().overrideInfo.buffer
             ? getState().overrideInfo.damageRegion
             : (getState().hwc->stateOverridden ? Region::INVALID_REGION
-                                               : outputIndependentState.surfaceDamage);
+                                               : outputIndependentState.surfaceDamage.get());
 
     if (auto error = hwcLayer->setSurfaceDamage(surfaceDamage); error != hal::Error::NONE) {
         ALOGE("[%s] Failed to set surface damage: %s (%d)", getLayerFE().getDebugName(),
               to_string(error).c_str(), static_cast<int32_t>(error));
-        outputIndependentState.surfaceDamage.dump(LOG_TAG);
+        outputIndependentState.surfaceDamage.get().dump(LOG_TAG);
     }
 
     // Content-specific per-frame state
@@ -967,10 +967,9 @@ void OutputLayer::writeOutputIndependentPerFrameStateToHWC(
 
 void OutputLayer::writeSolidColorStateToHWC(HWC2::Layer* hwcLayer,
                                             const LayerFECompositionState& outputIndependentState) {
-    aidl::android::hardware::graphics::composer3::Color color = {outputIndependentState.color.r,
-                                                                 outputIndependentState.color.g,
-                                                                 outputIndependentState.color.b,
-                                                                 1.0f};
+    aidl::android::hardware::graphics::composer3::Color color =
+            {outputIndependentState.color.get().r, outputIndependentState.color.get().g,
+             outputIndependentState.color.get().b, 1.0f};
 
     if (auto error = hwcLayer->setColor(color); error != hal::Error::NONE) {
         ALOGE("[%s] Failed to set color: %s (%d)", getLayerFE().getDebugName(),

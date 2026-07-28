@@ -61,7 +61,7 @@ void LayerFECompositionState::dump(std::string& out) const {
     dumpVal(out, "isSecure", isSecure);
     dumpVal(out, "geomUsesSourceCrop", geomUsesSourceCrop);
     dumpVal(out, "geomBufferUsesDisplayInverseTransform", geomBufferUsesDisplayInverseTransform);
-    dumpVal(out, "geomLayerTransform", geomLayerTransform);
+    dumpVal(out, "geomLayerTransform", geomLayerTransform.get());
 
     out.append("\n      ");
     dumpVal(out, "geomBufferSize", geomBufferSize);
@@ -133,7 +133,7 @@ void LayerFECompositionState::dump(std::string& out) const {
     dumpVal(out, "sideband stream", sidebandStream.get());
 
     out.append("\n      ");
-    dumpVal(out, "color", color);
+    dumpVal(out, "color", color.get());
 
     out.append("\n      ");
     dumpVal(out, "isOpaque", isOpaque);
@@ -146,7 +146,7 @@ void LayerFECompositionState::dump(std::string& out) const {
         dumpVal(out, "current hdr/sdr ratio", currentHdrSdrRatio);
         dumpVal(out, "desired hdr/sdr ratio", desiredHdrSdrRatio);
     }
-    dumpVal(out, "colorTransform", colorTransform);
+    dumpVal(out, "colorTransform", colorTransform.get());
     dumpVal(out, "caching hint", toString(cachingHint));
     if (pictureProfileHandle) {
         dumpVal(out, "pictureProfile", toString(pictureProfileHandle));

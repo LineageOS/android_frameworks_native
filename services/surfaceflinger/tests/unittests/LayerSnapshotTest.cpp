@@ -21,6 +21,8 @@
 #include <flag_macros.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <layerproto/LayerProtoHeader.h>
+#include <perfetto/protozero/scattered_heap_buffer.h>
 #include <renderengine/mock/FakeExternalTexture.h>
 
 #include "FrontEnd/LayerHierarchy.h"
@@ -77,6 +79,7 @@ protected:
             mHierarchyBuilder.update(mLifecycleManager);
         }
         args.root = mHierarchyBuilder.getHierarchy();
+        args.isProtoVmTracingActive = mIsProtoVmTracingActive;
         actualBuilder.update(args);
     }
 
@@ -673,8 +676,8 @@ TEST_F(LayerSnapshotTest, mirrorLayerGetsCorrectLayerStack) {
     std::vector<uint32_t> expected = {1,  11, 111, 13, 2,  3,   1,  11, 111,
                                       13, 2,  4,   1,  11, 111, 13, 2};
     UPDATE_AND_VERIFY(mSnapshotBuilder, expected);
-    EXPECT_EQ(getSnapshot({.id = 111, .mirrorRootIds = 3u})->outputFilter.layerStack.id, 3u);
-    EXPECT_EQ(getSnapshot({.id = 111, .mirrorRootIds = 4u})->outputFilter.layerStack.id, 4u);
+    EXPECT_EQ(getSnapshot({.id = 111, .mirrorRootIds = 3u})->outputFilter.get().layerStack.id, 3u);
+    EXPECT_EQ(getSnapshot({.id = 111, .mirrorRootIds = 4u})->outputFilter.get().layerStack.id, 4u);
 }
 
 // ROOT (DISPLAY 0)
@@ -735,9 +738,10 @@ TEST_F(LayerSnapshotTest, canMirrorDisplayWithMirrors) {
     setLayerStack(3, 3);
     expected = {1, 11, 111, 13, 14, 11, 111, 2, 3, 1, 11, 111, 13, 14, 11, 111, 2};
     UPDATE_AND_VERIFY(mSnapshotBuilder, expected);
-    EXPECT_EQ(getSnapshot({.id = 11, .mirrorRootIds = 14u})->outputFilter.layerStack.id, 0u);
-    EXPECT_EQ(getSnapshot({.id = 11, .mirrorRootIds = 3u})->outputFilter.layerStack.id, 3u);
-    EXPECT_EQ(getSnapshot({.id = 11, .mirrorRootIds = 3u, 14u})->outputFilter.layerStack.id, 3u);
+    EXPECT_EQ(getSnapshot({.id = 11, .mirrorRootIds = 14u})->outputFilter.get().layerStack.id, 0u);
+    EXPECT_EQ(getSnapshot({.id = 11, .mirrorRootIds = 3u})->outputFilter.get().layerStack.id, 3u);
+    EXPECT_EQ(getSnapshot({.id = 11, .mirrorRootIds = 3u, 14u})->outputFilter.get().layerStack.id,
+              3u);
 }
 
 // Rel z doesn't create duplicate snapshots but this is for completeness
@@ -1437,7 +1441,7 @@ TEST_F(LayerSnapshotTest, skipRoundCornersWhenProtected) {
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
     EXPECT_TRUE(getSnapshot({.id = 1})->roundedCorner.hasEffectiveRadii());
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, RADII);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), RADII);
     EXPECT_TRUE(getSnapshot({.id = 2})->roundedCorner.hasEffectiveRadii());
 
     // add a buffer with the protected bit, check rounded corners are not set when
@@ -1472,7 +1476,7 @@ TEST_F(LayerSnapshotTest, skipRoundCornersWhenProtected) {
                                                                         0 /*usage*/));
     update(mSnapshotBuilder, args);
     EXPECT_TRUE(getSnapshot({.id = 1})->roundedCorner.hasEffectiveRadii());
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, RADII);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), RADII);
 }
 
 TEST_F(LayerSnapshotTest, setRefreshRateIndicatorCompositionType) {
@@ -1523,14 +1527,14 @@ TEST_F(LayerSnapshotTest, setCornerRadius) {
     setRoundedCorners(1, RADIUS);
     setCrop(1, Rect{1000, 1000});
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.topLeft.x, RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.topLeft.y, RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.topRight.x, RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.topRight.y, RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.bottomLeft.x, RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.bottomLeft.y, RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.bottomRight.x, RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.bottomRight.y, RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get().topLeft.x, RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get().topLeft.y, RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get().topRight.x, RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get().topRight.y, RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get().bottomLeft.x, RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get().bottomLeft.y, RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get().bottomRight.x, RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get().bottomRight.y, RADIUS);
 }
 
 TEST_F(LayerSnapshotTest, setCornerRadiusFourDistinctRadii) {
@@ -1538,7 +1542,7 @@ TEST_F(LayerSnapshotTest, setCornerRadiusFourDistinctRadii) {
     setRoundedCorners(1, 111.f, 222.f, 333.f, 444.f);
     setCrop(1, Rect{1000, 1000});
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), RADIUS);
 }
 
 TEST_F(LayerSnapshotTest, setClientDrawnCornerRadius) {
@@ -1550,8 +1554,9 @@ TEST_F(LayerSnapshotTest, setClientDrawnCornerRadius) {
     setCrop(1, Rect{1000, 1000});
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
     EXPECT_TRUE(getSnapshot({.id = 1})->roundedCorner.hasClientDrawnRadius());
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, ZERO_RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii, EXPECTED_CLIENT_DRAWN_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), ZERO_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii.get(),
+              EXPECTED_CLIENT_DRAWN_RADIUS);
 }
 
 TEST_F(LayerSnapshotTest, setClientDrawnCornerRadiusFourCorners) {
@@ -1562,8 +1567,8 @@ TEST_F(LayerSnapshotTest, setClientDrawnCornerRadiusFourCorners) {
     setCrop(1, Rect{1000, 1000});
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
     EXPECT_TRUE(getSnapshot({.id = 1})->roundedCorner.hasClientDrawnRadius());
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, ZERO_RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii, RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), ZERO_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii.get(), RADIUS);
 }
 
 TEST_F(LayerSnapshotTest, childInheritsParentScaledSettings) {
@@ -1600,22 +1605,22 @@ TEST_F(LayerSnapshotTest, childInheritsParentScaledSettings) {
 
     ui::Transform t = getSnapshot({.id = 11})->localTransform.inverse();
 
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.cropRect, t.transform(parentCropRect));
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.topLeft.x,
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.cropRect.get(), t.transform(parentCropRect));
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get().topLeft.x,
               RADIUS * t.getScaleX());
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.topLeft.y,
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get().topLeft.y,
               RADIUS * t.getScaleY());
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.topRight.x,
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get().topRight.x,
               RADIUS * t.getScaleX());
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.topRight.y,
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get().topRight.y,
               RADIUS * t.getScaleY());
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.bottomLeft.x,
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get().bottomLeft.x,
               RADIUS * t.getScaleX());
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.bottomLeft.y,
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get().bottomLeft.y,
               RADIUS * t.getScaleY());
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.bottomRight.x,
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get().bottomRight.x,
               RADIUS * t.getScaleX());
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.bottomRight.y,
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get().bottomRight.y,
               RADIUS * t.getScaleY());
     EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.requestedRadii, ZERO_RADIUS);
 }
@@ -1649,7 +1654,7 @@ TEST_F(LayerSnapshotTest, childDoesNotInheritParentSettingsWhenNoCornerOverlap) 
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
 
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii, ZERO_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get(), ZERO_RADIUS);
 }
 
 TEST_F(LayerSnapshotTest, childInheritsParentSettingsWhenCropIsEmpty) {
@@ -1674,8 +1679,8 @@ TEST_F(LayerSnapshotTest, childInheritsParentSettingsWhenCropIsEmpty) {
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
 
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii, gui::CornerRadii(RADIUS));
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.cropRect, parentCropRect);
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get(), gui::CornerRadii(RADIUS));
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.cropRect.get(), parentCropRect);
 }
 
 TEST_F(LayerSnapshotTest, childScaledInheritsParentSettings) {
@@ -1727,8 +1732,8 @@ TEST_F(LayerSnapshotTest, SetClientDrawnClippedRadii) {
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
 
     EXPECT_TRUE(getSnapshot({.id = 11})->roundedCorner.hasClientDrawnRadius());
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii, ZERO_RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.clientDrawnRadii, CLIPPED_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get(), ZERO_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.clientDrawnRadii.get(), CLIPPED_RADIUS);
 }
 
 TEST_F(LayerSnapshotTest, shouldDisableCornerRounding_EmptyClientDrawnRadii) {
@@ -1741,14 +1746,14 @@ TEST_F(LayerSnapshotTest, shouldDisableCornerRounding_EmptyClientDrawnRadii) {
     setClientDrawnCornerRadius(1, RADIUS, FloatRect{0, 0, 1000, 1000});
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, ZERO_RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii, ACTUAL_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), ZERO_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii.get(), ACTUAL_RADIUS);
 
     // ClientDrawnRadii is empty -> SF draws corners
     setClientDrawnCornerRadius(1, 0.f, FloatRect{0, 0, 1000, 1000});
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, ACTUAL_RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii, ZERO_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), ACTUAL_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii.get(), ZERO_RADIUS);
 }
 
 TEST_F(LayerSnapshotTest, shouldDisableCornerRounding_BoundsMismatch) {
@@ -1761,14 +1766,14 @@ TEST_F(LayerSnapshotTest, shouldDisableCornerRounding_BoundsMismatch) {
     setClientDrawnCornerRadius(1, RADIUS, FloatRect{0, 0, 1000, 1000});
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, ZERO_RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii, ACTUAL_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), ZERO_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii.get(), ACTUAL_RADIUS);
 
     // Bounds don't match -> SF draws corners
     setClientDrawnCornerRadius(1, RADIUS, FloatRect{0, 0, 999, 999});
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, ACTUAL_RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii, ACTUAL_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), ACTUAL_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii.get(), ACTUAL_RADIUS);
 }
 
 TEST_F(LayerSnapshotTest, clientDrawnCornerRadiiOnlyUpdatesOnFlag) {
@@ -1784,21 +1789,21 @@ TEST_F(LayerSnapshotTest, clientDrawnCornerRadiiOnlyUpdatesOnFlag) {
 
     // Should be A
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii, CORNER_A);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii.get(), CORNER_A);
 
     // Trigger an update that does NOT include eClientDrawnCornerRadiusChanged
     setAlpha(1, 0.5f);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
 
     // Should still be A
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii, CORNER_A);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii.get(), CORNER_A);
 
     // Now trigger an update includes eClientDrawnCornerRadiusChanged
     setClientDrawnCornerRadius(1, RADIUS_B, FloatRect{0, 0, 1000, 1000});
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
 
     // Should now be B
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii, CORNER_B);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.clientDrawnRadii.get(), CORNER_B);
 }
 
 TEST_F(LayerSnapshotTest, reportedRadiiWithCornerRegionOverlap) {
@@ -1859,7 +1864,7 @@ TEST_F(LayerSnapshotTest, childInheritsParentClientDrawnCornerRadius) {
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
     EXPECT_TRUE(getSnapshot({.id = 1})->roundedCorner.hasClientDrawnRadius());
     EXPECT_TRUE(getSnapshot({.id = 11})->roundedCorner.hasEffectiveRadii());
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii, RADII);
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get(), RADII);
 }
 
 TEST_F(LayerSnapshotTest, childIgnoreCornerRadiusOverridesParent) {
@@ -1896,10 +1901,10 @@ TEST_F(LayerSnapshotTest, childIgnoreCornerRadiusOverridesParent) {
     setClientDrawnCornerRadius(11, RADIUS, FloatRect{0, 0, 1000, 1000});
 
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, RADII);
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii, gui::CornerRadii(0.f));
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.clientDrawnRadii, RADII);
-    EXPECT_EQ(getSnapshot({.id = 111})->roundedCorner.sfDrawnRadii, RADII);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), RADII);
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get(), gui::CornerRadii(0.f));
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.clientDrawnRadii.get(), RADII);
+    EXPECT_EQ(getSnapshot({.id = 111})->roundedCorner.sfDrawnRadii.get(), RADII);
 }
 
 TEST_F(LayerSnapshotTest, childInheritsParentDisableClientDrawnRadiusOpt) {
@@ -1921,7 +1926,7 @@ TEST_F(LayerSnapshotTest, childInheritsParentDisableClientDrawnRadiusOpt) {
 
     EXPECT_TRUE(getSnapshot({.id = 11})->roundedCorner.disableClientDrawnRadii);
     EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.reportedRadii, ZERO_RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii, gui::CornerRadii(RADIUS));
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get(), gui::CornerRadii(RADIUS));
 }
 
 TEST_F(LayerSnapshotTest, childInheritsParentDisableClientDrawnRadiusOptEvenIfParentNotRounded) {
@@ -1947,7 +1952,7 @@ TEST_F(LayerSnapshotTest, childInheritsParentDisableClientDrawnRadiusOptEvenIfPa
     // Child should inherit the disabled flag even though parent is not rounded
     EXPECT_TRUE(getSnapshot({.id = 11})->roundedCorner.disableClientDrawnRadii);
     EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.reportedRadii, ZERO_RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii, ACTUAL_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 11})->roundedCorner.sfDrawnRadii.get(), ACTUAL_RADIUS);
 }
 
 TEST_F(LayerSnapshotTest, disableClientDrawnRadiusOpt) {
@@ -1968,7 +1973,7 @@ TEST_F(LayerSnapshotTest, disableClientDrawnRadiusOpt) {
 
     EXPECT_TRUE(getSnapshot({.id = 1})->roundedCorner.disableClientDrawnRadii);
     EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.reportedRadii, ZERO_RADIUS);
-    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii, ACTUAL_RADIUS);
+    EXPECT_EQ(getSnapshot({.id = 1})->roundedCorner.sfDrawnRadii.get(), ACTUAL_RADIUS);
 
     // Re-enable optimization (Transition Finish/Cleanup)
     setFlags(1, layer_state_t::eRoundedCornerOptDisabled, 0);
@@ -2222,14 +2227,14 @@ TEST_F(LayerSnapshotTest, mirroredHierarchyIgnoresLocalTransform) {
     // mirror child still has the correct position
     EXPECT_EQ(getSnapshot({.id = 111, .mirrorRootIds = 14u})->localTransform.tx(), 20);
     EXPECT_EQ(getSnapshot({.id = 111, .mirrorRootIds = 14u})->localTransform.ty(), 200);
-    EXPECT_EQ(getSnapshot({.id = 111, .mirrorRootIds = 14u})->geomLayerTransform.tx(), 20);
-    EXPECT_EQ(getSnapshot({.id = 111, .mirrorRootIds = 14u})->geomLayerTransform.ty(), 200);
+    EXPECT_EQ(getSnapshot({.id = 111, .mirrorRootIds = 14u})->geomLayerTransform.get().tx(), 20);
+    EXPECT_EQ(getSnapshot({.id = 111, .mirrorRootIds = 14u})->geomLayerTransform.get().ty(), 200);
 
     // original child still has the correct position including its parent's position
     EXPECT_EQ(getSnapshot({.id = 111})->localTransform.tx(), 20);
     EXPECT_EQ(getSnapshot({.id = 111})->localTransform.ty(), 200);
-    EXPECT_EQ(getSnapshot({.id = 111})->geomLayerTransform.tx(), 22);
-    EXPECT_EQ(getSnapshot({.id = 111})->geomLayerTransform.ty(), 220);
+    EXPECT_EQ(getSnapshot({.id = 111})->geomLayerTransform.get().tx(), 22);
+    EXPECT_EQ(getSnapshot({.id = 111})->geomLayerTransform.get().ty(), 220);
 }
 
 TEST_F(LayerSnapshotTest, overrideParentTrustedOverlayState) {
@@ -2367,9 +2372,9 @@ TEST_F(LayerSnapshotTest, leftEdgeExtensionIncreaseBoundSizeWithinCrop) {
     setPosition(12, translation, 0);
     setEdgeExtensionEffect(12, LEFT);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1221})->transformedBounds.right, texSize + translation);
-    EXPECT_LT(getSnapshot({.id = 1221})->transformedBounds.left, translation);
-    EXPECT_GE(getSnapshot({.id = 1221})->transformedBounds.left, 0.0);
+    EXPECT_EQ(getSnapshot({.id = 1221})->transformedBounds.get().right, texSize + translation);
+    EXPECT_LT(getSnapshot({.id = 1221})->transformedBounds.get().left, translation);
+    EXPECT_GE(getSnapshot({.id = 1221})->transformedBounds.get().left, 0.0);
 }
 
 TEST_F(LayerSnapshotTest, rightEdgeExtensionIncreaseBoundSizeWithinCrop) {
@@ -2387,9 +2392,9 @@ TEST_F(LayerSnapshotTest, rightEdgeExtensionIncreaseBoundSizeWithinCrop) {
     setPosition(12, translation, 0);
     setEdgeExtensionEffect(12, RIGHT);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1221})->transformedBounds.left, 0);
-    EXPECT_GT(getSnapshot({.id = 1221})->transformedBounds.right, texSize + translation);
-    EXPECT_LE(getSnapshot({.id = 1221})->transformedBounds.right, (float)crop);
+    EXPECT_EQ(getSnapshot({.id = 1221})->transformedBounds.get().left, 0);
+    EXPECT_GT(getSnapshot({.id = 1221})->transformedBounds.get().right, texSize + translation);
+    EXPECT_LE(getSnapshot({.id = 1221})->transformedBounds.get().right, (float)crop);
 }
 
 TEST_F(LayerSnapshotTest, topEdgeExtensionIncreaseBoundSizeWithinCrop) {
@@ -2406,9 +2411,9 @@ TEST_F(LayerSnapshotTest, topEdgeExtensionIncreaseBoundSizeWithinCrop) {
     setPosition(12, 0, translation);
     setEdgeExtensionEffect(12, TOP);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1221})->transformedBounds.bottom, texSize + translation);
-    EXPECT_LT(getSnapshot({.id = 1221})->transformedBounds.top, translation);
-    EXPECT_GE(getSnapshot({.id = 1221})->transformedBounds.top, 0.0);
+    EXPECT_EQ(getSnapshot({.id = 1221})->transformedBounds.get().bottom, texSize + translation);
+    EXPECT_LT(getSnapshot({.id = 1221})->transformedBounds.get().top, translation);
+    EXPECT_GE(getSnapshot({.id = 1221})->transformedBounds.get().top, 0.0);
 }
 
 TEST_F(LayerSnapshotTest, bottomEdgeExtensionIncreaseBoundSizeWithinCrop) {
@@ -2426,9 +2431,9 @@ TEST_F(LayerSnapshotTest, bottomEdgeExtensionIncreaseBoundSizeWithinCrop) {
     setPosition(12, 0, translation);
     setEdgeExtensionEffect(12, BOTTOM);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_EQ(getSnapshot({.id = 1221})->transformedBounds.top, 0);
-    EXPECT_GT(getSnapshot({.id = 1221})->transformedBounds.bottom, texSize - translation);
-    EXPECT_LE(getSnapshot({.id = 1221})->transformedBounds.bottom, (float)crop);
+    EXPECT_EQ(getSnapshot({.id = 1221})->transformedBounds.get().top, 0);
+    EXPECT_GT(getSnapshot({.id = 1221})->transformedBounds.get().bottom, texSize - translation);
+    EXPECT_LE(getSnapshot({.id = 1221})->transformedBounds.get().bottom, (float)crop);
 }
 
 TEST_F(LayerSnapshotTest, multipleEdgeExtensionIncreaseBoundSizeWithinCrop) {
@@ -2446,14 +2451,14 @@ TEST_F(LayerSnapshotTest, multipleEdgeExtensionIncreaseBoundSizeWithinCrop) {
     setPosition(12, translation, translation);
     setEdgeExtensionEffect(12, LEFT | RIGHT | TOP | BOTTOM);
     UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
-    EXPECT_GT(getSnapshot({.id = 1221})->transformedBounds.right, texSize + translation);
-    EXPECT_LE(getSnapshot({.id = 1221})->transformedBounds.right, (float)crop);
-    EXPECT_LT(getSnapshot({.id = 1221})->transformedBounds.left, translation);
-    EXPECT_GE(getSnapshot({.id = 1221})->transformedBounds.left, 0.0);
-    EXPECT_GT(getSnapshot({.id = 1221})->transformedBounds.bottom, texSize + translation);
-    EXPECT_LE(getSnapshot({.id = 1221})->transformedBounds.bottom, (float)crop);
-    EXPECT_LT(getSnapshot({.id = 1221})->transformedBounds.top, translation);
-    EXPECT_GE(getSnapshot({.id = 1221})->transformedBounds.top, 0);
+    EXPECT_GT(getSnapshot({.id = 1221})->transformedBounds.get().right, texSize + translation);
+    EXPECT_LE(getSnapshot({.id = 1221})->transformedBounds.get().right, (float)crop);
+    EXPECT_LT(getSnapshot({.id = 1221})->transformedBounds.get().left, translation);
+    EXPECT_GE(getSnapshot({.id = 1221})->transformedBounds.get().left, 0.0);
+    EXPECT_GT(getSnapshot({.id = 1221})->transformedBounds.get().bottom, texSize + translation);
+    EXPECT_LE(getSnapshot({.id = 1221})->transformedBounds.get().bottom, (float)crop);
+    EXPECT_LT(getSnapshot({.id = 1221})->transformedBounds.get().top, translation);
+    EXPECT_GE(getSnapshot({.id = 1221})->transformedBounds.get().top, 0);
 }
 
 TEST_F(LayerSnapshotTest, shouldUpdateInputWhenNoInputInfo) {
@@ -2801,9 +2806,9 @@ TEST_F(LayerSnapshotTest, ExclusionMaskInheritance) {
     update(mSnapshotBuilder, args);
 
     // parent layer 11 has the compositionFilterFlag set
-    EXPECT_EQ(getSnapshot(11)->outputFilter.filterMask, 1u << 2);
+    EXPECT_EQ(getSnapshot(11)->outputFilter.get().filterMask, 1u << 2);
     // its child should inherit the flag
-    EXPECT_EQ(getSnapshot(111)->outputFilter.filterMask, 1u << 2);
+    EXPECT_EQ(getSnapshot(111)->outputFilter.get().filterMask, 1u << 2);
 }
 
 TEST_F(LayerSnapshotTest, snapshotContainsFilterUid) {
@@ -2820,7 +2825,7 @@ TEST_F(LayerSnapshotTest, snapshotContainsFilterUid) {
     expected.push_back(200);
     UPDATE_AND_VERIFY(mSnapshotBuilder, expected);
 
-    EXPECT_EQ(getSnapshot(200)->outputFilter.filterUid, gui::Uid{1234});
+    EXPECT_EQ(getSnapshot(200)->outputFilter.get().filterUid, gui::Uid{1234});
 }
 
 TEST_F(LayerSnapshotTest, signaledAcquireFenceIsNoFence) {
@@ -3108,6 +3113,99 @@ TEST_F(LayerSnapshotTest, ProtoVM_RequestedFieldsMarkDirty) {
     EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kIsRelativeOf)));
     EXPECT_TRUE(
             snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kSystemContentPriority)));
+}
+
+TEST_F(LayerSnapshotTest, ProtoVM_ComplexFieldsMarkDirty) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+
+    update(mSnapshotBuilder);
+    mLifecycleManager.commitChanges();
+    mSnapshotBuilder.clearTracingState();
+
+    setCrop(11, Rect(0, 0, 100, 100));
+    setCornerRadii(11, gui::CornerRadii{5.f, 5.f, 5.f, 5.f});
+    update(mSnapshotBuilder);
+    EXPECT_TRUE(getSnapshot(11)->dirtyMask.test(static_cast<size_t>(TrackedField::kCornerRadii)));
+
+    mLifecycleManager.commitChanges();
+    mSnapshotBuilder.clearTracingState();
+
+    setPosition(11, 50, 50);
+    update(mSnapshotBuilder);
+    EXPECT_TRUE(getSnapshot(11)->dirtyMask.test(static_cast<size_t>(TrackedField::kScreenBounds)));
+}
+
+TEST_F(LayerSnapshotTest, ProtoVM_SerializationIncrementalVerification) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+
+    protozero::HeapBuffered<com::android::internal::pbzero::LayersPatchProto> patchMsg;
+    mSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get(), mLifecycleManager);
+    std::vector<uint8_t> serializedData = patchMsg.SerializeAsArray();
+
+    com::android::internal::LayersPatchProto parsedPatch;
+    ASSERT_TRUE(parsedPatch.ParseFromArray(serializedData.data(),
+                                           static_cast<int>(serializedData.size())));
+
+    ASSERT_GT(parsedPatch.layers_size(), 0);
+
+    const com::android::internal::LayerProto* initialLayer = nullptr;
+    for (int i = 0; i < parsedPatch.layers_size(); i++) {
+        if (parsedPatch.layers(i).id() == 1) {
+            initialLayer = &parsedPatch.layers(i);
+            break;
+        }
+    }
+    ASSERT_NE(initialLayer, nullptr);
+    EXPECT_TRUE(initialLayer->has_name());
+    EXPECT_TRUE(initialLayer->has_owner_uid());
+    EXPECT_TRUE(initialLayer->has_type());
+
+    mLifecycleManager.commitChanges();
+
+    setColor(1, half3(0.5_hf, 0.5_hf, 0.5_hf));
+    UPDATE_AND_VERIFY(mSnapshotBuilder, STARTING_ZORDER);
+
+    protozero::HeapBuffered<com::android::internal::pbzero::LayersPatchProto> incrementalPatchMsg;
+    mSnapshotBuilder.writeSnapshotsToPatch(incrementalPatchMsg.get(), mLifecycleManager);
+    std::vector<uint8_t> incrementalData = incrementalPatchMsg.SerializeAsArray();
+
+    com::android::internal::LayersPatchProto parsedIncrementalPatch;
+    ASSERT_TRUE(parsedIncrementalPatch.ParseFromArray(incrementalData.data(),
+                                                      static_cast<int>(incrementalData.size())));
+
+    ASSERT_GT(parsedIncrementalPatch.layers_size(), 0);
+    const com::android::internal::LayerProto* incLayer = nullptr;
+    for (int i = 0; i < parsedIncrementalPatch.layers_size(); i++) {
+        if (parsedIncrementalPatch.layers(i).id() == 1) {
+            incLayer = &parsedIncrementalPatch.layers(i);
+            break;
+        }
+    }
+    ASSERT_NE(incLayer, nullptr);
+    EXPECT_TRUE(incLayer->has_color());
+    EXPECT_FALSE(incLayer->has_name());
+    EXPECT_FALSE(incLayer->has_owner_uid());
+    EXPECT_FALSE(incLayer->has_type());
+}
+
+TEST_F(LayerSnapshotTest, ProtoVM_RelativeParentResetsCorrectly) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+    mIsProtoVmTracingActive = true;
+
+    reparentRelativeLayer(1, 2);
+    update(mSnapshotBuilder);
+
+    mSnapshotBuilder.clearTracingState();
+
+    removeRelativeZ(1);
+    update(mSnapshotBuilder);
+
+    const auto* snapshot = getSnapshot(1);
+    ASSERT_NE(snapshot, nullptr);
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kZ)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kIsRelativeOf)));
+    EXPECT_TRUE(snapshot->dirtyMask.test(static_cast<size_t>(TrackedField::kZOrderRelativeOf)));
 }
 
 } // namespace android::surfaceflinger::frontend
