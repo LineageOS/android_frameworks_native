@@ -68,6 +68,10 @@ class RenderCommandBufferConsumer;
 
 namespace android {
 
+namespace gui {
+constexpr uint32_t UNSET_FOCUS_GROUP = 0;
+} // namespace gui
+
 class Parcel;
 
 using gui::ISurfaceComposerClient;
@@ -452,7 +456,7 @@ struct layer_state_t {
     };
     sp<IBinder> surface;
     int32_t layerId;
-    int32_t focusGroup = 0;
+    int32_t focusGroup = gui::UNSET_FOCUS_GROUP;
     LayerChangedSet what;
     float x;
     float y;
