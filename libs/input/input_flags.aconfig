@@ -255,3 +255,11 @@ flag {
   description: "Enable Perfetto tracing for libgestures events"
   bug: "394861376"
 }
+
+flag {
+    name: "enable_gamepad_mouse"
+    namespace: "input"
+    description: "Enable gamepad mouse feature, allowing the use of a gamepad as a mouse"
+    bug: "332537925"
+}
+
