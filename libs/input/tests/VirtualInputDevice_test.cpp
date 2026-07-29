@@ -30,6 +30,7 @@ namespace android {
 namespace {
 
 using testing::Contains;
+using testing::ElementsAre;
 using testing::Field;
 using testing::IsSupersetOf;
 using testing::Not;
@@ -281,6 +282,23 @@ TEST(VirtualTouchpadTest, WriteTouchEvent_WriteFailure_ReturnsFalse) {
             touchpad.writeTouchEvent(0, AMOTION_EVENT_TOOL_TYPE_FINGER, AMOTION_EVENT_ACTION_DOWN,
                                      10.0f, 20.0f, 1.0f, 10.0f, time);
     EXPECT_FALSE(result);
+}
+
+TEST(VirtualTouchpadTest, WriteButtonEvent_ValidButton_WritesEvKeyAndSync) {
+    auto [readFd, writeFd] = createConnectedFds();
+    VirtualTouchpad touchpad(std::move(writeFd));
+    std::chrono::nanoseconds time(1000);
+
+    // Press and release button
+    EXPECT_TRUE(touchpad.writeButtonEvent(AMOTION_EVENT_BUTTON_PRIMARY,
+                                          AMOTION_EVENT_ACTION_BUTTON_PRESS, time));
+    EXPECT_TRUE(touchpad.writeButtonEvent(AMOTION_EVENT_BUTTON_PRIMARY,
+                                          AMOTION_EVENT_ACTION_BUTTON_RELEASE, time));
+
+    std::vector<input_event> events = readEvents(readFd.get());
+    EXPECT_THAT(events,
+                ElementsAre(EvdevEvent(EV_KEY, BTN_LEFT, 1), EvdevEvent(EV_SYN, SYN_REPORT, 0),
+                            EvdevEvent(EV_KEY, BTN_LEFT, 0), EvdevEvent(EV_SYN, SYN_REPORT, 0)));
 }
 
 } // namespace android
