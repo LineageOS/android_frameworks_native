@@ -95,6 +95,8 @@ private:
     ArmingInfo getArmedInfo(VSyncTracker&, nsecs_t now, VSyncDispatch::ScheduleTiming,
                             std::optional<ArmingInfo>) const;
 
+    nsecs_t targetVsync(VSyncTracker&, nsecs_t now, VSyncDispatch::ScheduleTiming) const;
+
     const std::string mName;
     const VSyncDispatch::Callback mCallback;
 
