@@ -4316,6 +4316,38 @@ TEST_P(RefreshRateSelectorTest, SupportsLowPhysicalRefreshRates) {
     EXPECT_EQ(kMode1, selector.getMinRefreshRateByPolicy());
 }
 
+TEST_P(RefreshRateSelectorTest, primaryFrameRatesIsSubsetOfAppRequestFrameRates_singleRatePrimary) {
+    if (!GetParam().enableFrameRateOverride) {
+        return;
+    }
+
+    SET_FLAG_FOR_TEST(flags::bugfix_force_recompute_content_requirements, true);
+
+    EXPECT_NO_FATAL_FAILURE(([&]() {
+        auto selector = createSelector(kModes_60_90, kModeId90);
+
+        constexpr FpsRange kSingle90Hz = {90_Hz, 90_Hz};
+        constexpr FpsRange k30_60Hz = {30_Hz, 60_Hz};
+        constexpr FpsRange k30_90Hz = {30_Hz, 90_Hz};
+
+        EXPECT_EQ(SetPolicyResult::Changed,
+                  selector.setDisplayManagerPolicy(
+                          {/*defaultMode*/ kModeId90,
+                           /*primaryRanges*/
+                           FpsRanges{/*physical*/ kSingle90Hz, /*render*/ k30_60Hz},
+                           /*appRequestRanges*/
+                           FpsRanges{/*physical*/ k30_90Hz, /*render*/ k30_60Hz},
+                           /*allowGroupSwitching*/ false}));
+
+        std::vector<LayerRequirement> layers = {{.weight = 1.f}};
+        layers[0].name = "Test layer";
+        layers[0].vote = LayerVoteType::NoVote;
+
+        const auto [ranking, signals, _] = selector.getRankedFrameRates(layers, {});
+        EXPECT_FALSE(ranking.empty());
+    })());
+}
+
 TEST_P(RefreshRateSelectorTest, noLowerFrameRateOnMinVote) {
     auto selector = createSelector(kModes_60_90, kModeId60);
 
