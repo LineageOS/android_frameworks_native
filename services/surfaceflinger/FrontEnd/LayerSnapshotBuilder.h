@@ -149,6 +149,9 @@ private:
             const Args&, const LayerHierarchy& hierarchy,
             const LayerHierarchy::TraversalPath& traversalPath, const LayerSnapshot& parentSnapshot,
             int depth);
+    void populateMergedSnapshots(const Args& args, const LayerHierarchy& hierarchy,
+                                 const LayerHierarchy::TraversalPath& traversalPath,
+                                 const LayerSnapshot& parentSnapshot);
     void updateSnapshot(LayerSnapshot&, const Args&, const RequestedLayerState&,
                         const LayerSnapshot& parentSnapshot, const LayerHierarchy::TraversalPath&,
                         bool forMergedSnapshot = false);

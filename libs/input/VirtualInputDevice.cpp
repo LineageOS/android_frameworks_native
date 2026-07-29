@@ -58,6 +58,11 @@ const std::map<int, int> TOOL_TYPE_MAPPING = {
         {AMOTION_EVENT_TOOL_TYPE_PALM, MT_TOOL_PALM},
 };
 
+const std::map<int, android::UinputAction> COMMON_BUTTON_ACTION_MAPPING = {
+        {AMOTION_EVENT_ACTION_BUTTON_PRESS, android::UinputAction::PRESS},
+        {AMOTION_EVENT_ACTION_BUTTON_RELEASE, android::UinputAction::RELEASE},
+};
+
 const std::array<uint16_t, 6> BTN_TOOL_FOR_FINGER_COUNT =
         {0, // Index 0 is never used. 0 fingers isn't a tool.
          BTN_TOOL_FINGER,
@@ -368,6 +373,8 @@ unique_fd openUinput(const char* readableName, int32_t vendorId, int32_t product
             ioctl(fd, UI_SET_EVBIT, EV_ABS);
             ioctl(fd, UI_SET_KEYBIT, BTN_TOUCH);
             ioctl(fd, UI_SET_KEYBIT, BTN_LEFT);
+            ioctl(fd, UI_SET_KEYBIT, BTN_RIGHT);
+            ioctl(fd, UI_SET_KEYBIT, BTN_MIDDLE);
             ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_FINGER);
             ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_DOUBLETAP);
             ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_TRIPLETAP);
@@ -815,11 +822,6 @@ bool VirtualDpad::writeDpadKeyEvent(int32_t androidKeyCode, int32_t androidActio
 }
 
 // --- VirtualMouse ---
-const std::map<int, UinputAction> VirtualMouse::BUTTON_ACTION_MAPPING = {
-        {AMOTION_EVENT_ACTION_BUTTON_PRESS, UinputAction::PRESS},
-        {AMOTION_EVENT_ACTION_BUTTON_RELEASE, UinputAction::RELEASE},
-};
-
 // Button code mapping from https://source.android.com/devices/input/touch-devices
 const std::map<int, int> VirtualMouse::BUTTON_CODE_MAPPING = {
         // clang-format off
@@ -841,7 +843,7 @@ VirtualMouse::~VirtualMouse() {}
 bool VirtualMouse::writeButtonEvent(int32_t androidButtonCode, int32_t androidAction,
                                     std::chrono::nanoseconds eventTime) {
     return writeEvKeyEvent(androidButtonCode, androidAction, BUTTON_CODE_MAPPING,
-                           BUTTON_ACTION_MAPPING, eventTime);
+                           COMMON_BUTTON_ACTION_MAPPING, eventTime);
 }
 
 bool VirtualMouse::writeRelativeEvent(float relativeX, float relativeY,
@@ -1005,6 +1007,13 @@ bool VirtualTouchscreen::handleTouchDown(int32_t pointerId, std::chrono::nanosec
 }
 
 // --- VirtualTouchpad ---
+const std::map<int, int> VirtualTouchpad::BUTTON_CODE_MAPPING = {
+        // clang-format off
+        {AMOTION_EVENT_BUTTON_PRIMARY, BTN_LEFT},
+        {AMOTION_EVENT_BUTTON_SECONDARY, BTN_RIGHT},
+        {AMOTION_EVENT_BUTTON_TERTIARY, BTN_MIDDLE},
+        // clang-format on
+};
 
 VirtualTouchpad::VirtualTouchpad(unique_fd fd)
       : VirtualInputDevice(std::move(fd)), mNextTrackingId(0) {}
@@ -1098,6 +1107,12 @@ bool VirtualTouchpad::writeTouchEvent(int32_t pointerId, int32_t toolType, int32
         }
     }
     return true;
+}
+
+bool VirtualTouchpad::writeButtonEvent(int32_t androidButtonCode, int32_t androidAction,
+                                       std::chrono::nanoseconds eventTime) {
+    return writeEvKeyEvent(androidButtonCode, androidAction, BUTTON_CODE_MAPPING,
+                           COMMON_BUTTON_ACTION_MAPPING, eventTime);
 }
 
 bool VirtualTouchpad::writeSync(std::chrono::nanoseconds eventTime) {
@@ -1253,7 +1268,7 @@ bool VirtualStylus::writeMotionEvent(int32_t toolType, int32_t action, int32_t l
 bool VirtualStylus::writeButtonEvent(int32_t androidButtonCode, int32_t androidAction,
                                      std::chrono::nanoseconds eventTime) {
     return writeEvKeyEvent(androidButtonCode, androidAction, BUTTON_CODE_MAPPING,
-                           VirtualMouse::BUTTON_ACTION_MAPPING, eventTime);
+                           COMMON_BUTTON_ACTION_MAPPING, eventTime);
 }
 
 bool VirtualStylus::handleStylusDown(uint16_t tool, std::chrono::nanoseconds eventTime) {

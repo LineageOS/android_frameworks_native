@@ -108,7 +108,10 @@ MergeableHierarchyManager::UpdatePayload MergeableHierarchyManager::update(
     bool childrenContainProtected = false;
     bool childrenContainHdr = false;
     std::vector<HierarchyEntry> descendentHierarchies;
-    for (auto& [childHierarchy, _] : hierarchy->mChildren) {
+    for (auto& [childHierarchy, childVariant] : hierarchy->mChildren) {
+        if (childVariant == LayerHierarchy::Variant::Detached) {
+            continue;
+        }
         auto updatePayload = update(childHierarchy, descendentHierarchies, dependentHierarchies);
 
         if (updatePayload.containsMergedHierarchy) {

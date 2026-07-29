@@ -258,7 +258,7 @@ std::string toString(const RefreshRateSelector::PolicyVariant& policy) {
 
 auto RefreshRateSelector::createFrameRateModes(
         const Policy& policy, std::function<bool(const DisplayMode&)>&& filterModes,
-        const FpsRange& renderRange, bool onlyDivisorsForSameGroup) const
+        const FpsRange& renderRange, bool onlyDivisorsForSameGroup, bool isPrimary) const
         -> std::vector<FrameRateMode> {
     struct Key {
         Fps fps;
@@ -364,7 +364,24 @@ auto RefreshRateSelector::createFrameRateModes(
                                  return isStrictlyLess(lhs.modePtr->getVsyncRate(),
                                                        rhs.modePtr->getVsyncRate());
                              });
-    frameRateModes.erase(frameRateModes.begin(), lowestRefreshRateIt);
+    if (lowestRefreshRateIt != frameRateModes.end()) {
+        if (FlagManager::getInstance().bugfix_force_recompute_content_requirements() &&
+            !isPrimary) {
+            const FrameRateMode lowestMode = *lowestRefreshRateIt;
+            for (auto it = frameRateModes.begin();
+                 it != frameRateModes.end() && *it != lowestMode;) {
+                if (std::find(mPrimaryFrameRates.begin(), mPrimaryFrameRates.end(), *it) ==
+                    mPrimaryFrameRates.end()) {
+                    it = frameRateModes.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        } else {
+            const auto dist = std::distance(frameRateModes.begin(), lowestRefreshRateIt);
+            frameRateModes.erase(frameRateModes.begin(), frameRateModes.begin() + dist);
+        }
+    }
 
     return frameRateModes;
 }
@@ -1677,7 +1694,8 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
                                             });
 
     const auto filterRefreshRates = [&](const FpsRanges& ranges, const char* rangeName,
-                                        bool allowAllGroups = false) REQUIRES(mLock) {
+                                        bool allowAllGroups = false,
+                                        bool isPrimary = false) REQUIRES(mLock) {
         const auto filterModes = [&](const DisplayMode& mode) {
             bool hdrOutputTypeMatches = FlagManager::getInstance().enable_user_preferred_hdr_mode()
                     ? mode.getHdrOutputType() == defaultMode->getHdrOutputType()
@@ -1692,7 +1710,7 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
         };
 
         auto frameRateModes = createFrameRateModes(*policy, filterModes, ranges.render,
-                                                   allowAllGroups && !mIsVrrDisplay);
+                                                   allowAllGroups && !mIsVrrDisplay, isPrimary);
         if (frameRateModes.empty()) {
             ALOGW("No matching frame rate modes for %s range. policy: %s", rangeName,
                   policy->toString().c_str());
@@ -1700,7 +1718,7 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
             // the min supported. See b/292047939.
             //  For not we just ignore the render ranges.
             frameRateModes = createFrameRateModes(*policy, filterModes, {},
-                                                  allowAllGroups && !mIsVrrDisplay);
+                                                  allowAllGroups && !mIsVrrDisplay, isPrimary);
         }
         LOG_ALWAYS_FATAL_IF(frameRateModes.empty(),
                             "No matching frame rate modes for %s range even after ignoring the "
@@ -1720,8 +1738,10 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
         return frameRateModes;
     };
 
-    mPrimaryFrameRates = filterRefreshRates(policy->primaryRanges, "primary");
-    mAppRequestFrameRates = filterRefreshRates(policy->appRequestRanges, "app request");
+    mPrimaryFrameRates = filterRefreshRates(policy->primaryRanges, "primary",
+                                            /*allowAllGroups*/ false, /*isPrimary*/ true);
+    mAppRequestFrameRates = filterRefreshRates(policy->appRequestRanges, "app request",
+                                               /*allowAllGroups*/ false, /*isPrimary*/ false);
 
     const bool useMrrFullList = !mIsVrrDisplay;
     const FpsRange fullRange = useMrrFullList

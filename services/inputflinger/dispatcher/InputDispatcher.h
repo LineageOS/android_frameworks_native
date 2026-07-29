@@ -1054,9 +1054,9 @@ private:
     std::flat_set<ui::LogicalDisplayId> mNonInteractiveDisplays GUARDED_BY(mLock);
     bool isDisplayInteractiveLocked(ui::LogicalDisplayId displayId) const REQUIRES(mLock);
     bool shouldAllowPolicyToInterceptKey(ui::LogicalDisplayId displayId,
-                                         uint32_t& policyFlags) const;
+                                         ftl::Flags<PolicyFlag>& policyFlags) const;
     bool shouldAllowPolicyToInterceptMotion(ui::LogicalDisplayId displayId,
-                                            uint32_t& policyFlags) const;
+                                            ftl::Flags<PolicyFlag>& policyFlags) const;
 };
 
 } // namespace android::inputdispatcher

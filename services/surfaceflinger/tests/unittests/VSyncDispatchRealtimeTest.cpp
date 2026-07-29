@@ -172,7 +172,8 @@ TEST_F(VSyncDispatchRealtimeTest, triple_alarm) {
     auto tracker = std::make_shared<FixedRateIdealStubTracker>();
     auto dispatch =
             std::make_shared<VSyncDispatchTimerQueue>(std::make_unique<Timer>(), tracker,
-                                                      mDispatchGroupThreshold, mVsyncMoveThreshold);
+                                                      mDispatchGroupThreshold, mVsyncMoveThreshold,
+                                                      false /* recomputeVsyncBeforeDispatch */);
 
     static size_t constexpr num_clients = 3;
     std::array<RepeatingCallbackReceiver, num_clients>
@@ -202,7 +203,8 @@ TEST_F(VSyncDispatchRealtimeTest, vascillating_vrr) {
     auto tracker = std::make_shared<VRRStubTracker>(next_vsync_interval);
     auto dispatch =
             std::make_shared<VSyncDispatchTimerQueue>(std::make_unique<Timer>(), tracker,
-                                                      mDispatchGroupThreshold, mVsyncMoveThreshold);
+                                                      mDispatchGroupThreshold, mVsyncMoveThreshold,
+                                                      true /* recomputeVsyncBeforeDispatch */);
 
     RepeatingCallbackReceiver cb_receiver(dispatch, toNs(1ms), toNs(5ms));
 
@@ -221,7 +223,8 @@ TEST_F(VSyncDispatchRealtimeTest, fixed_jump) {
     auto tracker = std::make_shared<VRRStubTracker>(toNs(3ms));
     auto dispatch =
             std::make_shared<VSyncDispatchTimerQueue>(std::make_unique<Timer>(), tracker,
-                                                      mDispatchGroupThreshold, mVsyncMoveThreshold);
+                                                      mDispatchGroupThreshold, mVsyncMoveThreshold,
+                                                      true /* recomputeVsyncBeforeDispatch */);
 
     RepeatingCallbackReceiver cb_receiver(dispatch, toNs(1ms), toNs(5ms));
 

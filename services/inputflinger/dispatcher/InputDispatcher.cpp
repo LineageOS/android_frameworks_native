@@ -4907,9 +4907,8 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
                      flags, keyCode, args.scanCode, metaState, repeatCount, args.downTime,
                      args.eventTime);
 
+    bool shouldIntercept = shouldAllowPolicyToInterceptKey(args.displayId, /*byref*/ policyFlags);
     uint32_t rawPolicyFlags = policyFlags.get();
-    bool shouldIntercept =
-            shouldAllowPolicyToInterceptKey(args.displayId, /*byref*/ rawPolicyFlags);
     if (shouldIntercept) {
         android::base::Timer t;
         mPolicy.interceptKeyBeforeQueueing(event, /*byref*/ rawPolicyFlags);
@@ -5036,9 +5035,9 @@ void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
     ftl::Flags<PolicyFlag> policyFlags = args.policyFlags;
     policyFlags |= PolicyFlag::TRUSTED;
 
-    uint32_t rawPolicyFlags = policyFlags.get();
     bool shouldIntercept =
-            shouldAllowPolicyToInterceptMotion(args.displayId, /*byref*/ rawPolicyFlags);
+            shouldAllowPolicyToInterceptMotion(args.displayId, /*byref*/ policyFlags);
+    uint32_t rawPolicyFlags = policyFlags.get();
     if (shouldIntercept) {
         android::base::Timer t;
         mPolicy.interceptMotionBeforeQueueing(args.displayId, args.source, args.action,
@@ -5302,10 +5301,10 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
             }
 
             if (!policyFlags.test(PolicyFlag::FILTERED)) {
-                uint32_t rawPolicyFlagsToIntercept = policyFlags.get();
                 bool shouldIntercept = shouldAllowPolicyToInterceptKey(incomingKey.getDisplayId(),
-                                                                       rawPolicyFlagsToIntercept);
+                                                                       /*byref*/ policyFlags);
 
+                uint32_t rawPolicyFlagsToIntercept = policyFlags.get();
                 if (shouldIntercept) {
                     android::base::Timer t;
                     mPolicy.interceptKeyBeforeQueueing(keyEvent,
@@ -5346,10 +5345,10 @@ InputEventInjectionResult InputDispatcher::injectInputEvent(const InputEvent* ev
             ftl::Flags<MotionFlag> flags = motionEvent.getFlags();
 
             if (!policyFlags.test(PolicyFlag::FILTERED)) {
-                uint32_t rawPolicyFlagsToIntercept = policyFlags.get();
                 bool shouldIntercept =
-                        shouldAllowPolicyToInterceptMotion(displayId, rawPolicyFlagsToIntercept);
+                        shouldAllowPolicyToInterceptMotion(displayId, /*byref*/ policyFlags);
 
+                uint32_t rawPolicyFlagsToIntercept = policyFlags.get();
                 if (shouldIntercept) {
                     nsecs_t eventTime = motionEvent.getEventTime();
                     android::base::Timer t;
@@ -8282,7 +8281,7 @@ bool InputDispatcher::isDisplayInteractiveLocked(ui::LogicalDisplayId displayId)
 }
 
 bool InputDispatcher::shouldAllowPolicyToInterceptKey(ui::LogicalDisplayId displayId,
-                                                      uint32_t& policyFlags) const {
+                                                      ftl::Flags<PolicyFlag>& policyFlags) const {
     std::scoped_lock _l(mLock);
     const bool interactive = isDisplayInteractiveLocked(displayId);
     // Policy:
@@ -8291,20 +8290,20 @@ bool InputDispatcher::shouldAllowPolicyToInterceptKey(ui::LogicalDisplayId displ
     // - Set flag for policy to deal with normal events wake and brighten the screen if currently
     // off or dim, which happens higher in the stack.
     if (interactive) {
-        policyFlags |= POLICY_FLAG_INTERACTIVE;
+        policyFlags |= PolicyFlag::INTERACTIVE;
     }
 
-    if ((policyFlags & POLICY_FLAG_TRUSTED) == 0) {
+    if (!policyFlags.test(PolicyFlag::TRUSTED)) {
         if (interactive) {
-            policyFlags |= POLICY_FLAG_PASS_TO_USER;
+            policyFlags |= PolicyFlag::PASS_TO_USER;
         }
         return false;
     }
     return true;
 }
 
-bool InputDispatcher::shouldAllowPolicyToInterceptMotion(ui::LogicalDisplayId displayId,
-                                                         uint32_t& policyFlags) const {
+bool InputDispatcher::shouldAllowPolicyToInterceptMotion(
+        ui::LogicalDisplayId displayId, ftl::Flags<PolicyFlag>& policyFlags) const {
     std::scoped_lock _l(mLock);
     const bool interactive = isDisplayInteractiveLocked(displayId);
     // Policy:
@@ -8314,16 +8313,16 @@ bool InputDispatcher::shouldAllowPolicyToInterceptMotion(ui::LogicalDisplayId di
     // - Set flag for policy to deal with normal events wake and brighten the screen if currently
     // off or dim, which happens higher in the stack.
     if (interactive) {
-        policyFlags |= POLICY_FLAG_INTERACTIVE;
+        policyFlags |= PolicyFlag::INTERACTIVE;
     }
 
-    if ((policyFlags & POLICY_FLAG_TRUSTED) == 0 || (policyFlags & POLICY_FLAG_INJECTED)) {
+    if (!policyFlags.test(PolicyFlag::TRUSTED) || policyFlags.test(PolicyFlag::INJECTED)) {
         if (interactive) {
-            policyFlags |= POLICY_FLAG_PASS_TO_USER;
+            policyFlags |= PolicyFlag::PASS_TO_USER;
         }
         return false;
-    } else if (policyFlags & POLICY_FLAG_INTERACTIVE) {
-        policyFlags |= POLICY_FLAG_PASS_TO_USER;
+    } else if (policyFlags.test(PolicyFlag::INTERACTIVE)) {
+        policyFlags |= PolicyFlag::PASS_TO_USER;
         return false;
     }
     return true;

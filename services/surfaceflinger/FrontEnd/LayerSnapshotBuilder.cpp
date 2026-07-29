@@ -786,6 +786,20 @@ void LayerSnapshotBuilder::updateSnapshots(const Args& args) {
 
     const bool hasUnreachableSnapshots = sortSnapshotsByZ(args);
 
+    if (args.mergeableHierarchyManager && mMergedSnapshots.empty()) {
+        if (args.root.getLayer()) {
+            LayerHierarchy::TraversalPath childPath =
+                    root.makeChild(args.root.getLayer()->id, LayerHierarchy::Variant::Attached);
+            populateMergedSnapshots(args, args.root, childPath, rootSnapshot);
+        } else {
+            for (auto& [childHierarchy, variant] : args.root.mChildren) {
+                LayerHierarchy::TraversalPath childPath =
+                        root.makeChild(childHierarchy->getLayer()->id, variant);
+                populateMergedSnapshots(args, *childHierarchy, childPath, rootSnapshot);
+            }
+        }
+    }
+
     // Destroy unreachable snapshots for clone layers. And destroy snapshots for non-clone
     // layers if the layer have been destroyed.
     // TODO(b/238781169) consider making clone layer ids stable as well
@@ -879,18 +893,6 @@ const LayerSnapshot& LayerSnapshotBuilder::updateSnapshotsInHierarchy(
         updateSnapshot(*snapshot, args, *layer, parentSnapshot, traversalPath);
     }
 
-    if (args.mergeableHierarchyManager) {
-        auto mergedSnapshot = args.mergeableHierarchyManager->findLayerSnapshotCopy(layer->id);
-        if (mergedSnapshot) {
-            updateSnapshot(*mergedSnapshot, args, *layer, parentSnapshot, traversalPath, true);
-            updateVisibility(*mergedSnapshot, mergedSnapshot->getIsVisible());
-            mMergedSnapshots.emplace_back(std::move(mergedSnapshot));
-        } else if (!args.mergeableHierarchyManager->isMemberOfAnyHierarchy(layer->id)) {
-            updateVisibility(*snapshot, snapshot->getIsVisible());
-            mMergedSnapshots.emplace_back(std::make_unique<LayerSnapshot>(*snapshot));
-        }
-    }
-
     bool childHasValidFrameRate = false;
     for (auto& [childHierarchy, variant] : hierarchy.mChildren) {
         LayerHierarchy::TraversalPath childPath =
@@ -902,6 +904,49 @@ const LayerSnapshot& LayerSnapshotBuilder::updateSnapshotsInHierarchy(
     }
 
     return *snapshot;
+}
+
+void LayerSnapshotBuilder::populateMergedSnapshots(
+        const Args& args, const LayerHierarchy& hierarchy,
+        const LayerHierarchy::TraversalPath& traversalPath, const LayerSnapshot& parentSnapshot) {
+    const RequestedLayerState* layer = hierarchy.getLayer();
+    bool traverseThisLayer = (layer != nullptr);
+
+    if (traverseThisLayer) {
+        auto mergedSnapshot = args.mergeableHierarchyManager->findLayerSnapshotCopy(layer->id);
+        if (mergedSnapshot) {
+            updateSnapshot(*mergedSnapshot, args, *layer, parentSnapshot, traversalPath, true);
+            updateVisibility(*mergedSnapshot, mergedSnapshot->getIsVisible());
+            mMergedSnapshots.emplace_back(std::move(mergedSnapshot));
+            return;
+        }
+    }
+
+    for (auto& [child, childVariant] : hierarchy.mChildren) {
+        if (traverseThisLayer && child->getLayer()->z >= 0) {
+            traverseThisLayer = false;
+            LayerSnapshot* snapshot = getSnapshot(traversalPath);
+            if (snapshot && snapshot->isVisible) {
+                mMergedSnapshots.emplace_back(std::make_unique<LayerSnapshot>(*snapshot));
+            }
+        }
+        if (childVariant == LayerHierarchy::Variant::Detached) {
+            continue;
+        }
+        LayerSnapshot* currentSnapshot = getSnapshot(traversalPath);
+        if (currentSnapshot) {
+            populateMergedSnapshots(args, *child,
+                                    traversalPath.makeChild(child->getLayer()->id, childVariant),
+                                    *currentSnapshot);
+        }
+    }
+
+    if (traverseThisLayer) {
+        LayerSnapshot* snapshot = getSnapshot(traversalPath);
+        if (snapshot && snapshot->isVisible) {
+            mMergedSnapshots.emplace_back(std::make_unique<LayerSnapshot>(*snapshot));
+        }
+    }
 }
 
 LayerSnapshot* LayerSnapshotBuilder::getSnapshot(uint32_t layerId) const {
@@ -1527,8 +1572,9 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     snapshot.inputInfo.id = static_cast<int32_t>(snapshot.uniqueSequence);
     snapshot.inputInfo.displayId =
             ui::LogicalDisplayId{static_cast<int32_t>(snapshot.outputFilter.get().layerStack.id)};
-    snapshot.inputInfo.focusGroup =
-            requested.focusGroup != 0 ? requested.focusGroup : parentSnapshot.inputInfo.focusGroup;
+    snapshot.inputInfo.focusGroup = requested.focusGroup != gui::UNSET_FOCUS_GROUP
+            ? requested.focusGroup
+            : parentSnapshot.inputInfo.focusGroup;
     snapshot.inputInfo.touchOcclusionMode = requested.hasInputInfo()
             ? requested.getWindowInfo().touchOcclusionMode
             : parentSnapshot.inputInfo.touchOcclusionMode;
