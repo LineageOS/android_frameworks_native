@@ -365,12 +365,13 @@ SkPaint fromShmemPaint(const ShmemPaint& paint, OoprServerCache* cache) {
     reader.setAllowSkSL(true);
     SkDeserialProcs procs;
     procs.fImageCtx = cache;
-    procs.fImageProc = [](const void* data, size_t length, void* ctx) -> sk_sp<SkImage> {
-        if (length != sizeof(OoprImageRef)) {
+    procs.fImageDataProc =
+            [](sk_sp<SkData> data, std::optional<SkAlphaType>, void* ctx) -> sk_sp<SkImage> {
+        if (!data || data->size() != sizeof(OoprImageRef)) {
             return nullptr;
         }
         OoprImageRef nodeImage;
-        memcpy(&nodeImage, data, sizeof(nodeImage));
+        memcpy(&nodeImage, data->data(), sizeof(nodeImage));
         auto* cache = static_cast<OoprServerCache*>(ctx);
 
         // TODO: do we need to compose a shader to apply the image filter offset?
