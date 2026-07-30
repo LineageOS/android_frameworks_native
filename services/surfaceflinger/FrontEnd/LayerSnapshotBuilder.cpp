@@ -159,7 +159,7 @@ std::pair<FloatRect, bool> getInputBounds(const LayerSnapshot& snapshot, bool fi
     }
 
     // Clamp surface inset to the input bounds.
-    const float inset = static_cast<float>(snapshot.inputInfo.surfaceInset);
+    const float inset = static_cast<float>(snapshot.inputInfo.get().surfaceInset);
     const float xSurfaceInset = std::clamp(inset, 0.f, inputBounds.getWidth() / 2.f);
     const float ySurfaceInset = std::clamp(inset, 0.f, inputBounds.getHeight() / 2.f);
 
@@ -195,14 +195,14 @@ Rect getInputBoundsInDisplaySpace(const LayerSnapshot& snapshot, const FloatRect
     return Rect{layerToDisplay.transform(croppedInsetBoundsInLayer)};
 }
 
-void fillInputFrameInfo(gui::WindowInfo& info, const ui::Transform& screenToDisplay,
-                        const LayerSnapshot& snapshot) {
+void fillInputFrameInfo(const ui::Transform& screenToDisplay, const LayerSnapshot& snapshot,
+                        TrackedWindowInfo<TrackedField::kInputWindowInfo>& info) {
     auto [inputBounds, inputBoundsValid] = getInputBounds(snapshot, /*fillParentBounds=*/false);
-    if (!inputBoundsValid) {
-        info.touchableRegion.clear();
-    }
 
-    info.frame = getInputBoundsInDisplaySpace(snapshot, inputBounds, screenToDisplay);
+    static const Region kEmptyRegion;
+    const Region& touchableRegion = inputBoundsValid ? info.get().touchableRegion : kEmptyRegion;
+
+    info.setFrame(getInputBoundsInDisplaySpace(snapshot, inputBounds, screenToDisplay));
 
     ui::Transform inputToLayer;
     inputToLayer.set(inputBounds.left, inputBounds.top);
@@ -210,22 +210,22 @@ void fillInputFrameInfo(gui::WindowInfo& info, const ui::Transform& screenToDisp
     const ui::Transform inputToDisplay = screenToDisplay * layerToScreen * inputToLayer;
 
     // InputDispatcher expects a display-to-input transform.
-    info.transform = inputToDisplay.inverse();
+    info.setTransform(inputToDisplay.inverse());
 
     // The touchable region is specified in the input coordinate space. Change it to display space.
-    info.touchableRegion =
-            transformTouchableRegionSafely(inputToDisplay, info.touchableRegion, snapshot.name);
+    info.setTouchableRegion(
+            transformTouchableRegionSafely(inputToDisplay, touchableRegion, snapshot.name));
 }
 
 void handleDropInputMode(LayerSnapshot& snapshot, const LayerSnapshot& parentSnapshot) {
-    if (snapshot.inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL)) {
+    if (snapshot.inputInfo.get().inputConfig.test(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL)) {
         return;
     }
 
     // Check if we need to drop input unconditionally
     const gui::DropInputMode dropInputMode = snapshot.dropInputMode;
     if (dropInputMode == gui::DropInputMode::ALL) {
-        snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT;
+        snapshot.inputInfo.getInputConfigProxy() |= gui::WindowInfo::InputConfig::DROP_INPUT;
         ALOGV("Dropping input for %s as requested by policy.", snapshot.name.c_str());
         return;
     }
@@ -238,20 +238,22 @@ void handleDropInputMode(LayerSnapshot& snapshot, const LayerSnapshot& parentSna
 
     // Check if the parent has set an alpha on the layer
     if (parentSnapshot.color.get().a != 1.0_hf) {
-        snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT;
+        snapshot.inputInfo.getInputConfigProxy() |= gui::WindowInfo::InputConfig::DROP_INPUT;
         ALOGV("Dropping input for %s as requested by policy because alpha=%f",
               snapshot.name.c_str(), static_cast<float>(parentSnapshot.color.get().a));
     }
 
     if (dropInputMode == gui::DropInputMode::OBSCURED_ALLOW_PARENT_CROP) {
-        snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT_IF_OBSCURED;
+        snapshot.inputInfo.getInputConfigProxy() |=
+                gui::WindowInfo::InputConfig::DROP_INPUT_IF_OBSCURED;
         return;
     }
 
     // Check if the parent has cropped the buffer
     FloatRect bufferSize = snapshot.croppedBufferSize.get();
     if (!bufferSize.isValid()) {
-        snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT_IF_OBSCURED;
+        snapshot.inputInfo.getInputConfigProxy() |=
+                gui::WindowInfo::InputConfig::DROP_INPUT_IF_OBSCURED;
         return;
     }
 
@@ -263,7 +265,7 @@ void handleDropInputMode(LayerSnapshot& snapshot, const LayerSnapshot& parentSna
     bool croppedByParent = bufferInScreenSpace != Rect{snapshot.transformedBounds.get()};
 
     if (croppedByParent) {
-        snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT;
+        snapshot.inputInfo.getInputConfigProxy() |= gui::WindowInfo::InputConfig::DROP_INPUT;
         ALOGV("Dropping input for %s as requested by policy because buffer is cropped by parent",
               snapshot.name.c_str());
     } else {
@@ -271,7 +273,8 @@ void handleDropInputMode(LayerSnapshot& snapshot, const LayerSnapshot& parentSna
         // input if the window is obscured. This check should be done in surfaceflinger but the
         // logic currently resides in inputflinger. So pass the if_obscured check to input to only
         // drop input events if the window is obscured.
-        snapshot.inputInfo.inputConfig |= gui::WindowInfo::InputConfig::DROP_INPUT_IF_OBSCURED;
+        snapshot.inputInfo.getInputConfigProxy() |=
+                gui::WindowInfo::InputConfig::DROP_INPUT_IF_OBSCURED;
     }
 }
 
@@ -282,31 +285,6 @@ auto getBlendMode(const LayerSnapshot& snapshot, const RequestedLayerState& requ
                                                  : Hwc2::IComposerClient::BlendMode::COVERAGE;
     }
     return blendMode;
-}
-
-void updateVisibility(LayerSnapshot& snapshot, bool visible) {
-    if (snapshot.isVisible != visible) {
-        snapshot.changes |= RequestedLayerState::Changes::Visibility;
-    }
-    snapshot.isVisible = visible;
-
-    // TODO(b/238781169) we are ignoring this compat for now, since we will have
-    // to remove any optimization based on visibility.
-
-    // For compatibility reasons we let layers which can receive input
-    // receive input before they have actually submitted a buffer. Because
-    // of this we use canReceiveInput instead of isVisible to check the
-    // policy-visibility, ignoring the buffer state. However for layers with
-    // hasInputInfo()==false we can use the real visibility state.
-    // We are just using these layers for occlusion detection in
-    // InputDispatcher, and obviously if they aren't visible they can't occlude
-    // anything.
-    const bool visibleForInput =
-            snapshot.hasInputInfo() ? snapshot.canReceiveInput() : snapshot.isVisible;
-    snapshot.inputInfo.setInputConfig(gui::WindowInfo::InputConfig::NOT_VISIBLE, !visibleForInput);
-
-    LLOGV(snapshot.sequence.get(), "updating visibility %s %s", visible ? "true" : "false",
-          snapshot.getDebugString().c_str());
 }
 
 void updateMetadata(LayerSnapshot& snapshot, const RequestedLayerState& requested,
@@ -629,7 +607,7 @@ LayerSnapshot LayerSnapshotBuilder::getRootSnapshot() {
     snapshot.shadowSettings.length = 0.f;
     snapshot.layerMetadata.mMap.clear();
     snapshot.relativeLayerMetadata.mMap.clear();
-    snapshot.inputInfo.touchOcclusionMode = gui::TouchOcclusionMode::BLOCK_UNTRUSTED;
+    snapshot.inputInfo.setTouchOcclusionMode(gui::TouchOcclusionMode::BLOCK_UNTRUSTED);
     snapshot.dropInputMode = gui::DropInputMode::NONE;
     snapshot.trustedOverlay = gui::TrustedOverlay::UNSET;
     snapshot.gameMode = gui::GameMode::Unsupported;
@@ -639,6 +617,32 @@ LayerSnapshot LayerSnapshotBuilder::getRootSnapshot() {
     snapshot.fixedTransformHint = ui::Transform::ROT_INVALID;
     snapshot.ignoreLocalTransform = false;
     return snapshot;
+}
+
+void LayerSnapshotBuilder::updateVisibility(LayerSnapshot& snapshot, bool visible) {
+    DirtyScope scope(snapshot.dirtyMask, mHasDirtySnapshots);
+    if (snapshot.isVisible != visible) {
+        snapshot.changes |= RequestedLayerState::Changes::Visibility;
+    }
+    snapshot.isVisible = visible;
+
+    // TODO(b/238781169) we are ignoring this compat for now, since we will have
+    // to remove any optimization based on visibility.
+
+    // For compatibility reasons we let layers which can receive input
+    // receive input before they have actually submitted a buffer. Because
+    // of this we use canReceiveInput instead of isVisible to check the
+    // policy-visibility, ignoring the buffer state. However for layers with
+    // hasInputInfo()==false we can use the real visibility state.
+    // We are just using these layers for occlusion detection in
+    // InputDispatcher, and obviously if they aren't visible they can't occlude
+    // anything.
+    const bool visibleForInput =
+            snapshot.hasInputInfo() ? snapshot.canReceiveInput() : snapshot.isVisible;
+    snapshot.inputInfo.setInputConfig(gui::WindowInfo::InputConfig::NOT_VISIBLE, !visibleForInput);
+
+    LLOGV(snapshot.sequence.get(), "updating visibility %s %s", visible ? "true" : "false",
+          snapshot.getDebugString().c_str());
 }
 
 LayerSnapshotBuilder::LayerSnapshotBuilder() {}
@@ -1170,7 +1174,7 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eAlphaChanged) {
         snapshot.color.setA(parentSnapshot.color.get().a * requested.color.a);
         snapshot.alpha = snapshot.color.get().a;
-        snapshot.inputInfo.alpha = snapshot.color.get().a;
+        snapshot.inputInfo.setAlpha(snapshot.color.get().a);
     }
 
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eFlagsChanged) {
@@ -1437,10 +1441,10 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
             (snapshot.agtm.has_value() && FlagManager::getInstance().force_agtm_without_luts());
 
     snapshot.contentOpaque = snapshot.isContentOpaque();
-    snapshot.inputInfo.opaque = (snapshot.contentOpaque.get() ||
-                                 (snapshot.roundedCorner.hasClientDrawnRadius() &&
-                                  snapshot.roundedCorner.wouldBeOpaque)) &&
-            snapshot.color.get().a == 1.f;
+    snapshot.inputInfo.setOpaque((snapshot.contentOpaque.get() ||
+                                  (snapshot.roundedCorner.hasClientDrawnRadius() &&
+                                   snapshot.roundedCorner.wouldBeOpaque)) &&
+                                 snapshot.color.get().a == 1.f);
     snapshot.isOpaque = snapshot.contentOpaque.get() &&
             !(snapshot.roundedCorner.hasSfDrawnRadius() ||
               snapshot.roundedCorner.hasClientDrawnRadius()) &&
@@ -1569,17 +1573,18 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     snapshot.inputInfo = requested.getWindowInfo();
     snapshot.layerIdsToVerifyTransparency = requested.layerIdsToVerifyTransparency;
     snapshot.touchCropId = requested.touchCropId;
-    snapshot.inputInfo.id = static_cast<int32_t>(snapshot.uniqueSequence);
-    snapshot.inputInfo.displayId =
-            ui::LogicalDisplayId{static_cast<int32_t>(snapshot.outputFilter.get().layerStack.id)};
-    snapshot.inputInfo.focusGroup = requested.focusGroup != gui::UNSET_FOCUS_GROUP
-            ? requested.focusGroup
-            : parentSnapshot.inputInfo.focusGroup;
-    snapshot.inputInfo.touchOcclusionMode = requested.hasInputInfo()
-            ? requested.getWindowInfo().touchOcclusionMode
-            : parentSnapshot.inputInfo.touchOcclusionMode;
-    snapshot.inputInfo.canOccludePresentation = parentSnapshot.inputInfo.canOccludePresentation ||
-            (requested.flags & layer_state_t::eCanOccludePresentation);
+    snapshot.inputInfo.setId(static_cast<int32_t>(snapshot.uniqueSequence));
+    snapshot.inputInfo.setDisplayId(
+            ui::LogicalDisplayId{static_cast<int32_t>(snapshot.outputFilter.get().layerStack.id)});
+    snapshot.inputInfo.setFocusGroup(requested.focusGroup != gui::UNSET_FOCUS_GROUP
+                                             ? requested.focusGroup
+                                             : parentSnapshot.inputInfo.get().focusGroup);
+    snapshot.inputInfo.setTouchOcclusionMode(
+            requested.hasInputInfo() ? requested.getWindowInfo().touchOcclusionMode
+                                     : parentSnapshot.inputInfo.get().touchOcclusionMode);
+    snapshot.inputInfo.setCanOccludePresentation(
+            parentSnapshot.inputInfo.get().canOccludePresentation ||
+            (requested.flags & layer_state_t::eCanOccludePresentation));
     if (requested.dropInputMode == gui::DropInputMode::ALL ||
         parentSnapshot.dropInputMode == gui::DropInputMode::ALL) {
         snapshot.dropInputMode = gui::DropInputMode::ALL;
@@ -1594,8 +1599,8 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     }
 
     if (snapshot.isSecure ||
-        parentSnapshot.inputInfo.inputConfig.test(InputConfig::SENSITIVE_FOR_PRIVACY)) {
-        snapshot.inputInfo.inputConfig |= InputConfig::SENSITIVE_FOR_PRIVACY;
+        parentSnapshot.inputInfo.get().inputConfig.test(InputConfig::SENSITIVE_FOR_PRIVACY)) {
+        snapshot.inputInfo.getInputConfigProxy() |= InputConfig::SENSITIVE_FOR_PRIVACY;
     }
 
     updateVisibility(snapshot, snapshot.isVisible);
@@ -1610,28 +1615,28 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
     auto displayInfo = displayInfoOpt.value_or(sDefaultInfo);
 
     if (!requested.hasInputInfo()) {
-        snapshot.inputInfo.inputConfig |= InputConfig::NO_INPUT_CHANNEL;
+        snapshot.inputInfo.getInputConfigProxy() |= InputConfig::NO_INPUT_CHANNEL;
     }
-    fillInputFrameInfo(snapshot.inputInfo, displayInfo.transform, snapshot);
+    fillInputFrameInfo(displayInfo.transform, snapshot, snapshot.inputInfo);
 
     if (noValidDisplay) {
         // Do not let the window receive touches if it is not associated with a valid display
         // transform. We still allow the window to receive keys and prevent ANRs.
-        snapshot.inputInfo.inputConfig |= InputConfig::NOT_TOUCHABLE;
+        snapshot.inputInfo.getInputConfigProxy() |= InputConfig::NOT_TOUCHABLE;
     }
 
-    snapshot.inputInfo.alpha = snapshot.color.get().a;
-    snapshot.inputInfo.opaque = (snapshot.contentOpaque.get() ||
-                                 (snapshot.roundedCorner.hasClientDrawnRadius() &&
-                                  snapshot.roundedCorner.wouldBeOpaque)) &&
-            snapshot.color.get().a == 1.f;
+    snapshot.inputInfo.setAlpha(snapshot.color.get().a);
+    snapshot.inputInfo.setOpaque((snapshot.contentOpaque.get() ||
+                                  (snapshot.roundedCorner.hasClientDrawnRadius() &&
+                                   snapshot.roundedCorner.wouldBeOpaque)) &&
+                                 snapshot.color.get().a == 1.0f);
 
     handleDropInputMode(snapshot, parentSnapshot);
 
     // If the window will be blacked out on a display because the display does not have the secure
     // flag and the layer has the secure flag set, then drop input.
     if (!displayInfo.isSecure && snapshot.isSecure) {
-        snapshot.inputInfo.inputConfig |= InputConfig::DROP_INPUT;
+        snapshot.inputInfo.getInputConfigProxy() |= InputConfig::DROP_INPUT;
     }
 
     if (requested.touchCropId != UNASSIGNED_LAYER_ID || path.isClone()) {
@@ -1640,29 +1645,29 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
         }
     }
     auto cropLayerSnapshot = getSnapshot(requested.touchCropId);
-    if (!cropLayerSnapshot && snapshot.inputInfo.replaceTouchableRegionWithCrop) {
+    if (!cropLayerSnapshot && snapshot.inputInfo.get().replaceTouchableRegionWithCrop) {
         FloatRect inputBounds = getInputBounds(snapshot, /*fillParentBounds=*/true).first;
         Rect inputBoundsInDisplaySpace =
                 getInputBoundsInDisplaySpace(snapshot, inputBounds, displayInfo.transform);
-        snapshot.inputInfo.touchableRegion = Region(inputBoundsInDisplaySpace);
+        snapshot.inputInfo.setTouchableRegion(Region(inputBoundsInDisplaySpace));
     }
 
     // Inherit the trusted state from the parent hierarchy, but don't clobber the trusted state
-    // if it was set by WM for a known system overlay
+    // if it was set by WM for a known system overlay.
     if (snapshot.trustedOverlay.get() == gui::TrustedOverlay::ENABLED) {
-        snapshot.inputInfo.inputConfig |= InputConfig::TRUSTED_OVERLAY;
+        snapshot.inputInfo.getInputConfigProxy() |= InputConfig::TRUSTED_OVERLAY;
     }
 
-    snapshot.inputInfo.contentSize = {snapshot.croppedBufferSize.get().getHeight(),
-                                      snapshot.croppedBufferSize.get().getWidth()};
+    snapshot.inputInfo.setContentSize({snapshot.croppedBufferSize.get().getHeight(),
+                                       snapshot.croppedBufferSize.get().getWidth()});
 
-    snapshot.inputInfo.cloneLayerStackTransform.reset();
+    snapshot.inputInfo.setCloneLayerStackTransform(std::nullopt);
 
     if (path.isClone()) {
-        snapshot.inputInfo.inputConfig |= InputConfig::CLONE;
+        snapshot.inputInfo.getInputConfigProxy() |= InputConfig::CLONE;
         // Cloned layers shouldn't handle watch outside since their z order is not determined by
         // WM or the client.
-        snapshot.inputInfo.inputConfig.clear(InputConfig::WATCH_OUTSIDE_TOUCH);
+        snapshot.inputInfo.getInputConfigProxy().clear(InputConfig::WATCH_OUTSIDE_TOUCH);
 
         // Compute the transform that maps the clone's display to the layer stack space of the
         // cloned window.
@@ -1673,9 +1678,9 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
             ui::Transform inputToLayer;
             inputToLayer.set(clonedInputBounds.left, clonedInputBounds.top);
             const ui::Transform& layerToLayerStack = getInputTransform(*clonedSnapshot);
-            const auto& displayToInput = snapshot.inputInfo.transform;
-            snapshot.inputInfo.cloneLayerStackTransform =
-                    layerToLayerStack * inputToLayer * displayToInput;
+            const auto& displayToInput = snapshot.inputInfo.get().transform;
+            snapshot.inputInfo.setCloneLayerStackTransform(layerToLayerStack * inputToLayer *
+                                                           displayToInput);
         }
     }
 }
@@ -1740,7 +1745,7 @@ void LayerSnapshotBuilder::forEachInputSnapshot(const ConstVisitor& visitor) con
         LayerSnapshot& snapshot = *mSnapshots[(size_t)i];
         if (!snapshot.hasInputInfo()) continue;
         if (FlagManager::getInstance().skip_invisible_windows_in_input() &&
-            snapshot.inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE)) {
+            snapshot.inputInfo.get().inputConfig.test(gui::WindowInfo::InputConfig::NOT_VISIBLE)) {
             continue;
         }
         visitor(snapshot);
@@ -1800,7 +1805,7 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
 
         DirtyScope scope(snapshot->dirtyMask, mHasDirtySnapshots);
 
-        if (snapshot->inputInfo.replaceTouchableRegionWithCrop) {
+        if (snapshot->inputInfo.get().replaceTouchableRegionWithCrop) {
             Rect inputBoundsInDisplaySpace;
             if (!cropLayerSnapshot) {
                 FloatRect inputBounds = getInputBounds(*snapshot, /*fillParentBounds=*/true).first;
@@ -1813,15 +1818,15 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
                         getInputBoundsInDisplaySpace(*cropLayerSnapshot, inputBounds,
                                                      displayInfo.transform);
             }
-            snapshot->inputInfo.touchableRegion = Region(inputBoundsInDisplaySpace);
+            snapshot->inputInfo.setTouchableRegion(Region(inputBoundsInDisplaySpace));
         } else if (cropLayerSnapshot) {
             FloatRect inputBounds =
                     getInputBounds(*cropLayerSnapshot, /*fillParentBounds=*/true).first;
             Rect inputBoundsInDisplaySpace =
                     getInputBoundsInDisplaySpace(*cropLayerSnapshot, inputBounds,
                                                  displayInfo.transform);
-            snapshot->inputInfo.touchableRegion =
-                    snapshot->inputInfo.touchableRegion.intersect(inputBoundsInDisplaySpace);
+            snapshot->inputInfo.setTouchableRegion(
+                    snapshot->inputInfo.get().touchableRegion.intersect(inputBoundsInDisplaySpace));
         }
 
         // If the layer is a clone, we need to crop the input region to cloned root to prevent
@@ -1829,8 +1834,8 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
         if (clonedRootSnapshot) {
             const Rect rect = displayInfo.transform.transform(
                     Rect{clonedRootSnapshot->transformedBounds.get()});
-            snapshot->inputInfo.touchableRegion =
-                    snapshot->inputInfo.touchableRegion.intersect(rect);
+            snapshot->inputInfo.setTouchableRegion(
+                    snapshot->inputInfo.get().touchableRegion.intersect(rect));
         }
     }
 }
@@ -1868,6 +1873,7 @@ void LayerSnapshotBuilder::applyStopLayersInternal(
     // Hide this layer if the activeStopLayers set is non-empty.
     if (!activeStopLayers.empty()) {
         LayerSnapshot* snapshot = getSnapshot(traversalPath);
+        DirtyScope scope(snapshot->dirtyMask, mHasDirtySnapshots);
         snapshot->isHiddenByPolicyFromParent = true;
         snapshot->inputInfo.setInputConfig(gui::WindowInfo::InputConfig::NOT_VISIBLE, true);
     }
@@ -1896,6 +1902,7 @@ void LayerSnapshotBuilder::applyStopLayersInternal(
     if (isStopLayer) {
         activeStopLayers.push_back(layer->id);
         LayerSnapshot* snapshot = getSnapshot(traversalPath);
+        DirtyScope scope(snapshot->dirtyMask, mHasDirtySnapshots);
         snapshot->isHiddenByPolicyFromParent = true;
         snapshot->inputInfo.setInputConfig(gui::WindowInfo::InputConfig::NOT_VISIBLE, true);
     }

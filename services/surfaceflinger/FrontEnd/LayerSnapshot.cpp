@@ -127,10 +127,10 @@ LayerSnapshot::LayerSnapshot(const RequestedLayerState& state,
     name = state.name;
     debugName = state.debugName;
     premultipliedAlpha = state.premultipliedAlpha;
-    inputInfo.name = state.name;
-    inputInfo.id = static_cast<int32_t>(uniqueSequence);
-    inputInfo.ownerUid = gui::Uid{state.ownerUid};
-    inputInfo.ownerPid = gui::Pid{state.ownerPid};
+    inputInfo.setName(state.name);
+    inputInfo.setId(static_cast<int32_t>(uniqueSequence));
+    inputInfo.setOwnerUid(gui::Uid{state.ownerUid});
+    inputInfo.setOwnerPid(gui::Pid{state.ownerPid});
     uid = state.ownerUid;
     pid = state.ownerPid;
     outputFilter.setFilterUid(uid.get());
@@ -353,8 +353,8 @@ bool LayerSnapshot::isTransformValid(const ui::Transform& t) {
 }
 
 bool LayerSnapshot::hasInputInfo() const {
-    return (inputInfo.token != nullptr ||
-            inputInfo.inputConfig.test(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL)) &&
+    return (inputInfo.get().token != nullptr ||
+            inputInfo.get().inputConfig.test(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL)) &&
             reachability == Reachability::Reachable;
 }
 
@@ -374,10 +374,11 @@ std::string LayerSnapshot::getDebugString() const {
           << "}";
     if (hasInputInfo()) {
         debug << " input{"
-              << "(" << inputInfo.inputConfig.string() << ")";
+              << "(" << inputInfo.get().inputConfig.string() << ")";
         if (touchCropId != UNASSIGNED_LAYER_ID) debug << " touchCropId=" << touchCropId;
-        if (inputInfo.replaceTouchableRegionWithCrop) debug << " replaceTouchableRegionWithCrop";
-        auto touchableRegion = inputInfo.touchableRegion.getBounds();
+        if (inputInfo.get().replaceTouchableRegionWithCrop)
+            debug << " replaceTouchableRegionWithCrop";
+        auto touchableRegion = inputInfo.get().touchableRegion.getBounds();
         debug << " touchableRegion={" << touchableRegion.left << "," << touchableRegion.top << ","
               << touchableRegion.bottom << "," << touchableRegion.right << "}"
               << "}";
@@ -420,11 +421,12 @@ std::ostream& operator<<(std::ostream& out, const LayerSnapshot& obj) {
 
     if (obj.hasInputInfo()) {
         out << "\n    input{"
-            << "(" << obj.inputInfo.inputConfig.string() << ")";
-        if (obj.inputInfo.canOccludePresentation) out << " canOccludePresentation";
+            << "(" << obj.inputInfo.get().inputConfig.string() << ")";
+        if (obj.inputInfo.get().canOccludePresentation) out << " canOccludePresentation";
         if (obj.touchCropId != UNASSIGNED_LAYER_ID) out << " touchCropId=" << obj.touchCropId;
-        if (obj.inputInfo.replaceTouchableRegionWithCrop) out << " replaceTouchableRegionWithCrop";
-        auto touchableRegion = obj.inputInfo.touchableRegion.getBounds();
+        if (obj.inputInfo.get().replaceTouchableRegionWithCrop)
+            out << " replaceTouchableRegionWithCrop";
+        auto touchableRegion = obj.inputInfo.get().touchableRegion.getBounds();
         out << " touchableRegion={" << touchableRegion.left << "," << touchableRegion.top << ","
             << touchableRegion.bottom << "," << touchableRegion.right << "}"
             << "}";
@@ -580,7 +582,7 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
 
     if (forceUpdate || requested.what & layer_state_t::eInputInfoChanged) {
         inputInfo = requested.getWindowInfo();
-        inputInfo.id = static_cast<int32_t>(uniqueSequence);
+        inputInfo.setId(static_cast<int32_t>(uniqueSequence));
         touchCropId = requested.touchCropId;
     }
 
@@ -701,13 +703,13 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
                  layer_state_t::eSidebandStreamChanged |
                  layer_state_t::eRenderCommandBufferFrameIdChanged)) {
         contentOpaque = isContentOpaque();
-        inputInfo.opaque =
+        inputInfo.setOpaque(
                 (contentOpaque.get() ||
                  (roundedCorner.hasClientDrawnRadius() && roundedCorner.wouldBeOpaque)) &&
-                color.get().a == 1.f;
+                color.get().a == 1.0f);
         isOpaque = contentOpaque.get() &&
                 !(roundedCorner.hasSfDrawnRadius() || roundedCorner.hasClientDrawnRadius()) &&
-                color.get().a == 1.f;
+                color.get().a == 1.0f;
         blendMode = getBlendMode(requested);
     }
 

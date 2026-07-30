@@ -173,6 +173,7 @@ private:
     void updateTouchableRegionCrop(const Args& args);
     bool updateMirrorLayerCrops(const Args& args);
 
+    void updateVisibility(LayerSnapshot& snapshot, bool visible);
     void applyStopLayers(const LayerHierarchy&, const LayerHierarchy::TraversalPath&);
     void applyStopLayersInternal(const LayerHierarchy&, const LayerHierarchy::TraversalPath&,
                                  ftl::SmallVector<uint32_t, 5>& stopLayers,
