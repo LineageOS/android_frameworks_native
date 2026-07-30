@@ -5955,7 +5955,7 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
                                              const sp<IBinder>& applyToken) {
     SFTRACE_CALL();
 
-    mOoprServer->handleOoprTransaction(applyToken, transactionState.mOoprTransaction);
+    mOoprServer->handleOoprTransaction(transactionState.mOoprTransaction);
 
     IPCThreadState* ipc = IPCThreadState::self();
     const int originPid = ipc->getCallingPid();

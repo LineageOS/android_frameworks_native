@@ -57,7 +57,30 @@
 
 #include "src/ports/SkFontMgr_custom.h"
 
+#include <vulkan/vulkan.h>
+#include <include/gpu/graphite/Context.h>
+#include <include/gpu/graphite/ContextOptions.h>
+#include <include/gpu/graphite/Image.h>
+#include <include/gpu/graphite/ImageProvider.h>
+#include <include/gpu/graphite/Recorder.h>
+#include <include/gpu/graphite/Surface.h>
+#include <include/gpu/graphite/vk/VulkanGraphiteContext.h>
+#include <include/gpu/vk/VulkanBackendContext.h>
+#include <include/android/vk/AndroidVulkanMemoryAllocator.h>
+#include <src/gpu/graphite/ContextOptionsPriv.h>
+
 namespace android {
+
+class TestImageProvider : public skgpu::graphite::ImageProvider {
+public:
+    sk_sp<SkImage> findOrCreate(skgpu::graphite::Recorder* recorder, const SkImage* image,
+                                SkImage::RequiredProperties requiredProps) override {
+        if (image->isTextureBacked()) {
+            return sk_ref_sp(image);
+        }
+        return SkImages::TextureFromImage(recorder, image, requiredProps);
+    }
+};
 
 #define CANVAS_TEST_SIZE 512
 
@@ -97,81 +120,214 @@ static void writePng(const std::string& filename, const void* pixels, uint32_t w
     file.close();
 }
 
-struct SoftwareSurfaceAndCanvas {
-    SoftwareSurfaceAndCanvas(int width, int height) {
-        SkImageInfo info = SkImageInfo::MakeN32Premul(width, height); // Example size
-        const size_t minRowBytes = info.minRowBytes();
-        const size_t size = info.computeMinByteSize();
-        pixels = new SkPMColor[size];
+struct VulkanGraphiteTestEnv {
+    VkInstance instance = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    std::unique_ptr<skgpu::graphite::Context> context;
+    std::unique_ptr<skgpu::graphite::Recorder> recorder;
+    skgpu::graphite::ContextOptionsPriv contextOptionsPriv;
 
-        // Create SkSurface using SkSurfaces::WrapPixels
-        surface = SkSurfaces::WrapPixels(info, pixels, minRowBytes);
-        if (!surface) {
-            ALOGE("Failed to create SkSurface with SkSurfaces::WrapPixels");
-            delete[] pixels;
-            canvas = nullptr;
-            surface = nullptr;
-            return;
+    void init() {
+        VkApplicationInfo appInfo = {
+                .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+                .pApplicationName = "IPCRecordingCanvasTest",
+                .applicationVersion = 1,
+                .pEngineName = "SkiaGraphite",
+                .engineVersion = 1,
+                .apiVersion = VK_API_VERSION_1_1,
+        };
+        VkInstanceCreateInfo instanceCreateInfo = {
+                .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+                .pApplicationInfo = &appInfo,
+        };
+        ASSERT_EQ(vkCreateInstance(&instanceCreateInfo, nullptr, &instance), VK_SUCCESS);
+
+        uint32_t gpuCount = 0;
+        ASSERT_EQ(vkEnumeratePhysicalDevices(instance, &gpuCount, nullptr), VK_SUCCESS);
+        ASSERT_GT(gpuCount, 0u);
+        std::vector<VkPhysicalDevice> gpus(gpuCount);
+        ASSERT_EQ(vkEnumeratePhysicalDevices(instance, &gpuCount, gpus.data()), VK_SUCCESS);
+        VkPhysicalDevice physDevice = gpus[0];
+
+        uint32_t queueFamilyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physDevice, &queueFamilyCount, nullptr);
+        ASSERT_GT(queueFamilyCount, 0u);
+        std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(physDevice, &queueFamilyCount,
+                                                 queueFamilies.data());
+        uint32_t graphicsQueueIndex = 0;
+        bool foundGraphicsQueue = false;
+        for (uint32_t i = 0; i < queueFamilyCount; ++i) {
+            if (queueFamilies[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+                graphicsQueueIndex = i;
+                foundGraphicsQueue = true;
+                break;
+            }
         }
-        canvas = surface->getCanvas(); // Get Canvas from the Surface
+        ASSERT_TRUE(foundGraphicsQueue);
+
+        float queuePriority = 0.0f;
+        VkDeviceQueueCreateInfo queueCreateInfo = {
+                .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                .queueFamilyIndex = graphicsQueueIndex,
+                .queueCount = 1,
+                .pQueuePriorities = &queuePriority,
+        };
+        VkDeviceCreateInfo deviceCreateInfo = {
+                .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                .queueCreateInfoCount = 1,
+                .pQueueCreateInfos = &queueCreateInfo,
+        };
+        ASSERT_EQ(vkCreateDevice(physDevice, &deviceCreateInfo, nullptr, &device), VK_SUCCESS);
+
+        VkQueue queue = VK_NULL_HANDLE;
+        vkGetDeviceQueue(device, graphicsQueueIndex, 0, &queue);
+        ASSERT_NE(queue, nullptr);
+
+        skgpu::VulkanBackendContext backendContext;
+        backendContext.fInstance = instance;
+        backendContext.fPhysicalDevice = physDevice;
+        backendContext.fDevice = device;
+        backendContext.fQueue = queue;
+        backendContext.fGraphicsQueueIndex = graphicsQueueIndex;
+        backendContext.fMaxAPIVersion = VK_API_VERSION_1_1;
+        backendContext.fGetProc = [](const char* name, VkInstance inst,
+                                     VkDevice dev) -> PFN_vkVoidFunction {
+            if (dev != VK_NULL_HANDLE) {
+                if (auto p = vkGetDeviceProcAddr(dev, name)) return p;
+            }
+            return vkGetInstanceProcAddr(inst != VK_NULL_HANDLE ? inst : VK_NULL_HANDLE, name);
+        };
+        backendContext.fMemoryAllocator = SkiaVMA::Make(backendContext, SkiaVMA::Options{});
+        ASSERT_NE(backendContext.fMemoryAllocator, nullptr);
+
+        skgpu::graphite::ContextOptions contextOptions;
+        contextOptionsPriv.fStoreContextRefInRecorder = true;
+        contextOptions.fOptionsPriv = &contextOptionsPriv;
+
+        context = skgpu::graphite::ContextFactory::MakeVulkan(backendContext, contextOptions);
+        ASSERT_NE(context, nullptr);
+
+        skgpu::graphite::RecorderOptions recorderOptions;
+        recorderOptions.fImageProvider = sk_make_sp<TestImageProvider>();
+        recorder = context->makeRecorder(recorderOptions);
+        ASSERT_NE(recorder, nullptr);
     }
-    ~SoftwareSurfaceAndCanvas() { delete[] pixels; }
-    sk_sp<SkSurface> surface;
-    SkCanvas* canvas;
-    SkPMColor* pixels;
+
+    void submit(bool syncToCpu = true) {
+        std::unique_ptr<skgpu::graphite::Recording> recording = recorder->snap();
+        skgpu::graphite::InsertRecordingInfo insertInfo;
+        insertInfo.fRecording = recording.get();
+        context->insertRecording(insertInfo);
+        context->submit(syncToCpu ? skgpu::graphite::SyncToCpu::kYes
+                                  : skgpu::graphite::SyncToCpu::kNo);
+    }
+
+    sk_sp<SkSurface> createSurface(int width, int height) {
+        SkImageInfo info = SkImageInfo::MakeN32Premul(width, height);
+        return SkSurfaces::RenderTarget(recorder.get(), info);
+    }
+
+    void readPixels(const sk_sp<SkSurface>& surface, SkBitmap& dstBitmap) {
+        ASSERT_NE(surface, nullptr);
+        std::unique_ptr<skgpu::graphite::Recording> recording = recorder->snap();
+        skgpu::graphite::InsertRecordingInfo insertInfo;
+        insertInfo.fRecording = recording.get();
+        context->insertRecording(insertInfo);
+
+        dstBitmap.allocN32Pixels(surface->width(), surface->height());
+        struct ReadResult {
+            bool done = false;
+            SkBitmap* bmp = nullptr;
+        } result{false, &dstBitmap};
+
+        SkImageInfo info = SkImageInfo::MakeN32Premul(surface->width(), surface->height());
+        context->asyncRescaleAndReadPixels(
+                surface.get(), info, SkIRect::MakeWH(surface->width(), surface->height()),
+                SkImage::RescaleGamma::kSrc, SkImage::RescaleMode::kNearest,
+                [](SkImage::ReadPixelsContext ctx,
+                   std::unique_ptr<const SkImage::AsyncReadResult> readResult) {
+                    auto* r = reinterpret_cast<ReadResult*>(ctx);
+                    if (readResult && readResult->count() > 0) {
+                        const void* row = readResult->data(0);
+                        size_t rowBytes = readResult->rowBytes(0);
+                        for (int y = 0; y < r->bmp->height(); ++y) {
+                            memcpy(r->bmp->getAddr(0, y),
+                                   reinterpret_cast<const uint8_t*>(row) + y * rowBytes,
+                                   r->bmp->width() * sizeof(SkPMColor));
+                        }
+                        r->done = true;
+                    }
+                },
+                &result);
+        context->submit(skgpu::graphite::SyncToCpu::kYes);
+        ASSERT_TRUE(result.done);
+    }
+
+    void destroy() {
+        submit(true);
+        recorder.reset();
+        context.reset();
+        vkDestroyDevice(device, nullptr);
+        device = VK_NULL_HANDLE;
+        vkDestroyInstance(instance, nullptr);
+        instance = VK_NULL_HANDLE;
+    }
+
+    OoprRenderFuncs getRenderFuncs() {
+        return OoprRenderFuncs{
+                .createHardwareSurface =
+                        [this](int32_t width, int32_t height) {
+                            return createSurface(width, height);
+                        },
+        };
+    }
 };
 
-bool compareData(const sk_sp<SkData>& a, const sk_sp<SkData>& b) {
-    if (a->size() != b->size()) {
-        return false;
+struct GpuSurfaceAndCanvas {
+    GpuSurfaceAndCanvas(int width, int height, const OoprRenderFuncs& funcs) {
+        surface = funcs.createHardwareSurface(width, height);
+        canvas = surface->getCanvas();
     }
-    return (memcmp(a->data(), b->data(), a->size()) == 0);
-}
+    sk_sp<SkSurface> surface;
+    SkCanvas* canvas = nullptr;
+};
 
-sk_sp<SkData> surfaceToPNGData(const sk_sp<SkSurface>& surface) {
-    sk_sp<SkImage> image = surface->makeImageSnapshot();
-    if (!image) {
-        ALOGE("Failed to create image snapshot");
-        return nullptr;
-    }
+class IPCRecordingCanvasTest;
 
-    if (com::android::graphics::hwui::flags::enable_rust_png()) {
-        SkPngRustEncoder::Options options;
-        return SkPngRustEncoder::Encode(nullptr, image.get(), options);
-    } else {
-        SkPngEncoder::Options options;
-        return SkPngEncoder::Encode(nullptr, image.get(), options);
-    }
-}
-
-bool compareSurfaces(const sk_sp<SkSurface>& a, const sk_sp<SkSurface>& b, const char* testName) {
-    auto da = surfaceToPNGData(a);
-    auto db = surfaceToPNGData(b);
-
-    std::string screenshotPrefix(testName);
-
-    SkPixmap pixmapA;
-    a->peekPixels(&pixmapA);
-    writePng(screenshotPrefix + "_direct.png", pixmapA.addr(), a->width(), a->height(),
-             pixmapA.rowBytes());
-
-    SkPixmap pixmapB;
-    b->peekPixels(&pixmapB);
-    writePng(screenshotPrefix + "_ipc.png", pixmapB.addr(), b->width(), b->height(),
-             pixmapB.rowBytes());
-
-    return compareData(da, db);
-}
+void compareSurfaces(const sk_sp<SkSurface>& a, const sk_sp<SkSurface>& b, const char* testName,
+                     const OoprRenderFuncs& funcs);
 
 class IPCRecordingCanvasTest : public ::testing::Test {
 public:
+    static std::unique_ptr<VulkanGraphiteTestEnv> sGpuEnv;
+
+    static void SetUpTestSuite() {
+        sGpuEnv = std::make_unique<VulkanGraphiteTestEnv>();
+        sGpuEnv->init();
+    }
+
+    static void TearDownTestSuite() {
+        sGpuEnv->destroy();
+        sGpuEnv.reset();
+    }
+
     IPCRecordingCanvasTest()
-          : mDirectCanvas(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE),
-            mIPCCanvasBackend(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE),
+          : mDirectCanvas(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE, sGpuEnv->getRenderFuncs()),
+            mIPCCanvasBackend(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE, sGpuEnv->getRenderFuncs()),
             mIPCRecordingCanvas(mClientCache) {}
 
 protected:
     void SetUp() override {
+        ASSERT_NE(sGpuEnv, nullptr);
+        ASSERT_NE(sGpuEnv->context, nullptr);
+        ASSERT_NE(sGpuEnv->recorder, nullptr);
+        ASSERT_NE(mDirectCanvas.surface, nullptr);
+        ASSERT_NE(mDirectCanvas.canvas, nullptr);
+        ASSERT_NE(mIPCCanvasBackend.surface, nullptr);
+        ASSERT_NE(mIPCCanvasBackend.canvas, nullptr);
+
+        mServerCache.funcs = sGpuEnv->getRenderFuncs();
         Parcel p;
 
         mIPCRecordingCanvas.getRenderCommandBufferProducer()->writeToParcel(&p);
@@ -191,26 +347,66 @@ public:
         doDraw(&mIPCRecordingCanvas);
         mIPCRecordingCanvas.endRecording();
         renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
-                                    mIPCCanvasBackend.canvas, frameId);
+                                    mIPCCanvasBackend.canvas, frameId, mServerCache.funcs);
     }
 
-    bool compareRendering(const std::function<void(SkCanvas*)>& doDraw, const char* testName) {
+    void compareRendering(const std::function<void(SkCanvas*)>& doDraw, const char* testName) {
         doDraw(mDirectCanvas.canvas);
         renderWithIPCCanvas(doDraw);
-        return compareSurfaces(mDirectCanvas.surface, mIPCCanvasBackend.surface, testName);
+        compareSurfaces(mDirectCanvas.surface, mIPCCanvasBackend.surface, testName,
+                        mServerCache.funcs);
     }
 
-    SoftwareSurfaceAndCanvas mDirectCanvas;
-    SoftwareSurfaceAndCanvas mIPCCanvasBackend;
+    sk_sp<SkSurface> createTestSurface(int width, int height) {
+        return mServerCache.funcs.createHardwareSurface(width, height);
+    }
+
+    void readPixelsFromBackend(SkBitmap& bitmap) {
+        sGpuEnv->readPixels(mIPCCanvasBackend.surface, bitmap);
+    }
+
+    GpuSurfaceAndCanvas mDirectCanvas;
+    GpuSurfaceAndCanvas mIPCCanvasBackend;
     IPCRecordingCanvas mIPCRecordingCanvas;
     RenderCommandBufferConsumer mRenderCommandBufferConsumer;
     OoprClientCache mClientCache;
     OoprServerCache mServerCache;
 };
 
+std::unique_ptr<VulkanGraphiteTestEnv> IPCRecordingCanvasTest::sGpuEnv = nullptr;
+
+void compareSurfaces(const sk_sp<SkSurface>& a, const sk_sp<SkSurface>& b, const char* testName,
+                     const OoprRenderFuncs& funcs) {
+    (void)funcs;
+    ASSERT_NE(IPCRecordingCanvasTest::sGpuEnv, nullptr);
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+    ASSERT_EQ(a->width(), b->width());
+    ASSERT_EQ(a->height(), b->height());
+
+    SkBitmap bm1, bm2;
+    IPCRecordingCanvasTest::sGpuEnv->readPixels(a, bm1);
+    IPCRecordingCanvasTest::sGpuEnv->readPixels(b, bm2);
+
+    std::string screenshotPrefix(testName);
+    writePng(screenshotPrefix + "_direct.png", bm1.getPixels(), a->width(), a->height(),
+             bm1.rowBytes());
+    writePng(screenshotPrefix + "_ipc.png", bm2.getPixels(), b->width(), b->height(),
+             bm2.rowBytes());
+
+    for (int y = 0; y < bm1.height(); ++y) {
+        for (int x = 0; x < bm1.width(); ++x) {
+            uint32_t c1 = bm1.getColor(x, y);
+            uint32_t c2 = bm2.getColor(x, y);
+            ASSERT_EQ(c1, c2) << "compareSurfaces [" << testName << "] mismatch at (" << x << ", "
+                              << y << ")";
+        }
+    }
+}
+
 TEST_F(IPCRecordingCanvasTest, ClearToRed) {
     auto clearToRed = [&](SkCanvas* c) { c->clear(SK_ColorRED); };
-    ASSERT_TRUE(compareRendering(clearToRed, "ClearToRed"));
+    compareRendering(clearToRed, "ClearToRed");
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawRect) {
@@ -219,7 +415,7 @@ TEST_F(IPCRecordingCanvasTest, DrawRect) {
         paint.setColor(SK_ColorBLUE);
         c->drawRect(SkRect::MakeWH(100, 100), paint);
     };
-    ASSERT_TRUE(compareRendering(drawRect, "DrawRect"));
+    compareRendering(drawRect, "DrawRect");
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawOval) {
@@ -228,7 +424,7 @@ TEST_F(IPCRecordingCanvasTest, DrawOval) {
         paint.setColor(SK_ColorGREEN);
         c->drawOval(SkRect::MakeWH(100, 150), paint);
     };
-    ASSERT_TRUE(compareRendering(drawOval, "DrawOval"));
+    compareRendering(drawOval, "DrawOval");
 }
 
 TEST_F(IPCRecordingCanvasTest, Translate) {
@@ -240,7 +436,7 @@ TEST_F(IPCRecordingCanvasTest, Translate) {
         c->drawRect(SkRect::MakeWH(100, 100), paint);
         c->restore();
     };
-    ASSERT_TRUE(compareRendering(translateAndDraw, "Translate"));
+    compareRendering(translateAndDraw, "Translate");
 }
 
 TEST_F(IPCRecordingCanvasTest, Scale) {
@@ -252,7 +448,7 @@ TEST_F(IPCRecordingCanvasTest, Scale) {
         c->drawRect(SkRect::MakeWH(100, 100), paint);
         c->restore();
     };
-    ASSERT_TRUE(compareRendering(scaleAndDraw, "Scale"));
+    compareRendering(scaleAndDraw, "Scale");
 }
 
 TEST_F(IPCRecordingCanvasTest, ClipRect) {
@@ -264,7 +460,7 @@ TEST_F(IPCRecordingCanvasTest, ClipRect) {
         c->drawRect(SkRect::MakeWH(100, 100), paint);
         c->restore();
     };
-    ASSERT_TRUE(compareRendering(clipAndDraw, "ClipRect"));
+    compareRendering(clipAndDraw, "ClipRect");
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawPaint) {
@@ -273,7 +469,7 @@ TEST_F(IPCRecordingCanvasTest, DrawPaint) {
         paint.setColor(SK_ColorBLACK);
         c->drawPaint(paint);
     };
-    ASSERT_TRUE(compareRendering(drawPaint, "DrawPaint"));
+    compareRendering(drawPaint, "DrawPaint");
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawTextBlob) {
@@ -293,7 +489,7 @@ TEST_F(IPCRecordingCanvasTest, DrawTextBlob) {
         auto blob = SkTextBlob::MakeFromString("Skia", font);
         c->drawTextBlob(blob, 50, 100, paint);
     };
-    ASSERT_TRUE(compareRendering(drawTextBlob, "DrawTextBlob"));
+    compareRendering(drawTextBlob, "DrawTextBlob");
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawPath) {
@@ -309,7 +505,7 @@ TEST_F(IPCRecordingCanvasTest, DrawPath) {
             .detach();
         c->drawPath(path, paint);
     };
-    ASSERT_TRUE(compareRendering(drawPath, "DrawPath"));
+    compareRendering(drawPath, "DrawPath");
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawRegion) {
@@ -320,7 +516,7 @@ TEST_F(IPCRecordingCanvasTest, DrawRegion) {
         region.op(SkIRect::MakeLTRB(50, 50, 120, 120), SkRegion::kXOR_Op);
         c->drawRegion(region, paint);
     };
-    ASSERT_TRUE(compareRendering(drawRegion, "DrawRegion"));
+    compareRendering(drawRegion, "DrawRegion");
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawArc) {
@@ -331,7 +527,7 @@ TEST_F(IPCRecordingCanvasTest, DrawArc) {
         paint.setStrokeWidth(5);
         c->drawArc(SkRect::MakeLTRB(10, 10, 150, 150), 45, 270, true, paint);
     };
-    ASSERT_TRUE(compareRendering(drawArc, "DrawArc"));
+    compareRendering(drawArc, "DrawArc");
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawRRect) {
@@ -341,7 +537,7 @@ TEST_F(IPCRecordingCanvasTest, DrawRRect) {
         SkRRect rrect = SkRRect::MakeRectXY(SkRect::MakeLTRB(20, 20, 180, 120), 20, 20);
         c->drawRRect(rrect, paint);
     };
-    ASSERT_TRUE(compareRendering(drawRRect, "DrawRRect"));
+    compareRendering(drawRRect, "DrawRRect");
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawPoints) {
@@ -353,7 +549,7 @@ TEST_F(IPCRecordingCanvasTest, DrawPoints) {
         SkPoint points[] = {{20, 20}, {100, 20}, {100, 100}, {20, 100}};
         c->drawPoints(SkCanvas::kPolygon_PointMode, points, paint);
     };
-    ASSERT_TRUE(compareRendering(drawPoints, "DrawPoints"));
+    compareRendering(drawPoints, "DrawPoints");
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawPatch) {
@@ -367,7 +563,7 @@ TEST_F(IPCRecordingCanvasTest, DrawPatch) {
         const SkColor colors[4] = {SK_ColorRED, SK_ColorGREEN, SK_ColorBLUE, SK_ColorBLACK};
         c->drawPatch(cubics, colors, nullptr, SkBlendMode::kModulate, paint);
     };
-    ASSERT_TRUE(compareRendering(drawPatch, "DrawPatch"));
+    compareRendering(drawPatch, "DrawPatch");
 }
 
 TEST_F(IPCRecordingCanvasTest, StrokeMiter) {
@@ -384,7 +580,7 @@ TEST_F(IPCRecordingCanvasTest, StrokeMiter) {
             .detach();
         c->drawPath(path, paint);
     };
-    ASSERT_TRUE(compareRendering(drawStrokeMiter, "StrokeMiter"));
+    compareRendering(drawStrokeMiter, "StrokeMiter");
 }
 
 TEST_F(IPCRecordingCanvasTest, StrokeCap) {
@@ -403,7 +599,7 @@ TEST_F(IPCRecordingCanvasTest, StrokeCap) {
         paint.setStrokeCap(SkPaint::kSquare_Cap);
         c->drawLine(50, 150, 200, 150, paint);
     };
-    ASSERT_TRUE(compareRendering(drawStrokeCap, "StrokeCap"));
+    compareRendering(drawStrokeCap, "StrokeCap");
 }
 
 TEST_F(IPCRecordingCanvasTest, StrokeJoin) {
@@ -428,7 +624,7 @@ TEST_F(IPCRecordingCanvasTest, StrokeJoin) {
         paint.setStrokeJoin(SkPaint::kBevel_Join);
         c->drawPath(path.snapshot(), paint);
     };
-    ASSERT_TRUE(compareRendering(drawStrokeJoin, "StrokeJoin"));
+    compareRendering(drawStrokeJoin, "StrokeJoin");
 }
 
 TEST_F(IPCRecordingCanvasTest, AntiAlias) {
@@ -442,7 +638,7 @@ TEST_F(IPCRecordingCanvasTest, AntiAlias) {
         paint.setAntiAlias(true);
         c->drawCircle(250, 100, 50, paint);
     };
-    ASSERT_TRUE(compareRendering(drawAntiAlias, "AntiAlias"));
+    compareRendering(drawAntiAlias, "AntiAlias");
 }
 
 #if 0
@@ -457,7 +653,7 @@ TEST_F(IPCRecordingCanvasTest, DrawVertices) {
                                              nullptr, colors);
         c->drawVertices(vertices, SkBlendMode::kDst, paint);
     };
-    ASSERT_TRUE(compareRendering(drawVertices, "DrawVertices"));
+    compareRendering(drawVertices, "DrawVertices");
 }
 #endif
 
@@ -485,15 +681,15 @@ TEST_F(IPCRecordingCanvasTest, RenderTarget) NO_THREAD_SAFETY_ANALYSIS {
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
                                 mIPCCanvasBackend.canvas,
                                 mIPCRecordingCanvas.getRenderCommandBufferProducer()
-                                        ->getProducerFrameId());
+                                        ->getProducerFrameId(),
+                                mServerCache.funcs);
 
     // Verify
-    sk_sp<SkSurface> expectedSurface =
-            SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
+    sk_sp<SkSurface> expectedSurface = createTestSurface(width, height);
     expectedSurface->getCanvas()->clear(SK_ColorRED);
 
-    ASSERT_TRUE(compareSurfaces(expectedSurface, mServerCache.nodes[nodeHandle].surface,
-                                "RenderTarget"));
+    compareSurfaces(expectedSurface, mServerCache.nodes[nodeHandle].surface,
+                    "RenderTarget", mServerCache.funcs);
 }
 
 TEST_F(IPCRecordingCanvasTest, DashedLine) {
@@ -506,7 +702,7 @@ TEST_F(IPCRecordingCanvasTest, DashedLine) {
         paint.setPathEffect(SkDashPathEffect::Make(intervals, 0));
         c->drawLine(50, 50, 450, 450, paint);
     };
-    ASSERT_TRUE(compareRendering(drawDashedLine, "DashedLine"));
+    compareRendering(drawDashedLine, "DashedLine");
 }
 
 TEST_F(IPCRecordingCanvasTest, SkSLShader) {
@@ -521,13 +717,13 @@ TEST_F(IPCRecordingCanvasTest, SkSLShader) {
         paint.setShader(effect->makeShader(nullptr, nullptr, 0, nullptr));
         c->drawRect(SkRect::MakeWH(100, 100), paint);
     };
-    ASSERT_TRUE(compareRendering(drawSkSL, "SkSLShader"));
+    compareRendering(drawSkSL, "SkSLShader");
 }
 
 TEST_F(IPCRecordingCanvasTest, ImageShader) NO_THREAD_SAFETY_ANALYSIS {
     const uint32_t width = 100;
     const uint32_t height = 100;
-    sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
+    sk_sp<SkSurface> surface = createTestSurface(width, height);
     surface->getCanvas()->clear(SK_ColorGREEN);
     sk_sp<SkImage> image = surface->makeImageSnapshot();
 
@@ -547,7 +743,7 @@ TEST_F(IPCRecordingCanvasTest, ImageShader) NO_THREAD_SAFETY_ANALYSIS {
                 image->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, SkSamplingOptions()));
         c->drawRect(SkRect::MakeWH(200, 200), paint);
     };
-    ASSERT_TRUE(compareRendering(drawImageShader, "ImageShader"));
+    compareRendering(drawImageShader, "ImageShader");
 }
 
 TEST_F(IPCRecordingCanvasTest, ShadowLayer) {
@@ -562,7 +758,7 @@ TEST_F(IPCRecordingCanvasTest, ShadowLayer) {
         rec.fFlags = 0;
         c->private_draw_shadow_rec(path, rec);
     };
-    ASSERT_TRUE(compareRendering(drawShadowLayer, "ShadowLayer"));
+    compareRendering(drawShadowLayer, "ShadowLayer");
 }
 
 TEST_F(IPCRecordingCanvasTest, SaveLayer) {
@@ -577,7 +773,7 @@ TEST_F(IPCRecordingCanvasTest, SaveLayer) {
         c->drawRect(SkRect::MakeXYWH(100, 100, 100, 100), bluePaint);
         c->restore();
     };
-    ASSERT_TRUE(compareRendering(drawSaveLayer, "SaveLayer"));
+    compareRendering(drawSaveLayer, "SaveLayer");
 }
 
 TEST_F(IPCRecordingCanvasTest, ImageFilter) {
@@ -587,7 +783,7 @@ TEST_F(IPCRecordingCanvasTest, ImageFilter) {
         paint.setImageFilter(filter);
         c->drawRect(SkRect::MakeXYWH(50, 50, 100, 100), paint);
     };
-    ASSERT_TRUE(compareRendering(drawImageFilter, "ImageFilter"));
+    compareRendering(drawImageFilter, "ImageFilter");
 }
 
 TEST_F(IPCRecordingCanvasTest, CreateAndRenderToSurface) NO_THREAD_SAFETY_ANALYSIS {
@@ -596,7 +792,7 @@ TEST_F(IPCRecordingCanvasTest, CreateAndRenderToSurface) NO_THREAD_SAFETY_ANALYS
 
     // On client, we create a surface of the same size to satisfy
     // IPCRecordingCanvas::beginRenderTarget
-    sk_sp<SkSurface> clientSurface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
+    sk_sp<SkSurface> clientSurface = createTestSurface(width, height);
     OoprNodeHandle nodeHandle{.id = 123};
 
     // Record
@@ -612,7 +808,8 @@ TEST_F(IPCRecordingCanvasTest, CreateAndRenderToSurface) NO_THREAD_SAFETY_ANALYS
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
                                 mIPCCanvasBackend.canvas,
                                 mIPCRecordingCanvas.getRenderCommandBufferProducer()
-                                        ->getProducerFrameId());
+                                        ->getProducerFrameId(),
+                                mServerCache.funcs);
 
     // Verify
     auto it = mServerCache.nodes.find(nodeHandle);
@@ -620,11 +817,11 @@ TEST_F(IPCRecordingCanvasTest, CreateAndRenderToSurface) NO_THREAD_SAFETY_ANALYS
     sk_sp<SkSurface> serverSurface = it->second.surface;
     ASSERT_TRUE(serverSurface != nullptr);
 
-    SoftwareSurfaceAndCanvas expectedSurface(width, height);
+    GpuSurfaceAndCanvas expectedSurface(width, height, mServerCache.funcs);
     expectedSurface.canvas->clear(SK_ColorBLUE);
 
-    ASSERT_TRUE(
-            compareSurfaces(expectedSurface.surface, serverSurface, "CreateAndRenderToSurface"));
+    compareSurfaces(expectedSurface.surface, serverSurface, "CreateAndRenderToSurface",
+                    mServerCache.funcs);
 }
 
 TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) NO_THREAD_SAFETY_ANALYSIS {
@@ -634,8 +831,7 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) NO_THREAD_SAFETY
     mIPCRecordingCanvas.startRecording(512, 512);
 
     // 2. Create an offscreen buffer and surface
-    SkImageInfo offscreenInfo = SkImageInfo::MakeN32Premul(100, 100);
-    sk_sp<SkSurface> offscreenSurface = SkSurfaces::Raster(offscreenInfo);
+    sk_sp<SkSurface> offscreenSurface = createTestSurface(100, 100);
     OoprNodeHandle nodeHandle{.id = 456};
 
     // Register in Client Cache (so canvas can serialize it later if needed)
@@ -672,34 +868,32 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) NO_THREAD_SAFETY
     }
 
     // Skip 1st frame and render frame id 2
-    drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, 2);
+    drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, 2, mServerCache.funcs);
 
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
-                                mIPCCanvasBackend.canvas, 2);
+                                mIPCCanvasBackend.canvas, 2, mServerCache.funcs);
 
     // If skipping works correctly, the canvas should be entirely BLUE (Frame 2),
     // and Frame 1's main render target should have been dropped.
     // We check the center pixel to ensure it is blue.
-    SoftwareSurfaceAndCanvas expectedCanvas(512, 512);
+    GpuSurfaceAndCanvas expectedCanvas(512, 512, mServerCache.funcs);
     expectedCanvas.canvas->clear(SK_ColorBLUE);
 
-    EXPECT_TRUE(compareSurfaces(expectedCanvas.surface, mIPCCanvasBackend.surface, "FrameSkipping"))
-            << "Canvas did not contain Frame 2's blue color. Frame skipping may have failed.";
+    compareSurfaces(expectedCanvas.surface, mIPCCanvasBackend.surface, "FrameSkipping",
+                    mServerCache.funcs);
 
     auto it = mServerCache.nodes.find(nodeHandle);
     ASSERT_NE(it, mServerCache.nodes.end());
     sk_sp<SkSurface> serverOffscreenSurface = it->second.surface;
     ASSERT_TRUE(serverOffscreenSurface != nullptr);
 
-    SoftwareSurfaceAndCanvas expectedOffscreenCanvas(100, 100);
+    GpuSurfaceAndCanvas expectedOffscreenCanvas(100, 100, mServerCache.funcs);
     SkPaint pOffscreenExpected;
     pOffscreenExpected.setColor(SK_ColorGREEN);
     expectedOffscreenCanvas.canvas->drawRect(SkRect::MakeWH(10, 10), pOffscreenExpected);
 
-    EXPECT_TRUE(compareSurfaces(expectedOffscreenCanvas.surface, serverOffscreenSurface,
-                                "FrameSkippingOffscreen"))
-            << "Offscreen surface did not contain green rect. Offscreen drawing may have been "
-               "skipped.";
+    compareSurfaces(expectedOffscreenCanvas.surface, serverOffscreenSurface,
+                    "FrameSkippingOffscreen", mServerCache.funcs);
 }
 
 TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) NO_THREAD_SAFETY_ANALYSIS {
@@ -716,13 +910,13 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) NO_THREAD_SAFE
     mClientCache.bindSkImage(uploadedImage, uploadHandle);
 
     // 2. Create an offscreen buffer and surface
-    SkImageInfo offscreenInfo = SkImageInfo::MakeN32Premul(100, 100);
-    sk_sp<SkSurface> offscreenSurface = SkSurfaces::Raster(offscreenInfo);
+    sk_sp<SkSurface> offscreenSurface = createTestSurface(100, 100);
     OoprNodeHandle offscreenHandle{.id = 101};
 
     // Register in Client Cache (so canvas can serialize it)
+    sk_sp<SkImage> offscreenSnapshot = offscreenSurface->makeImageSnapshot();
     mClientCache.createNode(offscreenHandle);
-    mClientCache.bindSkImage(offscreenSurface->makeImageSnapshot(),
+    mClientCache.bindSkImage(offscreenSnapshot,
                              {offscreenHandle, kOoprNodeImageIndex_Raw});
 
     // Record frame
@@ -743,17 +937,16 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) NO_THREAD_SAFE
                                       SkRect::MakeXYWH(50, 50, 100, 100), SkSamplingOptions(),
                                       nullptr, SkCanvas::kStrict_SrcRectConstraint);
 
-    sk_sp<SkImage> offscreenSnapshot = offscreenSurface->makeImageSnapshot();
     mIPCRecordingCanvas.drawImageRect(offscreenSnapshot.get(), SkRect::MakeXYWH(0, 0, 100, 100),
                                       SkRect::MakeXYWH(250, 50, 100, 100), SkSamplingOptions(),
                                       nullptr, SkCanvas::kStrict_SrcRectConstraint);
     mIPCRecordingCanvas.endRecording();
 
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
-                                mIPCCanvasBackend.canvas, 1);
+                                mIPCCanvasBackend.canvas, 1, mServerCache.funcs);
 
     // Verify
-    SoftwareSurfaceAndCanvas expectedCanvas(512, 512);
+    GpuSurfaceAndCanvas expectedCanvas(512, 512, mServerCache.funcs);
     expectedCanvas.canvas->clear(SK_ColorWHITE);
 
     SkPaint redPaint;
@@ -764,9 +957,8 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) NO_THREAD_SAFE
     greenPaint.setColor(SK_ColorGREEN);
     expectedCanvas.canvas->drawRect(SkRect::MakeXYWH(250, 50, 100, 100), greenPaint);
 
-    EXPECT_TRUE(compareSurfaces(expectedCanvas.surface, mIPCCanvasBackend.surface,
-                                "FrameDependenciesResolveCorrectly"))
-            << "Canvas did not correctly resolve offscreen render target and uploaded bitmap.";
+    compareSurfaces(expectedCanvas.surface, mIPCCanvasBackend.surface,
+                    "FrameDependenciesResolveCorrectly", mServerCache.funcs);
 }
 
 TEST_F(IPCRecordingCanvasTest, DrawBehind) {
@@ -775,7 +967,7 @@ TEST_F(IPCRecordingCanvasTest, DrawBehind) {
         paint.setColor(SK_ColorRED);
         SkCanvasPriv::DrawBehind(c, paint);
     };
-    ASSERT_TRUE(compareRendering(drawBehind, "DrawBehind"));
+    compareRendering(drawBehind, "DrawBehind");
 }
 
 TEST_F(IPCRecordingCanvasTest, SaveBehind) {
@@ -785,7 +977,7 @@ TEST_F(IPCRecordingCanvasTest, SaveBehind) {
         c->drawColor(SK_ColorGREEN);
         c->restore();
     };
-    ASSERT_TRUE(compareRendering(saveBehind, "SaveBehind"));
+    compareRendering(saveBehind, "SaveBehind");
 }
 
 TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) NO_THREAD_SAFETY_ANALYSIS {
@@ -819,7 +1011,8 @@ TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) NO_THREAD_SAFETY_ANALYSIS {
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
                                 mIPCCanvasBackend.canvas,
                                 mIPCRecordingCanvas.getRenderCommandBufferProducer()
-                                        ->getProducerFrameId());
+                                        ->getProducerFrameId(),
+                                mServerCache.funcs);
 
     // The surface should now have an image updated with the filtered snapshot
     ASSERT_NE(mServerCache.nodes[nodeHandle].images[kOoprNodeImageIndex_Filter].get(), nullptr);
@@ -843,12 +1036,21 @@ TEST_F(IPCRecordingCanvasTest, TwoBitmapsSameGraphicBuffer) NO_THREAD_SAFETY_ANA
     mClientCache.createBitmap(bmp2);
     mClientCache.setBitmapGraphicBuffer(bmp2, sharedBuffer);
 
+    struct TestCacheBinder : public BBinder {
+        status_t linkToDeath(const sp<DeathRecipient>&, void*, uint32_t) override {
+            return OK;
+        }
+    };
+    sp<IBinder> token = sp<TestCacheBinder>::make();
+    mClientCache.setRenderResourceToken(token);
+
     mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
     gui::OoprTransaction oprTransaction;
     mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, oprTransaction);
     mIPCRecordingCanvas.endRecording();
 
-    // Verify both bitmap bindings are sent in the transaction
+    // Verify both bitmap bindings are sent in the transaction with renderResourceToken
+    ASSERT_EQ(oprTransaction.renderResourceToken, token);
     ASSERT_EQ(oprTransaction.bitmapBindings.size(), 2u);
     ASSERT_EQ(oprTransaction.bitmapBindings[0].id, bmp1.id);
     ASSERT_EQ(oprTransaction.bitmapBindings[0].buffer, sharedBuffer);
@@ -856,15 +1058,9 @@ TEST_F(IPCRecordingCanvasTest, TwoBitmapsSameGraphicBuffer) NO_THREAD_SAFETY_ANA
     ASSERT_EQ(oprTransaction.bitmapBindings[1].buffer, sharedBuffer);
 
     // Register transaction with OoprServer
-    struct TestCacheBinder : public BBinder {
-        status_t linkToDeath(const sp<DeathRecipient>&, void*, uint32_t) override {
-            return OK;
-        }
-    };
     sp<OoprServer> ooprServer = sp<OoprServer>::make();
-    sp<IBinder> token = sp<TestCacheBinder>::make();
     std::shared_ptr<OoprServerCache> serverCache = ooprServer->getCache(token);
-    ooprServer->handleOoprTransaction(token, oprTransaction);
+    ooprServer->handleOoprTransaction(oprTransaction);
 
     // Replay on server
     drainRenderCommandBuffer(serverCache.get(), &mRenderCommandBufferConsumer,
@@ -960,7 +1156,7 @@ TEST_F(IPCRecordingCanvasTest, HolePunchClipping) {
 
     SkBitmap actual;
     actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    mIPCCanvasBackend.surface->readPixels(actual, 0, 0);
+    readPixelsFromBackend(actual);
 
     // Create expected result
     SkBitmap expected;
@@ -993,23 +1189,19 @@ TEST_F(IPCRecordingCanvasTest, HolePunchRRect) {
     mIPCCanvasBackend.canvas->clear(SK_ColorRED);
     renderWithIPCCanvas(doDraw);
 
-    SkBitmap actual;
-    actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    mIPCCanvasBackend.surface->readPixels(actual, 0, 0);
-
     // Create expected result
-    SkBitmap expected;
-    expected.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    SkCanvas expectedCanvas(expected);
-    expectedCanvas.clear(SK_ColorRED);
-    expectedCanvas.save();
-    expectedCanvas.clipRRect(hole, SkClipOp::kDifference, true);
+    sk_sp<SkSurface> expectedSurface = createTestSurface(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    expectedSurface->getCanvas()->clear(SK_ColorRED);
+    expectedSurface->getCanvas()->save();
+    expectedSurface->getCanvas()->clipRRect(hole, SkClipOp::kDifference, true);
     SkPaint bluePaint;
     bluePaint.setColor(SK_ColorBLUE);
-    expectedCanvas.drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
-    expectedCanvas.restore();
+    expectedSurface->getCanvas()->drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE),
+                                           bluePaint);
+    expectedSurface->getCanvas()->restore();
 
-    expectBitmapsMatch(expected, actual);
+    compareSurfaces(expectedSurface, mIPCCanvasBackend.surface, "HolePunchRRect",
+                    mServerCache.funcs);
 }
 
 TEST_F(IPCRecordingCanvasTest, HolePunchDrawAfter) {
@@ -1035,7 +1227,7 @@ TEST_F(IPCRecordingCanvasTest, HolePunchDrawAfter) {
 
     SkBitmap actual;
     actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    mIPCCanvasBackend.surface->readPixels(actual, 0, 0);
+    readPixelsFromBackend(actual);
 
     // Create expected result
     SkBitmap expected;
@@ -1114,11 +1306,11 @@ TEST_F(IPCRecordingCanvasTest, HolePunchOffscreenLayer) {
     // though we don't easily see it on the main canvas here without more setup,
     // but the main point is it didn't punch a hole in the window).
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
-                                mIPCCanvasBackend.canvas, frameId);
+                                mIPCCanvasBackend.canvas, frameId, mServerCache.funcs);
 
     SkBitmap actual;
     actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    mIPCCanvasBackend.surface->readPixels(actual, 0, 0);
+    readPixelsFromBackend(actual);
 
     // Create expected result
     SkBitmap expected;
@@ -1173,7 +1365,7 @@ TEST_F(IPCRecordingCanvasTest, HolePunchConcaveClip) {
 
     SkBitmap actual;
     actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    mIPCCanvasBackend.surface->readPixels(actual, 0, 0);
+    readPixelsFromBackend(actual);
 
     // Create expected result
     SkBitmap expected;
@@ -1214,7 +1406,7 @@ TEST_F(IPCRecordingCanvasTest, HolePunchDstOut) {
 
     SkBitmap actual;
     actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    mIPCCanvasBackend.surface->readPixels(actual, 0, 0);
+    readPixelsFromBackend(actual);
 
     // Create expected result
     SkBitmap expected;

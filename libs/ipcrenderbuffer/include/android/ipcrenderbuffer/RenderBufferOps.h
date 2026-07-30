@@ -60,16 +60,17 @@
 #include <flat_set>
 template <typename K, typename V>
 using oopr_map = std::flat_map<K, V>;
-template <typename T>
-using oopr_set = std::flat_set<T>;
+template <typename K>
+using oopr_set = std::flat_set<K>;
 #else
 #include <map>
 #include <set>
 template <typename K, typename V>
 using oopr_map = std::map<K, V>;
-template <typename T>
-using oopr_set = std::set<T>;
+template <typename K>
+using oopr_set = std::set<K>;
 #endif
+
 #include <utils/Mutex.h>
 #include <utils/ThreadDefs.h>
 #include <functional>
@@ -77,6 +78,15 @@ using oopr_set = std::set<T>;
 #include <optional>
 
 namespace android {
+
+struct OoprRenderFuncs {
+    std::function<sk_sp<SkSurface>(int32_t width, int32_t height)> createHardwareSurface =
+            [](int32_t, int32_t) { return nullptr; };
+    std::function<sk_sp<SkImage>(sp<GraphicBuffer>)> getOrCreateBackendTexture =
+            [](sp<GraphicBuffer>) { return nullptr; };
+    std::function<void(sp<GraphicBuffer>)> unmapExternalTexture = [](sp<GraphicBuffer>) {};
+    std::function<void(int)> renderProxyCallback = [](int) {};
+};
 
 // clang-format off
 
@@ -193,6 +203,8 @@ struct OoprBitmapProxy {
     uint32_t boundImage = 0;
     SkBitmap mHeapBitmap;
     sp<GraphicBuffer> mBuffer;
+    // Tracks SkBitmap generation ID to skip redundant IPC updates.
+    uint32_t mLastBitmapGenId = 0;
 
     enum {
         eHeapBitmapDirty = 1 << 0,
@@ -283,19 +295,29 @@ struct OoprNode {
     SkIPoint filterOffset = SkIPoint::Make(0, 0);
 };
 
-struct OoprRenderFuncs {
-    std::function<sk_sp<SkSurface>(int32_t width, int32_t height)> createHardwareSurface =
-            [](int32_t, int32_t) { return nullptr; };
-    std::function<sk_sp<SkImage>(sp<GraphicBuffer>)> getOrCreateBackendTexture =
-            [](sp<GraphicBuffer>) { return nullptr; };
-    std::function<void(sp<GraphicBuffer>)> unmapExternalTexture = [](sp<GraphicBuffer>) {};
-    std::function<void(int)> renderProxyCallback = [](int) {};
-};
-
 struct OoprBitmap {
     sp<GraphicBuffer> graphicBuffer;
     SkBitmap heapBitmap;
     sk_sp<SkImage> image;
+};
+
+struct OoprServerCache;
+
+struct OoprExecuteContext {
+    OoprServerCache* cache = nullptr;
+    SkCanvas* canvas = nullptr;
+    SkMatrix rootMatrix = SkMatrix::I();
+    SkRect rootClip = SkRect::MakeEmpty();
+    const RList<OoprHolePunch>* punches = nullptr;
+
+    static OoprExecuteContext forCanvas(OoprServerCache* cache, SkCanvas* canvas,
+                                        const RList<OoprHolePunch>* punches = nullptr) {
+        if (!canvas) {
+            return OoprExecuteContext{cache, nullptr, SkMatrix::I(), SkRect::MakeEmpty(), punches};
+        }
+        return OoprExecuteContext{cache, canvas, canvas->getTotalMatrix(),
+                                  SkRect::Make(canvas->getDeviceClipBounds()), punches};
+    }
 };
 
 struct OoprServerCache {
