@@ -83,9 +83,17 @@ const char kSystemDebugLayerLibraryDir[] = "/data/local/debug/vulkan";
 #if defined(__LP64__)
 const char kSystemPlatformLayerLibraryDir[] = "/system/lib64/vulkan";
 const char kSystemOEMLayerLibraryDir[] = "/product/lib64/vulkan";
+const char kGraphicsMainlineModuleOptInDir[] =
+    "/apex/com.google.android.graphics/lib64";
+const char kGraphicsMainlineModuleOptOutDir[] =
+    "/apex/com.android.graphics/lib64";
 #else
 const char kSystemPlatformLayerLibraryDir[] = "/system/lib/vulkan";
 const char kSystemOEMLayerLibraryDir[] = "/product/lib/vulkan";
+const char kGraphicsMainlineModuleOptInDir[] =
+    "/apex/com.google.android.graphics/lib";
+const char kGraphicsMainlineModuleOptOutDir[] =
+    "/apex/com.android.graphics/lib";
 #endif
 
 class LayerLibrary {
@@ -601,6 +609,15 @@ void DiscoverLayers() {
     // above): enable_gpu_debug_layers, gpu_debug_app, gpu_debug_layers
     if (android::GraphicsEnv::getInstance().isDebuggable()) {
         DiscoverLayersInPathList(kSystemDebugLayerLibraryDir,
+                                 LayerType::IMPLICIT);
+        // Only 1 of the following Graphics mainline module directories should
+        // contain one or more layer libraries (e.g. Vulkan Validation Layer or
+        // VVL).  We'll check the opt-in directory first (the preferred path).
+        // If for some reason, the same layer library were in both paths, we
+        // want to use the one in the opt-in directory.
+        DiscoverLayersInPathList(kGraphicsMainlineModuleOptInDir,
+                                 LayerType::IMPLICIT);
+        DiscoverLayersInPathList(kGraphicsMainlineModuleOptOutDir,
                                  LayerType::IMPLICIT);
     }
 

@@ -568,6 +568,8 @@ private:
     // Re-enqueues synthetic hover events for re-evaluation of hover states.
     void requeueHoverEventsLocked(const std::vector<ui::LogicalDisplayId>& displayIds)
             REQUIRES(mLock);
+    void updateLastHoverEventsLocked(const std::shared_ptr<const MotionEntry>& entry)
+            REQUIRES(mLock);
 
     // Cleans up input state when dropping an inbound event.
     void dropInboundEventLocked(const EventEntry& entry, DropReason dropReason) REQUIRES(mLock);
