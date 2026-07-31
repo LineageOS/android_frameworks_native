@@ -100,7 +100,7 @@ cc_library_shared {
 
 ndk_library {
     name: "libopenxr",
-    symbol_file: "openxr.map.txt",
+    symbol_file: "libopenxr.map.txt",
     first_version: "38",
 }
 
