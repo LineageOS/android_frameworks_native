@@ -15,9 +15,9 @@
 //! Rust wrapper for libgui AIDL types.
 
 use binder::{
+    StatusCode,
     binder_impl::{BorrowedParcel, UnstructuredParcelable},
     impl_deserialize_for_unstructured_parcelable, impl_serialize_for_unstructured_parcelable,
-    StatusCode,
 };
 
 macro_rules! stub_unstructured_parcelable {
@@ -52,4 +52,4 @@ stub_unstructured_parcelable!(SurfaceControlTransaction);
 stub_unstructured_parcelable!(VsyncEventData);
 stub_unstructured_parcelable!(WindowInfo);
 stub_unstructured_parcelable!(WindowInfosUpdate);
-stub_unstructured_parcelable!(GraphicBuffersRegisterInfo);
+stub_unstructured_parcelable!(OoprTransaction);

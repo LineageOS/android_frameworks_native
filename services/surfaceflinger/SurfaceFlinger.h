@@ -546,7 +546,6 @@ private:
 
     sp<IBinder> getPhysicalDisplayToken(PhysicalDisplayId displayId) const;
     status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyToken) override;
-    status_t registerGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info) override;
     void bootFinished();
     status_t getSupportedFrameTimestamps(std::vector<FrameEvent>* outSupported) const;
     sp<IDisplayEventConnection> createDisplayEventConnection(

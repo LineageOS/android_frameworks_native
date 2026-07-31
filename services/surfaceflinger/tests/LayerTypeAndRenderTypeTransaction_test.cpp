@@ -31,7 +31,6 @@
 #include <SkRuntimeEffect.h>
 #include <SkString.h>
 #include <android/hardware_buffer.h>
-#include <gui/GraphicBuffersRegisterInfo.h>
 #include <gui/ISurfaceComposer.h>
 #include <gui/SurfaceComposerClient.h>
 #include <private/gui/ComposerService.h>

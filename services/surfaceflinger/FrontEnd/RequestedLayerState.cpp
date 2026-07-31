@@ -197,6 +197,12 @@ void RequestedLayerState::merge(const ResolvedComposerState& resolvedComposerSta
          layer_state_t::eRenderCommandBufferFrameIdChanged)) {
         changes |= RequestedLayerState::Changes::Input | RequestedLayerState::Changes::Geometry |
                 RequestedLayerState::Changes::Buffer;
+        uint32_t newBufferWidth, newBufferHeight;
+        getBufferDimensions(newBufferWidth, newBufferHeight);
+        const ui::Size newBufferSize(newBufferWidth, newBufferHeight);
+        if (oldBufferSize != newBufferSize) {
+            changes |= RequestedLayerState::Changes::BufferSize;
+        }
     }
 
     if (clientState.what & layer_state_t::eRenderResourceTokenChanged) {

@@ -18,32 +18,27 @@
 
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 #include <binder/IBinder.h>
-#include <gui/LocklessQueue.h>
 #include <map>
+#include <mutex>
+
+#include <gui/OoprTransaction.h>
 
 namespace android {
-
-namespace gui {
-struct GraphicBuffersRegisterInfo;
-} // namespace gui
 
 class OoprServer : public IBinder::DeathRecipient {
 public:
     OoprServer();
     ~OoprServer() override;
 
-    void queueRegisterGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info);
-
-    void processPendingOperations();
+    void handleOoprTransaction(const sp<IBinder>& token, const gui::OoprTransaction& transaction);
 
     std::shared_ptr<OoprServerCache> getCache(const sp<IBinder>& token);
 
 private:
-    std::shared_ptr<OoprServerCache> createCache(const sp<IBinder>& token);
     void binderDied(const wp<IBinder>& binder) override;
 
-    std::map<wp<IBinder>, std::shared_ptr<OoprServerCache>> mCaches;
-    LocklessQueue<std::function<void()>> mPendingOps;
+    std::mutex mLock;
+    std::map<wp<IBinder>, std::shared_ptr<OoprServerCache>> mCaches GUARDED_BY(mLock);
 };
 
 struct OoprLayer {

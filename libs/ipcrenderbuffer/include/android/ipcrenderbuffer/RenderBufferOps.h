@@ -17,6 +17,7 @@
 #pragma once
 
 #include <gui/OoprQueue.h>
+#include <gui/OoprTransaction.h>
 #include <ui/GraphicBuffer.h>
 
 #pragma clang diagnostic push
@@ -119,11 +120,13 @@ namespace android {
     X(EndRenderTargetOp)\
     X(UploadTypefaceOp)\
     X(CreateNodeOp)\
-    X(SetNodeHeapBitmapOp)\
-    X(SetNodeGraphicBufferOp)\
     X(SetNodeSurfaceOp)\
     X(SetNodeSurfaceFilterOp)\
-    X(DestroyNodeOp)
+    X(DestroyNodeOp)\
+    X(CreateBitmapOp)\
+    X(SetBitmapHeapBitmapOp)\
+    X(SetBitmapGraphicBufferOp)\
+    X(DestroyBitmapOp)
 
 enum OoprOpType {
 #define X(ty) kOoprOpType_##ty,
@@ -147,26 +150,25 @@ struct OoprHolePunch {
     RSpan<uint8_t> pathData;
 };
 
-enum OoprNodeKind : uint32_t {
-    kOoprNodeKind_RenderNode,
-    kOoprNodeKind_HwuiBitmap,
-};
-
 // This handle has the same value on the client and server
 struct OoprNodeHandle {
     uint64_t id = 0;
-    OoprNodeKind kind = kOoprNodeKind_HwuiBitmap;
 
-    bool isValid() { return id != 0; }
+    bool isValid() const { return id != 0; }
 
-    bool operator<(const OoprNodeHandle& other) const {
-        if (id != other.id) return id < other.id;
-        return kind < other.kind;
-    }
-    bool operator==(const OoprNodeHandle& other) const {
-        return id == other.id && kind == other.kind;
-    }
+    bool operator<(const OoprNodeHandle& other) const { return id < other.id; }
+    bool operator==(const OoprNodeHandle& other) const { return id == other.id; }
 };
+
+struct OoprBitmapHandle {
+    uint64_t id = 0;
+
+    bool isValid() const { return id != 0; }
+    bool operator<(const OoprBitmapHandle& other) const { return id < other.id; }
+    bool operator==(const OoprBitmapHandle& other) const { return id == other.id; }
+};
+
+std::string to_string(OoprBitmapHandle handle);
 
 enum OoprNodeImageIndex : uint32_t {
     kOoprNodeImageIndex_Raw,
@@ -176,31 +178,53 @@ enum OoprNodeImageIndex : uint32_t {
 
 // This is used to bind an SkImage on the client
 // to a particular node's image on the server
-struct OoprNodeImage {
+struct OoprNodeImageHandle {
     OoprNodeHandle handle;
     OoprNodeImageIndex index;
 
-    bool operator==(const OoprNodeImage& other) const {
+    bool operator==(const OoprNodeImageHandle& other) const {
         return handle == other.handle && index == other.index;
     }
 };
 
-// Client side representation of a GraphicBuffer
-struct OoprTextureProxy {
-    sp<GraphicBuffer> buffer;
-    uint32_t refCount = 0;
-    bool sent = false;
+// Client side representation of an OoprNode
+
+struct OoprBitmapProxy {
+    uint32_t boundImage = 0;
+    SkBitmap mHeapBitmap;
+    sp<GraphicBuffer> mBuffer;
+
+    enum {
+        eHeapBitmapDirty = 1 << 0,
+        eBufferDirty = 1 << 1,
+        eShouldCreate = 1 << 2,
+        eShouldErase = 1 << 3,
+    };
+
+    uint32_t flags = 0;
 };
 
-// Client side representation of an OoprNode
+enum class OoprImageRefKind : uint32_t {
+    NodeImage,
+    Bitmap,
+};
+
+struct OoprImageRef {
+    OoprImageRefKind kind = OoprImageRefKind::NodeImage;
+    OoprNodeImageHandle nodeImage{};
+    OoprBitmapHandle bitmap{};
+
+    bool operator==(const OoprImageRef& other) const {
+        if (kind != other.kind) return false;
+        if (kind == OoprImageRefKind::NodeImage) return nodeImage == other.nodeImage;
+        return bitmap == other.bitmap;
+    }
+};
+
 struct OoprNodeProxy {
     uint32_t boundImages[kOoprNodeImageIndex_Count] = {};
 
-    // These 3 fields are mutually exclusive for a node
-    SkBitmap mHeapBitmap;
-    uint32_t mLastBitmapGenId = 0;
     sk_sp<SkSurface> mSurface;
-    sp<GraphicBuffer> mBuffer;
 
     // Surface Filter
     SkIRect subset;
@@ -208,12 +232,10 @@ struct OoprNodeProxy {
     SkPaint paint;
 
     enum {
-        eHeapBitmapDirty = 1 << 0,
-        eSurfaceDirty = 1 << 1,
-        eBufferDirty = 1 << 2,
-        eSurfaceFilterDirty = 1 << 3,
-        eShouldCreate = 1 << 4,
-        eShouldErase = 1 << 5,
+        eSurfaceDirty = 1 << 0,
+        eSurfaceFilterDirty = 1 << 1,
+        eShouldCreate = 1 << 2,
+        eShouldErase = 1 << 3,
     };
 
     uint32_t flags;
@@ -221,36 +243,33 @@ struct OoprNodeProxy {
 
 class IPCRecordingCanvas;
 struct OoprClientCache {
-    void setNodeHeapBitmap(OoprNodeHandle handle, const SkBitmap& bitmap);
-    void setNodeGraphicBuffer(OoprNodeHandle handle, const sp<GraphicBuffer>& buffer);
     sk_sp<SkSurface> setNodeSurface(OoprNodeHandle handle, int32_t width, int32_t height);
     void setNodeSurfaceFilter(OoprNodeHandle handle, const SkIRect& subset,
                               const SkIRect& clipBounds, const SkPaint& paint);
     void createNode(OoprNodeHandle handle);
     void destroyNode(OoprNodeHandle handle);
-    void bindSkImage(sk_sp<SkImage> from, OoprNodeImage to);
-    std::vector<sp<GraphicBuffer>> flushToCanvas(IPCRecordingCanvas* canvas);
+    void bindSkImage(sk_sp<SkImage> from, OoprNodeImageHandle to);
+
+    void createBitmap(OoprBitmapHandle bitmap);
+    void destroyBitmap(OoprBitmapHandle bitmap);
+    void setBitmapHeapBitmap(OoprBitmapHandle bitmap, const SkBitmap& skBitmap);
+    void setBitmapGraphicBuffer(OoprBitmapHandle bitmap, const sp<GraphicBuffer>& buffer);
+    void bindSkImage(sk_sp<SkImage> from, OoprBitmapHandle to);
+
+    void flushToCanvasAndBuildTransaction(IPCRecordingCanvas* canvas,
+                                          gui::OoprTransaction& outTransaction);
     void eraseNodeMappings(const OoprNodeProxy& proxy) REQUIRES(mLock);
+    void eraseBitmapMappings(const OoprBitmapProxy& proxy) REQUIRES(mLock);
+    sp<IBinder> getRenderResourceToken() const { return mToken; }
+    void setRenderResourceToken(const sp<IBinder>& token) { mToken = token; }
 
-    void decRef(sp<GraphicBuffer> buffer);
-    void incRef(sp<GraphicBuffer> buffer);
-    bool markSent(uint64_t bufferId);
-
-    // Maps SkImage::uniqueID() to OoprNodeImage
+    sp<IBinder> mToken;
     std::mutex mLock;
 
-    oopr_map<uint64_t, OoprTextureProxy> textures GUARDED_BY(mLock);
-    oopr_map<uint32_t, OoprNodeImage> mappings GUARDED_BY(mLock);
+    oopr_map<uint32_t, OoprImageRef> mappings GUARDED_BY(mLock);
+    oopr_map<OoprBitmapHandle, OoprBitmapProxy> bitmaps GUARDED_BY(mLock);
     oopr_set<uint32_t> typefaces GUARDED_BY(mLock);
     oopr_map<OoprNodeHandle, OoprNodeProxy> nodes GUARDED_BY(mLock);
-};
-
-// Server side representation of a GraphicBuffer
-struct OoprTexture {
-    sp<GraphicBuffer> buffer;
-    uint32_t refCount = 0;
-
-    sk_sp<SkImage> image;
 };
 
 // Server side representation of an OOPR node.
@@ -273,15 +292,19 @@ struct OoprRenderFuncs {
     std::function<void(int)> renderProxyCallback = [](int) {};
 };
 
+struct OoprBitmap {
+    sp<GraphicBuffer> graphicBuffer;
+    SkBitmap heapBitmap;
+    sk_sp<SkImage> image;
+};
+
 struct OoprServerCache {
-    void decRefFromId(uint64_t bufferId);
-    sk_sp<SkImage> incRefFromId(uint64_t bufferId);
-    void registerBuffer(sp<GraphicBuffer> buf);
+    std::mutex mLock;
 
-    oopr_map<uint64_t, OoprTexture> textures;
-
-    oopr_map<OoprNodeHandle, OoprNode> nodes;
-    oopr_map<uint32_t, sk_sp<SkTypeface>> typefaces;
+    oopr_map<OoprNodeHandle, OoprNode> nodes GUARDED_BY(mLock);
+    oopr_map<OoprBitmapHandle, OoprBitmap> bitmaps GUARDED_BY(mLock);
+    oopr_map<OoprBitmapHandle, sp<GraphicBuffer>> mPendingBitmapBindings GUARDED_BY(mLock);
+    oopr_map<uint32_t, sk_sp<SkTypeface>> typefaces GUARDED_BY(mLock);
 
     OoprRenderFuncs funcs;
 };
@@ -360,11 +383,14 @@ public:
     void setNodeSurfaceFilter(OoprNodeHandle handle, const SkIRect& subset,
                               const SkIRect& clipBounds, const SkPaint& paint);
 
-    void setNodeHeapBitmap(OoprNodeHandle handle, const SkBitmap& bitmap);
-    void setNodeGraphicBuffer(OoprNodeHandle handle, uint64_t graphicBufferId);
     void setNodeSurface(OoprNodeHandle handle, int32_t width, int32_t height);
 
     void destroyNode(OoprNodeHandle handle);
+
+    void createBitmap(OoprBitmapHandle bitmap);
+    void setBitmapHeapBitmap(OoprBitmapHandle bitmap, const SkBitmap& skBitmap);
+    void setBitmapGraphicBuffer(OoprBitmapHandle bitmap);
+    void destroyBitmap(OoprBitmapHandle bitmap);
 
     std::shared_ptr<RenderCommandBufferProducer> getRenderCommandBufferProducer() {
         return mRenderCommandBufferProducer;

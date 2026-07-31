@@ -17,9 +17,11 @@
 #define LOG_TAG "OoprServer OOPR"
 
 #include <android/ipcrenderbuffer/OoprServer.h>
+#include <log/log.h>
+#include <cinttypes>
 
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
-#include <gui/GraphicBuffersRegisterInfo.h>
+#include <gui/OoprTransaction.h>
 #include <gui/TraceUtils.h>
 
 namespace android {
@@ -28,70 +30,53 @@ OoprServer::OoprServer() = default;
 
 OoprServer::~OoprServer() = default;
 
-void OoprServer::queueRegisterGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info) {
+void OoprServer::handleOoprTransaction(const sp<IBinder>& applyToken,
+                                       const gui::OoprTransaction& transaction) {
     ATRACE_CALL();
+    sp<IBinder> targetToken =
+            transaction.renderResourceToken ? transaction.renderResourceToken : applyToken;
+    if (!targetToken || transaction.empty()) return;
 
-    if (!info.renderResourceToken) {
-        ALOGE("%s: Graphic Buffer registration requested without a valid token", __func__);
-        return;
-    }
-
-    sp<IBinder> token = info.renderResourceToken;
-
-    if (!token->localBinder()) // <-- This check is just for testing
-    {
-        sp<DeathRecipient> recipient = sp<DeathRecipient>::fromExisting(this);
-        status_t status = token->linkToDeath(recipient);
-        if (status != NO_ERROR) {
-            ALOGE("%s: Remote render client unexpectedly exited, error: %d", __func__, status);
-            // Client is likely already dead, do not queue.
-            return;
-        }
-    }
-
-    mPendingOps.push([this, info]() {
-        std::shared_ptr<OoprServerCache> cache = getCache(info.renderResourceToken);
-
-        for (const auto& buffer : info.buffers) {
-            ATRACE_FORMAT("OOPR_register_buffer %" PRIu64, buffer->getId());
-
-            cache->registerBuffer(buffer);
-        }
-    });
-}
-
-void OoprServer::processPendingOperations() {
-    ATRACE_CALL();
-
-    while (!mPendingOps.isEmpty()) {
-        if (auto f = mPendingOps.pop()) {
-            (*f)();
+    std::shared_ptr<OoprServerCache> cache = getCache(targetToken);
+    if (!cache) return;
+    std::lock_guard<std::mutex> lock(cache->mLock);
+    for (const auto& binding : transaction.bitmapBindings) {
+        if (binding.buffer) {
+            ATRACE_FORMAT("OOPR_register_bitmap_binding %" PRIu64, binding.id);
+            cache->mPendingBitmapBindings[OoprBitmapHandle{binding.id}] = binding.buffer;
+        } else {
+            ALOGE("handleOoprTransaction: binding id=%" PRIu64 " has null buffer!", binding.id);
         }
     }
 }
 
 std::shared_ptr<OoprServerCache> OoprServer::getCache(const sp<IBinder>& token) {
     ATRACE_CALL();
+    if (!token) return nullptr;
+
+    std::lock_guard<std::mutex> lock(mLock);
 
     auto it = mCaches.find(token);
     if (it != mCaches.end()) {
         return it->second;
     }
-    // Create new cache entry if not found, to ensure shared_ptr is stable for LayerSnapshotBuilder.
-    // LayerSnapshotBuilder might query getCache() before the registration command arrives.
-    // By returning a valid shared_ptr, we allow LayerSnapshot to hold a reference that will
-    // be populated later, avoiding the need for LayerSnapshotBuilder to re-query getCache().
-    std::shared_ptr<OoprServerCache>& cache = mCaches[token];
-    cache = std::make_shared<OoprServerCache>();
 
     sp<DeathRecipient> recipient = sp<DeathRecipient>::fromExisting(this);
-    token->linkToDeath(recipient);
+    status_t status = token->linkToDeath(recipient);
+    if (status != OK) {
+        ALOGE("Failed to linkToDeath on cache token: %d. Refusing to create OoprServerCache.",
+              status);
+        return nullptr;
+    }
 
+    auto cache = std::make_shared<OoprServerCache>();
+    mCaches[token] = cache;
     return cache;
 }
 
 void OoprServer::binderDied(const wp<IBinder>& binder) {
-    mPendingOps.push([this, binder]() { mCaches.erase(binder); });
+    std::lock_guard<std::mutex> lock(mLock);
+    mCaches.erase(binder);
 }
 
 void drainOoprLayers(const std::vector<OoprLayer>& layers, OoprRenderFuncs funcs) {
