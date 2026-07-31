@@ -56,14 +56,14 @@ protected:
 TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfo) {
     // Initially layer 1 is not opaque (no buffer, no color)
     EXPECT_FALSE(getSnapshot(1)->contentOpaque.get());
-    EXPECT_FALSE(getSnapshot(1)->inputInfo.opaque);
+    EXPECT_FALSE(getSnapshot(1)->inputInfo.get().opaque);
 
     // Set opaque flag
     setFlags(1, layer_state_t::eLayerOpaque, layer_state_t::eLayerOpaque);
     update();
     // Still not opaque because it has nothing to draw
     EXPECT_FALSE(getSnapshot(1)->contentOpaque.get());
-    EXPECT_FALSE(getSnapshot(1)->inputInfo.opaque);
+    EXPECT_FALSE(getSnapshot(1)->inputInfo.get().opaque);
 
     // Set a buffer
     setBuffer(1,
@@ -74,14 +74,14 @@ TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfo) {
     update();
     // Now it's opaque because of the flag and having something to draw
     EXPECT_TRUE(getSnapshot(1)->contentOpaque.get());
-    EXPECT_TRUE(getSnapshot(1)->inputInfo.opaque);
+    EXPECT_TRUE(getSnapshot(1)->inputInfo.get().opaque);
 
     // Remove opaque flag
     setFlags(1, layer_state_t::eLayerOpaque, 0);
     update();
     // Now it's NOT opaque because RGBA_8888 has alpha
     EXPECT_FALSE(getSnapshot(1)->contentOpaque.get());
-    EXPECT_FALSE(getSnapshot(1)->inputInfo.opaque);
+    EXPECT_FALSE(getSnapshot(1)->inputInfo.get().opaque);
 
     // Set an opaque buffer
     setBuffer(1,
@@ -92,7 +92,7 @@ TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfo) {
     update();
     // Opaque because of the format
     EXPECT_TRUE(getSnapshot(1)->contentOpaque.get());
-    EXPECT_TRUE(getSnapshot(1)->inputInfo.opaque);
+    EXPECT_TRUE(getSnapshot(1)->inputInfo.get().opaque);
 }
 
 TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfoWithRoundedCorners) {
@@ -104,7 +104,7 @@ TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfoWithRoundedCorners) 
                                                                         0 /*usage*/));
     update();
     EXPECT_FALSE(getSnapshot(1)->contentOpaque.get());
-    EXPECT_FALSE(getSnapshot(1)->inputInfo.opaque);
+    EXPECT_FALSE(getSnapshot(1)->inputInfo.get().opaque);
 
     // Set client drawn rounded corners
     setClientDrawnCornerRadius(1, 10.0f, {0, 0, 100, 100});
@@ -116,7 +116,7 @@ TEST_F(ContentOpaqueTest, contentOpaquePropagatedToInputInfoWithRoundedCorners) 
     // snapshot.contentOpaque should still be false because it doesn't consider rounded corners
     EXPECT_FALSE(getSnapshot(1)->contentOpaque.get());
     // But inputInfo.opaque should be true now
-    EXPECT_TRUE(getSnapshot(1)->inputInfo.opaque);
+    EXPECT_TRUE(getSnapshot(1)->inputInfo.get().opaque);
 }
 
 TEST_F(ContentOpaqueTest, opaqueOnlyWhenAlphaIsOne) {
@@ -129,7 +129,7 @@ TEST_F(ContentOpaqueTest, opaqueOnlyWhenAlphaIsOne) {
     update();
     // Initially alpha is 1.0, so both are true
     EXPECT_TRUE(getSnapshot(1)->contentOpaque.get());
-    EXPECT_TRUE(getSnapshot(1)->inputInfo.opaque);
+    EXPECT_TRUE(getSnapshot(1)->inputInfo.get().opaque);
 
     // Set alpha to 0.5
     setAlpha(1, 0.5f);
@@ -137,7 +137,7 @@ TEST_F(ContentOpaqueTest, opaqueOnlyWhenAlphaIsOne) {
     // contentOpaque is still true (buffer is still opaque)
     EXPECT_TRUE(getSnapshot(1)->contentOpaque.get());
     // But inputInfo.opaque should be false because alpha is not 1.0
-    EXPECT_FALSE(getSnapshot(1)->inputInfo.opaque);
+    EXPECT_FALSE(getSnapshot(1)->inputInfo.get().opaque);
 }
 
 } // namespace android::surfaceflinger::frontend

@@ -804,10 +804,6 @@ public:
         return NO_ERROR;
     }
 
-    status_t registerGraphicBuffers(const gui::GraphicBuffersRegisterInfo&) override {
-        return NO_ERROR;
-    }
-
 protected:
     IBinder* onAsBinder() override { return nullptr; }
 

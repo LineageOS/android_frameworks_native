@@ -19,7 +19,6 @@ package android.gui;
 import android.gui.CaptureArgs;
 import android.gui.Color;
 import android.gui.CompositionPreference;
-import android.gui.GraphicBuffersRegisterInfo;
 import android.gui.ContentSamplingAttributes;
 import android.gui.DisplayBrightness;
 import android.gui.DisplayCaptureArgs;

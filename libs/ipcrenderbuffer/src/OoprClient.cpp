@@ -19,7 +19,6 @@
 #include <android/ipcrenderbuffer/OoprClient.h>
 
 #include <com_android_graphics_libgui_flags.h>
-#include <gui/GraphicBuffersRegisterInfo.h>
 #include <gui/ISurfaceComposer.h>
 #include <gui/TraceUtils.h>
 #include <inttypes.h>
@@ -33,7 +32,9 @@ OoprClient* OoprClient::getInstance() {
     return &sInstance;
 }
 
-OoprClient::OoprClient() : mToken(sp<BBinder>::make()) {}
+OoprClient::OoprClient() : mToken(sp<BBinder>::make()) {
+    setRenderResourceToken(mToken);
+}
 
 OoprClient::~OoprClient() = default;
 
@@ -53,18 +54,5 @@ sp<BBinder> OoprClient::getDefaultRenderResourceToken() {
 
 bool OoprClient::isEnabled() {
     return mEnableOOPR;
-}
-
-void OoprClient::updateNodes(IPCRecordingCanvas* canvas) {
-    ATRACE_CALL();
-
-    std::vector<sp<GraphicBuffer>> buffers = flushToCanvas(canvas);
-
-    if (!buffers.empty()) {
-        gui::GraphicBuffersRegisterInfo registerInfo;
-        registerInfo.renderResourceToken = mToken;
-        registerInfo.buffers = std::move(buffers);
-        ComposerService::getComposerService()->registerGraphicBuffers(registerInfo);
-    }
 }
 } // namespace android

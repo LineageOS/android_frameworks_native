@@ -89,9 +89,10 @@ public:
             t.setRenderCommandBuffer(layer, canvas->getRenderCommandBufferProducer());
 
             RenderLayerState state;
+            state.resourceToken = sp<BBinder>::make();
+            cache->setRenderResourceToken(state.resourceToken);
             state.cache = std::move(cache);
             state.canvas = canvas;
-            state.resourceToken = sp<BBinder>::make();
             mRenderLayers[layer.get()] = std::move(state);
             t.setRenderResourceToken(layer, mRenderLayers[layer.get()].resourceToken);
         }
@@ -116,6 +117,7 @@ public:
                                                    canvas->getRenderCommandBufferProducer()
                                                            ->getProducerFrameId())
                     .setRenderResourceToken(layer, it->second.resourceToken)
+                    .setApplyToken(SurfaceComposerClient::Transaction::getDefaultApplyToken())
                     .setCrop(layer, Rect(bufferWidth, bufferHeight))
                     .apply(true);
         } else {
@@ -170,6 +172,7 @@ public:
                                                    canvas->getRenderCommandBufferProducer()
                                                            ->getProducerFrameId())
                     .setRenderResourceToken(layer, it->second.resourceToken)
+                    .setApplyToken(SurfaceComposerClient::Transaction::getDefaultApplyToken())
                     .setCrop(layer, Rect(bufferWidth, bufferHeight))
                     .apply(true);
         } else {
@@ -208,15 +211,10 @@ public:
         if (cacheIt != mRenderLayers.end()) {
             auto& clientCache = cacheIt->second.cache;
 
-            gui::GraphicBuffersRegisterInfo registerInfo;
-            registerInfo.renderResourceToken = cacheIt->second.resourceToken;
-            registerInfo.buffers.push_back(buffer);
-            ComposerService::getComposerService()->registerGraphicBuffers(registerInfo);
-
-            OoprNodeHandle handle{mNextNodeId++, kOoprNodeKind_HwuiBitmap};
-            clientCache->createNode(handle);
-            clientCache->setNodeGraphicBuffer(handle, buffer);
-            clientCache->bindSkImage(image, {handle, kOoprNodeImageIndex_Raw});
+            OoprBitmapHandle bmp{.id = mNextNodeId++};
+            clientCache->createBitmap(bmp);
+            clientCache->setBitmapGraphicBuffer(bmp, buffer);
+            clientCache->bindSkImage(image, bmp);
         }
 
         return image;
@@ -224,7 +222,7 @@ public:
 
     OoprNodeHandle registerIpcSurface(const sp<SurfaceControl>& layer, int32_t width,
                                       int32_t height, sk_sp<SkImage>& outImage) {
-        OoprNodeHandle handle{mNextNodeId++, kOoprNodeKind_RenderNode};
+        OoprNodeHandle handle{.id = mNextNodeId++};
 
         auto cacheIt = mRenderLayers.find(layer.get());
         if (cacheIt != mRenderLayers.end()) {
@@ -245,7 +243,9 @@ public:
         auto it = mRenderLayers.find(layer.get());
         if (it == mRenderLayers.end()) return nullptr;
         it->second.canvas->startRecording(bufferWidth, bufferHeight);
-        it->second.cache->flushToCanvas(it->second.canvas.get());
+        it->second.pendingOoprTransaction = gui::OoprTransaction();
+        it->second.cache->flushToCanvasAndBuildTransaction(it->second.canvas.get(),
+                                                           it->second.pendingOoprTransaction);
         return it->second.canvas.get();
     }
 
@@ -255,6 +255,9 @@ public:
         if (it == mRenderLayers.end()) return;
         auto canvas = it->second.canvas;
 
+        it->second.cache->flushToCanvasAndBuildTransaction(canvas.get(),
+                                                           it->second.pendingOoprTransaction);
+
         canvas->endRecording();
 
         auto t = SurfaceComposerClient::Transaction()
@@ -262,7 +265,11 @@ public:
                                                         canvas->getRenderCommandBufferProducer()
                                                                 ->getProducerFrameId())
                          .setCrop(layer, Rect(bufferWidth, bufferHeight));
+        if (!it->second.pendingOoprTransaction.empty()) {
+            t.addOoprTransaction(it->second.pendingOoprTransaction);
+        }
         t.setRenderResourceToken(layer, it->second.resourceToken);
+        t.setApplyToken(SurfaceComposerClient::Transaction::getDefaultApplyToken());
         t.apply(true);
     }
 
@@ -304,6 +311,7 @@ private:
         std::unique_ptr<OoprClientCache> cache;
         std::shared_ptr<IPCRecordingCanvas> canvas;
         sp<IBinder> resourceToken;
+        gui::OoprTransaction pendingOoprTransaction;
     };
 
     uint32_t mLayerType;
@@ -733,7 +741,7 @@ TEST_F_WITH_FLAGS(LayerRenderComparisonTest, RegisterGraphicBuffer,
 
                 SurfaceComposerClient::Transaction().show(layer).apply(true);
             },
-            nullptr, true);
+            nullptr, true, 5.0);
 }
 
 TEST_F_WITH_FLAGS(LayerRenderComparisonTest, RegisterGraphicBufferRenderTarget,

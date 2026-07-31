@@ -18,8 +18,8 @@
 #pragma clang diagnostic ignored "-Wunused-parameter"
 
 #include <android/ipcrenderbuffer/OoprServer.h>
-#include <gui/GraphicBuffersRegisterInfo.h>
 #include <gui/OoprQueue.h>
+#include <gui/OoprTransaction.h>
 
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 
@@ -179,6 +179,8 @@ public:
         uint64_t frameId = producer->getProducerFrameId() + 1;
 
         mIPCRecordingCanvas.startRecording(512, 512);
+        gui::OoprTransaction oprTransaction;
+        mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, oprTransaction);
         doDraw(&mIPCRecordingCanvas);
         mIPCRecordingCanvas.endRecording();
         renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
@@ -452,12 +454,12 @@ TEST_F(IPCRecordingCanvasTest, DrawVertices) {
 }
 #endif
 
-TEST_F(IPCRecordingCanvasTest, RenderTarget) {
+TEST_F(IPCRecordingCanvasTest, RenderTarget) NO_THREAD_SAFETY_ANALYSIS {
     const uint32_t width = 100;
     const uint32_t height = 100;
 
     // Register in Server Cache
-    OoprNodeHandle nodeHandle{.id = 123, .kind = kOoprNodeKind_RenderNode};
+    OoprNodeHandle nodeHandle{.id = 123};
 
     // Register in Client Cache
     mClientCache.createNode(nodeHandle);
@@ -515,7 +517,7 @@ TEST_F(IPCRecordingCanvasTest, SkSLShader) {
     ASSERT_TRUE(compareRendering(drawSkSL, "SkSLShader"));
 }
 
-TEST_F(IPCRecordingCanvasTest, ImageShader) {
+TEST_F(IPCRecordingCanvasTest, ImageShader) NO_THREAD_SAFETY_ANALYSIS {
     const uint32_t width = 100;
     const uint32_t height = 100;
     sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
@@ -581,14 +583,14 @@ TEST_F(IPCRecordingCanvasTest, ImageFilter) {
     ASSERT_TRUE(compareRendering(drawImageFilter, "ImageFilter"));
 }
 
-TEST_F(IPCRecordingCanvasTest, CreateAndRenderToSurface) {
+TEST_F(IPCRecordingCanvasTest, CreateAndRenderToSurface) NO_THREAD_SAFETY_ANALYSIS {
     const uint32_t width = 100;
     const uint32_t height = 100;
 
     // On client, we create a surface of the same size to satisfy
     // IPCRecordingCanvas::beginRenderTarget
     sk_sp<SkSurface> clientSurface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
-    OoprNodeHandle nodeHandle{.id = 123, .kind = kOoprNodeKind_RenderNode};
+    OoprNodeHandle nodeHandle{.id = 123};
 
     // Record
     mIPCRecordingCanvas.startRecording(0, 0);
@@ -618,7 +620,7 @@ TEST_F(IPCRecordingCanvasTest, CreateAndRenderToSurface) {
             compareSurfaces(expectedSurface.surface, serverSurface, "CreateAndRenderToSurface"));
 }
 
-TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
+TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) NO_THREAD_SAFETY_ANALYSIS {
     auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
     auto region = producer->getRenderRegion();
 
@@ -627,7 +629,7 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
     // 2. Create an offscreen buffer and surface
     SkImageInfo offscreenInfo = SkImageInfo::MakeN32Premul(100, 100);
     sk_sp<SkSurface> offscreenSurface = SkSurfaces::Raster(offscreenInfo);
-    OoprNodeHandle nodeHandle{.id = 456, .kind = kOoprNodeKind_RenderNode};
+    OoprNodeHandle nodeHandle{.id = 456};
 
     // Register in Client Cache (so canvas can serialize it later if needed)
     mClientCache.createNode(nodeHandle);
@@ -693,7 +695,7 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) {
                "skipped.";
 }
 
-TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) {
+TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) NO_THREAD_SAFETY_ANALYSIS {
     auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
 
     // 1. Create a bitmap to be uploaded
@@ -701,15 +703,15 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) {
     uploadedBitmap.allocN32Pixels(100, 100);
     uploadedBitmap.eraseColor(SK_ColorRED);
     sk_sp<SkImage> uploadedImage = uploadedBitmap.asImage();
-    uint32_t uploadImageId = uploadedImage->uniqueID();
-    OoprNodeHandle uploadHandle{.id = 789, .kind = kOoprNodeKind_RenderNode};
-    mClientCache.createNode(uploadHandle);
-    mClientCache.bindSkImage(uploadedImage, {uploadHandle, kOoprNodeImageIndex_Raw});
+    OoprBitmapHandle uploadHandle{.id = 789};
+    mClientCache.createBitmap(uploadHandle);
+    mClientCache.setBitmapHeapBitmap(uploadHandle, uploadedBitmap);
+    mClientCache.bindSkImage(uploadedImage, uploadHandle);
 
     // 2. Create an offscreen buffer and surface
     SkImageInfo offscreenInfo = SkImageInfo::MakeN32Premul(100, 100);
     sk_sp<SkSurface> offscreenSurface = SkSurfaces::Raster(offscreenInfo);
-    OoprNodeHandle offscreenHandle{.id = 101, .kind = kOoprNodeKind_RenderNode};
+    OoprNodeHandle offscreenHandle{.id = 101};
 
     // Register in Client Cache (so canvas can serialize it)
     mClientCache.createNode(offscreenHandle);
@@ -718,8 +720,8 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) {
 
     // Record frame
     mIPCRecordingCanvas.startRecording(512, 512);
-    mIPCRecordingCanvas.createNode(uploadHandle);
-    mIPCRecordingCanvas.setNodeHeapBitmap(uploadHandle, uploadedBitmap);
+    gui::OoprTransaction oprTransaction;
+    mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, oprTransaction);
 
     // Record to offscreen buffer
     mIPCRecordingCanvas.createNode(offscreenHandle);
@@ -779,11 +781,11 @@ TEST_F(IPCRecordingCanvasTest, SaveBehind) {
     ASSERT_TRUE(compareRendering(saveBehind, "SaveBehind"));
 }
 
-TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) {
+TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) NO_THREAD_SAFETY_ANALYSIS {
     const uint32_t width = 100;
     const uint32_t height = 100;
 
-    OoprNodeHandle nodeHandle{.id = 456, .kind = kOoprNodeKind_RenderNode};
+    OoprNodeHandle nodeHandle{.id = 456};
 
     mClientCache.createNode(nodeHandle);
 
@@ -816,98 +818,73 @@ TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) {
     ASSERT_NE(mServerCache.nodes[nodeHandle].images[kOoprNodeImageIndex_Filter].get(), nullptr);
 }
 
-TEST_F(IPCRecordingCanvasTest, SharedGraphicBuffer) NO_THREAD_SAFETY_ANALYSIS {
-    // Create a shared GraphicBuffer
+TEST_F(IPCRecordingCanvasTest, TwoBitmapsSameGraphicBuffer) NO_THREAD_SAFETY_ANALYSIS {
     sp<GraphicBuffer> sharedBuffer =
             sp<GraphicBuffer>::make(100u, 100u, PIXEL_FORMAT_RGBA_8888, 1u,
                                     (uint64_t)(GraphicBuffer::USAGE_HW_TEXTURE |
                                                GraphicBuffer::USAGE_SW_READ_OFTEN |
                                                GraphicBuffer::USAGE_SW_WRITE_OFTEN),
-                                    std::string("SharedGraphicBufferTest"));
+                                    std::string("TwoBitmapsSameBufferTest"));
     ASSERT_NE(sharedBuffer, nullptr);
-    uint64_t bufferId = sharedBuffer->getId();
 
-    // Assign the same buffer to two different nodes in the client cache
-    OoprNodeHandle handle1{.id = 1, .kind = kOoprNodeKind_HwuiBitmap};
-    OoprNodeHandle handle2{.id = 2, .kind = kOoprNodeKind_HwuiBitmap};
+    OoprBitmapHandle bmp1{.id = 1};
+    OoprBitmapHandle bmp2{.id = 2};
 
-    mClientCache.createNode(handle1);
-    mClientCache.createNode(handle2);
+    mClientCache.createBitmap(bmp1);
+    mClientCache.setBitmapGraphicBuffer(bmp1, sharedBuffer);
 
-    mClientCache.setNodeGraphicBuffer(handle1, sharedBuffer);
-    mClientCache.setNodeGraphicBuffer(handle2, sharedBuffer);
+    mClientCache.createBitmap(bmp2);
+    mClientCache.setBitmapGraphicBuffer(bmp2, sharedBuffer);
 
-    // Verify client-side refcount
-    ASSERT_EQ(mClientCache.textures[bufferId].refCount, 2u);
-    ASSERT_FALSE(mClientCache.textures[bufferId].sent);
-
-    // Flush to canvas
     mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    std::vector<sp<GraphicBuffer>> buffersToRegister =
-            mClientCache.flushToCanvas(&mIPCRecordingCanvas);
+    gui::OoprTransaction oprTransaction;
+    mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, oprTransaction);
     mIPCRecordingCanvas.endRecording();
 
-    // Verify only one buffer is in the registration list
-    ASSERT_EQ(buffersToRegister.size(), 1u);
-    ASSERT_EQ(buffersToRegister[0]->getId(), bufferId);
-    ASSERT_TRUE(mClientCache.textures[bufferId].sent);
+    // Verify both bitmap bindings are sent in the transaction
+    ASSERT_EQ(oprTransaction.bitmapBindings.size(), 2u);
+    ASSERT_EQ(oprTransaction.bitmapBindings[0].id, bmp1.id);
+    ASSERT_EQ(oprTransaction.bitmapBindings[0].buffer, sharedBuffer);
+    ASSERT_EQ(oprTransaction.bitmapBindings[1].id, bmp2.id);
+    ASSERT_EQ(oprTransaction.bitmapBindings[1].buffer, sharedBuffer);
 
-    // Register buffer with OoprServer
+    // Register transaction with OoprServer
+    struct TestCacheBinder : public BBinder {
+        status_t linkToDeath(const sp<DeathRecipient>&, void*, uint32_t) override {
+            return OK;
+        }
+    };
     sp<OoprServer> ooprServer = sp<OoprServer>::make();
-    gui::GraphicBuffersRegisterInfo info;
-    info.buffers = buffersToRegister;
-    info.renderResourceToken = new BBinder();
-    ooprServer->queueRegisterGraphicBuffers(info);
-    ooprServer->processPendingOperations();
-
-    std::shared_ptr<OoprServerCache> serverCache = ooprServer->getCache(info.renderResourceToken);
+    sp<IBinder> token = sp<TestCacheBinder>::make();
+    std::shared_ptr<OoprServerCache> serverCache = ooprServer->getCache(token);
+    ooprServer->handleOoprTransaction(token, oprTransaction);
 
     // Replay on server
-    uint64_t targetFrameId =
-            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId();
-    drainRenderCommandBuffer(serverCache.get(), &mRenderCommandBufferConsumer, targetFrameId + 1);
-
-    // Verify server-side state
-    // Both nodes should have the same buffer
-    auto it1 = serverCache->nodes.find(handle1);
-    auto it2 = serverCache->nodes.find(handle2);
-    ASSERT_NE(it1, serverCache->nodes.end()) << "handle1 not found in server cache";
-    ASSERT_NE(it2, serverCache->nodes.end()) << "handle2 not found in server cache";
-    ASSERT_EQ(it1->second.graphicBufferId, bufferId);
-    ASSERT_EQ(it2->second.graphicBufferId, bufferId);
-
-    // Server-side refcount should be 2 (one for each node)
-    ASSERT_NE(serverCache->textures.find(bufferId), serverCache->textures.end());
-    ASSERT_EQ(serverCache->textures[bufferId].refCount, 2u);
-
-    // Destroy one node and verify refcount
-    mClientCache.destroyNode(handle1);
-    mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    mClientCache.flushToCanvas(&mIPCRecordingCanvas);
-    mIPCRecordingCanvas.endRecording();
-
     drainRenderCommandBuffer(serverCache.get(), &mRenderCommandBufferConsumer,
-                             mIPCRecordingCanvas.getRenderCommandBufferProducer()
-                                             ->getProducerFrameId() +
-                                     1);
+                             std::numeric_limits<uint64_t>::max());
 
-    ASSERT_EQ(serverCache->nodes.count(handle1), 0u);
-    ASSERT_NE(serverCache->textures.find(bufferId), serverCache->textures.end());
-    ASSERT_EQ(serverCache->textures[bufferId].refCount, 1u);
+    // Verify both bitmaps on server exist and hold the shared graphic buffer
+    auto bitIt1 = serverCache->bitmaps.find(bmp1);
+    ASSERT_NE(bitIt1, serverCache->bitmaps.end());
+    ASSERT_NE(bitIt1->second.graphicBuffer.get(), nullptr);
+    ASSERT_EQ(bitIt1->second.graphicBuffer->getId(), sharedBuffer->getId());
 
-    // Destroy the second node and verify buffer is removed from cache
-    mClientCache.destroyNode(handle2);
-    mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    mClientCache.flushToCanvas(&mIPCRecordingCanvas);
-    mIPCRecordingCanvas.endRecording();
+    auto bitIt2 = serverCache->bitmaps.find(bmp2);
+    ASSERT_NE(bitIt2, serverCache->bitmaps.end());
+    ASSERT_NE(bitIt2->second.graphicBuffer.get(), nullptr);
+    ASSERT_EQ(bitIt2->second.graphicBuffer->getId(), sharedBuffer->getId());
+}
 
-    drainRenderCommandBuffer(serverCache.get(), &mRenderCommandBufferConsumer,
-                             mIPCRecordingCanvas.getRenderCommandBufferProducer()
-                                             ->getProducerFrameId() +
-                                     1);
-
-    ASSERT_EQ(serverCache->nodes.count(handle2), 0u);
-    ASSERT_EQ(serverCache->textures.count(bufferId), 0u);
+TEST_F(IPCRecordingCanvasTest, GetCacheRejectsDeadBinder) {
+    struct DeadBinder : public BBinder {
+        status_t linkToDeath(const sp<DeathRecipient>&, void*, uint32_t) override {
+            return DEAD_OBJECT;
+        }
+    };
+    sp<OoprServer> ooprServer = sp<OoprServer>::make();
+    sp<IBinder> deadToken = sp<DeadBinder>::make();
+    std::shared_ptr<OoprServerCache> serverCache = ooprServer->getCache(deadToken);
+    EXPECT_EQ(serverCache, nullptr);
 }
 
 static void expectBitmapsMatch(const SkBitmap& expected, const SkBitmap& actual) {
@@ -1080,7 +1057,7 @@ TEST_F(IPCRecordingCanvasTest, HolePunchOffscreenLayer) {
         // Create an offscreen layer (simulated by RenderNode layer logic)
         // IPCRecordingCanvas redirects commands to mLayerOps when inside beginRenderTarget
         auto ipcCanvas = static_cast<IPCRecordingCanvas*>(canvas);
-        OoprNodeHandle handle = {1, kOoprNodeKind_RenderNode};
+        OoprNodeHandle handle = {1};
         ipcCanvas->createNode(handle);
         ipcCanvas->setNodeSurface(handle, 100, 100);
 

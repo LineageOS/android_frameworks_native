@@ -15,6 +15,7 @@
  */
 
 #define LOG_TAG "TransactionState"
+#include <com_android_graphics_libgui_flags.h>
 #include <gui/LayerState.h>
 #include <gui/SurfaceComposerClient.h>
 #include <gui/TransactionState.h>
@@ -88,6 +89,9 @@ status_t TransactionState::writeToParcel(Parcel* parcel) const {
     }
 
     SAFE_PARCEL(parcel->writeParcelableVector, mBarriers);
+    if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
+        SAFE_PARCEL(mOoprTransaction.writeToParcel, parcel);
+    }
     SAFE_PARCEL(parcel->writeInt32, mOriginPidForFrameTimeline.val());
 
     return NO_ERROR;
@@ -148,6 +152,9 @@ status_t TransactionState::readFromParcel(const Parcel* parcel) {
 
     mBarriers.clear();
     SAFE_PARCEL(parcel->readParcelableVector, &mBarriers);
+    if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
+        SAFE_PARCEL(mOoprTransaction.readFromParcel, parcel);
+    }
     int32_t originPid;
     SAFE_PARCEL(parcel->readInt32, &originPid);
     mOriginPidForFrameTimeline = gui::Pid(originPid);
@@ -220,6 +227,12 @@ void TransactionState::merge(TransactionState&& other,
 
     mBarriers.insert(mBarriers.end(), std::make_move_iterator(other.mBarriers.begin()),
                      std::make_move_iterator(other.mBarriers.end()));
+    if (other.mOoprTransaction.renderResourceToken != nullptr) {
+        mOoprTransaction.renderResourceToken = other.mOoprTransaction.renderResourceToken;
+    }
+    for (auto& binding : other.mOoprTransaction.bitmapBindings) {
+        mOoprTransaction.bitmapBindings.push_back(std::move(binding));
+    }
     if (mBarriers.size() > MAX_BARRIERS_LENGTH) {
         int numToRemove = mBarriers.size() - MAX_BARRIERS_LENGTH;
         std::string droppedBarriers =

@@ -19,13 +19,13 @@
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
 
 namespace android {
+
 class OoprClient : public OoprClientCache {
 public:
     static OoprClient* getInstance();
     bool isEnabled();
     sp<BBinder> getDefaultRenderResourceToken();
     void enableOutOfProcessRendering();
-    void updateNodes(IPCRecordingCanvas* canvas);
 
 private:
     bool mEnableOOPR = false;

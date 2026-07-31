@@ -115,7 +115,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     bool hasReadyFrame; // used in post composition to check if there is another frame ready
     bool autoRefresh;
     ui::Transform localTransformInverse;
-    gui::WindowInfo inputInfo;
+    TrackedWindowInfo<TrackedField::kInputWindowInfo> inputInfo;
     ui::Transform localTransform;
     // set to true if this snapshot will ignore local transforms. Used when the snapshot
     // is a mirror root

@@ -18,6 +18,7 @@
 
 #include <concepts>
 #include <cstddef>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -417,6 +418,140 @@ public:
 
 private:
     half4 mColor{};
+};
+
+/**
+ * TrackedWindowInfo wraps gui::WindowInfo and tracks modifications to its properties.
+ * It detects layout params, frames, scales, transforms, configurations, or touchable
+ * regions differences and marks the associated TrackedField Bit dirty.
+ */
+template <TrackedField Bit>
+class TrackedWindowInfo {
+public:
+    TrackedWindowInfo() = default;
+    explicit TrackedWindowInfo(gui::WindowInfo info) : mInfo(std::move(info)) {}
+    TrackedWindowInfo(const TrackedWindowInfo&) = default;
+    TrackedWindowInfo(TrackedWindowInfo&&) = default;
+    ~TrackedWindowInfo() = default;
+
+    TrackedWindowInfo& operator=(const TrackedWindowInfo& other) {
+        if (this != &other) {
+            *this = other.mInfo;
+        }
+        return *this;
+    }
+
+    TrackedWindowInfo& operator=(TrackedWindowInfo&& other) {
+        if (this != &other) {
+            *this = std::move(other.mInfo);
+        }
+        return *this;
+    }
+
+    TrackedWindowInfo& operator=(const gui::WindowInfo& other) {
+        mInfo = other;
+        if (diff(other)) {
+            mark(Bit);
+        }
+        return *this;
+    }
+
+    TrackedWindowInfo& operator=(gui::WindowInfo&& other) {
+        mInfo = std::move(other);
+        if (diff(other)) {
+            mark(Bit);
+        }
+        return *this;
+    }
+
+    void setId(int32_t id) { mInfo.id = id; }
+    void setName(const std::string& name) { mInfo.name = name; }
+    void setOwnerUid(gui::Uid uid) { mInfo.ownerUid = uid; }
+    void setOwnerPid(gui::Pid pid) { mInfo.ownerPid = pid; }
+    void setOpaque(bool opaque) { mInfo.opaque = opaque; }
+    void setTouchOcclusionMode(gui::TouchOcclusionMode mode) { mInfo.touchOcclusionMode = mode; }
+    void setAlpha(float alpha) { mInfo.alpha = alpha; }
+    void setDisplayId(ui::LogicalDisplayId displayId) { mInfo.displayId = displayId; }
+    void setCanOccludePresentation(bool canOcclude) { mInfo.canOccludePresentation = canOcclude; }
+    void setContentSize(ui::Size size) { mInfo.contentSize = size; }
+    void setCloneLayerStackTransform(const std::optional<ui::Transform>& transform) {
+        mInfo.cloneLayerStackTransform = transform;
+    }
+    void setFocusGroup(int32_t focusGroup) { mInfo.focusGroup = focusGroup; }
+    void setFrame(const Rect& v) { updateField(mInfo.frame, v); }
+    void setTransform(const ui::Transform& v) { updateField(mInfo.transform, v); }
+    void setTouchableRegion(const Region& v) {
+        if (!mInfo.touchableRegion.hasSameRects(v)) {
+            mInfo.touchableRegion = v;
+            mark(Bit);
+        }
+    }
+    void setInputConfig(ftl::Flags<gui::WindowInfo::InputConfig> config, bool value) {
+        const ftl::Flags<gui::WindowInfo::InputConfig> prev = mInfo.inputConfig;
+        mInfo.setInputConfig(config, value);
+        if (mInfo.inputConfig != prev) {
+            mark(Bit);
+        }
+    }
+
+    class InputConfigProxy {
+    public:
+        explicit InputConfigProxy(TrackedWindowInfo& other) : mOwner(other) {}
+        InputConfigProxy& operator|=(ftl::Flags<gui::WindowInfo::InputConfig> f) {
+            mOwner.setInputConfig(f, true);
+            return *this;
+        }
+        void clear(ftl::Flags<gui::WindowInfo::InputConfig> f) { mOwner.setInputConfig(f, false); }
+
+    private:
+        TrackedWindowInfo& mOwner;
+    };
+    InputConfigProxy getInputConfigProxy() { return InputConfigProxy{*this}; }
+
+    const gui::WindowInfo& get() const { return mInfo; }
+    bool operator==(const gui::WindowInfo& other) const { return mInfo == other; }
+
+private:
+    bool diff(const gui::WindowInfo& rhs) const {
+        if (mInfo.layoutParamsFlags != rhs.layoutParamsFlags) {
+            return true;
+        }
+        if (mInfo.layoutParamsType != rhs.layoutParamsType) {
+            return true;
+        }
+        if (mInfo.frame != rhs.frame) {
+            return true;
+        }
+        if (mInfo.surfaceInset != rhs.surfaceInset) {
+            return true;
+        }
+        if (mInfo.globalScaleFactor != rhs.globalScaleFactor) {
+            return true;
+        }
+        if (mInfo.replaceTouchableRegionWithCrop != rhs.replaceTouchableRegionWithCrop) {
+            return true;
+        }
+        if (mInfo.transform != rhs.transform) {
+            return true;
+        }
+        if (mInfo.inputConfig != rhs.inputConfig) {
+            return true;
+        }
+        if (!mInfo.touchableRegion.hasSameRects(rhs.touchableRegion)) {
+            return true;
+        }
+        return false;
+    }
+
+    template <typename T>
+    void updateField(T& target, const T& v) {
+        if (target != v) {
+            target = v;
+            mark(Bit);
+        }
+    }
+
+    gui::WindowInfo mInfo{};
 };
 
 } // namespace android

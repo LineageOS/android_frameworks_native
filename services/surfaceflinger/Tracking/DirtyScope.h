@@ -61,6 +61,7 @@ enum class TrackedField : size_t {
     kTransform,
     kColor,
     kDamageRegion,
+    kInputWindowInfo,
 };
 
 /**

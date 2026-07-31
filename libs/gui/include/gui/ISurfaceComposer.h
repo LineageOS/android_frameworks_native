@@ -32,7 +32,6 @@
 #include <android/gui/LayerCaptureArgs.h>
 #include <binder/IBinder.h>
 #include <binder/IInterface.h>
-#include <gui/GraphicBuffersRegisterInfo.h>
 #include <gui/ITransactionCompletedListener.h>
 #include <gui/SpHash.h>
 #include <math/vec4.h>
@@ -108,14 +107,6 @@ public:
     /* open/close transactions. requires ACCESS_SURFACE_FLINGER permission */
     virtual status_t setTransactionState(TransactionState&& state,
                                          const sp<IBinder>& applyToken) = 0;
-
-    /**
-     * Registers a list of graphic buffers with SurfaceFlinger.
-     * This is used to notify SurfaceFlinger about buffers that will be used
-     * in the future, so that it can prepare them for use by out-of-process
-     * rendering.
-     */
-    virtual status_t registerGraphicBuffers(const gui::GraphicBuffersRegisterInfo& info) = 0;
 
     /**
      * Unregisters a list of graphic buffers from SurfaceFlinger.
