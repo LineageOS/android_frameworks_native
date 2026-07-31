@@ -26,6 +26,10 @@
 #include <optional>
 
 constexpr uint32_t UNASSIGNED_LAYER_ID = std::numeric_limits<uint32_t>::max();
+// Reserved layer ID used exclusively for ProtoVM / Perfetto tracing to represent the
+// artificial parent root of offscreen/unreachable layers. Expected value is 2147483645
+// (INT32_MAX - 2) for compatibility with Winscope.
+constexpr uint32_t OFFSCREEN_ROOT_LAYER_ID = std::numeric_limits<int32_t>::max() - 2;
 constexpr uint32_t INTERNAL_LAYER_PREFIX = 1u << 31;
 
 namespace android {

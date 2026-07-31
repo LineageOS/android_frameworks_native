@@ -109,10 +109,10 @@ void LayerTracing::onStart(Mode mode, uint32_t flags) {
             }
 
             ALOGD("Started ProtoVM tracing (waiting for initial snapshot)");
-            mIsProtoVmTracingActive.store(true);
-            mProtoVmTracingFlags.store(flags);
-            auto onLayersPatch = [this](com::android::internal::LayersPatchProto&& patch) {
+            auto onLayersPatch = [this, flags](com::android::internal::LayersPatchProto&& patch) {
                 writePatchToPerfetto(std::move(patch));
+                mIsProtoVmTracingActive.store(true);
+                mProtoVmTracingFlags.store(flags);
             };
             mTakeInitialLayersPatchProto(flags, onLayersPatch);
             ALOGD("Started ProtoVM tracing (traced initial snapshot)");

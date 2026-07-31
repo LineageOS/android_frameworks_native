@@ -3043,6 +3043,11 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
                  .shaderRegistry = mShaderRegistry.get(),
                  .isProtoVmTracingActive = mLayerTracing.isProtoVmTracingActive()};
 
+    if (mLayerTracing.isProtoVmTracingActive() &&
+        mLayerTracing.isActiveTracingFlagSet(LayerTracing::Flag::TRACE_EXTRA)) {
+        args.offscreenRoot = mLayerHierarchyBuilder.getOffscreenHierarchy();
+    }
+
     if (FlagManager::getInstance().frontend_caching_v0()) {
         {
             SFTRACE_NAME("MergeableHierarchyManager::update");
@@ -10204,6 +10209,11 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
                             .ooprServer = mOoprServer.get(),
                             .shaderRegistry = mShaderRegistry.get(),
                             .isProtoVmTracingActive = mLayerTracing.isProtoVmTracingActive()};
+
+        if (mLayerTracing.isProtoVmTracingActive() &&
+            mLayerTracing.isActiveTracingFlagSet(LayerTracing::Flag::TRACE_EXTRA)) {
+            defaultArgs.offscreenRoot = mLayerHierarchyBuilder.getOffscreenHierarchy();
+        }
 
         frontend::LayerSnapshotBuilder::Args builderArgs = defaultArgs;
         builderArgs.excludeLayerIds = args.excludeLayerIds;
