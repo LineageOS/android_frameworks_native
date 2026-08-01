@@ -6949,10 +6949,12 @@ void SurfaceFlinger::applyOptimizationPolicy(const char* whence) FTL_FAKE_GUARD(
                         display->getOptimizationPolicy() ==
                         OptimizationPolicy::optimizeForPerformance;
             });
+    const OptimizationPolicy targetPolicy = optimizeForPerformance
+            ? OptimizationPolicy::optimizeForPerformance
+            : OptimizationPolicy::optimizeForPower;
+    mActiveOptimizationPolicy.store(targetPolicy, std::memory_order_relaxed);
     mPowerAdvisor->setOptimizeForPerformance(optimizeForPerformance);
-    optimizeThreadScheduling(whence,
-                             optimizeForPerformance ? OptimizationPolicy::optimizeForPerformance
-                                                    : OptimizationPolicy::optimizeForPower);
+    optimizeThreadScheduling(whence, targetPolicy);
 
     if (mScheduler) {
         const bool disableSyntheticVsync =
@@ -8514,7 +8516,7 @@ void SurfaceFlinger::setSchedFifo(bool enabled, const char* whence) {
         param.sched_priority = kOtherPriority;
     }
 
-    if (sched_setscheduler(0, sched_policy, &param) != 0) {
+    if (sched_setscheduler(getpid(), sched_policy, &param) != 0) {
         const char* kPolicy[] = {"SCHED_OTHER", "SCHED_FIFO"};
         ALOGW("%s: Failed to set %s: %s", whence, kPolicy[sched_policy == SCHED_FIFO],
               strerror(errno));
@@ -8537,7 +8539,7 @@ void SurfaceFlinger::setSchedAttr(bool enabled, const char* whence) {
     attr.sched_util_min = enabled ? kUclampMin : 0;
     attr.sched_util_max = 1024;
 
-    if (syscall(__NR_sched_setattr, 0, &attr, 0)) {
+    if (syscall(__NR_sched_setattr, getpid(), &attr, 0)) {
         const char* kAction[] = {"disable", "enable"};
         ALOGW("%s: Failed to %s uclamp.min: %s", whence, kAction[enabled], strerror(errno));
     }
@@ -10485,6 +10487,26 @@ binder::Status SurfaceComposerAIDL::setPowerMode(const sp<IBinder>& display, int
     if (status != OK) {
         return binderStatusFromStatusT(status);
     }
+
+    if (FlagManager::getInstance().early_rt_boost() &&
+        static_cast<hal::PowerMode>(mode) == hal::PowerMode::ON) {
+        gui::ISurfaceComposer::OptimizationPolicy policy =
+                mFlinger->mActiveOptimizationPolicy.load(std::memory_order_relaxed);
+
+        if (policy != gui::ISurfaceComposer::OptimizationPolicy::optimizeForPerformance) {
+            {
+                Mutex::Autolock lock(mFlinger->mStateLock);
+                if (const auto displayDevice = mFlinger->getDisplayDeviceLocked(display)) {
+                    policy = displayDevice->getOptimizationPolicy();
+                }
+            }
+
+            if (policy == gui::ISurfaceComposer::OptimizationPolicy::optimizeForPerformance) {
+                mFlinger->optimizeThreadScheduling(__func__, policy);
+            }
+        }
+    }
+
     mFlinger->setPowerMode(display, mode);
     return binder::Status::ok();
 }

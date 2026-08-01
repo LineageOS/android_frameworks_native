@@ -1439,7 +1439,9 @@ private:
     // threads must not modify these variables.
     // - write access from the main thread must lock mStateLock, since another
     // thread may be reading these variables.
-    mutable Mutex mStateLock;
+    mutable Mutex mStateLock{Mutex::Protocol::PRIO_INHERIT, Mutex::PRIVATE};
+    std::atomic<gui::ISurfaceComposer::OptimizationPolicy> mActiveOptimizationPolicy{
+            gui::ISurfaceComposer::OptimizationPolicy::optimizeForPower};
     State mCurrentState;
     std::atomic<int32_t> mTransactionFlags = 0;
     std::atomic<uint32_t> mUniqueTransactionId = 1;
