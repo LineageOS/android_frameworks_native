@@ -3151,6 +3151,15 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
             visibleReg.set(snapshot.transformedBoundsWithoutTransparentRegion);
             invalidateLayerStack(snapshot.outputFilter.get(), visibleReg);
         }
+
+        // TODO(b/382316478): Track per-display geometry dirty state to isolate display refreshes
+        // without modifying HWC dirtyRegion damage calculation.
+        const bool isVisibleOrVisibilityChanged =
+                snapshot.isVisible || snapshot.changes.test(Changes::Visibility);
+        if (isVisibleOrVisibilityChanged &&
+            (snapshot.changes.get() != 0 || snapshot.contentDirty.get())) {
+            invalidateLayerStackGeometry(snapshot.outputFilter.get());
+        }
     });
 
     if (mLayerTracing.isProtoVmTracingActive() && mLayerSnapshotBuilder.hasDirtySnapshots()) {
@@ -3411,7 +3420,9 @@ bool SurfaceFlinger::displayNeedsRefresh(const std::shared_ptr<compositionengine
     const auto physicalId = asPhysicalDisplayId(makeDisplayIdVariant(display->getId()));
     const bool modesetPending = physicalId && mDisplayModeController.isModeSetPending(*physicalId);
     const bool hasBrightness = display->getState().displayBrightness.has_value();
-    const bool dirty = !display->getState().dirtyRegion.isEmpty();
+    // TODO(b/382316478): Clean up geometryDirty tracking when unifying dirtyRegion calculation.
+    const bool dirty =
+            !display->getState().dirtyRegion.isEmpty() || display->getState().geometryDirty;
     const bool globalColorTransformChanged = args.colorTransformMatrix.has_value();
 
     return modesetPending || hasBrightness || dirty || globalColorTransformChanged;
@@ -5598,6 +5609,17 @@ void SurfaceFlinger::invalidateLayerStack(const LayerFilter& layerFilter, const 
         auto display = displayDevice->getCompositionDisplay();
         if (display->includesLayer(layerFilter)) {
             display->editState().dirtyRegion.orSelf(dirty);
+        }
+    }
+}
+
+// TODO(b/382316478): Clean up geometryDirty tracking when unifying dirtyRegion calculation.
+void SurfaceFlinger::invalidateLayerStackGeometry(const LayerFilter& layerFilter) {
+    const auto& displays = FTL_FAKE_GUARD(mStateLock, mDisplays);
+    for (const auto& [token, displayDevice] : displays) {
+        auto display = displayDevice->getCompositionDisplay();
+        if (display->includesLayer(layerFilter)) {
+            display->editState().geometryDirty = true;
         }
     }
 }

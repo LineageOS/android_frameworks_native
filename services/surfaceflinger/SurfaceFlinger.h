@@ -1168,6 +1168,9 @@ private:
     // region of all screens presenting this layer stack.
     void invalidateLayerStack(const LayerFilter& layerFilter, const Region& dirty);
 
+    // TODO(b/382316478): Clean up geometryDirty tracking when unifying dirtyRegion calculation.
+    void invalidateLayerStackGeometry(const LayerFilter& layerFilter);
+
     LayerFilter makeLayerFilterForDisplay(DisplayIdVariant displayId, ui::LayerStack layerStack,
                                           uint32_t exclusionMask = 0,
                                           gui::Uid ownerUid = gui::Uid::INVALID)

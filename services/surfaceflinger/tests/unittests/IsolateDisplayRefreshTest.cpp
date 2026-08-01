@@ -176,25 +176,66 @@ TEST_F(IsolateDisplayRefreshTest, testFlagEnabledOnlyVirtualDirty) {
     mFlinger.commit(true);
 }
 
-TEST_F(IsolateDisplayRefreshTest, testFlagEnabledPhysicalDisplayIsolatedWhenDirtyRegionEmpty) {
+TEST_F(IsolateDisplayRefreshTest, testFlagEnabledPhysicalDisplayRefreshesWhenGeometryDirty) {
     SET_FLAG_FOR_TEST(flags::isolate_display_refresh, true);
 
     constexpr hal::HWDisplayId kPhysicalDisplayHwcId = PhysicalDisplay::HWC_DISPLAY_ID;
     constexpr hal::HWDisplayId kVirtualDisplayHwcId = VirtualDisplay::HWC_DISPLAY_ID;
 
-    // Physical display with empty dirtyRegion should NOT be presented even if
-    // mVisibleRegionsDirty is true.
+    // Physical display MUST present when geometryDirty is true even if dirtyRegion is empty.
+    // Clean virtual display MUST remain isolated (Times(0)).
     EXPECT_CALL(*mComposer, presentOrValidateDisplay(kPhysicalDisplayHwcId, _, _, _, _, _, _, _))
-            .Times(0);
-    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kVirtualDisplayHwcId, _, _, _, _, _, _, _))
             .WillOnce(Return(hal::Error::NONE));
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kVirtualDisplayHwcId, _, _, _, _, _, _, _))
+            .Times(0);
 
-    mFlinger.mutableVisibleRegionsDirty() = true;
-    mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect(0, 0, 10, 10));
+    mPhysicalDisplay->getCompositionDisplay()->editState().geometryDirty = true;
+    mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
     mPhysicalDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
 
     mFlinger.commit(true);
 }
+
+TEST_F(IsolateDisplayRefreshTest, testFlagEnabledVirtualDisplayRefreshesWhenGeometryDirty) {
+    SET_FLAG_FOR_TEST(flags::isolate_display_refresh, true);
+
+    constexpr hal::HWDisplayId kPhysicalDisplayHwcId = PhysicalDisplay::HWC_DISPLAY_ID;
+    constexpr hal::HWDisplayId kVirtualDisplayHwcId = VirtualDisplay::HWC_DISPLAY_ID;
+
+    // Virtual display MUST present when its geometryDirty is true even if dirtyRegion is empty.
+    // Clean physical display MUST remain isolated (Times(0)).
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kVirtualDisplayHwcId, _, _, _, _, _, _, _))
+            .WillOnce(Return(hal::Error::NONE));
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kPhysicalDisplayHwcId, _, _, _, _, _, _, _))
+            .Times(0);
+
+    mVirtualDisplay->getCompositionDisplay()->editState().geometryDirty = true;
+    mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+    mPhysicalDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+
+    mFlinger.commit(true);
+}
+
+TEST_F(IsolateDisplayRefreshTest, testFlagDisabledPhysicalDisplayRefreshesWhenVisibleRegionsDirty) {
+    SET_FLAG_FOR_TEST(flags::isolate_display_refresh, false);
+
+    constexpr hal::HWDisplayId kPhysicalDisplayHwcId = PhysicalDisplay::HWC_DISPLAY_ID;
+    constexpr hal::HWDisplayId kVirtualDisplayHwcId = VirtualDisplay::HWC_DISPLAY_ID;
+
+    // When flag is disabled, physical display should present.
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kPhysicalDisplayHwcId, _, _, _, _, _, _, _))
+            .WillOnce(Return(hal::Error::NONE));
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kVirtualDisplayHwcId, _, _, _, _, _, _, _))
+            .WillOnce(Return(hal::Error::NONE));
+
+    mFlinger.mutableVisibleRegionsDirty() = true;
+    mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+    mPhysicalDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+
+    mFlinger.commit(true);
+}
+
+
 
 TEST_F(IsolateDisplayRefreshTest, testFlagEnabledSecondaryPhysicalDisplayPresentFenceFallback) {
     SET_FLAG_FOR_TEST(flags::isolate_display_refresh, true);
@@ -216,6 +257,7 @@ TEST_F(IsolateDisplayRefreshTest, testFlagEnabledSecondaryPhysicalDisplayPresent
     EXPECT_CALL(*mComposer, destroyLayer(_, _)).WillRepeatedly(Return(hal::Error::NONE));
 
     auto mockFrameTimeline = mFlinger.getMockFrameTimeline();
+    testing::Mock::AllowLeak(mockFrameTimeline);
     EXPECT_CALL(*mockFrameTimeline, setSfPresent(_, _, _))
             .WillOnce([](nsecs_t, const std::shared_ptr<FenceTime>& presentFence,
                          const std::shared_ptr<FenceTime>&) {
@@ -228,6 +270,7 @@ TEST_F(IsolateDisplayRefreshTest, testFlagEnabledSecondaryPhysicalDisplayPresent
     mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
 
     mFlinger.commit(true);
+    testing::Mock::VerifyAndClearExpectations(mockFrameTimeline);
 }
 } // namespace
 } // namespace android
