@@ -1168,6 +1168,9 @@ private:
     // region of all screens presenting this layer stack.
     void invalidateLayerStack(const LayerFilter& layerFilter, const Region& dirty);
 
+    // TODO(b/382316478): Clean up geometryDirty tracking when unifying dirtyRegion calculation.
+    void invalidateLayerStackGeometry(const LayerFilter& layerFilter);
+
     LayerFilter makeLayerFilterForDisplay(DisplayIdVariant displayId, ui::LayerStack layerStack,
                                           uint32_t exclusionMask = 0,
                                           gui::Uid ownerUid = gui::Uid::INVALID)
@@ -1439,7 +1442,9 @@ private:
     // threads must not modify these variables.
     // - write access from the main thread must lock mStateLock, since another
     // thread may be reading these variables.
-    mutable Mutex mStateLock;
+    mutable Mutex mStateLock{Mutex::Protocol::PRIO_INHERIT, Mutex::PRIVATE};
+    std::atomic<gui::ISurfaceComposer::OptimizationPolicy> mActiveOptimizationPolicy{
+            gui::ISurfaceComposer::OptimizationPolicy::optimizeForPower};
     State mCurrentState;
     std::atomic<int32_t> mTransactionFlags = 0;
     std::atomic<uint32_t> mUniqueTransactionId = 1;

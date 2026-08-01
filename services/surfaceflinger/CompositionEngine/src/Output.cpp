@@ -1768,6 +1768,7 @@ void Output::presentFrameAndReleaseLayers(bool flushEvenWhenDisabled) {
 
     auto& outputState = editState();
     outputState.dirtyRegion.clear();
+    outputState.geometryDirty = false;
 
     auto frame = presentFrame();
 

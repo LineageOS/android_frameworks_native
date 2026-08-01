@@ -63,6 +63,7 @@ public:
     };
     struct Args {
         LayerHierarchy root;
+        std::optional<LayerHierarchy> offscreenRoot;
         const LayerLifecycleManager& layerLifecycleManager;
         ForceUpdateFlags forceUpdate = ForceUpdateFlags::NONE;
         bool includeMetadata = false;

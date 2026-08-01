@@ -3043,6 +3043,11 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
                  .shaderRegistry = mShaderRegistry.get(),
                  .isProtoVmTracingActive = mLayerTracing.isProtoVmTracingActive()};
 
+    if (mLayerTracing.isProtoVmTracingActive() &&
+        mLayerTracing.isActiveTracingFlagSet(LayerTracing::Flag::TRACE_EXTRA)) {
+        args.offscreenRoot = mLayerHierarchyBuilder.getOffscreenHierarchy();
+    }
+
     if (FlagManager::getInstance().frontend_caching_v0()) {
         {
             SFTRACE_NAME("MergeableHierarchyManager::update");
@@ -3145,6 +3150,15 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
             Region visibleReg;
             visibleReg.set(snapshot.transformedBoundsWithoutTransparentRegion);
             invalidateLayerStack(snapshot.outputFilter.get(), visibleReg);
+        }
+
+        // TODO(b/382316478): Track per-display geometry dirty state to isolate display refreshes
+        // without modifying HWC dirtyRegion damage calculation.
+        const bool isVisibleOrVisibilityChanged =
+                snapshot.isVisible || snapshot.changes.test(Changes::Visibility);
+        if (isVisibleOrVisibilityChanged &&
+            (snapshot.changes.get() != 0 || snapshot.contentDirty.get())) {
+            invalidateLayerStackGeometry(snapshot.outputFilter.get());
         }
     });
 
@@ -3406,7 +3420,9 @@ bool SurfaceFlinger::displayNeedsRefresh(const std::shared_ptr<compositionengine
     const auto physicalId = asPhysicalDisplayId(makeDisplayIdVariant(display->getId()));
     const bool modesetPending = physicalId && mDisplayModeController.isModeSetPending(*physicalId);
     const bool hasBrightness = display->getState().displayBrightness.has_value();
-    const bool dirty = !display->getState().dirtyRegion.isEmpty();
+    // TODO(b/382316478): Clean up geometryDirty tracking when unifying dirtyRegion calculation.
+    const bool dirty =
+            !display->getState().dirtyRegion.isEmpty() || display->getState().geometryDirty;
     const bool globalColorTransformChanged = args.colorTransformMatrix.has_value();
 
     return modesetPending || hasBrightness || dirty || globalColorTransformChanged;
@@ -5597,6 +5613,17 @@ void SurfaceFlinger::invalidateLayerStack(const LayerFilter& layerFilter, const 
     }
 }
 
+// TODO(b/382316478): Clean up geometryDirty tracking when unifying dirtyRegion calculation.
+void SurfaceFlinger::invalidateLayerStackGeometry(const LayerFilter& layerFilter) {
+    const auto& displays = FTL_FAKE_GUARD(mStateLock, mDisplays);
+    for (const auto& [token, displayDevice] : displays) {
+        auto display = displayDevice->getCompositionDisplay();
+        if (display->includesLayer(layerFilter)) {
+            display->editState().geometryDirty = true;
+        }
+    }
+}
+
 ui::Size SurfaceFlinger::findLargestFramebufferSizeLocked() const {
     ui::Size maxSize(0, 0);
     int64_t maxArea = 0;
@@ -6944,10 +6971,12 @@ void SurfaceFlinger::applyOptimizationPolicy(const char* whence) FTL_FAKE_GUARD(
                         display->getOptimizationPolicy() ==
                         OptimizationPolicy::optimizeForPerformance;
             });
+    const OptimizationPolicy targetPolicy = optimizeForPerformance
+            ? OptimizationPolicy::optimizeForPerformance
+            : OptimizationPolicy::optimizeForPower;
+    mActiveOptimizationPolicy.store(targetPolicy, std::memory_order_relaxed);
     mPowerAdvisor->setOptimizeForPerformance(optimizeForPerformance);
-    optimizeThreadScheduling(whence,
-                             optimizeForPerformance ? OptimizationPolicy::optimizeForPerformance
-                                                    : OptimizationPolicy::optimizeForPower);
+    optimizeThreadScheduling(whence, targetPolicy);
 
     if (mScheduler) {
         const bool disableSyntheticVsync =
@@ -8509,7 +8538,7 @@ void SurfaceFlinger::setSchedFifo(bool enabled, const char* whence) {
         param.sched_priority = kOtherPriority;
     }
 
-    if (sched_setscheduler(0, sched_policy, &param) != 0) {
+    if (sched_setscheduler(getpid(), sched_policy, &param) != 0) {
         const char* kPolicy[] = {"SCHED_OTHER", "SCHED_FIFO"};
         ALOGW("%s: Failed to set %s: %s", whence, kPolicy[sched_policy == SCHED_FIFO],
               strerror(errno));
@@ -8532,7 +8561,7 @@ void SurfaceFlinger::setSchedAttr(bool enabled, const char* whence) {
     attr.sched_util_min = enabled ? kUclampMin : 0;
     attr.sched_util_max = 1024;
 
-    if (syscall(__NR_sched_setattr, 0, &attr, 0)) {
+    if (syscall(__NR_sched_setattr, getpid(), &attr, 0)) {
         const char* kAction[] = {"disable", "enable"};
         ALOGW("%s: Failed to %s uclamp.min: %s", whence, kAction[enabled], strerror(errno));
     }
@@ -10205,6 +10234,11 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
                             .shaderRegistry = mShaderRegistry.get(),
                             .isProtoVmTracingActive = mLayerTracing.isProtoVmTracingActive()};
 
+        if (mLayerTracing.isProtoVmTracingActive() &&
+            mLayerTracing.isActiveTracingFlagSet(LayerTracing::Flag::TRACE_EXTRA)) {
+            defaultArgs.offscreenRoot = mLayerHierarchyBuilder.getOffscreenHierarchy();
+        }
+
         frontend::LayerSnapshotBuilder::Args builderArgs = defaultArgs;
         builderArgs.excludeLayerIds = args.excludeLayerIds;
         builderArgs.exclusionMask = args.exclusionMask;
@@ -10475,6 +10509,26 @@ binder::Status SurfaceComposerAIDL::setPowerMode(const sp<IBinder>& display, int
     if (status != OK) {
         return binderStatusFromStatusT(status);
     }
+
+    if (FlagManager::getInstance().early_rt_boost() &&
+        static_cast<hal::PowerMode>(mode) == hal::PowerMode::ON) {
+        gui::ISurfaceComposer::OptimizationPolicy policy =
+                mFlinger->mActiveOptimizationPolicy.load(std::memory_order_relaxed);
+
+        if (policy != gui::ISurfaceComposer::OptimizationPolicy::optimizeForPerformance) {
+            {
+                Mutex::Autolock lock(mFlinger->mStateLock);
+                if (const auto displayDevice = mFlinger->getDisplayDeviceLocked(display)) {
+                    policy = displayDevice->getOptimizationPolicy();
+                }
+            }
+
+            if (policy == gui::ISurfaceComposer::OptimizationPolicy::optimizeForPerformance) {
+                mFlinger->optimizeThreadScheduling(__func__, policy);
+            }
+        }
+    }
+
     mFlinger->setPowerMode(display, mode);
     return binder::Status::ok();
 }

@@ -60,8 +60,6 @@ public:
     [[nodiscard]] std::list<NotifyArgs> process(const RawEvent& rawEvent) override;
     [[nodiscard]] std::list<NotifyArgs> timeoutExpired(nsecs_t when) override;
 
-    void consumeGesture(const Gesture* gesture);
-
     // A subset of InputDeviceIdentifier used for logging metrics, to avoid storing a copy of the
     // strings in that bigger struct.
     using MetricsIdentifier = std::tuple<uint16_t /*busId*/, uint16_t /*vendorId*/,
@@ -74,6 +72,8 @@ public:
     std::optional<GesturesProp> getGesturePropertyForTesting(const std::string& name);
 
 private:
+    void consumeGesture(const Gesture* gesture);
+
     void resetGestureInterpreter(nsecs_t when);
     explicit TouchpadInputMapper(InputDeviceContext& deviceContext,
                                  const InputReaderConfiguration& readerConfig);

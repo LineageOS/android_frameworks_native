@@ -117,11 +117,6 @@ std::vector<double> convertCurveToGesturePropValues(
     return output;
 }
 
-void gestureInterpreterCallback(void* clientData, const Gesture* gesture) {
-    TouchpadInputMapper* mapper = static_cast<TouchpadInputMapper*>(clientData);
-    mapper->consumeGesture(gesture);
-}
-
 int32_t linuxBusToInputDeviceBusEnum(int32_t linuxBus, bool isUsiStylus) {
     if (isUsiStylus) {
         // This is a stylus connected over the Universal Stylus Initiative (USI) protocol.
@@ -299,7 +294,11 @@ TouchpadInputMapper::TouchpadInputMapper(InputDeviceContext& deviceContext,
     mGestureInterpreter->SetTimerProvider(const_cast<GesturesTimerProvider*>(
                                                   &kGestureTimerProvider),
                                           &mTimerProvider);
-    mGestureInterpreter->SetCallback(gestureInterpreterCallback, this);
+    mGestureInterpreter->SetCallback(
+            [](void* clientData, const Gesture* gesture) {
+                static_cast<TouchpadInputMapper*>(clientData)->consumeGesture(gesture);
+            },
+            this);
 }
 
 TouchpadInputMapper::~TouchpadInputMapper() {

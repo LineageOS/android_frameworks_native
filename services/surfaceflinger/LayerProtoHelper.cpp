@@ -330,8 +330,7 @@ LayerProtoFromSnapshotGenerator& LayerProtoFromSnapshotGenerator::withOffscreenL
     // Add a fake invisible root layer to the proto output and parent all the offscreen layers to
     // it.
     com::android::internal::LayerProto* rootProto = mLayersProto.add_layers();
-    const int32_t offscreenRootLayerId = INT32_MAX - 2;
-    rootProto->set_id(offscreenRootLayerId);
+    rootProto->set_id(OFFSCREEN_ROOT_LAYER_ID);
     rootProto->set_name("Offscreen Root");
     rootProto->set_parent(-1);
 
@@ -345,7 +344,7 @@ LayerProtoFromSnapshotGenerator& LayerProtoFromSnapshotGenerator::withOffscreenL
         com::android::internal::LayerProto* layerProto =
                 offscreenLayers.mutable_layers()->Mutable(i);
         if (layerProto->parent() == -1) {
-            layerProto->set_parent(offscreenRootLayerId);
+            layerProto->set_parent(OFFSCREEN_ROOT_LAYER_ID);
             // Add layer as child of the fake root
             rootProto->add_children(layerProto->id());
         }
