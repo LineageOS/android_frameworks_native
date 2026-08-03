@@ -617,6 +617,7 @@ void SkiaRenderEngine::mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer,
                 std::make_shared<AutoBackendTexture::LocalRef>(std::move(backendTexture),
                                                                mTextureCleanupMgr);
         cache.insert({buffer->getId(), imageTextureRef});
+        SFTRACE_INT("RE NumCachedImportedAHBs", cache.size());
     }
 }
 
@@ -646,6 +647,7 @@ void SkiaRenderEngine::unmapExternalTextureBufferLocked(sp<GraphicBuffer>&& buff
         if (iter->second == 0) {
             mTextureCache.erase(buffer->getId());
             mGraphicBufferExternalRefs.erase(buffer->getId());
+            SFTRACE_INT("RE NumCachedImportedAHBs", mTextureCache.size());
         }
 
         // Swap back to the previous context so that cached values of isProtected in SurfaceFlinger

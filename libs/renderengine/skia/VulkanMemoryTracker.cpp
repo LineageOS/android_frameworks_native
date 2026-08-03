@@ -267,9 +267,6 @@ void VulkanMemoryTracker::traceTotalBytesPerHeap(const skgpu::VulkanMemoryAlloca
                       static_cast<int64_t>(importedBytes));
     }
 
-    // TODO(b/535175078): enable something like this all the time after exposing the cheaper
-    // vmaGetHeapBudgets through Skia.
-#ifdef VERBOSE_MEMORY_DEBUGGING
     if (skiaVma) {
         const auto vmaTotals = skiaVma->totalAllocatedAndUsedMemory();
         if (vmaTotals.first) {
@@ -282,7 +279,6 @@ void VulkanMemoryTracker::traceTotalBytesPerHeap(const skgpu::VulkanMemoryAlloca
             }
         }
     }
-#endif
 }
 
 // Context-specific memory report
