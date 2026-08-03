@@ -82,4 +82,19 @@ TEST(TrackingTest, TrackedPrimitiveMarksDirtyOnChange) {
     EXPECT_FALSE(mask.test(static_cast<size_t>(TrackedField::kSequence)));
 }
 
+TEST(TrackingTest, TrackedWindowInfoVerifiedTransparentRegion) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+    bool hasDirty = false;
+    std::bitset<64> mask;
+    TrackedWindowInfo<TrackedField::kSequence> windowInfo;
+
+    {
+        DirtyScope scope(mask, hasDirty);
+        windowInfo.setVerifiedTransparentRegion(Region(Rect(0, 0, 100, 100)));
+    }
+    EXPECT_TRUE(mask.test(static_cast<size_t>(TrackedField::kSequence)));
+    EXPECT_TRUE(
+            windowInfo.get().verifiedTransparentRegion.hasSameRects(Region(Rect(0, 0, 100, 100))));
+}
+
 } // namespace android

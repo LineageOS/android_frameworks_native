@@ -486,6 +486,12 @@ public:
             mark(Bit);
         }
     }
+    void setVerifiedTransparentRegion(const Region& v) {
+        if (!mInfo.verifiedTransparentRegion.hasSameRects(v)) {
+            mInfo.verifiedTransparentRegion = v;
+            mark(Bit);
+        }
+    }
     void setInputConfig(ftl::Flags<gui::WindowInfo::InputConfig> config, bool value) {
         const ftl::Flags<gui::WindowInfo::InputConfig> prev = mInfo.inputConfig;
         mInfo.setInputConfig(config, value);
@@ -538,6 +544,9 @@ private:
             return true;
         }
         if (!mInfo.touchableRegion.hasSameRects(rhs.touchableRegion)) {
+            return true;
+        }
+        if (!mInfo.verifiedTransparentRegion.hasSameRects(rhs.verifiedTransparentRegion)) {
             return true;
         }
         return false;
