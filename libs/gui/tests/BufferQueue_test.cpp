@@ -1077,15 +1077,20 @@ public:
 
     virtual void onBufferReleased() {}
     virtual bool needsReleaseNotify() { return false; }
-    virtual void onBuffersDiscarded(const std::vector<int32_t>& slots) {
+    virtual void onBuffersDiscarded(const std::vector<int32_t>& slots,
+                                    const std::vector<uint64_t>& bufferIds) override {
         mDiscardedSlots.insert(mDiscardedSlots.end(), slots.begin(), slots.end());
+        mDiscardedBufferIds.insert(mDiscardedBufferIds.end(), bufferIds.begin(), bufferIds.end());
     }
 
     const std::vector<int32_t>& getDiscardedSlots() const { return mDiscardedSlots; }
+    const std::vector<uint64_t>& getDiscardedBufferIds() const { return mDiscardedBufferIds; }
+
 private:
     // No need to use lock given the test triggers the listener in the same
     // thread context.
     std::vector<int32_t> mDiscardedSlots;
+    std::vector<uint64_t> mDiscardedBufferIds;
 };
 
 TEST_F(BufferQueueTest, TestDiscardFreeBuffers) {
@@ -1150,10 +1155,12 @@ TEST_F(BufferQueueTest, TestDiscardFreeBuffers) {
     // Now discard the free buffers
     ASSERT_EQ(OK, mConsumer->discardFreeBuffers());
 
-    // Check onBuffersDiscarded is called with correct slots
+    // Check onBuffersDiscarded is called with correct slots and bufferIds
     auto buffersDiscarded = pl->getDiscardedSlots();
     ASSERT_EQ(buffersDiscarded.size(), 1u);
     ASSERT_EQ(buffersDiscarded[0], releasedSlot);
+    auto bufferIdsDiscarded = pl->getDiscardedBufferIds();
+    ASSERT_EQ(bufferIdsDiscarded.size(), 1u);
 
     // Check no free buffers in dump
     String8 dumpString;
@@ -1966,6 +1973,91 @@ TEST_F(BufferQueueTest, TestUsageChangeNotifiesConsumer) {
     ASSERT_EQ(IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION,
               mProducer->dequeueBuffer(&slot, &fence, 100, 100, HAL_PIXEL_FORMAT_RGBA_8888, usageB,
                                        nullptr, nullptr));
+}
+
+static const uint32_t ON_BUFFER_DETACHED = IBinder::FIRST_CALL_TRANSACTION + 3;
+
+class MockProducerListenerBinder : public BBinder {
+public:
+    MockProducerListenerBinder() : mTransactCalled(false), mCode(0), mSlot(-1), mBufferId(0) {}
+
+    virtual status_t onTransact(uint32_t code, const Parcel& data, Parcel* reply,
+                                uint32_t flags = 0) override {
+        mTransactCalled = true;
+        mCode = code;
+        if (code == ON_BUFFER_DETACHED) {
+            data.setDataPosition(0);
+            if (data.enforceInterface(IProducerListener::descriptor)) {
+                mSlot = data.readInt32();
+                mBufferId = data.readUint64();
+            }
+        }
+        return NO_ERROR;
+    }
+
+    bool mTransactCalled;
+    uint32_t mCode;
+    int mSlot;
+    uint64_t mBufferId;
+};
+
+TEST_F(BufferQueueTest, TestHpProducerListenerOnBufferDetachedPropagation) {
+    sp<MockProducerListenerBinder> mockBinder = sp<MockProducerListenerBinder>::make();
+    sp<IProducerListener> listener = IProducerListener::asInterface(mockBinder);
+
+    ASSERT_NE(listener, nullptr);
+
+    int testSlot = 5;
+    uint64_t testBufferId = 123456789ull;
+    listener->onBufferDetached(testSlot, testBufferId);
+
+    ASSERT_TRUE(mockBinder->mTransactCalled);
+    ASSERT_EQ(mockBinder->mCode, ON_BUFFER_DETACHED);
+    ASSERT_EQ(mockBinder->mSlot, testSlot);
+    ASSERT_EQ(mockBinder->mBufferId, testBufferId);
+}
+
+static const uint32_t ON_BUFFERS_DISCARDED_CODE = IBinder::FIRST_CALL_TRANSACTION + 2;
+
+class MockProducerListenerDiscardedBinder : public BBinder {
+public:
+    MockProducerListenerDiscardedBinder() : mTransactCalled(false), mCode(0) {}
+
+    virtual status_t onTransact(uint32_t code, const Parcel& data, Parcel* reply,
+                                uint32_t flags = 0) override {
+        mTransactCalled = true;
+        mCode = code;
+        if (code == ON_BUFFERS_DISCARDED_CODE) {
+            data.setDataPosition(0);
+            if (data.enforceInterface(IProducerListener::descriptor)) {
+                data.readInt32Vector(&mSlots);
+                data.readUint64Vector(&mBufferIds);
+            }
+        }
+        return NO_ERROR;
+    }
+
+    bool mTransactCalled;
+    uint32_t mCode;
+    std::vector<int32_t> mSlots;
+    std::vector<uint64_t> mBufferIds;
+};
+
+TEST_F(BufferQueueTest, TestHpProducerListenerOnBuffersDiscardedPropagation) {
+    sp<MockProducerListenerDiscardedBinder> mockBinder =
+            sp<MockProducerListenerDiscardedBinder>::make();
+    sp<IProducerListener> listener = IProducerListener::asInterface(mockBinder);
+
+    ASSERT_NE(listener, nullptr);
+
+    std::vector<int32_t> testSlots = {1, 2, 3};
+    std::vector<uint64_t> testBufferIds = {100ull, 200ull, 300ull};
+    listener->onBuffersDiscarded(testSlots, testBufferIds);
+
+    ASSERT_TRUE(mockBinder->mTransactCalled);
+    ASSERT_EQ(mockBinder->mCode, ON_BUFFERS_DISCARDED_CODE);
+    ASSERT_EQ(mockBinder->mSlots, testSlots);
+    ASSERT_EQ(mockBinder->mBufferIds, testBufferIds);
 }
 
 } // namespace android

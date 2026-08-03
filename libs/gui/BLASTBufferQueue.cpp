@@ -1500,9 +1500,12 @@ public:
                 [listener = mListener]() { listener->onBufferReleased(); });
     }
 
-    void onBuffersDiscarded(const std::vector<int32_t>& slots) override {
+    void onBuffersDiscarded(const std::vector<int32_t>& slots,
+                            const std::vector<uint64_t>& bufferIds) override {
         AsyncProducerListenerWorker::getInstance().post(
-                [listener = mListener, slots = slots]() { listener->onBuffersDiscarded(slots); });
+                [listener = mListener, slots = slots, bufferIds = bufferIds]() {
+                    listener->onBuffersDiscarded(slots, bufferIds);
+                });
     }
 
     void onBufferDetached(int slot, uint64_t bufferId) override {

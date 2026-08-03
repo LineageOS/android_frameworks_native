@@ -67,9 +67,6 @@ class ISurfaceComposer;
 
 using gui::FrameTimelineInfo;
 
-/* This is the same as ProducerListener except that onBuffersDiscarded is
- * called with a vector of graphic buffers instead of buffer slots.
- */
 class SurfaceListener : public virtual RefBase
 {
 public:
@@ -79,7 +76,11 @@ public:
     virtual void onBufferReleased() = 0;
     virtual bool needsReleaseNotify() = 0;
 
-    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& buffers) = 0;
+    // The size of `bufferIds` could be more than the size of `buffers`.
+    // That typically happens when a `dequeueBuffer`/`attachBuffer` reuses a
+    // buffer slot after the previous buffer for that slot is freed.
+    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& buffers,
+                                    const std::vector<uint64_t>& bufferIds) = 0;
     virtual void onBufferDetached(uint64_t bufferId) = 0;
     virtual void onBufferAttached() {}
     virtual bool needsAttachNotify() { return false; }
@@ -98,7 +99,8 @@ public:
     virtual ~StubSurfaceListener() {}
     virtual void onBufferReleased() override {}
     virtual bool needsReleaseNotify() { return false; }
-    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& /*buffers*/) override {}
+    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& /*buffers*/,
+                                    const std::vector<uint64_t>& /*bufferIds*/) override {}
     virtual void onBufferDetached(uint64_t /*bufferId*/) override {}
 };
 
@@ -622,7 +624,8 @@ protected:
             mSurfaceListener->onBufferDetached(bufferId);
         }
 
-        virtual void onBuffersDiscarded(const std::vector<int32_t>& slots) override;
+        virtual void onBuffersDiscarded(const std::vector<int32_t>& slots,
+                                        const std::vector<uint64_t>& bufferIds) override;
 
         virtual void onBufferAcquired(uint64_t bufferId, uint64_t frameNumber) override;
 
@@ -924,7 +927,7 @@ protected:
     // is currently dequeued then it won't be flushed and won't be returned
     // in outBuffers.
     status_t getAndFlushBuffersFromSlots(const std::vector<int32_t>& slots,
-            std::vector<sp<GraphicBuffer>>* outBuffers);
+                                         std::vector<sp<GraphicBuffer>>* outBuffers);
 
     // Buffers that are successfully dequeued/attached and handed to clients
     std::unordered_set<int> mDequeuedSlots;

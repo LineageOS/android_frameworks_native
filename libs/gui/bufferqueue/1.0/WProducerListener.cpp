@@ -46,7 +46,7 @@ void LWProducerListener::onBufferReleased() {
 bool LWProducerListener::needsReleaseNotify() {
     return static_cast<bool>(mBase->needsReleaseNotify());
 }
-void LWProducerListener::onBuffersDiscarded(const std::vector<int32_t>& /*slots*/) {
-}
+void LWProducerListener::onBuffersDiscarded(const std::vector<int32_t>& /*slots*/,
+                                            const std::vector<uint64_t>& /*bufferIds*/) {}
 
 }  // namespace android

@@ -101,7 +101,8 @@ public:
     virtual bool needsReleaseNotify() {
         return mEnableReleaseCb;
     }
-    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& buffers) {
+    virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>& buffers,
+                                    const std::vector<uint64_t>& bufferIds) {
         mDiscardedBuffers.insert(mDiscardedBuffers.end(), buffers.begin(), buffers.end());
     }
     virtual void onBufferDetached(uint64_t /*bufferId*/) {}
@@ -2524,7 +2525,8 @@ TEST_F(SurfaceTest, QueueAcquireReleaseDequeue_CalledInStack_DoesNotDeadlock) {
         }
 
         virtual bool needsReleaseNotify() override { return true; }
-        virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>&) override {}
+        virtual void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>&,
+                                        const std::vector<uint64_t>&) override {}
         virtual void onBufferDetached(uint64_t) override {}
 
         sp<GraphicBuffer> mBuffer;

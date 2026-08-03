@@ -52,8 +52,8 @@ bool H2BProducerListener::needsReleaseNotify() {
     return static_cast<bool>(mBase);
 }
 
-void H2BProducerListener::onBuffersDiscarded(const std::vector<int32_t>& /*slots*/) {
-}
+void H2BProducerListener::onBuffersDiscarded(const std::vector<int32_t>& /*slots*/,
+                                             const std::vector<uint64_t>& /*bufferIds*/) {}
 
 }  // namespace utils
 }  // namespace V2_0
