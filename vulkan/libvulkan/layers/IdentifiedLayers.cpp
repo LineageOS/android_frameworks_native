@@ -349,28 +349,46 @@ void IdentifiedLayers::ResolveVisibilityAndImplicitEnablement(
         }
     };
 
-    // From Settings (gpu_debug_layers)
-    std::string debug_layers = env.GetDebugLayers();
-    if (!debug_layers.empty()) {
-        std::vector<std::string> names =
-            android::base::Split(debug_layers, ":");
-        for (const auto& name : names) {
-            add_implicit_name(name);
+    bool isDebuggable = env.IsDebuggable();
+    bool isOSDebuggable = env.IsOSDebuggable();
+    std::string prognameProp = env.GetProperty("debug.vulkan.progname");
+    std::string processName = env.GetProcessName();
+
+    bool processSpecificPropertiesApply =
+        isOSDebuggable && !prognameProp.empty() && prognameProp == processName;
+
+    bool use_properties = false;
+    bool use_settings = false;
+    std::string debug_layers;
+
+    if (processSpecificPropertiesApply) {
+        use_properties = true;
+    } else if (isDebuggable) {
+        debug_layers = env.GetDebugLayers();
+        if (!debug_layers.empty()) {
+            use_settings = true;
+        } else {
+            use_properties = true;
         }
-    } else {
-        // From Property (debug.vulkan.layers)
+    }
+
+    if (use_properties) {
         std::string prop_layers = env.GetProperty("debug.vulkan.layers");
-        // Note: Any layer names in "debug.vulkan.layers" are automatically
-        // higher priority than any layer names found by
-        // ParseDebugVulkanLayerPriorityProperties().
         if (!prop_layers.empty()) {
             std::vector<std::string> names =
                 android::base::Split(prop_layers, ":");
             for (const auto& name : names) {
                 add_implicit_name(name);
             }
+        } else {
+            ParseDebugVulkanLayerPriorityProperties(env, add_implicit_name);
         }
-        ParseDebugVulkanLayerPriorityProperties(env, add_implicit_name);
+    } else if (use_settings) {
+        std::vector<std::string> names =
+            android::base::Split(debug_layers, ":");
+        for (const auto& name : names) {
+            add_implicit_name(name);
+        }
     }
 
     auto update_state = [&](std::vector<std::unique_ptr<IdentifiedLayer>>& list,
