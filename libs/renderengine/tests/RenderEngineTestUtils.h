@@ -34,8 +34,6 @@ public:
     RenderEngine::GraphicsApi graphicsApi() { return mGraphicsApi; }
     RenderEngine::SkiaBackend skiaBackend() { return mSkiaBackend; }
 
-    bool apiSupported() { return RenderEngine::canSupport(graphicsApi()); }
-
     std::unique_ptr<RenderEngine> createRenderEngine(
             RenderEngine::BlurAlgorithm blurAlgorithm = RenderEngine::BlurAlgorithm::Kawase) {
         RenderEngineCreationArgs reCreationArgs =
