@@ -1058,7 +1058,9 @@ struct RECompositionResultVariant : public CompositionResultBaseVariant {
 
 struct ForcedClientCompositionResultVariant : public CompositionResultBaseVariant {
     static void setupLayerState(CompositionTest* test, frontend::RequestedLayerState& layer) {
-        const auto outputLayer = test->mFlinger.findOutputLayerForDisplay(layer.id, test->mDisplay);
+        const auto outputLayer =
+                test->mFlinger.findOutputLayerForDisplay(layer.id,
+                                                         *test->mDisplay->getCompositionDisplay());
         LOG_FATAL_IF(!outputLayer);
         outputLayer->editState().forceClientComposition = true;
     }

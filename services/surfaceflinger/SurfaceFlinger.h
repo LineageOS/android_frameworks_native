@@ -349,8 +349,6 @@ public:
     bool mIgnoreHwcPhysicalDisplayOrientation = false;
 
     void forceFutureUpdate(int delayInMs);
-    const DisplayDevice* getDisplayFromLayerStack(ui::LayerStack)
-            REQUIRES(mStateLock, kMainThreadContext);
 
     // TODO (b/259407931): Remove.
     // TODO (b/281857977): This should be annotated with REQUIRES(kMainThreadContext), but this

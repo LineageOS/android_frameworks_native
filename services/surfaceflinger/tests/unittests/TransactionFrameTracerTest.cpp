@@ -19,6 +19,7 @@
 
 #include <com_android_graphics_surfaceflinger_flags.h>
 #include <common/test/FlagUtils.h>
+#include <compositionengine/mock/Display.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <gui/SurfaceComposerClient.h>
@@ -125,8 +126,9 @@ public:
         EXPECT_CALL(*mFlinger.getFrameTracer(),
                     traceFence(layerId, bufferId, frameNumber, presentFence,
                                FrameTracer::FrameEvent::PRESENT_FENCE, /*startTime*/ 0));
-        layer->onCompositionPresented(nullptr, glDoneFence, presentFence, compositorTiming,
-                                      gui::GameMode::Unsupported);
+        testing::NiceMock<compositionengine::mock::Display> mockDisplay;
+        layer->onCompositionPresented(mockDisplay, Fps(), std::nullopt, true, glDoneFence,
+                                      presentFence, compositorTiming, gui::GameMode::Unsupported);
     }
 };
 
@@ -201,8 +203,10 @@ TEST_F(TransactionFrameTracerTest, onCompositionPresented_skipsHwcCallsIfDisplay
             .WillOnce(testing::DoAll(testing::SetArgPointee<1>(16666666u),
                                      Return(Hwc2::V2_4::Error::NONE)));
 
-    layer->onCompositionPresented(display.get(), glDoneFence, presentFence, compositorTiming,
-                                  gui::GameMode::Unsupported);
+    layer->onCompositionPresented(*display->getCompositionDisplay(),
+                                  display->refreshRateSelector().getActiveMode().fps,
+                                  display->getPhysicalId(), display->isPoweredOn(), glDoneFence,
+                                  presentFence, compositorTiming, gui::GameMode::Unsupported);
     Mock::VerifyAndClearExpectations(mMockComposer);
 
     // Reset for Case 2 (enable mFrameLatencyNeeded again)
@@ -220,8 +224,10 @@ TEST_F(TransactionFrameTracerTest, onCompositionPresented_skipsHwcCallsIfDisplay
     // We expect NO HWC calls even if present fence is invalid.
     EXPECT_CALL(*mMockComposer, getDisplayVsyncPeriod(_, _)).Times(0);
 
-    layer->onCompositionPresented(display.get(), glDoneFence, presentFence, compositorTiming,
-                                  gui::GameMode::Unsupported);
+    layer->onCompositionPresented(*display->getCompositionDisplay(),
+                                  display->refreshRateSelector().getActiveMode().fps,
+                                  display->getPhysicalId(), display->isPoweredOn(), glDoneFence,
+                                  presentFence, compositorTiming, gui::GameMode::Unsupported);
     Mock::VerifyAndClearExpectations(mMockComposer);
 }
 

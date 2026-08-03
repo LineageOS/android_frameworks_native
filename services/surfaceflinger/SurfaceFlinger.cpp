@@ -4224,7 +4224,10 @@ void SurfaceFlinger::onCompositionPresented(
     mLayersWithBuffersRemoved.clear();
 
     for (const auto& [layer, gameMode] : mLayersWithQueuedFrames) {
-        layer->onCompositionPresented(pacesetterDisplay.get(),
+        layer->onCompositionPresented(*pacesetterDisplay->getCompositionDisplay(),
+                                      pacesetterDisplay->refreshRateSelector().getActiveMode().fps,
+                                      asPhysicalDisplayId(pacesetterDisplay->getDisplayIdVariant()),
+                                      pacesetterDisplay->isPoweredOn(),
                                       pacesetterGpuCompositionDoneFenceTime,
                                       pacesetterPresentFenceTime, compositorTiming, gameMode);
         layer->releasePendingBuffer(presentTime.ns());
@@ -4336,9 +4339,13 @@ void SurfaceFlinger::onCompositionPresented(
                 displayOpt = layerStackToDisplay.get(snapshot->outputFilter.get().layerStack);
             }
             const DisplayDevice* display = displayOpt.value_or(nullptr);
-            layer->updateTrustedPresentationState(display, snapshot,
-                                                  nanoseconds_to_milliseconds(presentStartTime),
-                                                  false);
+            if (display && snapshot) {
+                layer->updateTrustedPresentationState(*display->getCompositionDisplay(), *snapshot,
+                                                      nanoseconds_to_milliseconds(
+                                                              presentStartTime));
+            } else {
+                layer->clearTrustedPresentationState();
+            }
         });
     }
 
@@ -7434,11 +7441,12 @@ com::android::internal::LayersProto SurfaceFlinger::dumpDrawingStateProto(
         uint32_t traceFlags) const {
     std::unordered_set<uint64_t> stackIdsToSkip;
 
-    // Determine if virtual layers display should be skipped
-    if ((traceFlags & LayerTracing::TRACE_VIRTUAL_DISPLAYS) == 0) {
+    std::unordered_map<ui::LayerStack, const compositionengine::Display*> compDisplays;
+    {
         const auto& displays = FTL_FAKE_GUARD(mStateLock, mDisplays);
         for (const auto& [_, display] : displays) {
-            if (display->isVirtual()) {
+            compDisplays[display->getLayerStack()] = display->getCompositionDisplay().get();
+            if ((traceFlags & LayerTracing::TRACE_VIRTUAL_DISPLAYS) == 0 && display->isVirtual()) {
                 stackIdsToSkip.insert(display->getLayerStack().id);
             }
         }
@@ -7446,7 +7454,7 @@ com::android::internal::LayersProto SurfaceFlinger::dumpDrawingStateProto(
 
     auto traceGenerator =
             LayerProtoFromSnapshotGenerator(mLayerSnapshotBuilder, mFrontEndDisplayInfos,
-                                            mLegacyLayers, traceFlags)
+                                            mLegacyLayers, compDisplays, traceFlags)
                     .with(mLayerHierarchyBuilder.getHierarchy());
 
     if (traceFlags & LayerTracing::Flag::TRACE_EXTRA) {
@@ -7524,7 +7532,7 @@ void SurfaceFlinger::dumpHwcLayersMinidump(std::string& result) const {
             LLOG_ALWAYS_FATAL_WITH_TRACE_IF(legacy_it == mLegacyLayers.end(),
                                             "Couldnt find layer object for %s",
                                             snapshot->getDebugString().c_str());
-            legacy_it->second->miniDump(result, *snapshot, ref);
+            legacy_it->second->miniDump(result, *snapshot, *ref.getCompositionDisplay());
         }
         result.append("\n");
     }
@@ -10332,7 +10340,7 @@ com::android::internal::LayersPatchProto SurfaceFlinger::takeInitialLayersPatchP
     patch.set_where(visibleRegionDirty ? "visibleRegionsDirty" : "bufferLatched");
 
     auto layersProto = LayerProtoFromSnapshotGenerator(mLayerSnapshotBuilder, mFrontEndDisplayInfos,
-                                                       {}, traceFlags)
+                                                       {}, {}, traceFlags)
                                .with(mLayerHierarchyBuilder.getHierarchy());
     if (traceFlags & LayerTracing::Flag::TRACE_EXTRA) {
         layersProto.withOffscreenLayers(mLayerHierarchyBuilder.getOffscreenHierarchy());
@@ -11509,15 +11517,6 @@ status_t SurfaceComposerAIDL::checkObservePictureProfilesPermission() {
 
 void SurfaceFlinger::forceFutureUpdate(int delayInMs) {
     static_cast<void>(mScheduler->scheduleDelayed([&]() { scheduleRepaint(); }, ms2ns(delayInMs)));
-}
-
-const DisplayDevice* SurfaceFlinger::getDisplayFromLayerStack(ui::LayerStack layerStack) {
-    for (const auto& [_, display] : mDisplays) {
-        if (display->getLayerStack() == layerStack) {
-            return display.get();
-        }
-    }
-    return nullptr;
 }
 
 void SurfaceFlinger::validateForReadback(LayerFE* layer) {
