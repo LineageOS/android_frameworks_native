@@ -342,6 +342,87 @@ TEST_F(VulkanLayersTest, DiscoverImplicitLibraries) {
     EXPECT_TRUE(libraries.GetSystemLibraries().empty());
 }
 
+// Test discovery for a non-APK, native process scenario, where the OS is
+// debuggable, and the process name is equal to "debug.vulkan.progname"
+TEST_F(VulkanLayersTest, DiscoverImplicitLibrariesForProgname) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.progname"))
+        .WillRepeatedly(Return("my_process"));
+    EXPECT_CALL(env_, GetProcessName()).WillRepeatedly(Return("my_process"));
+
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_foo.so"}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{"invalid2.so"}));
+
+    // Disable others
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    DiscoveredLayerLibraries libraries(env_);
+    libraries.DiscoverLibraries();
+
+    const auto& implicit = libraries.GetImplicitLibraries();
+    ASSERT_EQ(implicit.size(), 1u);
+    EXPECT_EQ(implicit[0]->GetFilename(), "libVkLayer_foo.so");
+}
+
+// Test native process scenario where the process name does not match
+// "debug.vulkan.progname"
+TEST_F(VulkanLayersTest, DiscoverImplicitLibraries_ProcessSpecificMismatch) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.progname"))
+        .WillRepeatedly(Return("other_process"));
+    EXPECT_CALL(env_, GetProcessName()).WillRepeatedly(Return("my_process"));
+
+    // Disable others
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    DiscoveredLayerLibraries libraries(env_);
+    libraries.DiscoverLibraries();
+
+    EXPECT_TRUE(libraries.GetImplicitLibraries().empty());
+}
+
+// Test that the debug settings are ignored during a native process scenario
+TEST_F(VulkanLayersTest, DiscoverImplicitLibraries_SettingsGuarded) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.progname"))
+        .WillRepeatedly(Return("my_process"));
+    EXPECT_CALL(env_, GetProcessName()).WillRepeatedly(Return("my_process"));
+
+    // We have settings paths, but they should be ignored
+    EXPECT_CALL(env_, GetImplicitLayerPaths())
+        .WillRepeatedly(Return("/settings/path"));
+
+    // VVL/old debug are still scanned
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_foo.so"}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{"invalid2.so"}));
+
+    // Disable others
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    DiscoveredLayerLibraries libraries(env_);
+    libraries.DiscoverLibraries();
+
+    const auto& implicit = libraries.GetImplicitLibraries();
+    // Should only contain the one from /data/local/debug/vulkan, not
+    // /settings/path
+    ASSERT_EQ(implicit.size(), 1u);
+    EXPECT_EQ(implicit[0]->GetFilename(), "libVkLayer_foo.so");
+    EXPECT_EQ(implicit[0]->GetPath(),
+              "/data/local/debug/vulkan/libVkLayer_foo.so");
+}
+
 // Test the case of "layer APKs", each having 1 library, being discovered
 TEST_F(VulkanLayersTest, DiscoverImplicitLibrariesFromSettings) {
     EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
@@ -351,12 +432,7 @@ TEST_F(VulkanLayersTest, DiscoverImplicitLibrariesFromSettings) {
     // Mock default implicit directories to be empty
     EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
         .WillOnce(Return(std::vector<std::string>{}));
-#if defined(__LP64__)
-    const std::string apex_dir = "/apex/com.android.graphics/lib64";
-#else
-    const std::string apex_dir = "/apex/com.android.graphics/lib";
-#endif
-    EXPECT_CALL(env_, ListDirectory(apex_dir))
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
         .WillOnce(Return(std::vector<std::string>{}));
 
     // Mock paths: first is APK (zip), second is regular directory
@@ -428,6 +504,7 @@ TEST_F(VulkanLayersTest, DiscoverSystemLibraries) {
     EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
 
     // Mock properties
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
     EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform"))
         .WillRepeatedly(Return("libVkLayer_plat1.so:libVkLayer_plat2.so"));
     EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.oem"))
