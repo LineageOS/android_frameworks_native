@@ -157,12 +157,13 @@ public:
         HdrMetadata outHdrMetadata;
         float outTransformMatrix[16];
         uint32_t outTransform;
+        uint32_t outScalingMode;
         bool outQueueEmpty;
         void* fencePassThroughHandle = nullptr;
         ARect currentCrop;
         return surfaceTexture->dequeueBuffer(&outSlotid, &outDataspace, &outHdrMetadata,
-                                             outTransformMatrix, &outTransform, &outQueueEmpty,
-                                             DoNothingFenceFn, DoNothingFenceWaitFn,
+                                             outTransformMatrix, &outTransform, &outScalingMode,
+                                             &outQueueEmpty, DoNothingFenceFn, DoNothingFenceWaitFn,
                                              fencePassThroughHandle, &currentCrop);
     }
 

@@ -291,7 +291,8 @@ public:
 
     sp<GraphicBuffer> dequeueBuffer(int* outSlotid, android_dataspace* outDataspace,
                                     HdrMetadata* outHdrMetadata, float* outTransformMatrix,
-                                    uint32_t* outTransform, bool* outQueueEmpty,
+                                    uint32_t* outTransform, uint32_t* outScalingMode,
+                                    bool* outQueueEmpty,
                                     SurfaceTexture_createReleaseFence createFence,
                                     SurfaceTexture_fenceWait fenceWait,
                                     void* fencePassThroughHandle, ARect* currentCrop);
