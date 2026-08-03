@@ -17,6 +17,7 @@
 #ifndef ANDROID_VULKAN_LAYERS_IDENTIFIED_LAYERS_H
 #define ANDROID_VULKAN_LAYERS_IDENTIFIED_LAYERS_H
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -29,6 +30,7 @@ namespace layers {
 class LayerEnvironment;
 class DiscoveredLayerLibraries;
 class DiscoveredLayerLibrary;
+class DynamicLibrary;
 class VulkanLayersTest;
 
 // Encapsulation of all Vulkan layers that have been identified for definitely
@@ -72,8 +74,9 @@ class IdentifiedLayers {
     void IdentifyLayers(const LayerEnvironment& env);
     void IdentifyLayersInLibrary(
         std::shared_ptr<const DiscoveredLayerLibrary> library,
-        const LayerEnvironment& env,
-        std::vector<std::unique_ptr<IdentifiedLayer>>& target_list);
+        std::shared_ptr<DynamicLibrary> lib,
+        std::vector<std::unique_ptr<IdentifiedLayer>>& target_list,
+        const std::multimap<int, std::string>& layer_names = {});
     void FilterLayers(const LayerEnvironment& env);
 
     void FilterDuplicateLayers(

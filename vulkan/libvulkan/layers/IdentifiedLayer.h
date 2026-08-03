@@ -30,17 +30,20 @@ class DiscoveredLayerLibrary;
 class IdentifiedLayer {
    public:
     IdentifiedLayer(VkLayerProperties props,
-                    std::shared_ptr<const DiscoveredLayerLibrary> library)
+                    std::shared_ptr<const DiscoveredLayerLibrary> library,
+                    int order)
         : properties_(props),
           name_(props.layerName),
           library_(library),
           implicitly_enabled_(false),
           visible_to_app_(false),
-          is_global_(false) {}
+          is_global_(false),
+          order_(order) {}
 
     const VkLayerProperties& GetProperties() const { return properties_; }
     const std::string& GetName() const { return name_; }
     const DiscoveredLayerLibrary& GetLibrary() const { return *library_; }
+    int GetOrder() const { return order_; }
 
     void SetImplicitlyEnabled(bool enabled) { implicitly_enabled_ = enabled; }
     bool IsImplicitlyEnabled() const { return implicitly_enabled_; }
@@ -72,6 +75,7 @@ class IdentifiedLayer {
     bool implicitly_enabled_;
     bool visible_to_app_;
     bool is_global_;
+    int order_;
     std::vector<VkExtensionProperties> instance_extensions_;
     std::vector<VkExtensionProperties> device_extensions_;
 };

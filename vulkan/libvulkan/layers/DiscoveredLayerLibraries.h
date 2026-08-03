@@ -68,7 +68,9 @@ class DiscoveredLayerLibraries {
         const std::string& directory,
         const std::string& filename,
         std::vector<std::shared_ptr<DiscoveredLayerLibrary>>& list,
-        LayerType type);
+        LayerType type,
+        const std::string& layer_name = "",
+        int order = 0);
 
     const LayerEnvironment& env_;
 

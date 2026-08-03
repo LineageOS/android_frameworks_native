@@ -18,6 +18,7 @@
 #include <android-base/strings.h>
 #include <log/log.h>
 #include <algorithm>
+#include <map>
 #include <unordered_set>
 #include "DiscoveredLayerLibraries.h"
 #include "LayerEnvironment.h"
@@ -167,15 +168,52 @@ const IdentifiedLayer* IdentifiedLayers::FindLayer(
 }
 
 void IdentifiedLayers::IdentifyLayers(const LayerEnvironment& env) {
+    // Identify the layers inside of the explicit-layer libraries
     for (const auto& lib : libraries_->GetExplicitLibraries()) {
-        IdentifyLayersInLibrary(lib, env, explicit_layers_);
+        std::shared_ptr<DynamicLibrary> dynamic_lib = lib->Open(env);
+        if (dynamic_lib) {
+            IdentifyLayersInLibrary(lib, dynamic_lib, explicit_layers_);
+        } else {
+            ALOGW(
+                "IdentifiedLayers::IdentifyLayers(): Failed to open "
+                "library=%s",
+                lib->GetFilename().c_str());
+        }
     }
+
+    // Identify the layers inside of the implicit-layer libraries
     for (const auto& lib : libraries_->GetImplicitLibraries()) {
-        IdentifyLayersInLibrary(lib, env, implicit_layers_);
+        std::shared_ptr<DynamicLibrary> dynamic_lib = lib->Open(env);
+        if (dynamic_lib) {
+            IdentifyLayersInLibrary(lib, dynamic_lib, implicit_layers_);
+        } else {
+            ALOGW(
+                "IdentifiedLayers::IdentifyLayers(): Failed to open "
+                "library=%s",
+                lib->GetFilename().c_str());
+        }
     }
+
+    // Identify the layers inside of the system-layer libraries, using the
+    // GetLayerNames() from each library for the layer names that can be used
+    // from that library.
     for (const auto& lib : libraries_->GetSystemLibraries()) {
-        IdentifyLayersInLibrary(lib, env, system_layers_);
+        std::shared_ptr<DynamicLibrary> dynamic_lib = lib->Open(env);
+        if (!dynamic_lib) {
+            ALOGW(
+                "IdentifiedLayers::IdentifyLayers(): Failed to open "
+                "library=%s",
+                lib->GetFilename().c_str());
+            continue;
+        }
+        IdentifyLayersInLibrary(lib, dynamic_lib, system_layers_,
+                                lib->GetLayerNames());
     }
+    std::stable_sort(system_layers_.begin(), system_layers_.end(),
+                     [](const std::unique_ptr<IdentifiedLayer>& a,
+                        const std::unique_ptr<IdentifiedLayer>& b) {
+                         return a->GetOrder() < b->GetOrder();
+                     });
 }
 
 // TODO: Fully implement the Android 18 layer mechanism specification.  This
@@ -183,14 +221,10 @@ void IdentifiedLayers::IdentifyLayers(const LayerEnvironment& env) {
 // corresponding "api.cpp" code.
 void IdentifiedLayers::IdentifyLayersInLibrary(
     std::shared_ptr<const DiscoveredLayerLibrary> library,
-    const LayerEnvironment& env,
-    std::vector<std::unique_ptr<IdentifiedLayer>>& target_list) {
-    std::shared_ptr<DynamicLibrary> lib = library->Open(env);
+    std::shared_ptr<DynamicLibrary> lib,
+    std::vector<std::unique_ptr<IdentifiedLayer>>& target_list,
+    const std::multimap<int, std::string>& layer_names) {
     if (!lib) {
-        ALOGW(
-            "IdentifiedLayers::IdentifyLayersInLibrary(): Failed to open "
-            "library=%s",
-            library->GetFilename().c_str());
         return;
     }
 
@@ -247,9 +281,23 @@ void IdentifiedLayers::IdentifyLayersInLibrary(
     }
 
     for (const auto& props : properties) {
+        int order = 0;
+        if (!layer_names.empty()) {
+            bool found = false;
+            for (const auto& [ord, name] : layer_names) {
+                if (name == props.layerName) {
+                    found = true;
+                    order = ord;
+                    break;
+                }
+            }
+            if (!found) {
+                continue;
+            }
+        }
         ALOGD("\t Considering layer named \"%s\"", props.layerName);
         auto identified_layer =
-            std::make_unique<IdentifiedLayer>(props, library);
+            std::make_unique<IdentifiedLayer>(props, library, order);
 
         bool is_global = false;
         if (enumerate_device_layers) {
