@@ -188,3 +188,13 @@ flag {
   description: "Allows ImageReaders to acquire more than 64 buffers"
   bug: "427793752"
 } # bigger_imagereader
+
+flag {
+  name: "bbq_support_scaling_modes"
+  namespace: "core_graphics"
+  description: "Respect BufferQueue scaling modes (SCALE_CROP, NO_SCALE_CROP) in BLASTBufferQueue"
+  bug: "490297252"
+  metadata {
+      purpose: PURPOSE_BUGFIX
+  }
+}

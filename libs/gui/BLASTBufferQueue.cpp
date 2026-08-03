@@ -876,13 +876,14 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
 
     if (mState.updateDestinationFrame) {
         t->setDestinationFrame(surfaceControl, Rect(mState.size.width, mState.size.height));
-    } else {
-        const bool ignoreDestinationFrame =
-                bufferItem.mScalingMode == NATIVE_WINDOW_SCALING_MODE_FREEZE;
-        t->setFlags(surfaceControl,
-                    ignoreDestinationFrame ? layer_state_t::eIgnoreDestinationFrame : 0,
-                    layer_state_t::eIgnoreDestinationFrame);
     }
+    bool ignoreDestinationFrame = bufferItem.mScalingMode == NATIVE_WINDOW_SCALING_MODE_FREEZE;
+    if (flags::bbq_support_scaling_modes()) {
+        ignoreDestinationFrame |=
+                bufferItem.mScalingMode == NATIVE_WINDOW_SCALING_MODE_NO_SCALE_CROP;
+    }
+    t->setFlags(surfaceControl, ignoreDestinationFrame ? layer_state_t::eIgnoreDestinationFrame : 0,
+                layer_state_t::eIgnoreDestinationFrame);
     t->setBufferCrop(surfaceControl, crop);
     t->setTransform(surfaceControl, bufferItem.mTransform);
     t->setTransformToDisplayInverse(surfaceControl, bufferItem.mTransformToDisplayInverse);
@@ -956,8 +957,30 @@ status_t BLASTBufferQueue::acquireNextBufferLocked(
 }
 
 Rect BLASTBufferQueue::computeCrop(const BufferItem& item) {
-    if (item.mScalingMode == NATIVE_WINDOW_SCALING_MODE_SCALE_CROP) {
-        return GLConsumer::scaleDownCrop(item.mCrop, mState.size.width, mState.size.height);
+    if (flags::bbq_support_scaling_modes()) {
+        if (item.mScalingMode == NATIVE_WINDOW_SCALING_MODE_SCALE_CROP) {
+            Rect crop = item.mCrop;
+            if (crop.isEmpty() && item.mGraphicBuffer != nullptr) {
+                crop = Rect(0, 0, item.mGraphicBuffer->getWidth(),
+                            item.mGraphicBuffer->getHeight());
+            }
+            return GLConsumer::scaleDownCrop(crop, mState.size.width, mState.size.height);
+        } else if (item.mScalingMode == NATIVE_WINDOW_SCALING_MODE_NO_SCALE_CROP) {
+            Rect crop = item.mCrop;
+            if (crop.isEmpty() && item.mGraphicBuffer != nullptr) {
+                crop = Rect(0, 0, item.mGraphicBuffer->getWidth(),
+                            item.mGraphicBuffer->getHeight());
+            }
+            int32_t cropWidth = std::min(crop.width(), mState.size.width);
+            int32_t cropHeight = std::min(crop.height(), mState.size.height);
+            int32_t left = crop.left + (crop.width() - cropWidth) / 2;
+            int32_t top = crop.top + (crop.height() - cropHeight) / 2;
+            return Rect(left, top, left + cropWidth, top + cropHeight);
+        }
+    } else {
+        if (item.mScalingMode == NATIVE_WINDOW_SCALING_MODE_SCALE_CROP) {
+            return GLConsumer::scaleDownCrop(item.mCrop, mState.size.width, mState.size.height);
+        }
     }
     return item.mCrop;
 }
