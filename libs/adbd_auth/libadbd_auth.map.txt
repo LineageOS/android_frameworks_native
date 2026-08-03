@@ -15,6 +15,7 @@ LIBADBD_AUTH {
     adbd_auth_send_tls_server_port; # systemapi introduced=37
     adbd_auth_register_service; # systemapi introduced=37
     adbd_auth_unregister_service; # systemapi introduced=37
+    adbd_auth_send_message; # systemapi introduced=38
   local:
     *;
 };
