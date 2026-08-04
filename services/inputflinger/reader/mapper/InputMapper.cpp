@@ -113,7 +113,7 @@ std::list<NotifyArgs> InputMapper::updateExternalStylusState(const StylusState& 
     return {};
 }
 
-std::optional<RawAbsoluteAxisInfo> InputMapper::getAbsoluteAxisInfo(int32_t axis) {
+std::optional<RawAbsoluteAxisInfo> InputMapper::getAbsoluteAxisInfo(int32_t axis) const {
     return getDeviceContext().getAbsoluteAxisInfo(axis);
 }
 
