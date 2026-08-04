@@ -60,4 +60,8 @@ cc_library_bundle {
         "libprotobuf-cpp-full",
         "libmediadrmmetrics_full",
     ] + JNI_LIBRARIES + PUBLIC_LIBRARIES,
+
+    sanitize: {
+        never: true,
+    },
 }
