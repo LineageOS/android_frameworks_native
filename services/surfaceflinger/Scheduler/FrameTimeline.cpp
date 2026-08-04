@@ -1116,6 +1116,16 @@ void SurfaceFrame::classifyJankLocked(int32_t displayFrameJankTypeLegacy,
                     if (delayMatchVsyncCadence(mPresentDelay, refreshRate, presentThreshold)) {
                         // Delta factor of vsync
                         mJankType.value() |= JankType::SurfaceFlingerScheduling;
+                    } else if (previousFrameData.status == PreviousFrameData::Status::Valid &&
+                               previousFrameData.actuals.presentTime != 0 &&
+                               previousFrameData.actuals.presentTime !=
+                                       Fence::SIGNAL_TIME_INVALID &&
+                               !delayMatchVsyncCadence(mActuals.presentTime -
+                                                               previousFrameData.actuals
+                                                                       .presentTime,
+                                                       refreshRate, presentThreshold)) {
+                        // HW vsync drifted
+                        mJankType.value() |= JankType::DisplayHAL;
                     } else {
                         // Delta not a factor of vsync
                         mJankType.value() |= JankType::PredictionError;
