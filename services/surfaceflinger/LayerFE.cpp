@@ -222,6 +222,9 @@ std::optional<compositionengine::LayerFE::LayerSettings> LayerFE::prepareClientC
 void LayerFE::prepareClearClientComposition(LayerFE::LayerSettings& layerSettings,
                                             bool blackout) const {
     layerSettings.source.buffer.buffer = nullptr;
+    layerSettings.renderCommandBufferConsumer = nullptr;
+    layerSettings.ooprCache = nullptr;
+    layerSettings.renderCommandBufferFrameId = 0;
     layerSettings.source.solidColor = half3(0.0f, 0.0f, 0.0f);
     layerSettings.disableBlending = true;
     layerSettings.bufferId = 0;
@@ -237,13 +240,22 @@ void LayerFE::prepareBufferStateClientComposition(
         compositionengine::LayerFE::LayerSettings& layerSettings,
         compositionengine::LayerFE::ClientCompositionTargetSettings& targetSettings) const {
     SFTRACE_CALL();
+    const bool blackOutLayer =
+            (mSnapshot->hasProtectedContent.get() && !targetSettings.isProtected) ||
+            (mSnapshot->isSecure && !targetSettings.isSecure);
+
+    if (mSnapshot->renderCommandBufferFrameId) {
+        if (blackOutLayer) {
+            prepareClearClientComposition(layerSettings, true /* blackout */);
+        }
+        return;
+    }
+
     if (CC_UNLIKELY(!mSnapshot->externalTexture)) {
         // If there is no buffer for the layer or we have sidebandstream where there is no
         // activeBuffer, then we need to return LayerSettings.
         return;
     }
-    bool blackOutLayer = (mSnapshot->hasProtectedContent.get() && !targetSettings.isProtected) ||
-            (mSnapshot->isSecure && !targetSettings.isSecure);
     const bool bufferCanBeUsedAsHwTexture =
             mSnapshot->externalTexture->getUsage() & GraphicBuffer::USAGE_HW_TEXTURE;
     if (blackOutLayer || !bufferCanBeUsedAsHwTexture) {
