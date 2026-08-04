@@ -60,7 +60,24 @@ static VkExtensionProperties CreateExtProps(const std::string& name,
 // Mock DynamicLibrary
 class MockDynamicLibrary : public DynamicLibrary {
    public:
+    MockDynamicLibrary() {
+        ON_CALL(*this, GetSymbol(_))
+            .WillByDefault(Invoke(this, &MockDynamicLibrary::DefaultGetSymbol));
+    }
+
     MOCK_METHOD(void*, GetSymbol, (const std::string& name), (const, override));
+
+    void* DefaultGetSymbol(const std::string& name) const {
+        if (name == "vkGetInstanceProcAddr") {
+            return nullptr;
+        }
+        auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+            GetSymbol("vkGetInstanceProcAddr"));
+        if (gipa) {
+            return reinterpret_cast<void*>(gipa(VK_NULL_HANDLE, name.c_str()));
+        }
+        return nullptr;
+    }
 };
 
 // Mock LayerEnvironment
