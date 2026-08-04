@@ -26,6 +26,7 @@
 #include <perfetto/protozero/scattered_heap_buffer.h>
 #include <perfetto/trace/trace.pbzero.h>
 #include <perfetto/trace/trace_packet.pbzero.h>
+#include <zlib.h>
 #include <fstream>
 
 namespace android {
@@ -241,6 +242,56 @@ TEST(LayerTraceGeneratorTest, parsePerfettoTraceWithMixedPackets) {
     EXPECT_EQ(traceFile.entry_size(), 2);
     EXPECT_EQ(traceFile.entry(0).elapsed_realtime_nanos(), 12345);
     EXPECT_EQ(traceFile.entry(1).elapsed_realtime_nanos(), 67890);
+}
+
+TEST(LayerTraceGeneratorTest, parsePerfettoTraceWithCompressedPackets) {
+    TemporaryFile perfettoFile;
+    ASSERT_NE(perfettoFile.fd, -1);
+
+    // 1. Create inner trace with transaction packets
+    protozero::HeapBuffered<perfetto::protos::pbzero::Trace> innerTraceWriter;
+    {
+        com::android::internal::TransactionTraceEntry entry;
+        entry.set_elapsed_realtime_nanos(11111);
+        writeTransactionPacket(innerTraceWriter.get(), 11111, entry);
+    }
+    {
+        com::android::internal::TransactionTraceEntry entry;
+        entry.set_elapsed_realtime_nanos(22222);
+        writeTransactionPacket(innerTraceWriter.get(), 22222, entry);
+    }
+
+    std::string innerTraceBytes = innerTraceWriter.SerializeAsString();
+    uLongf compressedBound = compressBound(innerTraceBytes.size());
+    std::string compressedData(compressedBound, '\0');
+    ASSERT_EQ(compress(reinterpret_cast<Bytef*>(compressedData.data()), &compressedBound,
+                       reinterpret_cast<const Bytef*>(innerTraceBytes.data()),
+                       innerTraceBytes.size()),
+              Z_OK);
+    compressedData.resize(compressedBound);
+
+    // 2. Create outer trace wrapping inner compressed trace packet
+    protozero::HeapBuffered<perfetto::protos::pbzero::Trace> outerTraceWriter;
+    auto* outerPacket = outerTraceWriter->add_packet();
+    constexpr uint32_t kCompressedPacketsFieldNumber = 50;
+    outerPacket->AppendBytes(kCompressedPacketsFieldNumber, compressedData.data(),
+                             compressedData.size());
+
+    std::ofstream output(perfettoFile.path, std::ios::out | std::ios::binary);
+    ASSERT_TRUE(output.is_open());
+    std::string traceBytes = outerTraceWriter.SerializeAsString();
+    output.write(traceBytes.data(), static_cast<std::streamsize>(traceBytes.size()));
+    output.close();
+
+    // 3. Call parseTransactionTraceFromFile
+    com::android::internal::TransactionTraceFile traceFile;
+    bool result = LayerTraceGenerator().parseTransactionTraceFromFile(perfettoFile.path, traceFile);
+
+    // 4. Verify
+    EXPECT_TRUE(result);
+    EXPECT_EQ(traceFile.entry_size(), 2);
+    EXPECT_EQ(traceFile.entry(0).elapsed_realtime_nanos(), 11111);
+    EXPECT_EQ(traceFile.entry(1).elapsed_realtime_nanos(), 22222);
 }
 
 TEST(LayerTraceGeneratorTest, parseNonExistentFile_returnsFalse) {
