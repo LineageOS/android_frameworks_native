@@ -50,6 +50,16 @@ cc_library {
             enabled: false,
         },
     },
+    // TODO(b/542401980): Shared library variant is kept enabled for vendor prebuilts
+    // that have a DT_NEEDED dependency on libandroid_runtime_lazy.so.
+    // Only static linking is permitted for LLNDK libraries to avoid loading libandroid_runtime directly.
+    visibility: [
+        ":__subpackages__",
+        "//frameworks/av/media/ndk",
+        "//frameworks/native/libs/binder/ndk",
+        // TODO(b/542401980) remove this and make the library "cc_library_static"
+        "//packages/modules/Connectivity/remoteauth/service/jni",
+    ],
 
     cflags: [
         "-Wall",
