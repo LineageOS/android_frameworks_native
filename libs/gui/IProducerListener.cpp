@@ -63,10 +63,12 @@ public:
         return result;
     }
 
-    virtual void onBuffersDiscarded(const std::vector<int>& discardedSlots) {
+    virtual void onBuffersDiscarded(const std::vector<int32_t>& discardedSlots,
+                                    const std::vector<uint64_t>& discardedBufferIds) {
         Parcel data, reply;
         data.writeInterfaceToken(IProducerListener::getInterfaceDescriptor());
         data.writeInt32Vector(discardedSlots);
+        data.writeUint64Vector(discardedBufferIds);
         remote()->transact(ON_BUFFERS_DISCARDED, data, &reply, IBinder::FLAG_ONEWAY);
     }
 
@@ -137,8 +139,13 @@ public:
         return mBase->needsReleaseNotify();
     }
 
-    virtual void onBuffersDiscarded(const std::vector<int32_t>& discardedSlots) override {
-        return mBase->onBuffersDiscarded(discardedSlots);
+    virtual void onBuffersDiscarded(const std::vector<int32_t>& discardedSlots,
+                                    const std::vector<uint64_t>& discardedBufferIds) override {
+        return mBase->onBuffersDiscarded(discardedSlots, discardedBufferIds);
+    }
+
+    virtual void onBufferDetached(int slot, uint64_t bufferId) override {
+        return mBase->onBufferDetached(slot, bufferId);
     }
 };
 
@@ -164,7 +171,13 @@ status_t BnProducerListener::onTransact(uint32_t code, const Parcel& data,
                 ALOGE("ON_BUFFERS_DISCARDED failed to read discardedSlots: %d", result);
                 return result;
             }
-            onBuffersDiscarded(discardedSlots);
+            std::vector<uint64_t> discardedBufferIds;
+            result = data.readUint64Vector(&discardedBufferIds);
+            if (result != NO_ERROR) {
+                ALOGE("ON_BUFFERS_DISCARDED failed to read discardedBufferIds: %d", result);
+                return result;
+            }
+            onBuffersDiscarded(discardedSlots, discardedBufferIds);
             return NO_ERROR;
         }
         case ON_BUFFER_ACQUIRED: {
@@ -226,8 +239,8 @@ bool BnProducerListener::needsReleaseNotify() {
     return true;
 }
 
-void BnProducerListener::onBuffersDiscarded(const std::vector<int32_t>& /*discardedSlots*/) {
-}
+void BnProducerListener::onBuffersDiscarded(const std::vector<int32_t>& /*discardedSlots*/,
+                                            const std::vector<uint64_t>& /*discardedBufferIds*/) {}
 
 bool BnProducerListener::needsAttachNotify() {
     return true;

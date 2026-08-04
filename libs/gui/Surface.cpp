@@ -3073,7 +3073,7 @@ void Surface::clearBuffersForDisconnectLocked() {
 }
 
 status_t Surface::getAndFlushBuffersFromSlots(const std::vector<int32_t>& slots,
-        std::vector<sp<GraphicBuffer>>* outBuffers) {
+                                              std::vector<sp<GraphicBuffer>>* outBuffers) {
     SURF_LOGV("Surface::getAndFlushBuffersFromSlots");
     for (int32_t i : slots) {
         if (i < 0 || i >= (int)mSlots.size()) {
@@ -3377,7 +3377,8 @@ int Surface::setAutoPrerotation(bool autoPrerotation) {
     return err;
 }
 
-void Surface::ProducerListenerProxy::onBuffersDiscarded(const std::vector<int32_t>& slots) {
+void Surface::ProducerListenerProxy::onBuffersDiscarded(const std::vector<int32_t>& slots,
+                                                        const std::vector<uint64_t>& bufferIds) {
     ATRACE_CALL();
     sp<Surface> parent = mParent.promote();
     if (parent == nullptr) {
@@ -3392,7 +3393,7 @@ void Surface::ProducerListenerProxy::onBuffersDiscarded(const std::vector<int32_
         return;
     }
 
-    mSurfaceListener->onBuffersDiscarded(discardedBufs);
+    mSurfaceListener->onBuffersDiscarded(discardedBufs, bufferIds);
 }
 
 status_t Surface::setFrameRate(float frameRate, int8_t compatibility,

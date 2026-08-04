@@ -56,7 +56,8 @@ class BufferItemConsumerTest : public ::testing::Test {
 
         virtual void onBufferReleased() override {}
         virtual bool needsReleaseNotify() override { return true; }
-        virtual void onBuffersDiscarded(const std::vector<int32_t>&) override {}
+        virtual void onBuffersDiscarded(const std::vector<int32_t>&,
+                                        const std::vector<uint64_t>&) override {}
         virtual void onBufferDetached(int slot, uint64_t bufferId) override {
             mTest->HandleBufferDetached(slot, bufferId);
         }
