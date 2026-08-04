@@ -277,6 +277,12 @@ bool AdbdAuthContext::SendPacket() REQUIRES(mutex_) {
       iovs[4].iov_base = p->service_type.data();
       iovs[4].iov_len = p->service_type.size();
 
+  } else if (auto* p = std::get_if<AdbdPacketProtobuf>(&packet)) {
+    // "PB" indicates a Protobuf payload, used for generic communication.
+    iovs[0].iov_base = const_cast<char*>("PB");
+    iovs[0].iov_len = 2;
+    iovs[1].iov_base = p->data.data();
+    iovs[1].iov_len = p->data.size();
   } else {
     LOG(FATAL) << "adbd_auth: unhandled packet type?";
   }
@@ -516,7 +522,15 @@ void AdbdAuthContext::SendUnregisterService(const char* instance_name, const cha
     Interrupt();
 }
 
+void AdbdAuthContext::SendMessage(const uint8_t* payload, size_t len) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    output_queue_.emplace_back(
+            AdbdPacketProtobuf{.data = {reinterpret_cast<const char*>(payload), len}});
+    Interrupt();
+}
+
 // Interrupt the worker thread to do some work.
+// TODO: Investigate why all these Interrupt() calls are under a lock.
 void AdbdAuthContext::Interrupt() {
   uint64_t value = 1;
   ssize_t rc = write(interrupt_fd_.get(), &value, sizeof(value));
@@ -652,6 +666,10 @@ bool adbd_auth_supports_feature(AdbdAuthFeature f) {
 
 void adbd_auth_send_tls_server_port(AdbdAuthContext* ctx, uint16_t port) {
   ctx->SendTLSServerPort(port);
+}
+
+void adbd_auth_send_message(AdbdAuthContext* ctx, const uint8_t* payload, size_t len) {
+    ctx->SendMessage(payload, len);
 }
 
 static bool validateMdnsNames(const char* instance_name, const char* service_type) {
