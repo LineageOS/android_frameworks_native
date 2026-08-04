@@ -350,8 +350,8 @@ private:
     android::RpcTransportFd mSocket;
 
     bool mHaveMessage = false;
-    ipc_msg_info mMessageInfo;
-    size_t mMessageOffset;
+    ipc_msg_info mMessageInfo{};
+    size_t mMessageOffset = 0;
 };
 
 // RpcTransportCtx for Trusty.
