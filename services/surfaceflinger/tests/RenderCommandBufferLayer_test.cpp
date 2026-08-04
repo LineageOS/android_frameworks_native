@@ -20,6 +20,7 @@
 
 #include <com_android_graphics_libgui_flags.h>
 #include <flag_macros.h>
+#include <private/android_filesystem_config.h>
 
 #include "LayerTransactionTest.h"
 #pragma clang diagnostic push
@@ -205,6 +206,89 @@ TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, DISABLED_RenderCommandBufferGene
 
     TransactionCompletedListener::getInstance()->removeSurfaceStatsListener(
             this, reinterpret_cast<void*>(0x12345678));
+}
+
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, SecureLayerScreenshotRenderedBlack,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
+    // Create layer
+    ASSERT_NO_FATAL_FAILURE(mRenderCommandBufferLayer =
+                                    createLayer("RenderCommandBufferLayer", 0, 0,
+                                                ISurfaceComposerClient::eFXSurfaceBufferState |
+                                                        ISurfaceComposerClient::eSecure));
+
+    OoprClientCache clientCache;
+    auto canvas = IPCRecordingCanvas(clientCache);
+    sp<IBinder> resourceToken = sp<BBinder>::make();
+    clientCache.setRenderResourceToken(resourceToken);
+
+    asTransaction([&](Transaction& t) {
+        t.setLayerStack(mRenderCommandBufferLayer, ui::DEFAULT_LAYER_STACK);
+        t.setLayer(mRenderCommandBufferLayer, INT32_MAX);
+        t.setPosition(mRenderCommandBufferLayer, 0, 0);
+        t.setCrop(mRenderCommandBufferLayer, Rect(mLayerWidth, mLayerHeight));
+        t.setRenderCommandBuffer(mRenderCommandBufferLayer,
+                                 canvas.getRenderCommandBufferProducer());
+        t.setRenderResourceToken(mRenderCommandBufferLayer, resourceToken);
+        t.show(mRenderCommandBufferLayer);
+    });
+
+    // Draw red
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+    canvas.drawColor(0xFFFF0000, SkBlendMode::kSrc); // Red
+    canvas.endRecording();
+
+    Transaction()
+            .setRenderCommandBufferFrameId(mRenderCommandBufferLayer,
+                                           canvas.getRenderCommandBufferProducer()
+                                                   ->getProducerFrameId())
+            .setRenderResourceToken(mRenderCommandBufferLayer, resourceToken)
+            .setApplyToken(SurfaceComposerClient::Transaction::getDefaultApplyToken())
+            .setCrop(mRenderCommandBufferLayer, Rect(mLayerWidth, mLayerHeight))
+            .apply(true);
+
+    // When capturing with SecureLayerMode::Capture, verify secure layer is NOT rendered black
+    {
+        LayerCaptureArgs captureArgs;
+        captureArgs.layerHandle = mRenderCommandBufferLayer->getHandle();
+        captureArgs.captureArgs.secureLayerMode = gui::SecureLayerMode::Capture;
+        ScreenCaptureResults captureResults;
+        ASSERT_EQ(NO_ERROR, ScreenCapture::captureLayers(captureArgs, captureResults));
+        ASSERT_TRUE(captureResults.capturedSecureLayers);
+
+        SCOPED_TRACE("Render secure layer");
+        ScreenCapture sc(captureResults.buffer, captureResults.capturedHdrLayers);
+        sc.expectColor(Rect(0, 0, mLayerWidth, mLayerHeight), Color::RED);
+    }
+
+    // With Redact mode, secure layer is blacked out
+    {
+        LayerCaptureArgs captureArgs;
+        captureArgs.layerHandle = mRenderCommandBufferLayer->getHandle();
+        captureArgs.captureArgs.secureLayerMode = gui::SecureLayerMode::Redact;
+        ScreenCaptureResults captureResults;
+        ASSERT_EQ(NO_ERROR, ScreenCapture::captureLayers(captureArgs, captureResults));
+        ASSERT_TRUE(captureResults.capturedSecureLayers);
+
+        SCOPED_TRACE("Black out the secure layer");
+        ScreenCapture sc(captureResults.buffer, captureResults.capturedHdrLayers);
+        sc.expectColor(Rect(0, 0, mLayerWidth, mLayerHeight), Color::BLACK);
+    }
+
+    // Let's try this one more time because OOPR may rerender the content every frame, so
+    // confirm we can draw the original content
+    {
+        LayerCaptureArgs captureArgs;
+        captureArgs.layerHandle = mRenderCommandBufferLayer->getHandle();
+        captureArgs.captureArgs.secureLayerMode = gui::SecureLayerMode::Capture;
+        ScreenCaptureResults captureResults;
+        ASSERT_EQ(NO_ERROR, ScreenCapture::captureLayers(captureArgs, captureResults));
+        ASSERT_TRUE(captureResults.capturedSecureLayers);
+
+        SCOPED_TRACE("For good measure");
+        ScreenCapture sc(captureResults.buffer, captureResults.capturedHdrLayers);
+        sc.expectColor(Rect(0, 0, mLayerWidth, mLayerHeight), Color::RED);
+    }
 }
 
 } // namespace android
