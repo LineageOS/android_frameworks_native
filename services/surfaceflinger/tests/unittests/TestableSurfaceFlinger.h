@@ -293,18 +293,19 @@ public:
     auto& mutableStateLock() { return mFlinger->mStateLock; }
 
     compositionengine::OutputLayer* findOutputLayerForDisplay(
-            uint32_t layerId, const sp<const DisplayDevice>& display) {
+            uint32_t layerId, const compositionengine::Display& display) {
         ftl::FakeGuard guard(kMainThreadContext);
         if (mFlinger->mLegacyLayers.find(layerId) == mFlinger->mLegacyLayers.end()) {
             return nullptr;
         }
-        return mFlinger->mLegacyLayers[layerId]->findOutputLayerForDisplay(display.get());
+        return mFlinger->mLegacyLayers[layerId]->findOutputLayerForDisplay(display);
     }
 
     void setLayerCompositionType(const sp<Layer>& layer,
                                  aidl::android::hardware::graphics::composer3::Composition type) {
+        auto display = mFlinger->getFrontInternalDisplay();
         auto outputLayer = findOutputLayerForDisplay(static_cast<uint32_t>(layer->sequence),
-                                                     mFlinger->getFrontInternalDisplay());
+                                                     *display->getCompositionDisplay());
         LOG_ALWAYS_FATAL_IF(!outputLayer);
         auto& state = outputLayer->editState();
         LOG_ALWAYS_FATAL_IF(!outputLayer->getState().hwc);

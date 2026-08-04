@@ -31,6 +31,10 @@
 #include "FrontEnd/LayerHierarchy.h"
 #include "FrontEnd/LayerSnapshot.h"
 
+namespace compositionengine {
+class Display;
+}
+
 namespace android {
 namespace surfaceflinger {
 class LayerProtoHelper {
@@ -87,12 +91,15 @@ public:
 
 class LayerProtoFromSnapshotGenerator {
 public:
-    LayerProtoFromSnapshotGenerator(const frontend::LayerSnapshotBuilder& snapshotBuilder,
-                                    const frontend::DisplayInfos& displayInfos,
-                                    const std::unordered_map<uint32_t, sp<Layer>>& legacyLayers,
-                                    uint32_t traceFlags)
+    LayerProtoFromSnapshotGenerator(
+            const frontend::LayerSnapshotBuilder& snapshotBuilder,
+            const frontend::DisplayInfos& displayInfos,
+            const std::unordered_map<uint32_t, sp<Layer>>& legacyLayers,
+            const std::unordered_map<ui::LayerStack, const compositionengine::Display*>& displays,
+            uint32_t traceFlags)
           : mSnapshotBuilder(snapshotBuilder),
             mLegacyLayers(legacyLayers),
+            mDisplays(displays),
             mDisplayInfos(displayInfos),
             mTraceFlags(traceFlags) {}
     LayerProtoFromSnapshotGenerator& with(const frontend::LayerHierarchy& root);
@@ -110,6 +117,7 @@ private:
 
     const frontend::LayerSnapshotBuilder& mSnapshotBuilder;
     const std::unordered_map<uint32_t, sp<Layer>>& mLegacyLayers;
+    const std::unordered_map<ui::LayerStack, const compositionengine::Display*>& mDisplays;
     const frontend::DisplayInfos& mDisplayInfos;
     uint32_t mTraceFlags;
     com::android::internal::LayersProto mLayersProto;

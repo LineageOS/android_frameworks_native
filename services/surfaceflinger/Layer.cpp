@@ -62,7 +62,6 @@
 #include <algorithm>
 #include <optional>
 
-#include "DisplayDevice.h"
 #include "DisplayHardware/HWComposer.h"
 #include "FrameTracer/FrameTracer.h"
 #include "FrontEnd/LayerCreationArgs.h"
@@ -194,7 +193,7 @@ Layer::~Layer() {
     }
     if (hasTrustedPresentationListener()) {
         mFlinger->mNumTrustedPresentationListeners--;
-        updateTrustedPresentationState(nullptr, nullptr, -1 /* time_in_ms */, true /* leaveState*/);
+        clearTrustedPresentationState();
     }
 }
 
@@ -217,35 +216,32 @@ sp<IBinder> Layer::getHandle() {
 // ---------------------------------------------------------------------------
 
 // No early returns.
-void Layer::updateTrustedPresentationState(const DisplayDevice* display,
-                                           const frontend::LayerSnapshot* snapshot,
-                                           int64_t time_in_ms, bool leaveState) {
+void Layer::updateTrustedPresentationState(const compositionengine::Display& display,
+                                           const frontend::LayerSnapshot& snapshot,
+                                           int64_t time_in_ms) {
     if (!hasTrustedPresentationListener()) {
         return;
     }
     const bool lastState = mLastComputedTrustedPresentationState;
     mLastComputedTrustedPresentationState = false;
 
-    if (!leaveState) {
-        const auto outputLayer = findOutputLayerForDisplay(display, snapshot->path);
-        if (outputLayer != nullptr) {
-            if (outputLayer->getState().coveredRegionExcludingDisplayOverlays) {
-                Region coveredRegion =
-                        *outputLayer->getState().coveredRegionExcludingDisplayOverlays;
-                mLastComputedTrustedPresentationState =
-                        computeTrustedPresentationState(snapshot->geomLayerBounds,
-                                                        snapshot->sourceBounds(), coveredRegion,
-                                                        snapshot->transformedBounds.get(),
-                                                        snapshot->alpha,
-                                                        snapshot->geomLayerTransform.get(),
-                                                        mTrustedPresentationThresholds);
-            } else {
-                ALOGE("CoveredRegionExcludingDisplayOverlays was not set for %s. Don't compute "
-                      "TrustedPresentationState",
-                      getDebugName());
-            }
+    if (const auto outputLayer = findOutputLayerForDisplay(display, snapshot.path)) {
+        if (outputLayer->getState().coveredRegionExcludingDisplayOverlays) {
+            Region coveredRegion = *outputLayer->getState().coveredRegionExcludingDisplayOverlays;
+            mLastComputedTrustedPresentationState =
+                    computeTrustedPresentationState(snapshot.geomLayerBounds,
+                                                    snapshot.sourceBounds(), coveredRegion,
+                                                    snapshot.transformedBounds.get(),
+                                                    snapshot.alpha,
+                                                    snapshot.geomLayerTransform.get(),
+                                                    mTrustedPresentationThresholds);
+        } else {
+            ALOGE("CoveredRegionExcludingDisplayOverlays was not set for %s. Don't compute "
+                  "TrustedPresentationState",
+                  getDebugName());
         }
     }
+
     const bool newState = mLastComputedTrustedPresentationState;
     if (lastState && !newState) {
         // We were in the trusted presentation state, but now we left it,
@@ -269,6 +265,25 @@ void Layer::updateTrustedPresentationState(const DisplayDevice* display,
          mTrustedPresentationThresholds.stabilityRequirementMs)) {
         mLastReportedTrustedPresentationState = true;
         mTrustedPresentationListener.invoke(true);
+    }
+}
+
+void Layer::clearTrustedPresentationState() {
+    if (!hasTrustedPresentationListener()) {
+        return;
+    }
+    const bool lastState = mLastComputedTrustedPresentationState;
+    mLastComputedTrustedPresentationState = false;
+
+    if (lastState) {
+        // We were in the trusted presentation state, but now we left it,
+        // emit the callback if needed
+        if (mLastReportedTrustedPresentationState) {
+            mLastReportedTrustedPresentationState = false;
+            mTrustedPresentationListener.invoke(false);
+        }
+        // Reset the timer
+        mEnteredTrustedPresentationStateTime = -1;
     }
 }
 
@@ -337,8 +352,8 @@ const char* Layer::getDebugName() const {
 // ---------------------------------------------------------------------------
 
 aidl::android::hardware::graphics::composer3::Composition Layer::getCompositionType(
-        const DisplayDevice& display) const {
-    const auto outputLayer = findOutputLayerForDisplay(&display);
+        const compositionengine::Display& display) const {
+    const auto outputLayer = findOutputLayerForDisplay(display);
     return getCompositionType(outputLayer);
 }
 
@@ -599,8 +614,8 @@ void Layer::miniDumpHeader(std::string& result) {
 }
 
 void Layer::miniDump(std::string& result, const frontend::LayerSnapshot& snapshot,
-                     const DisplayDevice& display) const {
-    const auto outputLayer = findOutputLayerForDisplay(&display, snapshot.path);
+                     const compositionengine::Display& display) const {
+    const auto outputLayer = findOutputLayerForDisplay(display, snapshot.path);
     if (!outputLayer) {
         return;
     }
@@ -681,23 +696,16 @@ void Layer::onDisconnect() {
 }
 
 void Layer::writeCompositionStateToProto(com::android::internal::LayerProto* layerProto,
-                                         ui::LayerStack layerStack) {
-    ftl::FakeGuard guard(mFlinger->mStateLock); // Called from the main thread.
-    ftl::FakeGuard mainThreadGuard(kMainThreadContext);
-
-    // Only populate for the primary display.
-    if (const auto display = mFlinger->getDisplayFromLayerStack(layerStack)) {
-        const auto compositionType = getCompositionType(*display);
-        layerProto->set_hwc_composition_type(
-                static_cast<com::android::internal::HwcCompositionType>(compositionType));
-        LayerProtoHelper::writeToProto(getVisibleRegion(display),
-                                       [&]() { return layerProto->mutable_visible_region(); });
-    }
+                                         const compositionengine::Display& display) {
+    const auto compositionType = getCompositionType(display);
+    layerProto->set_hwc_composition_type(
+            static_cast<com::android::internal::HwcCompositionType>(compositionType));
+    LayerProtoHelper::writeToProto(getVisibleRegion(display),
+                                   [&]() { return layerProto->mutable_visible_region(); });
 }
 
 compositionengine::OutputLayer* Layer::findOutputLayerForDisplay(
-        const DisplayDevice* display) const {
-    if (!display) return nullptr;
+        const compositionengine::Display& display) const {
     sp<LayerFE> layerFE;
     frontend::LayerHierarchy::TraversalPath path{.id = static_cast<uint32_t>(sequence)};
     for (auto& [p, layer] : mLayerFEs) {
@@ -707,12 +715,12 @@ compositionengine::OutputLayer* Layer::findOutputLayerForDisplay(
     }
 
     if (!layerFE) return nullptr;
-    return display->getCompositionDisplay()->getOutputLayerForLayer(layerFE);
+    return display.getOutputLayerForLayer(layerFE);
 }
 
 compositionengine::OutputLayer* Layer::findOutputLayerForDisplay(
-        const DisplayDevice* display, const frontend::LayerHierarchy::TraversalPath& path) const {
-    if (!display) return nullptr;
+        const compositionengine::Display& display,
+        const frontend::LayerHierarchy::TraversalPath& path) const {
     sp<LayerFE> layerFE;
     for (auto& [p, layer] : mLayerFEs) {
         if (p == path) {
@@ -721,10 +729,10 @@ compositionengine::OutputLayer* Layer::findOutputLayerForDisplay(
     }
 
     if (!layerFE) return nullptr;
-    return display->getCompositionDisplay()->getOutputLayerForLayer(layerFE);
+    return display.getOutputLayerForLayer(layerFE);
 }
 
-Region Layer::getVisibleRegion(const DisplayDevice* display) const {
+Region Layer::getVisibleRegion(const compositionengine::Display& display) const {
     const auto outputLayer = findOutputLayerForDisplay(display);
     return outputLayer ? outputLayer->getState().visibleRegion : Region();
 }
@@ -1472,7 +1480,8 @@ sp<LayerFE> Layer::getCompositionEngineLayerFE(
     return layerFE;
 }
 
-void Layer::onCompositionPresented(const DisplayDevice* display,
+void Layer::onCompositionPresented(const compositionengine::Display& display, Fps refreshRate,
+                                   std::optional<PhysicalDisplayId> displayId, bool isPoweredOn,
                                    const std::shared_ptr<FenceTime>& glDoneFence,
                                    const std::shared_ptr<FenceTime>& presentFence,
                                    const CompositorTiming& compositorTiming,
@@ -1506,49 +1515,40 @@ void Layer::onCompositionPresented(const DisplayDevice* display,
         }
     }
 
-    if (display) {
-        const auto activeMode = display->refreshRateSelector().getActiveMode();
-        const Fps refreshRate = activeMode.fps;
-        const std::optional<Fps> renderRate =
-                mFlinger->mScheduler->getFrameRateOverride(getOwnerUid());
+    const std::optional<Fps> renderRate = mFlinger->mScheduler->getFrameRateOverride(getOwnerUid());
+    const auto vote = frameRateToSetFrameRateVotePayload(getFrameRateForLayerTree());
 
-        const auto vote = frameRateToSetFrameRateVotePayload(getFrameRateForLayerTree());
+    if (presentFence->isValid()) {
+        mFlinger->mTimeStats->setPresentFence(layerId, mCurrentFrameNumber, presentFence,
+                                              refreshRate, renderRate, vote, gameMode);
+        mFlinger->mFrameTracer->traceFence(layerId, getLatchedBufferId(), mCurrentFrameNumber,
+                                           presentFence, FrameTracer::FrameEvent::PRESENT_FENCE);
+    } else {
+        bool isConnected =
+                displayId.has_value() && mFlinger->getHwComposer().isConnected(*displayId);
+        bool shouldCallHwc = isConnected &&
+                (!FlagManager::getInstance().bugfix_clear_present_fence_when_display_off() ||
+                 isPoweredOn);
+        if (displayId.has_value() && shouldCallHwc) {
+            // The HWC doesn't support present fences, so use the present timestamp instead.
+            const nsecs_t presentTimestamp =
+                    mFlinger->getHwComposer().getPresentTimestamp(*displayId);
 
-        if (presentFence->isValid()) {
-            mFlinger->mTimeStats->setPresentFence(layerId, mCurrentFrameNumber, presentFence,
-                                                  refreshRate, renderRate, vote, gameMode);
-            mFlinger->mFrameTracer->traceFence(layerId, getLatchedBufferId(), mCurrentFrameNumber,
-                                               presentFence,
-                                               FrameTracer::FrameEvent::PRESENT_FENCE);
-        } else {
-            const auto displayId = asPhysicalDisplayId(display->getDisplayIdVariant());
-            bool isPoweredOn = display->isPoweredOn();
-            bool isConnected =
-                    displayId.has_value() && mFlinger->getHwComposer().isConnected(*displayId);
-            bool shouldCallHwc = isConnected &&
-                    (!FlagManager::getInstance().bugfix_clear_present_fence_when_display_off() ||
-                     isPoweredOn);
-            if (displayId.has_value() && shouldCallHwc) {
-                // The HWC doesn't support present fences, so use the present timestamp instead.
-                const nsecs_t presentTimestamp =
-                        mFlinger->getHwComposer().getPresentTimestamp(*displayId);
+            const nsecs_t now = systemTime(CLOCK_MONOTONIC);
+            const nsecs_t vsyncPeriod = mFlinger->getHwComposer()
+                                                .getDisplayVsyncPeriod(*displayId)
+                                                .value_opt()
+                                                .value_or(refreshRate.getPeriodNsecs());
 
-                const nsecs_t now = systemTime(CLOCK_MONOTONIC);
-                const nsecs_t vsyncPeriod =
-                        mFlinger->getHwComposer()
-                                .getDisplayVsyncPeriod(*displayId)
-                                .value_opt()
-                                .value_or(activeMode.modePtr->getVsyncRate().getPeriodNsecs());
+            const nsecs_t actualPresentTime = vsyncPeriod > 0
+                    ? (now - ((now - presentTimestamp) % vsyncPeriod))
+                    : presentTimestamp;
 
-                const nsecs_t actualPresentTime = now - ((now - presentTimestamp) % vsyncPeriod);
-
-                mFlinger->mTimeStats->setPresentTime(layerId, mCurrentFrameNumber,
-                                                     actualPresentTime, refreshRate, renderRate,
-                                                     vote, gameMode);
-                mFlinger->mFrameTracer->traceTimestamp(layerId, getLatchedBufferId(),
-                                                       mCurrentFrameNumber, actualPresentTime,
-                                                       FrameTracer::FrameEvent::PRESENT_FENCE);
-            }
+            mFlinger->mTimeStats->setPresentTime(layerId, mCurrentFrameNumber, actualPresentTime,
+                                                 refreshRate, renderRate, vote, gameMode);
+            mFlinger->mFrameTracer->traceTimestamp(layerId, getLatchedBufferId(),
+                                                   mCurrentFrameNumber, actualPresentTime,
+                                                   FrameTracer::FrameEvent::PRESENT_FENCE);
         }
     }
 

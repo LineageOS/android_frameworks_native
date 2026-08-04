@@ -384,7 +384,7 @@ bool LayerTraceGenerator::generateLayersFromTransactionProto(
         lifecycleManager.commitChanges();
 
         auto layersProto =
-                LayerProtoFromSnapshotGenerator(snapshotBuilder, displayInfos, {}, traceFlags)
+                LayerProtoFromSnapshotGenerator(snapshotBuilder, displayInfos, {}, {}, traceFlags)
                         .with(hierarchyBuilder.getHierarchy())
                         .withOffscreenLayers(hierarchyBuilder.getOffscreenHierarchy())
                         .generate();
