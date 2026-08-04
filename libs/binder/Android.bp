@@ -292,6 +292,7 @@ cc_defaults {
     header_libs: [
         "libbinder_headers_base",
         "libbinder_internal_headers",
+        "libbinder_schema_headers",
     ],
     export_header_lib_headers: [
         "libbinder_headers_base",
@@ -356,6 +357,7 @@ cc_defaults {
                 "-DBINDER_RPC_DEV_SERVERS",
                 "-DBINDER_ENABLE_RECORDING",
                 "-DBINDER_OBSERVER_DROIDFOOD_CONFIG",
+                "-DCONFIG_BINDER_INSPECT=1",
             ],
         },
     },
