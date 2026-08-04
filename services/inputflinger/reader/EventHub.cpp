@@ -1258,7 +1258,7 @@ int32_t EventHub::getKeyCodeForKeyLocation(RawDeviceId deviceId, int32_t locatio
     if (!device->getKeyCharacterMap()->mapKey(scanCodes[0], /*usageCode=*/0, &outKeyCode)) {
         result = NO_ERROR;
     }
-    uint32_t outFlags;
+    ftl::Flags<PolicyFlag> outFlags;
     // key character map doesn't re-map this scanCode, use key layout file instead
     if (result != NO_ERROR && !device->keyMap.keyLayoutMap->mapKey(scanCodes[0], /*usageCode=*/0,
                                                                    &outKeyCode, &outFlags)) {
@@ -1375,7 +1375,7 @@ std::optional<MappedKey> EventHub::mapKey(RawDeviceId deviceId, int32_t scanCode
     status_t status = NAME_NOT_FOUND;
 
     int32_t outKeycode = 0;
-    uint32_t outFlags = 0;
+    ftl::Flags<PolicyFlag> outFlags;
     KeyCode outOriginalKeyCode = KeyCode::UNKNOWN;
     int32_t outMetaState = metaState;
 
@@ -1384,7 +1384,7 @@ std::optional<MappedKey> EventHub::mapKey(RawDeviceId deviceId, int32_t scanCode
         const std::shared_ptr<KeyCharacterMap> kcm = device->getKeyCharacterMap();
         if (kcm) {
             if (!kcm->mapKey(scanCode, usageCode, &outKeycode)) {
-                outFlags = 0;
+                outFlags = {};
                 status = NO_ERROR;
             }
         }

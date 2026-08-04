@@ -163,8 +163,8 @@ public:
      */
     void setInterceptKeyBeforeDispatchingResult(
             std::variant<nsecs_t, inputdispatcher::KeyEntry::InterceptKeyResult> result);
-    void assertInterceptKeyPolicyFlags(uint32_t expectedFlags);
-    void assertInterceptMotionPolicyFlags(uint32_t expectedFlags);
+    void assertInterceptKeyPolicyFlags(ftl::Flags<PolicyFlag> expectedFlags);
+    void assertInterceptMotionPolicyFlags(ftl::Flags<PolicyFlag> expectedFlags);
     void assertInterceptMotionBeforeQueueingNotCalled();
     void assertFocusedDisplayNotified(ui::LogicalDisplayId expectedDisplay);
     void assertKeyConsumedByPolicy(const ::testing::Matcher<KeyEvent>& matcher);

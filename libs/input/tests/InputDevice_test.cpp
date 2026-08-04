@@ -232,9 +232,9 @@ TEST(InputDeviceKeyLayoutTest, HidUsageCodesFallbackMapping) {
                                                                             0x0c007A};
     for (int32_t hidUsageCode : hidUsageCodesWithoutFallback) {
         int32_t outKeyCode;
-        uint32_t outFlags;
+        ftl::Flags<PolicyFlag> outFlags;
         keyLayoutMap->mapKey(0, hidUsageCode, &outKeyCode, &outFlags);
-        ASSERT_FALSE(outFlags & POLICY_FLAG_FALLBACK_USAGE_MAPPING)
+        ASSERT_FALSE(outFlags.test(PolicyFlag::FALLBACK_USAGE_MAPPING))
                 << "HID usage code should not be marked as fallback";
         std::vector<int32_t> usageCodes = keyLayoutMap->findUsageCodesForKey(outKeyCode);
         ASSERT_NE(std::find(usageCodes.begin(), usageCodes.end(), hidUsageCode), usageCodes.end())
@@ -246,9 +246,9 @@ TEST(InputDeviceKeyLayoutTest, HidUsageCodesFallbackMapping) {
                                                                          0x0d0044, 0x0d005a};
     for (int32_t hidUsageCode : hidUsageCodesWithFallback) {
         int32_t outKeyCode;
-        uint32_t outFlags;
+        ftl::Flags<PolicyFlag> outFlags;
         keyLayoutMap->mapKey(0, hidUsageCode, &outKeyCode, &outFlags);
-        ASSERT_TRUE(outFlags & POLICY_FLAG_FALLBACK_USAGE_MAPPING)
+        ASSERT_TRUE(outFlags.test(PolicyFlag::FALLBACK_USAGE_MAPPING))
                 << "HID usage code should be marked as fallback";
         std::vector<int32_t> usageCodes = keyLayoutMap->findUsageCodesForKey(outKeyCode);
         ASSERT_EQ(std::find(usageCodes.begin(), usageCodes.end(), hidUsageCode), usageCodes.end())
