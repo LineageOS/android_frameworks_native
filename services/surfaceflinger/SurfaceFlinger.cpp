@@ -6756,8 +6756,11 @@ void SurfaceFlinger::initializeDisplays() {
 
 void SurfaceFlinger::setPhysicalDisplayPowerMode(const sp<DisplayDevice>& display,
                                                  hal::PowerMode mode) {
-    auto [future, _] = setPhysicalDisplayPowerModeAsync(display, mode);
+    auto [future, finalizer] = setPhysicalDisplayPowerModeAsync(display, mode);
     future.get();
+    // Explicitly reset the finalizer to execute state updates and scheduler
+    // resync that were deferred in the async path before returning.
+    finalizer.reset();
 }
 
 ftl::FinalizerStd SurfaceFlinger::makePowerModeAsyncFinalizer(PhysicalDisplayId displayId,
@@ -6772,6 +6775,26 @@ ftl::FinalizerStd SurfaceFlinger::makePowerModeAsyncFinalizer(PhysicalDisplayId 
         ALOGD("Finished setting power mode %d on physical display %s", mode,
               to_string(displayId).c_str());
     });
+}
+
+void SurfaceFlinger::finalizePhysicalDisplayPowerMode(const sp<DisplayDevice>& display,
+                                                      hal::PowerMode mode, const char* caller) {
+    const bool couldRefresh = display->isRefreshable();
+    display->setPowerMode(mode);
+    const bool canRefresh = display->isRefreshable();
+
+    if (couldRefresh && !canRefresh) {
+        decRefreshableDisplays();
+    } else if (!couldRefresh && canRefresh) {
+        incRefreshableDisplays();
+    }
+
+    applyOptimizationPolicy(caller);
+
+    if (mScheduler->setDisplayPowerMode(display->getPhysicalId(), mode)) {
+        MODE_TRANSITION_LOCK();
+        onNewPacesetterDisplay();
+    }
 }
 
 std::pair<ftl::Future<status_t>, std::optional<ftl::FinalizerStd>>
@@ -6807,21 +6830,14 @@ SurfaceFlinger::setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& displa
 
     mPowerModeChangeInProgress = true;
 
-    const bool couldRefresh = display->isRefreshable();
-    display->setPowerMode(mode);
-    const bool canRefresh = display->isRefreshable();
+    // When powering on asynchronously from OFF, defer SurfaceFlinger state changes,
+    // display refreshability, and scheduler activation until the hardware composer operation
+    // completes to avoid prematurely signaling VSYNC to apps while the display cannot present.
+    const bool isAsyncPowerOn = FlagManager::getInstance().set_power_mode_async() &&
+            (currentMode == hal::PowerMode::OFF && mode != hal::PowerMode::OFF);
 
-    if (couldRefresh && !canRefresh) {
-        decRefreshableDisplays();
-    } else if (!couldRefresh && canRefresh) {
-        incRefreshableDisplays();
-    }
-
-    applyOptimizationPolicy(__func__);
-
-    if (mScheduler->setDisplayPowerMode(displayId, mode)) {
-        MODE_TRANSITION_LOCK();
-        onNewPacesetterDisplay();
+    if (!isAsyncPowerOn) {
+        finalizePhysicalDisplayPowerMode(display, mode, __func__);
     }
 
     if (currentMode == hal::PowerMode::OFF) {
@@ -6830,41 +6846,39 @@ SurfaceFlinger::setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& displa
                 (ftl::FakeGuard(mStateLock), getFrontInternalDisplayLocked());
 
         // Detects the new front internal display when the inner or outer display of a foldable is
-        // powered on. This condition relies on the above DisplayDevice::setPowerMode. If `display`
-        // and `frontInternalDisplay` are the same display, then the
-        // `frontInternalDisplay->isPoweredOn()` below is true, such that the front internal display
-        // is not detected every time it is powered on.
-        if (isInternalDisplay && (!frontInternalDisplay || !frontInternalDisplay->isPoweredOn())) {
+        // powered on. If `display` and `frontInternalDisplay` are the same display, it is already
+        // the front internal display and will be powered on, so avoid detecting it redundantly.
+        const bool isFrontInternalDisplayPoweredOn = frontInternalDisplay &&
+                (frontInternalDisplay->isPoweredOn() ||
+                 (isAsyncPowerOn && frontInternalDisplay == display));
+        if (isInternalDisplay && (!frontInternalDisplay || !isFrontInternalDisplayPoweredOn)) {
             onNewFrontInternalDisplay(frontInternalDisplay.get(), *display);
         }
 
-        if (FlagManager::getInstance().set_power_mode_async()) {
-            // Revert to OFF until hardware op completes.
-            display->setPowerMode(currentMode);
-        }
         return {getHwComposer().setPowerMode(displayId, mode),
-                ftl::Finalizer(
-                        [this, displayId, mode, display]() FTL_FAKE_GUARD(kMainThreadContext) {
-                            const auto _ = makePowerModeAsyncFinalizer(displayId, mode);
-                            if (FlagManager::getInstance().set_power_mode_async()) {
-                                // Hardware op completed, set to new mode for good.
-                                display->setPowerMode(mode);
-                            }
-                            if (mode != hal::PowerMode::DOZE_SUSPEND) {
-                                const bool enable = mScheduler->getVsyncSchedule(displayId)
-                                                            ->getPendingHardwareVsyncState();
-                                requestHardwareVsync(displayId, enable);
+                ftl::Finalizer([this, displayId, mode, display,
+                                isAsyncPowerOn]() FTL_FAKE_GUARD(kMainThreadContext) {
+                    const auto _ = makePowerModeAsyncFinalizer(displayId, mode);
+                    if (isAsyncPowerOn) {
+                        // Hardware op completed, set to new mode for good.
+                        finalizePhysicalDisplayPowerMode(display, mode, "powerModeFinalizer");
+                    }
+                    if (mode != hal::PowerMode::DOZE_SUSPEND) {
+                        if (const auto vsyncSchedule = mScheduler->getVsyncSchedule(displayId)) {
+                            const bool enable = vsyncSchedule->getPendingHardwareVsyncState();
+                            requestHardwareVsync(displayId, enable);
 
-                                constexpr bool kAllowToEnable = true;
-                                mScheduler->resyncToHardwareVsync(displayId, kAllowToEnable,
-                                                                  display->refreshRateSelector()
-                                                                          .getActiveMode()
-                                                                          .modePtr.get());
-                            }
+                            constexpr bool kAllowToEnable = true;
+                            mScheduler->resyncToHardwareVsync(displayId, kAllowToEnable,
+                                                              display->refreshRateSelector()
+                                                                      .getActiveMode()
+                                                                      .modePtr.get());
+                        }
+                    }
 
-                            mVisibleRegionsDirty = true;
-                            scheduleComposite(FrameHint::kActive);
-                        })};
+                    mVisibleRegionsDirty = true;
+                    scheduleComposite(FrameHint::kActive);
+                })};
     } else if (mode == hal::PowerMode::OFF) {
         const bool currentModeNotDozeSuspend = (currentMode != hal::PowerMode::DOZE_SUSPEND);
         // Turn off the display
