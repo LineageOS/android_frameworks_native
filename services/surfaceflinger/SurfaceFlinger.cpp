@@ -3153,11 +3153,9 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
         }
 
         // TODO(b/382316478): Track per-display geometry dirty state to isolate display refreshes
-        // without modifying HWC dirtyRegion damage calculation.
-        const bool isVisibleOrVisibilityChanged =
-                snapshot.isVisible || snapshot.changes.test(Changes::Visibility);
-        if (isVisibleOrVisibilityChanged &&
-            (snapshot.changes.get() != 0 || snapshot.contentDirty.get())) {
+        // without modifying HWC dirtyRegion damage calculation. If any layer changed,
+        // mark the display geometry/layer stack dirty to ensure an HWC present.
+        if (snapshot.changes.get() != 0 || snapshot.contentDirty.get()) {
             invalidateLayerStackGeometry(snapshot.outputFilter.get());
         }
     });
