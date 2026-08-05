@@ -351,5 +351,9 @@ int32_t game_default_frame_rate_override(int32_t defaultValue) {
     return SurfaceFlingerProperties::game_default_frame_rate_override().value_or(defaultValue);
 }
 
+bool renderengine_graphite_vulkan(bool defaultValue) {
+    return SurfaceFlingerProperties::renderengine_graphite_vulkan().value_or(defaultValue);
+}
+
 } // namespace sysprop
 } // namespace android

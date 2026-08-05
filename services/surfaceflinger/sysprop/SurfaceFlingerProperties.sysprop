@@ -567,3 +567,14 @@ prop {
     access: Readonly
     prop_name: "ro.surface_flinger.allow_external_formats_in_precompilation"
 }
+
+# Use Skia's Graphite Vulkan backend in SurfaceFlinger's RenderEngine (client/GPU composition).
+# The device may fail to boot if Vulkan initialization fails, including when required features
+# and/or extensions are not available.
+prop {
+    api_name: "renderengine_graphite_vulkan"
+    type: Boolean
+    scope: Internal
+    access: Readonly
+    prop_name: "ro.surface_flinger.renderengine_graphite_vulkan"
+}

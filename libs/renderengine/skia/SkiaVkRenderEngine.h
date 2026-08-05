@@ -112,6 +112,11 @@ protected:
     // emulated. Returns VK_NULL_HANDLE on failure or if fell back to sync wait.
     static VkSemaphore importSemaphoreOrSyncWait(VulkanInterface& interface,
                                                  base::borrowed_fd fenceFd);
+
+private:
+    void setupVulkanInterface();
+
+    uint32_t mVulkanInitRetries = 0;
 };
 
 } // namespace skia

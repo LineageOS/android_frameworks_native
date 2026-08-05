@@ -948,8 +948,8 @@ void SurfaceFlinger::bootFinished() {
     }));
 }
 
-bool shouldUseGraphiteIfSupported() {
-    return FlagManager::getInstance().graphite_renderengine() ||
+bool isDeviceConfiguredForGraphite() {
+    return renderengine_graphite_vulkan(false) ||
             (FlagManager::getInstance().graphite_renderengine_preview_rollout() &&
              base::GetBoolProperty(PROPERTY_DEBUG_RENDERENGINE_GRAPHITE_PREVIEW_OPTIN, false)) ||
             (FlagManager::getInstance().graphite_renderengine_preview2_rollout() &&
@@ -958,35 +958,44 @@ bool shouldUseGraphiteIfSupported() {
              base::GetBoolProperty(PROPERTY_DEBUG_RENDERENGINE_GRAPHITE_DESKTOP_OPTIN, false));
 }
 
+// Graphite enablement overrides legacy Ganesh GL vs. Vk decision. Falls back to builder defaults
+// when this device doesn't specify a backend.
 void chooseRenderEngineType(renderengine::RenderEngineCreationArgs::Builder& builder) {
-    char prop[PROPERTY_VALUE_MAX];
-    property_get(PROPERTY_DEBUG_RENDERENGINE_BACKEND, prop, "");
+    // Modern canonical / supported configuration options for enabling Graphite.
+    const bool deviceWantsGraphite = isDeviceConfiguredForGraphite();
+    const bool useGraphite = base::GetBoolProperty("ro.debuggable", false)
+            ? base::GetBoolProperty(PROPERTY_DEBUG_RENDERENGINE_GRAPHITE, deviceWantsGraphite)
+            : deviceWantsGraphite;
+    if (useGraphite) {
+        builder.setSkiaBackend(renderengine::RenderEngine::SkiaBackend::Graphite)
+                .setGraphicsApi(renderengine::RenderEngine::GraphicsApi::Vk);
+        return;
+    }
 
-    // TODO: b/293371537 - Once GraphiteVk is deemed relatively stable, log a warning that
+    // Legacy configuration for enabling Graphite. Separate from the logic above for clarity.
+    if (base::GetBoolProperty(PROPERTY_DEBUG_RENDERENGINE_GRAPHITE, false)) {
+        builder.setSkiaBackend(renderengine::RenderEngine::SkiaBackend::Graphite)
+                .setGraphicsApi(renderengine::RenderEngine::GraphicsApi::Vk);
+        return;
+    }
+
+    // Older legacy configuration for deciding between GaneshGL vs. GaneshVk.
+    char legacyGaneshProp[PROPERTY_VALUE_MAX];
+    property_get(PROPERTY_DEBUG_RENDERENGINE_BACKEND, legacyGaneshProp, "");
+    // TODO: b/293371537 - Once GraphiteVk is promoted to default, log a warning that
     // PROPERTY_DEBUG_RENDERENGINE_BACKEND is deprecated
-    if (strcmp(prop, "skiagl") == 0) {
+    if (strcmp(legacyGaneshProp, "skiagl") == 0) {
         builder.setThreaded(renderengine::RenderEngine::Threaded::No)
                 .setGraphicsApi(renderengine::RenderEngine::GraphicsApi::GL);
-    } else if (strcmp(prop, "skiaglthreaded") == 0) {
+    } else if (strcmp(legacyGaneshProp, "skiaglthreaded") == 0) {
         builder.setThreaded(renderengine::RenderEngine::Threaded::Yes)
                 .setGraphicsApi(renderengine::RenderEngine::GraphicsApi::GL);
-    } else if (strcmp(prop, "skiavk") == 0) {
+    } else if (strcmp(legacyGaneshProp, "skiavk") == 0) {
         builder.setThreaded(renderengine::RenderEngine::Threaded::No)
                 .setGraphicsApi(renderengine::RenderEngine::GraphicsApi::Vk);
-    } else if (strcmp(prop, "skiavkthreaded") == 0) {
+    } else if (strcmp(legacyGaneshProp, "skiavkthreaded") == 0) {
         builder.setThreaded(renderengine::RenderEngine::Threaded::Yes)
                 .setGraphicsApi(renderengine::RenderEngine::GraphicsApi::Vk);
-    } else {
-        const auto kVulkan = renderengine::RenderEngine::GraphicsApi::Vk;
-        const bool useGraphite =
-                shouldUseGraphiteIfSupported() && renderengine::RenderEngine::canSupport(kVulkan);
-        const bool useVulkan = useGraphite ||
-                (FlagManager::getInstance().vulkan_renderengine() &&
-                 renderengine::RenderEngine::canSupport(kVulkan));
-
-        builder.setSkiaBackend(useGraphite ? renderengine::RenderEngine::SkiaBackend::Graphite
-                                           : renderengine::RenderEngine::SkiaBackend::Ganesh);
-        builder.setGraphicsApi(useVulkan ? kVulkan : renderengine::RenderEngine::GraphicsApi::GL);
     }
 }
 

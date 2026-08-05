@@ -241,12 +241,19 @@ static std::shared_ptr<ExternalTexture> createTexture(RenderEngine& re, const ch
 
 constexpr char kHomescreenPath[] = "/resources/homescreen.png";
 
+#define SKIP_IF_FALSY(STATE, VALUE)                                 \
+    if (!(VALUE)) {                                                 \
+        STATE.SkipWithError("!(" #VALUE ") -> failed requirement"); \
+        return;                                                     \
+    }
+
 /**
  * Draw a layer with texture and no additional shaders as a baseline to evaluate a shader's impact
  * on performance
  */
 void BM_homescreen(benchmark::State& benchState, const RenderEngineCreationArgs& creationArgs) {
     auto re = RenderEngine::create(creationArgs);
+    SKIP_IF_FALSY(benchState, re);
 
     auto [width, height] = getDisplaySize();
     auto srcBuffer = createTexture(*re, kHomescreenPath);
@@ -273,6 +280,7 @@ void BM_homescreen(benchmark::State& benchState, const RenderEngineCreationArgs&
 void BM_homescreen_blur(benchmark::State& benchState,
                         const RenderEngineCreationArgs& creationArgs) {
     auto re = RenderEngine::create(creationArgs);
+    SKIP_IF_FALSY(benchState, re);
 
     auto [width, height] = getDisplaySize();
     auto srcBuffer = createTexture(*re, kHomescreenPath);
@@ -308,6 +316,7 @@ void BM_homescreen_blur(benchmark::State& benchState,
 
 void BM_region_blur(benchmark::State& benchState, const RenderEngineCreationArgs& creationArgs) {
     auto re = RenderEngine::create(creationArgs);
+    SKIP_IF_FALSY(benchState, re);
 
     auto [width, height] = getDisplaySize();
     auto srcBuffer = createTexture(*re, kHomescreenPath);
@@ -362,6 +371,7 @@ void BM_region_blur(benchmark::State& benchState, const RenderEngineCreationArgs
 void BM_region_blur_8_radii(benchmark::State& benchState,
                             const RenderEngineCreationArgs& creationArgs) {
     auto re = RenderEngine::create(creationArgs);
+    SKIP_IF_FALSY(benchState, re);
 
     auto [width, height] = getDisplaySize();
     auto srcBuffer = createTexture(*re, kHomescreenPath);
@@ -416,6 +426,7 @@ void BM_region_blur_8_radii(benchmark::State& benchState,
 void BM_homescreen_edgeExtension(benchmark::State& benchState,
                                  const RenderEngineCreationArgs& creationArgs) {
     auto re = RenderEngine::create(creationArgs);
+    SKIP_IF_FALSY(benchState, re);
 
     auto [width, height] = getDisplaySize();
     auto srcBuffer = createTexture(*re, kHomescreenPath);
@@ -469,10 +480,6 @@ void RegisterBenchmarkIfValid(Lambda&& benchmarkFn, const char* benchmarkName,
     // Graphite only supports (native) Vulkan in RenderEngine.
     if (reCreationArgs.skiaBackend == RenderEngine::SkiaBackend::Graphite &&
         reCreationArgs.graphicsApi != RenderEngine::GraphicsApi::Vk) {
-        return;
-    }
-
-    if (!RenderEngine::canSupport(reCreationArgs.graphicsApi)) {
         return;
     }
 
