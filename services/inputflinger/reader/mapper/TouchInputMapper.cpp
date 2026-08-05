@@ -2032,6 +2032,45 @@ const BitSet32& TouchInputMapper::findActiveIdBits(const CookedPointerData& cook
     return cookedPointerData.hoveringIdBits;
 }
 
+TouchInputMapper::TiltOrientationAndScale TouchInputMapper::computeTiltAndOrientationAndScale(
+        const RawPointerData::Pointer& in) const {
+    float tilt;
+    float orientation;
+    std::optional<float> scale;
+    if (mHaveTilt) {
+        float tiltXAngle = (in.tiltX - mTiltXCenter) * mTiltXScale;
+        float tiltYAngle = (in.tiltY - mTiltYCenter) * mTiltYScale;
+        orientation = transformAngle(mRawRotation, atan2f(-sinf(tiltXAngle), sinf(tiltYAngle)),
+                                     /*isDirectional=*/true);
+        tilt = acosf(cosf(tiltXAngle) * cosf(tiltYAngle));
+    } else {
+        tilt = 0;
+
+        switch (mCalibration.orientationCalibration) {
+            case Calibration::OrientationCalibration::INTERPOLATED:
+                orientation = transformAngle(mRawRotation, in.orientation * mOrientationScale,
+                                             /*isDirectional=*/true);
+                break;
+            case Calibration::OrientationCalibration::VECTOR: {
+                int32_t c1 = signExtendNybble((in.orientation & 0xf0) >> 4);
+                int32_t c2 = signExtendNybble(in.orientation & 0x0f);
+                if (c1 != 0 || c2 != 0) {
+                    orientation = transformAngle(mRawRotation, atan2f(c1, c2) * 0.5f,
+                                                 /*isDirectional=*/true);
+                    float confidence = hypotf(c1, c2);
+                    scale = 1.0f + confidence / 16.0f;
+                } else {
+                    orientation = 0;
+                }
+                break;
+            }
+            default:
+                orientation = 0;
+        }
+    }
+    return {tilt, orientation, scale};
+}
+
 void TouchInputMapper::cookPointerData() {
     uint32_t currentPointerCount = mCurrentRawState.rawPointerData.pointerCount;
 
@@ -2169,43 +2208,14 @@ void TouchInputMapper::cookPointerData() {
                 break;
         }
 
-        // Tilt and Orientation
-        float tilt;
-        float orientation;
-        if (mHaveTilt) {
-            float tiltXAngle = (in.tiltX - mTiltXCenter) * mTiltXScale;
-            float tiltYAngle = (in.tiltY - mTiltYCenter) * mTiltYScale;
-            orientation = transformAngle(mRawRotation, atan2f(-sinf(tiltXAngle), sinf(tiltYAngle)),
-                                         /*isDirectional=*/true);
-            tilt = acosf(cosf(tiltXAngle) * cosf(tiltYAngle));
-        } else {
-            tilt = 0;
-
-            switch (mCalibration.orientationCalibration) {
-                case Calibration::OrientationCalibration::INTERPOLATED:
-                    orientation = transformAngle(mRawRotation, in.orientation * mOrientationScale,
-                                                 /*isDirectional=*/true);
-                    break;
-                case Calibration::OrientationCalibration::VECTOR: {
-                    int32_t c1 = signExtendNybble((in.orientation & 0xf0) >> 4);
-                    int32_t c2 = signExtendNybble(in.orientation & 0x0f);
-                    if (c1 != 0 || c2 != 0) {
-                        orientation = transformAngle(mRawRotation, atan2f(c1, c2) * 0.5f,
-                                                     /*isDirectional=*/true);
-                        float confidence = hypotf(c1, c2);
-                        float scale = 1.0f + confidence / 16.0f;
-                        touchMajor *= scale;
-                        touchMinor /= scale;
-                        toolMajor *= scale;
-                        toolMinor /= scale;
-                    } else {
-                        orientation = 0;
-                    }
-                    break;
-                }
-                default:
-                    orientation = 0;
-            }
+        // Tilt and Orientation.
+        const auto [tilt, orientation, optScale] = computeTiltAndOrientationAndScale(in);
+        if (optScale.has_value()) {
+            const float scale = *optScale;
+            touchMajor *= scale;
+            touchMinor /= scale;
+            toolMajor *= scale;
+            toolMinor /= scale;
         }
 
         // Distance

@@ -492,6 +492,12 @@ private:
         int32_t scanCode;
     } mCurrentVirtualKey;
 
+    struct TiltOrientationAndScale {
+        float tilt;
+        float orientation;
+        std::optional<float> scale;
+    };
+
     std::optional<DisplayViewport> findViewport();
 
     void resetExternalStylus();
@@ -523,6 +529,8 @@ private:
     [[nodiscard]] std::list<NotifyArgs> dispatchButtonPress(nsecs_t when, nsecs_t readTime,
                                                             ftl::Flags<PolicyFlag> policyFlags);
     const BitSet32& findActiveIdBits(const CookedPointerData& cookedPointerData);
+    TiltOrientationAndScale computeTiltAndOrientationAndScale(
+            const RawPointerData::Pointer& in) const;
     void cookPointerData();
     [[nodiscard]] std::list<NotifyArgs> abortTouches(
             nsecs_t when, nsecs_t readTime, ftl::Flags<PolicyFlag> policyFlags,
