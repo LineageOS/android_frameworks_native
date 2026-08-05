@@ -267,26 +267,6 @@ const char* AIBinder_Class_getFunctionName(const AIBinder_Class* clazz, transact
         __INTRODUCED_IN(36);
 
 /**
- * Map transaction codes to parcel schemas for given class.
- *
- * This is used for AIDL Runtime Inspection.
- *
- * Available since API level 38.
- *
- * Transaction codes start from 1, schemas with transaction code 1 will correspond to index 0 in
- * transactionCodeToFunctionSchemaMap. When defining methods, transaction codes are expected to be
- * contiguous, and this is required for maximum memory efficiency.
- * You can use nullptr if certain transaction codes are not used. Lifetime should be same as clazz.
- *
- * \param clazz class for which schemas are mapped
- * \param transactionCodeToFunctionSchemaMap string array of parcel schemas
- * \param length number of elements in the transactionCodeToFunctionSchemaMap
- */
-void AIBinder_Class_setTransactionCodeToFunctionSchemaMap(
-        AIBinder_Class* clazz, const char* const* transactionCodeToFunctionSchemaMap, size_t length)
-        __INTRODUCED_IN(38);
-
-/**
  * This tells users of this class not to use a transaction header. By default, libbinder_ndk users
  * read/write transaction headers implicitly (in the SDK, this must be manually written by
  * `android.os.Parcel#writeInterfaceToken`, and it is read/checked with
