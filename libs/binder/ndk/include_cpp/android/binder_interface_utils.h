@@ -167,16 +167,10 @@ class ICInterface : public SharedRefBase {
      */
     static inline AIBinder_Class* defineClass(const char* interfaceDescriptor,
                                               AIBinder_Class_onTransact onTransact,
-                                              const char* const* codeToFunction,
-                                              size_t functionCount);
+                                              const char** codeToFunction, size_t functionCount);
 
     static inline AIBinder_Class* defineClass(const char* interfaceDescriptor,
                                               AIBinder_Class_onTransact onTransact);
-
-    static inline AIBinder_Class* defineClass(const char* interfaceDescriptor,
-                                              AIBinder_Class_onTransact onTransact,
-                                              const char* const* methodNames,
-                                              const char* const* schemas, size_t count);
 
    private:
     class ICInterfaceData {
@@ -274,7 +268,7 @@ AIBinder_Class* ICInterface::defineClass(const char* interfaceDescriptor,
 
 AIBinder_Class* ICInterface::defineClass(const char* interfaceDescriptor,
                                          AIBinder_Class_onTransact onTransact,
-                                         const char* const* codeToFunction, size_t functionCount) {
+                                         const char** codeToFunction, size_t functionCount) {
     AIBinder_Class* clazz = AIBinder_Class_define(interfaceDescriptor, ICInterfaceData::onCreate,
                                                   ICInterfaceData::onDestroy, onTransact);
     if (clazz == nullptr) {
@@ -305,26 +299,6 @@ AIBinder_Class* ICInterface::defineClass(const char* interfaceDescriptor,
     (void)codeToFunction;
     (void)functionCount;
 #endif  // defined(__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__) || __ANDROID_API__ >= 36
-    return clazz;
-}
-
-AIBinder_Class* ICInterface::defineClass(const char* interfaceDescriptor,
-                                         AIBinder_Class_onTransact onTransact,
-                                         const char* const* methodNames, const char* const* schemas,
-                                         size_t count) {
-    AIBinder_Class* clazz = defineClass(interfaceDescriptor, onTransact, methodNames, count);
-    if (clazz == nullptr) {
-        return nullptr;
-    }
-#if defined(__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__) || __ANDROID_API__ >= 38
-    if (API_LEVEL_AT_LEAST(38)) {
-        if (schemas != nullptr) {
-            AIBinder_Class_setTransactionCodeToFunctionSchemaMap(clazz, schemas, count);
-        }
-    }
-#else
-    (void)schemas;
-#endif  // defined(__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__) || __ANDROID_API__ >= 38
     return clazz;
 }
 
