@@ -157,6 +157,7 @@ cc_defaults {
         "libtracing_perfetto",
         "libui",
         "libutils",
+        "libz",
     ],
     header_libs: [
         "android.hardware.graphics.composer3-command-buffer-latest",

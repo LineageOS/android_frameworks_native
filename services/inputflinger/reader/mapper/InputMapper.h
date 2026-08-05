@@ -133,7 +133,7 @@ protected:
     explicit InputMapper(InputDeviceContext& deviceContext,
                          const InputReaderConfiguration& readerConfig);
 
-    std::optional<RawAbsoluteAxisInfo> getAbsoluteAxisInfo(int32_t axis);
+    std::optional<RawAbsoluteAxisInfo> getAbsoluteAxisInfo(int32_t axis) const;
     void bumpGeneration();
 
     static void dumpRawAbsoluteAxisInfo(std::string& dump,

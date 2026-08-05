@@ -152,13 +152,17 @@ static void benchmarkInjectMotion(benchmark::State& state) {
         // Send ACTION_DOWN
         dispatcher->injectInputEvent(&event, /*targetUid=*/{}, InputEventInjectionSync::NONE,
                                      INJECT_EVENT_TIMEOUT,
-                                     POLICY_FLAG_FILTERED | POLICY_FLAG_PASS_TO_USER);
+                                     ftl::Flags<PolicyFlag>{PolicyFlag::FILTERED,
+                                                            PolicyFlag::PASS_TO_USER}
+                                             .get());
 
         // Send ACTION_UP
         event.setAction(AMOTION_EVENT_ACTION_UP);
         dispatcher->injectInputEvent(&event, /*targetUid=*/{}, InputEventInjectionSync::NONE,
                                      INJECT_EVENT_TIMEOUT,
-                                     POLICY_FLAG_FILTERED | POLICY_FLAG_PASS_TO_USER);
+                                     ftl::Flags<PolicyFlag>{PolicyFlag::FILTERED,
+                                                            PolicyFlag::PASS_TO_USER}
+                                             .get());
 
         window->consumeMotionEvent();
         window->consumeMotionEvent();

@@ -336,7 +336,7 @@ LayerProtoFromSnapshotGenerator& LayerProtoFromSnapshotGenerator::withOffscreenL
 
     com::android::internal::LayersProto offscreenLayers =
             LayerProtoFromSnapshotGenerator(mSnapshotBuilder, mDisplayInfos, mLegacyLayers,
-                                            mTraceFlags)
+                                            mDisplays, mTraceFlags)
                     .with(offscreenRoot)
                     .generate();
 
@@ -399,8 +399,10 @@ void LayerProtoFromSnapshotGenerator::writeHierarchyToProto(
     if (mTraceFlags & LayerTracing::TRACE_COMPOSITION) {
         auto it = mLegacyLayers.find(layer.id);
         if (it != mLegacyLayers.end()) {
-            it->second->writeCompositionStateToProto(layerProto,
-                                                     snapshot->outputFilter.get().layerStack);
+            auto displayIt = mDisplays.find(snapshot->outputFilter.get().layerStack);
+            if (displayIt != mDisplays.end()) {
+                it->second->writeCompositionStateToProto(layerProto, *(displayIt->second));
+            }
         }
     }
 

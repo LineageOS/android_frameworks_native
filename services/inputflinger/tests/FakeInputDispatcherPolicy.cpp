@@ -350,7 +350,8 @@ void FakeInputDispatcherPolicy::setInterceptKeyBeforeDispatchingResult(
     mInterceptKeyBeforeDispatchingResult = result;
 }
 
-void FakeInputDispatcherPolicy::assertInterceptKeyPolicyFlags(uint32_t expectedFlags) {
+void FakeInputDispatcherPolicy::assertInterceptKeyPolicyFlags(
+        ftl::Flags<PolicyFlag> expectedFlags) {
     std::unique_lock lock(mLock);
     base::ScopedLockAssertion assumeLocked(mLock);
     std::optional<uint32_t> flags =
@@ -358,10 +359,13 @@ void FakeInputDispatcherPolicy::assertInterceptKeyPolicyFlags(uint32_t expectedF
                                                   mInterceptKeyPolicyFlags, lock,
                                                   mNotifyInterceptKey);
     ASSERT_TRUE(flags.has_value());
-    ASSERT_EQ(expectedFlags, *flags);
+    ASSERT_EQ(expectedFlags.string(), ftl::Flags<PolicyFlag>(*flags).string())
+            << "Raw values: expected=0x" << std::hex << expectedFlags.get() << ", actual=0x"
+            << *flags;
 }
 
-void FakeInputDispatcherPolicy::assertInterceptMotionPolicyFlags(uint32_t expectedFlags) {
+void FakeInputDispatcherPolicy::assertInterceptMotionPolicyFlags(
+        ftl::Flags<PolicyFlag> expectedFlags) {
     std::unique_lock lock(mLock);
     base::ScopedLockAssertion assumeLocked(mLock);
     std::optional<uint32_t> flags =
@@ -369,7 +373,9 @@ void FakeInputDispatcherPolicy::assertInterceptMotionPolicyFlags(uint32_t expect
                                                   mInterceptMotionPolicyFlags, lock,
                                                   mNotifyInterceptMotion);
     ASSERT_TRUE(flags.has_value());
-    ASSERT_EQ(expectedFlags, *flags);
+    ASSERT_EQ(expectedFlags.string(), ftl::Flags<PolicyFlag>(*flags).string())
+            << "Raw values: expected=0x" << std::hex << expectedFlags.get() << ", actual=0x"
+            << *flags;
 }
 
 void FakeInputDispatcherPolicy::assertInterceptMotionBeforeQueueingNotCalled() {

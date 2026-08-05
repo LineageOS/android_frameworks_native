@@ -500,9 +500,10 @@ std::optional<std::string_view> InputEventLookup::getLabelByKeyCode(int32_t keyC
     return std::nullopt;
 }
 
-std::optional<int> InputEventLookup::getKeyFlagByLabel(const char* label) {
+std::optional<PolicyFlag> InputEventLookup::getKeyFlagByLabel(const char* label) {
     const auto& self = get();
-    return lookupValueByLabel(self.FLAGS, label);
+    auto flag = lookupValueByLabel(self.FLAGS, label);
+    return flag ? std::make_optional(static_cast<PolicyFlag>(*flag)) : std::nullopt;
 }
 
 std::optional<int> InputEventLookup::getAxisByLabel(const char* label) {

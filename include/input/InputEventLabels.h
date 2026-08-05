@@ -62,7 +62,7 @@ public:
 
     static std::optional<std::string_view> getLabelByKeyCode(int32_t keyCode);
 
-    static std::optional<int> getKeyFlagByLabel(const char* label);
+    static std::optional<PolicyFlag> getKeyFlagByLabel(const char* label);
 
     static std::optional<int> getAxisByLabel(const char* label);
 

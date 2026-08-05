@@ -25,12 +25,16 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <utils/Timers.h>
+#include <zlib.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
+#include <expected>
 #include <filesystem>
+#include <fstream>
 #include <memory>
-#include <optional>
-#include <ostream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -155,6 +159,116 @@ void writePacket(std::ostream& outStream, std::string_view packetData) {
     // Write the actual serialized TracePacket payload.
     outStream.write(packetData.data(), static_cast<std::streamsize>(packetData.size()));
 }
+
+constexpr size_t kMaxDecompressedSize = 2000 * 1024 * 1024; // 2000 MB
+
+std::expected<std::vector<Bytef>, std::string> decompressZlib(std::span<const Bytef> compressed) {
+    if (compressed.empty()) return std::unexpected("compressed data is empty");
+
+    z_stream stream{};
+    stream.next_in = const_cast<Bytef*>(compressed.data());
+    stream.avail_in = static_cast<uInt>(compressed.size());
+
+    // 32 + MAX_WBITS enables zlib or gzip header detection automatically
+    if (inflateInit2(&stream, 32 + MAX_WBITS) != Z_OK) {
+        return std::unexpected("inflateInit2 failed");
+    }
+
+    std::vector<Bytef> decompressed;
+    decompressed.reserve(compressed.size() * 4);
+
+    int status = Z_OK;
+    while (status == Z_OK) {
+        size_t currentSize = decompressed.size();
+        if (currentSize >= kMaxDecompressedSize) {
+            status = Z_MEM_ERROR;
+            break;
+        }
+
+        constexpr size_t kChunkSize = 8192;
+        decompressed.resize(currentSize + kChunkSize);
+        stream.next_out = decompressed.data() + currentSize;
+        stream.avail_out = static_cast<uInt>(kChunkSize);
+
+        status = inflate(&stream, Z_NO_FLUSH);
+
+        size_t bytesWritten = kChunkSize - stream.avail_out;
+        decompressed.resize(currentSize + bytesWritten);
+    }
+
+    inflateEnd(&stream);
+
+    if (status != Z_STREAM_END) {
+        return std::unexpected(std::string("inflate failed with status: ") +
+                               std::to_string(status));
+    }
+    return decompressed;
+}
+
+bool parsePerfettoTraceBuffer(std::span<const uint8_t> buffer,
+                              com::android::internal::TransactionTraceFile& traceFile,
+                              bool isNested = false) {
+    android::surfaceflinger::layertracegenerator::Trace perfettoTrace;
+    google::protobuf::io::CodedInputStream codedInput(buffer.data(),
+                                                      static_cast<int>(buffer.size()));
+    codedInput.SetTotalBytesLimit(static_cast<int>(kMaxDecompressedSize));
+    if (!perfettoTrace.ParseFromCodedStream(&codedInput)) {
+        return false;
+    }
+
+    bool parsedAny = false;
+    for (auto& packet : *perfettoTrace.mutable_packet()) {
+        if (packet.has_clock_snapshot()) {
+            uint64_t realtimeTs = 0;
+            uint64_t monotonicTs = 0;
+            uint64_t boottimeTs = 0;
+            for (const auto& clock : packet.clock_snapshot().clocks()) {
+                switch (clock.clock_id()) {
+                    case 1:
+                        realtimeTs = clock.timestamp();
+                        break; /* REALTIME */
+                    case 3:
+                        monotonicTs = clock.timestamp();
+                        break; /* MONOTONIC */
+                    case 6:
+                        boottimeTs = clock.timestamp();
+                        break; /* BOOTTIME */
+                }
+            }
+            const uint64_t elapsedTs = boottimeTs ? boottimeTs : monotonicTs;
+            if (elapsedTs > 0 && realtimeTs > elapsedTs) {
+                traceFile.set_real_to_elapsed_time_offset_nanos(realtimeTs - elapsedTs);
+            }
+        }
+
+        if (packet.has_surfaceflinger_transactions()) {
+            auto entry = std::move(*packet.mutable_surfaceflinger_transactions());
+            if (entry.elapsed_realtime_nanos() == 0 && packet.has_timestamp()) {
+                entry.set_elapsed_realtime_nanos(static_cast<int64_t>(packet.timestamp()));
+            }
+            *traceFile.add_entry() = std::move(entry);
+            parsedAny = true;
+        } else if (!isNested && packet.has_compressed_packets()) {
+            const auto& compressedPackets = packet.compressed_packets();
+            std::span<const Bytef> compressedData(reinterpret_cast<const Bytef*>(
+                                                          compressedPackets.data()),
+                                                  compressedPackets.size());
+            auto decompressed = decompressZlib(compressedData);
+            if (!decompressed.has_value()) {
+                ALOGE("Failed to decompress compressed packets: %s", decompressed.error().c_str());
+                return false;
+            }
+
+            std::span<const uint8_t> decompressedData(reinterpret_cast<const uint8_t*>(
+                                                              decompressed->data()),
+                                                      decompressed->size());
+            if (parsePerfettoTraceBuffer(decompressedData, traceFile, /*isNested=*/true)) {
+                parsedAny = true;
+            }
+        }
+    }
+    return parsedAny;
+}
 } // namespace
 
 bool LayerTraceGenerator::generateLayersFromTransactionProto(
@@ -270,7 +384,7 @@ bool LayerTraceGenerator::generateLayersFromTransactionProto(
         lifecycleManager.commitChanges();
 
         auto layersProto =
-                LayerProtoFromSnapshotGenerator(snapshotBuilder, displayInfos, {}, traceFlags)
+                LayerProtoFromSnapshotGenerator(snapshotBuilder, displayInfos, {}, {}, traceFlags)
                         .with(hierarchyBuilder.getHierarchy())
                         .withOffscreenLayers(hierarchyBuilder.getOffscreenHierarchy())
                         .generate();
@@ -324,26 +438,12 @@ bool LayerTraceGenerator::parseTransactionTraceFromFile(
         }
     }
 
-    // Try to parse as Perfetto trace
-    android::surfaceflinger::layertracegenerator::Trace perfettoTrace;
-    google::protobuf::io::CodedInputStream codedInput(reinterpret_cast<const uint8_t*>(
-                                                              fileView.data()),
-                                                      static_cast<int>(fileView.size()));
-    codedInput.SetTotalBytesLimit(INT_MAX);
-    if (!perfettoTrace.ParseFromCodedStream(&codedInput)) {
-        LOG(ERROR) << "Failed to parse " << tracePath << " as a protobuf trace";
-        return false;
+    // Try to parse as Perfetto trace (uncompressed or compressed packets)
+    std::span<const uint8_t> fileSpan(reinterpret_cast<const uint8_t*>(mappedFileOpt->data()),
+                                      mappedFileOpt->size());
+    if (parsePerfettoTraceBuffer(fileSpan, traceFile)) {
+        return true;
     }
-
-    bool parsedAny = false;
-    for (auto& packet : *perfettoTrace.mutable_packet()) {
-        if (packet.has_surfaceflinger_transactions()) {
-            *traceFile.add_entry() = std::move(*packet.mutable_surfaceflinger_transactions());
-            parsedAny = true;
-        }
-    }
-
-    if (parsedAny) return true;
 
     LOG(ERROR) << "Failed to parse " << tracePath << " in any supported format";
     return false;

@@ -1169,6 +1169,55 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSfDisplayHalOnDrift_modeCh
     EXPECT_EQ(jankData[1].presentDelayNs, toNs(5ms));
 }
 
+TEST_F(FrameTimelineTest, presentFenceSignaled_reportsSurfaceFrameDisplayHalOnDrift) {
+    // Consistent prediction: expected present delta is 16ns (60 - 44), which matches vsync period.
+    // Actual present delta is 21ns (65 - 44), which is not a multiple of vsync period.
+    // DisplayFrame present time is as expected (65), so DisplayFrame is on time (JankType::None).
+    // Since SF and App finished on time, this delay represents HW vsync drift and should be
+    // DisplayHAL for SurfaceFrame.
+    Fps refreshRate = Fps::fromPeriodNsecs(toNs(16ms));
+    addFirstFrame(refreshRate, /*expectedStartTime*/ toNs(30ms), /*expectedEndTime*/ toNs(40ms),
+                  /*sfExpectedStartTime*/ toNs(52ms), /*sfExpectedEndTime*/ toNs(60ms),
+                  /*sfExpectedPresentTime*/ toNs(60ms));
+    EXPECT_CALL(*mTimeStats,
+                incrementJankyFrames(TimeStats::JankyFramesInfo{refreshRate, std::nullopt, sUidOne,
+                                                                sLayerNameOne, sGameMode,
+                                                                JankType::DisplayHAL, -toNs(4ms), 0,
+                                                                0}));
+    auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceFrameToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(30ms), toNs(40ms), toNs(60ms)});
+    int64_t sfToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(52ms), toNs(60ms), toNs(65ms)});
+    FrameTimelineInfo ftInfo;
+    ftInfo.vsyncId = surfaceFrameToken1;
+    ftInfo.inputEventId = sInputEventId;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    surfaceFrame1->setAcquireFenceTime(toNs(40ms));
+    mFrameTimeline->setSfWakeUp(sfToken1, toNs(52ms), refreshRate, refreshRate);
+
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    presentFence1->signalForTest(toNs(65ms));
+    mFrameTimeline->setSfPresent(toNs(56ms), presentFence1);
+
+    EXPECT_EQ(surfaceFrame1->getJankType(), JankType::DisplayHAL);
+    EXPECT_EQ(surfaceFrame1->getJankSeverityType(), JankSeverityType::Partial);
+
+    auto jankData = getLayerOneJankData();
+    EXPECT_EQ(jankData.size(), 2u);
+    EXPECT_EQ(jankData[0].jankType, JankType::None);
+    EXPECT_EQ(jankData[0].presentDelayNs, 0);
+    EXPECT_EQ(jankData[1].jankType, JankType::DisplayHAL);
+    EXPECT_EQ(jankData[1].presentDelayNs, toNs(5ms));
+}
+
 TEST_F(FrameTimelineTest, presentFenceSignaled_reportsAppBufferStuffing) {
     Fps refreshRate = Fps::fromPeriodNsecs(toNs(32ms));
     addFirstFrame(refreshRate, /*expectedStartTime*/ toNs(30ms), /*expectedEndTime*/ toNs(40ms),
@@ -4563,8 +4612,8 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsNoJankOnLongDequeueBuffer)
     EXPECT_CALL(*mTimeStats,
                 incrementJankyFrames(TimeStats::JankyFramesInfo{refreshRate, std::nullopt, sUidOne,
                                                                 sLayerNameOne, sGameMode,
-                                                                JankType::PredictionError,
-                                                                -toNs(4ms), 0, toNs(25ms)}));
+                                                                JankType::DisplayHAL, -toNs(4ms), 0,
+                                                                toNs(25ms)}));
     auto presentFence1 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
     int64_t surfaceFrameToken1 =
             mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(60ms)});
@@ -4589,13 +4638,13 @@ TEST_F(FrameTimelineTest, presentFenceSignaled_reportsNoJankOnLongDequeueBuffer)
     presentFence1->signalForTest(toNs(90ms));
     mFrameTimeline->setSfPresent(toNs(86ms), presentFence1);
 
-    EXPECT_EQ(surfaceFrame1->getJankType(), JankType::PredictionError);
+    EXPECT_EQ(surfaceFrame1->getJankType(), JankType::DisplayHAL);
 
     auto jankData = getLayerOneJankData();
     EXPECT_EQ(jankData.size(), 2u);
     EXPECT_EQ(jankData[0].jankType, JankType::None);
     EXPECT_EQ(jankData[0].presentDelayNs, 0);
-    EXPECT_EQ(jankData[1].jankType, JankType::PredictionError);
+    EXPECT_EQ(jankData[1].jankType, JankType::DisplayHAL);
     EXPECT_EQ(jankData[1].presentDelayNs, toNs(30ms));
 }
 

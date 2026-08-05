@@ -65,11 +65,11 @@ namespace android {
 
 class Client;
 class Colorizer;
-class DisplayDevice;
 class GraphicBuffer;
 class SurfaceFlinger;
 
 namespace compositionengine {
+class Display;
 class OutputLayer;
 struct LayerFECompositionState;
 }
@@ -210,7 +210,7 @@ public:
     // If we have received a new buffer this frame, we will pass its surface
     // damage down to hardware composer. Otherwise, we must send a region with
     // one empty rect.
-    Region getVisibleRegion(const DisplayDevice*) const;
+    Region getVisibleRegion(const compositionengine::Display&) const;
     void updateFrameTimelinePastTimestamps(scheduler::SurfaceFrame::LastFrameTimestamps);
 
     Rect getCrop(const Layer::State& s) const { return Rect(s.crop); }
@@ -219,8 +219,9 @@ public:
     static ui::Dataspace translateDataspace(ui::Dataspace dataspace);
     uint64_t mPreviousFrameNumber = 0;
 
-    void onCompositionPresented(const DisplayDevice*,
-                                const std::shared_ptr<FenceTime>& /*glDoneFence*/,
+    void onCompositionPresented(const compositionengine::Display&, Fps refreshRate,
+                                std::optional<PhysicalDisplayId> physicalDisplayId,
+                                bool isPoweredOn, const std::shared_ptr<FenceTime>& /*glDoneFence*/,
                                 const std::shared_ptr<FenceTime>& /*presentFence*/,
                                 const CompositorTiming&, gui::GameMode gameMode);
 
@@ -295,9 +296,10 @@ public:
                                                 const FloatRect& screenBounds, float,
                                                 const ui::Transform&,
                                                 const TrustedPresentationThresholds&);
-    void updateTrustedPresentationState(const DisplayDevice* display,
-                                        const frontend::LayerSnapshot* snapshot, int64_t time_in_ms,
-                                        bool leaveState);
+    void updateTrustedPresentationState(const compositionengine::Display& display,
+                                        const frontend::LayerSnapshot& snapshot,
+                                        int64_t time_in_ms);
+    void clearTrustedPresentationState();
 
     inline bool hasTrustedPresentationListener() {
         return mTrustedPresentationListener.getCallback() != nullptr;
@@ -317,12 +319,13 @@ public:
     uint64_t getLatchedBufferId() const { return getBuffer() ? getBuffer()->getId() : 0; }
 
     void writeCompositionStateToProto(com::android::internal::LayerProto* layerProto,
-                                      ui::LayerStack layerStack);
+                                      const compositionengine::Display& display);
 
     inline const State& getDrawingState() const { return mDrawingState; }
     inline State& getDrawingState() { return mDrawingState; }
 
-    void miniDump(std::string& result, const frontend::LayerSnapshot&, const DisplayDevice&) const;
+    void miniDump(std::string& result, const frontend::LayerSnapshot&,
+                  const compositionengine::Display&) const;
     void dumpFrameStats(std::string& result) const;
     void clearFrameStats();
     void logFrameStats();
@@ -446,9 +449,11 @@ protected:
 
     void gatherBufferInfo();
 
-    compositionengine::OutputLayer* findOutputLayerForDisplay(const DisplayDevice*) const;
     compositionengine::OutputLayer* findOutputLayerForDisplay(
-            const DisplayDevice*, const frontend::LayerHierarchy::TraversalPath& path) const;
+            const compositionengine::Display&) const;
+    compositionengine::OutputLayer* findOutputLayerForDisplay(
+            const compositionengine::Display&,
+            const frontend::LayerHierarchy::TraversalPath& path) const;
 
     const std::string mName;
     const std::string mTransactionName{"TX - " + mName};
@@ -514,7 +519,7 @@ private:
     std::atomic<bool> mSidebandStreamChanged{false};
 
     aidl::android::hardware::graphics::composer3::Composition getCompositionType(
-            const DisplayDevice&) const;
+            const compositionengine::Display&) const;
     aidl::android::hardware::graphics::composer3::Composition getCompositionType(
             const compositionengine::OutputLayer*) const;
 
