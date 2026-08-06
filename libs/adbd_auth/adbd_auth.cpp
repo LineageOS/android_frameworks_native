@@ -373,7 +373,12 @@ void AdbdAuthContext::Run() {
             int rc =
                 TEMP_FAILURE_RETRY(read(framework_fd_.get(), buf, sizeof(buf)));
             if (rc == -1) {
-              PLOG(FATAL) << "adbd_auth: failed to read from framework fd";
+              // When framework does not gracefully exit, we also terminate the daemon.
+              // `init` will restart us. We use ERROR + `exit` instead of FATAL to avoid
+              // creating a tombstone.
+              PLOG(ERROR) << "adbd_auth: failed to read from framework fd " << framework_fd_.get()
+                          << " (framework crashed?). Exiting adbd. init will restart adbd.";
+              exit(0);
             } else if (rc == 0) {
               LOG(INFO) << "adbd_auth: hit EOF on framework fd";
               std::lock_guard<std::mutex> lock(mutex_);
