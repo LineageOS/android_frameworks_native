@@ -24,6 +24,7 @@
 #include <include/gpu/graphite/TextureInfo.h>
 
 #include <renderengine/ColorSpaces.h>
+#include "skia/SkiaRELogHandler.h"
 
 #include <android/hardware_buffer.h>
 #include <common/trace.h>
@@ -54,6 +55,7 @@ GraphiteBackendTexture::GraphiteBackendTexture(std::shared_ptr<skgpu::graphite::
     mBackendTexture = mRecorder->createBackendTexture(buffer, isOutputBuffer, createProtectedImage,
                                                       dimensions, false);
     if (!mBackendTexture.isValid() || !dimensions.width() || !dimensions.height()) {
+        SkiaRELogHandler::dumpLogs("Failed to create valid Graphite backend texture");
         LOG_ALWAYS_FATAL("Failed to create a valid texture. [%p]:[%d,%d] isProtected:%d "
                          "isWriteable:%d format:%d",
                          this, dimensions.width(), dimensions.height(), createProtectedImage,
@@ -110,6 +112,7 @@ std::string GraphiteBackendTexture::backendDebugInfo() const {
 
 void GraphiteBackendTexture::logFatalTexture(const char* msg, ui::Dataspace dataspace,
                                              SkAlphaType alphaType) {
+    SkiaRELogHandler::dumpLogs(msg);
     const skgpu::graphite::TextureInfo& textureInfo = mBackendTexture.info();
     LOG_ALWAYS_FATAL("%s isOutputBuffer:%d, dataspace:%d, alphaType:%d"
                      "\n\tBackendTexture: isValid:%d, dimensions:%dx%d"
