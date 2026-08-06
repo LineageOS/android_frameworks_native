@@ -149,6 +149,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(hwc_buffer_override_skip);
     DUMP_ACONFIG_FLAG(improve_color_correction_non_desktop);
     DUMP_ACONFIG_FLAG(isolate_display_refresh);
+    DUMP_ACONFIG_FLAG(late_vsync_dispatch_immediate_wakeup);
     DUMP_ACONFIG_FLAG(layer_caching_desktop_rollout);
     DUMP_ACONFIG_FLAG(lower_blur_fps);
     DUMP_ACONFIG_FLAG(luts_api);
@@ -246,12 +247,12 @@ bool FlagManager::getServerConfigurableFlag(const char* experimentFlagName) cons
 #define FLAG_MANAGER_ACONFIG_INTERNAL(name, syspropOverride, owner)                            \
     bool FlagManager::name() const {                                                           \
         static const std::optional<bool> debugOverride = getBoolProperty(syspropOverride);     \
-        static const bool value = getFlagValue([] { return owner ::name(); }, debugOverride);  \
+        static const bool value = getFlagValue([] { return owner::name(); }, debugOverride);   \
         if (mUnitTestMode) {                                                                   \
             /*                                                                                 \
              * When testing, we don't want to rely on the cached `value` or the debugOverride. \
              */                                                                                \
-            return owner ::name();                                                             \
+            return owner::name();                                                              \
         }                                                                                      \
         return value;                                                                          \
     }
@@ -352,6 +353,8 @@ FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine_desktop_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(hwc_buffer_override_skip, "");
 FLAG_MANAGER_ACONFIG_FLAG(improve_color_correction_non_desktop, "");
 FLAG_MANAGER_ACONFIG_FLAG(isolate_display_refresh, "debug.sf.isolate_display_refresh");
+FLAG_MANAGER_ACONFIG_FLAG(late_vsync_dispatch_immediate_wakeup,
+                          "debug.sf.late_vsync_dispatch_immediate_wakeup");
 FLAG_MANAGER_ACONFIG_FLAG(layer_caching_desktop_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(lower_blur_fps, "");
 FLAG_MANAGER_ACONFIG_FLAG(migrate_display_events_to_binder, "");

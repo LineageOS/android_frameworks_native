@@ -346,6 +346,17 @@ flag {
 } # kawase2_off_critical_path
 
 flag {
+  name: "late_vsync_dispatch_immediate_wakeup"
+  namespace: "core_graphics"
+  description: "Allow VSyncDispatch to target the immediate next VSYNC when scheduled slightly late if enough lead time remains"
+  bug: "350010959"
+  metadata {
+    purpose: PURPOSE_BUGFIX
+  }
+} # late_vsync_dispatch_immediate_wakeup
+
+
+flag {
   name: "layer_caching_allow_excluded_protected_layers"
   namespace: "core_graphics"
   description: "Allow layer caching when protected layers exist but exclude them from the cache itself"
