@@ -20,6 +20,7 @@
 #include <semaphore>
 #include <string>
 #include <thread>
+#include <tuple>
 
 #include <android-base/expected.h>
 #include <android-base/logging.h>
@@ -82,7 +83,7 @@ void TimeKeeperThread::threadMain() {
         if (targetWakeTime == kNever) {
             mSemaphore.acquire();
         } else {
-            mSemaphore.try_acquire_until(targetWakeTime);
+            std::ignore = mSemaphore.try_acquire_until(targetWakeTime);
         }
 
         const auto currentSleepEnded = std::chrono::steady_clock::now();

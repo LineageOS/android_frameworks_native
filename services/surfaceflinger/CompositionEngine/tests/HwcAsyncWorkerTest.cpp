@@ -15,6 +15,7 @@
  */
 
 #include <future>
+#include <tuple>
 
 #include <compositionengine/impl/HwcAsyncWorker.h>
 #include <gtest/gtest.h>
@@ -63,7 +64,7 @@ TEST(HwcAsyncWorker, newlyCreatedRunsTasksEdgeCase) {
     while (std::chrono::steady_clock::now() < endTime) {
         impl::HwcAsyncWorker worker;
         auto f = worker.send([] { return true; });
-        f.get();
+        std::ignore = f.get();
     }
 }
 
