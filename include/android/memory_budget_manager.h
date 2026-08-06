@@ -33,7 +33,8 @@ __BEGIN_DECLS
  * @return A positive memory usage value on success. Returns a negative errno code
  *         on failure. The error code can be any error returned from read(2), -EINVAL
  *         in case we encounter an error converting the current usage value from a
- *         string into an integer or -ENOTSUP if memory budgets are not supported.
+ *         string into an integer, -ENOTSUP if memory budgets are not supported or
+ *         -EPERM when called from an isolated process.
  */
 int64_t AMemoryBudgetManager_getPackageCurrentUsageBytes(void) __INTRODUCED_IN(38);
 
@@ -78,7 +79,8 @@ int64_t AMemoryBudgetManager_getProcessCurrentUsageBytes(void) __INTRODUCED_IN(3
  * @return A valid file descriptor on success. The caller takes ownership of this
  *         file descriptor and must close it using `close()` when it is no longer
  *         needed. Returns a negative errno code such as -ENOTSUP if memory budgets
- *         are not supported or any error that open(2) can return.
+ *         are not supported or any error that open(2) can return, including
+ *         -EPERM when called from an isolated process.
  */
 int AMemoryBudgetManager_getPackageMemoryEventsFd(void) __INTRODUCED_IN(38);
 
@@ -346,8 +348,9 @@ AMemoryBudgetResult AMemoryBudgetManager_setProcessBudgetBytes(
  *        The value pointed to by budget_bytes is only updated if this function
  *        returns AMEMORY_BUDGET_RESULT_SUCCESS.
  *
- * @return AMEMORY_BUDGET_RESULT_SUCCESS on success, or a negative status or error
- *         on failure (e.g., AMEMORY_BUDGET_RESULT_LIMIT_IS_DISABLED).
+ * @return AMEMORY_BUDGET_RESULT_SUCCESS on success, AMEMORY_BUDGET_RESULT_ERROR_PERMISSION_DENIED
+ *         when called from an isolated process or negative status on failure
+ *         (e.g., AMEMORY_BUDGET_RESULT_LIMIT_IS_DISABLED).
  *
  * Introduced in API 38.
  */

@@ -480,11 +480,16 @@ TEST_F(DisplayTransactionCommitTest, processesVirtualDisplayAdded) {
             .WillOnce(Return(Error::NONE));
 
     // Cleanup
+    // We intentionally only erase from CurrentState (and leave DrawingState alone).
+    // This allows commitTransactionsLocked to detect the display removal transition
+    // via a diff between the two states, correctly triggering native display teardown.
     mFlinger.mutableCurrentState().displays.erase(displayToken);
-    mFlinger.mutableDrawingState().displays.erase(displayToken);
 
-    // Deletion will happen on its own thread. Give it time to remove itself.
-    std::this_thread::sleep_for(1s);
+    // Explicitly process the transaction to trigger synchronous display teardown.
+    // This resolves a race condition where the virtual display is asynchronously
+    // destroyed in ~SurfaceFlinger after the test teardown has already verified
+    // the mock expectation.
+    mFlinger.commitTransactionsLocked(eDisplayTransactionNeeded);
 }
 
 TEST_F(DisplayTransactionCommitTest, processesVirtualDisplayAddedWithNoSurface) {

@@ -82,6 +82,7 @@ public:
     bool hwc_buffer_override_skip() const;
     bool improve_color_correction_non_desktop() const;
     bool isolate_display_refresh() const;
+    bool late_vsync_dispatch_immediate_wakeup() const;
     bool layer_caching_desktop_rollout() const;
     bool lower_blur_fps() const;
     bool migrate_display_events_to_binder() const;
