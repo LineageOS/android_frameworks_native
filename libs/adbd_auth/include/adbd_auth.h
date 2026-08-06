@@ -251,4 +251,14 @@ AdbdauthUnregisterResult adbd_auth_unregister_service(AdbdAuthContext* ctx,
                                                       const char* instance_name,
                                                       const char* service_type) __INTRODUCED_IN(37);
 
+/**
+ * Send a generic message from adbd to the framework.
+ *
+ * @param ctx the AdbdAuthContext
+ * @param payload the serialized protobuf payload (AdbdToFrameworkMessage)
+ * @param len the length of the payload
+ */
+void adbd_auth_send_message(AdbdAuthContext* ctx, const uint8_t* payload, size_t len)
+        __INTRODUCED_IN(38);
+
 __END_DECLS

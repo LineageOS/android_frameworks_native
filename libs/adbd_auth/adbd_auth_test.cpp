@@ -29,6 +29,7 @@
 
 #include "adbd_auth.h"
 #include "adbd_auth_internal.h"
+#include <adbd_auth.pb.h>
 
 void Log(const std::string& msg) {
   LOG(INFO) << "(" << gettid() << "): " << msg;
@@ -409,4 +410,37 @@ TEST(AdbAuthTest, FrameworkConnectedCallback) {
 
     // Check that the framework connection has been detected.
     ASSERT_TRUE(framework_detected);
+    }
+
+TEST(AdbAuthTest, AutoSetupAdbOverWifi) {
+    AdbdAuthCallbacksV3 callbacks{};
+    callbacks.version = 3;
+    auto runner = CreateContextRunner(callbacks);
+    Framework framework{};
+
+    std::string public_key = "test_key";
+
+    adb::proto::AdbdToFrameworkMessage packet;
+    uint64_t expected_id = 12345;
+    packet.set_id(expected_id);
+    packet.mutable_auto_setup_adb_over_wifi()->set_public_key(public_key);
+    std::string payload;
+    ASSERT_TRUE(packet.SerializeToString(&payload));
+
+    adbd_auth_send_message(runner->Context(), reinterpret_cast<const uint8_t*>(payload.data()),
+                           payload.size());
+    ASSERT_GT(expected_id, 0);
+
+    // Check that Framework received it.
+    std::string msg = framework.Recv();
+    ASSERT_GE(msg.size(), 2);
+    ASSERT_EQ(msg[0], 'P');
+    ASSERT_EQ(msg[1], 'B');
+
+    adb::proto::AdbdToFrameworkMessage parsed_packet;
+    ASSERT_TRUE(parsed_packet.ParseFromString(msg.substr(2)));
+    ASSERT_EQ(parsed_packet.id(), expected_id);
+    ASSERT_EQ(parsed_packet.payload_case(),
+              adb::proto::AdbdToFrameworkMessage::kAutoSetupAdbOverWifi);
+    ASSERT_EQ(parsed_packet.auto_setup_adb_over_wifi().public_key(), public_key);
 }
