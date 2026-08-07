@@ -788,12 +788,41 @@ void GraphicsEnv::setLayerPaths(NativeLoaderNamespace* appNamespace,
     }
 }
 
+void GraphicsEnv::setExplicitAndImplicitLayerPaths(NativeLoaderNamespace* appNamespace,
+                                                   const std::string& explicitLayerPaths,
+                                                   const std::string& implicitLayerPaths) {
+    if (mExplicitLayerPaths.empty()) {
+        mExplicitLayerPaths = explicitLayerPaths;
+        mAppNamespace = appNamespace;
+    } else {
+        ALOGV("Vulkan explicit layer search path already set, not clobbering with '%s' for "
+              "namespace %p'",
+              explicitLayerPaths.c_str(), appNamespace);
+    }
+    if (mImplicitLayerPaths.empty()) {
+        mImplicitLayerPaths = implicitLayerPaths;
+        mAppNamespace = appNamespace;
+    } else {
+        ALOGV("Vulkan implicit layer search path already set, not clobbering with '%s' for "
+              "namespace %p'",
+              implicitLayerPaths.c_str(), appNamespace);
+    }
+}
+
 NativeLoaderNamespace* GraphicsEnv::getAppNamespace() {
     return mAppNamespace;
 }
 
 const std::string& GraphicsEnv::getLayerPaths() {
     return mLayerPaths;
+}
+
+const std::string& GraphicsEnv::getExplicitLayerPaths() {
+    return mExplicitLayerPaths;
+}
+
+const std::string& GraphicsEnv::getImplicitLayerPaths() {
+    return mImplicitLayerPaths;
 }
 
 const std::string& GraphicsEnv::getDebugLayers() {

@@ -137,10 +137,18 @@ public:
      */
     // Set additional layer search paths.
     void setLayerPaths(NativeLoaderNamespace* appNamespace, const std::string& layerPaths);
+    // Set explicit and implicit layer search paths.
+    void setExplicitAndImplicitLayerPaths(NativeLoaderNamespace* appNamespace,
+                                          const std::string& explicitLayerPaths,
+                                          const std::string& implicitLayerPaths);
     // Get the app namespace for loading layers.
     NativeLoaderNamespace* getAppNamespace();
     // Get additional layer search paths.
     const std::string& getLayerPaths();
+    // Get explicit layer search paths.
+    const std::string& getExplicitLayerPaths();
+    // Get implicit layer search paths.
+    const std::string& getImplicitLayerPaths();
     // Set the Vulkan debug layers.
     void setDebugLayers(const std::string& layers);
     // Set the GL debug layers.
@@ -215,6 +223,10 @@ private:
     std::string mDebugLayersGLES;
     // Additional debug layers search path.
     std::string mLayerPaths;
+    // Explicit debug layers search path.
+    std::string mExplicitLayerPaths;
+    // Implicit debug layers search path.
+    std::string mImplicitLayerPaths;
     // This App's namespace to open native libraries.
     NativeLoaderNamespace* mAppNamespace = nullptr;
 };
