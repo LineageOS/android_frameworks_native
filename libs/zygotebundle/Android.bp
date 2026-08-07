@@ -98,9 +98,10 @@ EARLY_PROCESSES = [
 cc_library_bundle {
     name: "libzygote_bundle",
 
-    root_modules: [
-        "app_process",
-    ] + JNI_LIBRARIES + PUBLIC_LIBRARIES,
+    // root_modules: [
+    //     "app_process",
+    // ] + JNI_LIBRARIES + PUBLIC_LIBRARIES,
+    bundled_libs: ["libactivitymanager_aidl"],
 
     // The zygote bundle can't have any libs used by early processes or LLNDK libs.
     // Otherwise, they will depend on the zygote bundle and crash when they start
