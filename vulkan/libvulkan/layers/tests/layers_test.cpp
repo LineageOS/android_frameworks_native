@@ -102,6 +102,8 @@ class MockLayerEnvironment : public LayerEnvironment {
 
     MOCK_METHOD(std::string, GetDebugLayers, (), (const, override));
     MOCK_METHOD(std::string, GetLayerPaths, (), (const, override));
+    MOCK_METHOD(std::string, GetExplicitLayerPaths, (), (const, override));
+    MOCK_METHOD(std::string, GetImplicitLayerPaths, (), (const, override));
 
     MOCK_METHOD(bool, FileExists, (const std::string& path), (const, override));
     MOCK_METHOD(std::vector<std::string>,
@@ -294,7 +296,8 @@ class VulkanLayersTest : public Test {
 TEST_F(VulkanLayersTest, DiscoverNoLibraries) {
     // Since the app and OS are not debuggable, not ILs will be discovered
     EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
-    EXPECT_CALL(env_, GetLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
     EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
 
     DiscoveredLayerLibraries libraries(env_);
@@ -316,7 +319,8 @@ TEST_F(VulkanLayersTest, DiscoverImplicitLibraries) {
         .WillOnce(Return(std::vector<std::string>{"invalid2.so"}));
 
     // Disable others
-    EXPECT_CALL(env_, GetLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
     EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
 
     DiscoveredLayerLibraries libraries(env_);
@@ -338,14 +342,63 @@ TEST_F(VulkanLayersTest, DiscoverImplicitLibraries) {
     EXPECT_TRUE(libraries.GetSystemLibraries().empty());
 }
 
+// Test the case of "layer APKs", each having 1 library, being discovered
+TEST_F(VulkanLayersTest, DiscoverImplicitLibrariesFromSettings) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    // Mock default implicit directories to be empty
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{}));
+#if defined(__LP64__)
+    const std::string apex_in_dir = "/apex/com.google.android.graphics/lib64";
+    const std::string apex_out_dir = "/apex/com.android.graphics/lib64";
+#else
+    const std::string apex_in_dir = "/apex/com.google.android.graphics/lib";
+    const std::string apex_out_dir = "/apex/com.android.graphics/lib";
+#endif
+    EXPECT_CALL(env_, ListDirectory(apex_in_dir))
+        .WillOnce(Return(std::vector<std::string>{}));
+    EXPECT_CALL(env_, ListDirectory(apex_out_dir))
+        .WillOnce(Return(std::vector<std::string>{}));
+
+    // Mock paths: first is APK (zip), second is regular directory
+    EXPECT_CALL(env_, GetImplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to/apk.apk!/lib/arm64-v8a:/other/path"));
+
+    EXPECT_CALL(env_, ListZipDirectory("/path/to/apk.apk", "lib/arm64-v8a"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_in_apk.so"}));
+    EXPECT_CALL(env_, ListDirectory("/other/path"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_in_dir.so"}));
+
+    DiscoveredLayerLibraries libraries(env_);
+    libraries.DiscoverLibraries();
+
+    const auto& implicit_libs = libraries.GetImplicitLibraries();
+    ASSERT_EQ(implicit_libs.size(), 2u);
+    EXPECT_EQ(implicit_libs[0]->GetFilename(), "libVkLayer_in_apk.so");
+    EXPECT_EQ(implicit_libs[0]->GetPath(),
+              "/path/to/apk.apk!/lib/arm64-v8a/libVkLayer_in_apk.so");
+    EXPECT_EQ(implicit_libs[0]->GetType(), LayerType::Implicit);
+
+    EXPECT_EQ(implicit_libs[1]->GetFilename(), "libVkLayer_in_dir.so");
+    EXPECT_EQ(implicit_libs[1]->GetPath(), "/other/path/libVkLayer_in_dir.so");
+    EXPECT_EQ(implicit_libs[1]->GetType(), LayerType::Implicit);
+
+    EXPECT_TRUE(libraries.GetExplicitLibraries().empty());
+    EXPECT_TRUE(libraries.GetSystemLibraries().empty());
+}
+
 // Test the case of an APK having 2 EL libraries being discovered
 TEST_F(VulkanLayersTest, DiscoverExplicitLibraries) {
     EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
     EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
 
     // Mock paths: first is APK (zip), second is regular directory
-    EXPECT_CALL(env_, GetLayerPaths())
+    EXPECT_CALL(env_, GetExplicitLayerPaths())
         .WillRepeatedly(Return("/path/to/apk.apk!/lib/arm64-v8a:/other/path"));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
 
     EXPECT_CALL(env_, ListZipDirectory("/path/to/apk.apk", "lib/arm64-v8a"))
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_in_apk.so"}));
@@ -375,7 +428,8 @@ TEST_F(VulkanLayersTest, DiscoverExplicitLibraries) {
 // a property doesn't actually exist in the filesystem
 TEST_F(VulkanLayersTest, DiscoverSystemLibraries) {
     EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
-    EXPECT_CALL(env_, GetLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
 
     // Mock properties
     EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform"))
@@ -423,7 +477,9 @@ TEST_F(VulkanLayersTest, DiscoverSystemLibraries) {
 TEST_F(VulkanLayersTest, IdentifyLayers) {
     EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
 
-    EXPECT_CALL(env_, GetLayerPaths()).WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, GetExplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
     EXPECT_CALL(env_, ListDirectory("/path/to"))
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_1.so"}));
 
@@ -486,7 +542,9 @@ TEST_F(VulkanLayersTest, IdentifyLayers) {
 TEST_F(VulkanLayersTest, FilterDuplicateLayers) {
     EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
 
-    EXPECT_CALL(env_, GetLayerPaths()).WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, GetExplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
     EXPECT_CALL(env_, ListDirectory("/path/to"))
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_dup.so"}));
     EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
@@ -542,7 +600,9 @@ TEST_F(VulkanLayersTest, FilterDuplicateLayers) {
 TEST_F(VulkanLayersTest, FilterImplicitEnablementSettings) {
     EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
 
-    EXPECT_CALL(env_, GetLayerPaths()).WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, GetExplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
     EXPECT_CALL(env_, ListDirectory("/path/to"))
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_foo.so",
                                                   "libVkLayer_bar.so"}));
@@ -596,7 +656,9 @@ TEST_F(VulkanLayersTest, FilterImplicitEnablementSettings) {
 TEST_F(VulkanLayersTest, OrderParity) {
     EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
 
-    EXPECT_CALL(env_, GetLayerPaths()).WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, GetExplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
     EXPECT_CALL(env_, ListDirectory("/path/to"))
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_exp1.so",
                                                   "libVkLayer_exp2.so"}));
@@ -653,7 +715,9 @@ TEST_F(VulkanLayersTest, OrderParity) {
 TEST_F(VulkanLayersTest, OrderDuplicateExplicit) {
     EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
 
-    EXPECT_CALL(env_, GetLayerPaths()).WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, GetExplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
     EXPECT_CALL(env_, ListDirectory("/path/to"))
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_exp1.so"}));
     EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));

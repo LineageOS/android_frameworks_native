@@ -56,6 +56,8 @@ class LayerEnvironment {
     // Settings
     virtual std::string GetDebugLayers() const;
     virtual std::string GetLayerPaths() const;
+    virtual std::string GetExplicitLayerPaths() const;
+    virtual std::string GetImplicitLayerPaths() const;
 
     // Filesystem operations
     virtual bool FileExists(const std::string& path) const;

@@ -125,6 +125,14 @@ std::string LayerEnvironment::GetLayerPaths() const {
     return android::GraphicsEnv::getInstance().getLayerPaths();
 }
 
+std::string LayerEnvironment::GetExplicitLayerPaths() const {
+    return android::GraphicsEnv::getInstance().getExplicitLayerPaths();
+}
+
+std::string LayerEnvironment::GetImplicitLayerPaths() const {
+    return android::GraphicsEnv::getInstance().getImplicitLayerPaths();
+}
+
 bool LayerEnvironment::FileExists(const std::string& path) const {
     struct stat s;
     return stat(path.c_str(), &s) == 0;

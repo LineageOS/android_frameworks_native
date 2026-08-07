@@ -1,0 +1,45 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto3";
+
+package adb.proto;
+
+option java_package = "com.android.server.adb.proto";
+option java_outer_classname = "AdbdAuthProto";
+
+// A generic wrapper message for all adbd -> Framework communication to avoid
+// adding custom messages for each new feature. New features should add a new
+// payload to the oneof.
+message AdbdToFrameworkMessage {
+  // The ID is to map requests to responses. If AdbdToFrameworkMessage requires a response from
+  // Framework, then Framework will send FrameworkToAdbdMessage with the same ID.
+  // The FrameworkToAdbdMessage is still not implemented.
+  uint64 id = 1;
+
+  // For new payloads added after SDK 38 is released, you must add a new feature in https://cs.android.com/android/platform/superproject/+/android-latest-release:frameworks/native/libs/adbd_auth/adbd_auth.cpp;l=27?q=adbd_auth.cpp&ss=android
+  // This allows adbd to use adbd_auth_supports_feature() to decide whether Framework will be able
+  // to process the newly added payload.
+  // LINT.IfChange
+  oneof payload {
+    AutoSetupAdbOverWifi auto_setup_adb_over_wifi = 2;
+  }
+  // LINT.ThenChange(native/libs/adbd_auth/adbd_auth.cpp)
+}
+
+message AutoSetupAdbOverWifi {
+  string public_key = 1;
+}

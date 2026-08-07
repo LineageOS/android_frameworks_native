@@ -59,6 +59,10 @@ class DiscoveredLayerLibraries {
     void DiscoverExplicitLibraries();
     void DiscoverImplicitLibraries();
     void DiscoverSystemLibraries();
+    void DiscoverLibrariesInPathList(
+        const std::string& paths_str,
+        std::vector<std::shared_ptr<DiscoveredLayerLibrary>>& list,
+        LayerType type);
 
     void AddLibraryIfValid(
         const std::string& directory,

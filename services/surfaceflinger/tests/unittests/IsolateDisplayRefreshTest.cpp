@@ -41,6 +41,7 @@ constexpr hal::HWLayerId PHYSICAL_HWC_LAYER = 5001;
 constexpr hal::HWLayerId VIRTUAL_HWC_LAYER = 5002;
 constexpr uint32_t PHYSICAL_LAYER_ID = 1;
 constexpr uint32_t VIRTUAL_LAYER_ID = 2;
+constexpr uint32_t INVISIBLE_LAYER_ID = 3;
 constexpr ui::LayerStack PHYSICAL_LAYER_STACK = ui::LayerStack::fromValue(0);
 constexpr ui::LayerStack VIRTUAL_LAYER_STACK = ui::LayerStack::fromValue(1);
 
@@ -76,6 +77,7 @@ public:
         // Add layers to SF (they will be processed during commit)
         addLayerToSF(PHYSICAL_LAYER_ID, PHYSICAL_LAYER_STACK);
         addLayerToSF(VIRTUAL_LAYER_ID, VIRTUAL_LAYER_STACK);
+        addInvisibleLayerToSF(INVISIBLE_LAYER_ID, PHYSICAL_LAYER_STACK);
 
         constexpr hal::HWDisplayId kPhysicalDisplayHwcId = PhysicalDisplay::HWC_DISPLAY_ID;
         constexpr hal::HWDisplayId kVirtualDisplayHwcId = VirtualDisplay::HWC_DISPLAY_ID;
@@ -83,9 +85,11 @@ public:
         // Expectations for warm-up frame:
         // 1. HWC layer creation for both displays
         EXPECT_CALL(*mComposer, createLayer(kPhysicalDisplayHwcId, _))
-                .WillOnce(DoAll(SetArgPointee<1>(PHYSICAL_HWC_LAYER), Return(hal::Error::NONE)));
+                .WillRepeatedly(
+                        DoAll(SetArgPointee<1>(PHYSICAL_HWC_LAYER), Return(hal::Error::NONE)));
         EXPECT_CALL(*mComposer, createLayer(kVirtualDisplayHwcId, _))
-                .WillOnce(DoAll(SetArgPointee<1>(VIRTUAL_HWC_LAYER), Return(hal::Error::NONE)));
+                .WillRepeatedly(
+                        DoAll(SetArgPointee<1>(VIRTUAL_HWC_LAYER), Return(hal::Error::NONE)));
 
         // 2. Present for both displays
         EXPECT_CALL(*mComposer,
@@ -95,10 +99,7 @@ public:
                 .WillOnce(Return(hal::Error::NONE));
 
         // Teardown expectations for layers
-        EXPECT_CALL(*mComposer, destroyLayer(kPhysicalDisplayHwcId, PHYSICAL_HWC_LAYER))
-                .WillRepeatedly(Return(hal::Error::NONE));
-        EXPECT_CALL(*mComposer, destroyLayer(kVirtualDisplayHwcId, VIRTUAL_HWC_LAYER))
-                .WillRepeatedly(Return(hal::Error::NONE));
+        EXPECT_CALL(*mComposer, destroyLayer(_, _)).WillRepeatedly(Return(hal::Error::NONE));
 
         // Warm-up frame (this will process display changes and set layer filters on DisplayDevices)
         mFlinger.commit(true);
@@ -128,6 +129,30 @@ public:
 
         // Add to new layers
         mFlinger.addLayer(layer);
+    }
+
+    void addInvisibleLayerToSF(uint32_t layerId, ui::LayerStack layerStack) {
+        LayerCreationArgs args(std::make_optional(layerId));
+        args.flinger = mFlinger.flinger();
+        auto layer = std::make_unique<frontend::RequestedLayerState>(args);
+        layer->layerStack = layerStack;
+        layer->crop = FloatRect(0, 0, 10, 10);
+        layer->flags = layer_state_t::eLayerHidden;
+        layer->changes |=
+                RequestedLayerState::Changes::Geometry | RequestedLayerState::Changes::Hierarchy;
+
+        auto legacyLayer = sp<Layer>::make(args);
+        mFlinger.injectLegacyLayer(legacyLayer);
+        mFlinger.addLayer(layer);
+    }
+
+    void updateInvisibleLayer() {
+        QueuedTransactionState transaction;
+        transaction.states.emplace_back();
+        transaction.states[0].layerId = INVISIBLE_LAYER_ID;
+        transaction.states[0].state.what = layer_state_t::eCropChanged;
+        transaction.states[0].state.crop = FloatRect(0, 0, 50, 50);
+        mFlinger.setTransactionStateInternal(transaction);
     }
 
     sp<DisplayDevice> mPhysicalDisplay;
@@ -235,7 +260,51 @@ TEST_F(IsolateDisplayRefreshTest, testFlagDisabledPhysicalDisplayRefreshesWhenVi
     mFlinger.commit(true);
 }
 
+TEST_F(IsolateDisplayRefreshTest, testFlagEnabledPhysicalRefreshesOnInvisibleChange) {
+    SET_FLAG_FOR_TEST(flags::isolate_display_refresh, true);
 
+    constexpr hal::HWDisplayId kPhysicalDisplayHwcId = PhysicalDisplay::HWC_DISPLAY_ID;
+    constexpr hal::HWDisplayId kVirtualDisplayHwcId = VirtualDisplay::HWC_DISPLAY_ID;
+    constexpr hal::HWLayerId kNewHwcLayer = 5003;
+
+    EXPECT_CALL(*mComposer, createLayer(_, _))
+            .WillRepeatedly(DoAll(SetArgPointee<1>(kNewHwcLayer), Return(hal::Error::NONE)));
+    EXPECT_CALL(*mComposer, destroyLayer(_, _)).WillRepeatedly(Return(hal::Error::NONE));
+
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kPhysicalDisplayHwcId, _, _, _, _, _, _, _))
+            .WillOnce(Return(hal::Error::NONE));
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kVirtualDisplayHwcId, _, _, _, _, _, _, _))
+            .Times(0);
+
+    updateInvisibleLayer();
+    mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+    mPhysicalDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+
+    mFlinger.commit(true);
+}
+
+TEST_F(IsolateDisplayRefreshTest, testFlagDisabledBothRefreshOnInvisibleChange) {
+    SET_FLAG_FOR_TEST(flags::isolate_display_refresh, false);
+
+    constexpr hal::HWDisplayId kPhysicalDisplayHwcId = PhysicalDisplay::HWC_DISPLAY_ID;
+    constexpr hal::HWDisplayId kVirtualDisplayHwcId = VirtualDisplay::HWC_DISPLAY_ID;
+    constexpr hal::HWLayerId kNewHwcLayer = 5004;
+
+    EXPECT_CALL(*mComposer, createLayer(_, _))
+            .WillRepeatedly(DoAll(SetArgPointee<1>(kNewHwcLayer), Return(hal::Error::NONE)));
+    EXPECT_CALL(*mComposer, destroyLayer(_, _)).WillRepeatedly(Return(hal::Error::NONE));
+
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kPhysicalDisplayHwcId, _, _, _, _, _, _, _))
+            .WillOnce(Return(hal::Error::NONE));
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kVirtualDisplayHwcId, _, _, _, _, _, _, _))
+            .WillOnce(Return(hal::Error::NONE));
+
+    updateInvisibleLayer();
+    mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+    mPhysicalDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+
+    mFlinger.commit(true);
+}
 
 TEST_F(IsolateDisplayRefreshTest, testFlagEnabledSecondaryPhysicalDisplayPresentFenceFallback) {
     SET_FLAG_FOR_TEST(flags::isolate_display_refresh, true);

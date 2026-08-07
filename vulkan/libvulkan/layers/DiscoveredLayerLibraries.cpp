@@ -67,11 +67,22 @@ void DiscoveredLayerLibraries::DiscoverImplicitLibraries() {
                                   implicit_libs_, LayerType::Implicit);
             }
         }
+
+        // Scan the implicit layer paths from settings:
+        DiscoverLibrariesInPathList(env_.GetImplicitLayerPaths(),
+                                    implicit_libs_, LayerType::Implicit);
     }
 }
 
 void DiscoveredLayerLibraries::DiscoverExplicitLibraries() {
-    std::string paths_str = env_.GetLayerPaths();
+    DiscoverLibrariesInPathList(env_.GetExplicitLayerPaths(), explicit_libs_,
+                                LayerType::Explicit);
+}
+
+void DiscoveredLayerLibraries::DiscoverLibrariesInPathList(
+    const std::string& paths_str,
+    std::vector<std::shared_ptr<DiscoveredLayerLibrary>>& list,
+    LayerType type) {
     if (paths_str.empty()) {
         return;
     }
@@ -83,10 +94,6 @@ void DiscoveredLayerLibraries::DiscoverExplicitLibraries() {
         if (path.empty())
             continue;
 
-        // For Android 17 parity, all layers discovered in the app's layer paths
-        // are treated as Explicit layers.
-        LayerType type = LayerType::Explicit;
-
         size_t zip_pos = path.find("!/");
         if (zip_pos == std::string::npos) {
             // Regular directory
@@ -94,7 +101,7 @@ void DiscoveredLayerLibraries::DiscoverExplicitLibraries() {
                   type == LayerType::Explicit ? "Explicit" : "Implicit");
             std::vector<std::string> files = env_.ListDirectory(path);
             for (const auto& file : files) {
-                AddLibraryIfValid(path, file, explicit_libs_, type);
+                AddLibraryIfValid(path, file, list, type);
             }
         } else {
             // Inside ZIP/APK
@@ -106,7 +113,7 @@ void DiscoveredLayerLibraries::DiscoverExplicitLibraries() {
             std::vector<std::string> files =
                 env_.ListZipDirectory(zip_path, dir_in_zip);
             for (const auto& file : files) {
-                AddLibraryIfValid(path, file, explicit_libs_, type);
+                AddLibraryIfValid(path, file, list, type);
             }
         }
     }
