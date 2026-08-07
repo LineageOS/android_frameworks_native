@@ -3487,22 +3487,46 @@ static bool canBeObscuredBy(const sp<WindowInfoHandle>& windowHandle,
     return true;
 }
 
+InputDispatcher::DispatcherWindowInfo::TouchOcclusionInfo
+InputDispatcher::DispatcherWindowInfo::computeTouchOcclusionForBlockUntrustedMode(
+        const WindowInfo& otherInfo) {
+    return TouchOcclusionInfo{
+            .hasBlockingOcclusion = true,
+            .obscuringOpacity = 1.0f,
+            .obscuringPackage = otherInfo.packageName,
+            .obscuringUid = otherInfo.ownerUid,
+    };
+}
+
+InputDispatcher::DispatcherWindowInfo::TouchOcclusionInfo
+InputDispatcher::DispatcherWindowInfo::computeTouchOcclusionForUseOpacityMode(
+        const WindowInfo& otherInfo, std::map<gui::Uid, float>& opacityByUid) {
+    const auto uid = otherInfo.ownerUid;
+    float opacity = (opacityByUid.find(uid) == opacityByUid.end()) ? 0.0f : opacityByUid[uid];
+    // Given windows A and B:
+    // opacity(A, B) = 1 - [1 - opacity(A)] * [1 - opacity(B)]
+    opacity = 1.0f - (1.0f - opacity) * (1.0f - otherInfo.alpha);
+    opacityByUid[uid] = opacity;
+    return TouchOcclusionInfo{
+            .hasBlockingOcclusion = false,
+            .obscuringOpacity = opacity,
+            .obscuringPackage = otherInfo.packageName,
+            .obscuringUid = uid,
+    };
+}
+
 /**
- * Returns touch occlusion information in the form of TouchOcclusionInfo. To check if the touch is
- * untrusted, one should check:
+ * Returns touch occlusion information for untrusted touches evaluation.
+ * A touch should be blocked if either:
  *
- * 1. If result.hasBlockingOcclusion is true.
- *    If it's, it means the touch should be blocked due to a window with occlusion mode of
- *    BLOCK_UNTRUSTED.
+ * 1. `result.hasBlockingOcclusion` is true:
+ *    The touch is obscured by a window with occlusion mode `BLOCK_UNTRUSTED`.
  *
- * 2. If result.obscuringOpacity > mMaximumObscuringOpacityForTouch.
- *    If it is (and 1 is false), then the touch should be blocked because a stack of windows
- *    (possibly only one) with occlusion mode of USE_OPACITY from one UID resulted in a composed
- *    obscuring opacity above the threshold. Note that if there was no window of occlusion mode
- *    USE_OPACITY, result.obscuringOpacity would've been 0 and since
- *    mMaximumObscuringOpacityForTouch >= 0, the condition above would never be true.
+ * 2. `result.obscuringOpacity > mMaximumObscuringOpacityForTouch`:
+ *    The composite opacity of obscuring windows with occlusion mode `USE_OPACITY`
+ *    from a single UID exceeds the allowed threshold.
  *
- * If neither of those is true, then it means the touch can be allowed.
+ * If neither condition is met, the touch is trusted and allowed.
  */
 InputDispatcher::DispatcherWindowInfo::TouchOcclusionInfo
 InputDispatcher::DispatcherWindowInfo::computeTouchOcclusionInfo(
@@ -3531,23 +3555,21 @@ InputDispatcher::DispatcherWindowInfo::computeTouchOcclusionInfo(
             // we perform the checks below to see if the touch can be propagated or not based on the
             // window's touch occlusion mode
             if (otherInfo->touchOcclusionMode == TouchOcclusionMode::BLOCK_UNTRUSTED) {
-                info.hasBlockingOcclusion = true;
-                info.obscuringUid = otherInfo->ownerUid;
-                info.obscuringPackage = otherInfo->packageName;
+                TouchOcclusionInfo occlusion =
+                        computeTouchOcclusionForBlockUntrustedMode(*otherInfo);
+                info.hasBlockingOcclusion = occlusion.hasBlockingOcclusion;
+                info.obscuringUid = occlusion.obscuringUid;
+                info.obscuringPackage = occlusion.obscuringPackage;
+                // No need to overwrite info.obscuringOpacity for BLOCK_UNTRUSTED mode.
                 break;
             }
             if (otherInfo->touchOcclusionMode == TouchOcclusionMode::USE_OPACITY) {
-                const auto uid = otherInfo->ownerUid;
-                float opacity =
-                        (opacityByUid.find(uid) == opacityByUid.end()) ? 0 : opacityByUid[uid];
-                // Given windows A and B:
-                // opacity(A, B) = 1 - [1 - opacity(A)] * [1 - opacity(B)]
-                opacity = 1 - (1 - opacity) * (1 - otherInfo->alpha);
-                opacityByUid[uid] = opacity;
-                if (opacity > info.obscuringOpacity) {
-                    info.obscuringOpacity = opacity;
-                    info.obscuringUid = uid;
-                    info.obscuringPackage = otherInfo->packageName;
+                TouchOcclusionInfo occlusion =
+                        computeTouchOcclusionForUseOpacityMode(*otherInfo, opacityByUid);
+                if (occlusion.obscuringOpacity > info.obscuringOpacity) {
+                    info.obscuringOpacity = occlusion.obscuringOpacity;
+                    info.obscuringUid = occlusion.obscuringUid;
+                    info.obscuringPackage = occlusion.obscuringPackage;
                 }
             }
         }

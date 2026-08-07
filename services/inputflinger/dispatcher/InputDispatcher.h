@@ -378,6 +378,13 @@ private:
         std::string dumpDisplayAndWindowInfo() const;
 
     private:
+        static TouchOcclusionInfo computeTouchOcclusionForBlockUntrustedMode(
+                const android::gui::WindowInfo& otherInfo);
+
+        static TouchOcclusionInfo computeTouchOcclusionForUseOpacityMode(
+                const android::gui::WindowInfo& otherInfo,
+                std::map<gui::Uid, float>& opacityByUid);
+
         std::vector<ui::LogicalDisplayId> getConnectedDisplays(
                 ui::LogicalDisplayId displayId) const;
 
