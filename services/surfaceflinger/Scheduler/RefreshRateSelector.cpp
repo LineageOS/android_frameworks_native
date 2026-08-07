@@ -1697,9 +1697,7 @@ void RefreshRateSelector::constructAvailableRefreshRates() {
                                         bool allowAllGroups = false,
                                         bool isPrimary = false) REQUIRES(mLock) {
         const auto filterModes = [&](const DisplayMode& mode) {
-            bool hdrOutputTypeMatches = FlagManager::getInstance().enable_user_preferred_hdr_mode()
-                    ? mode.getHdrOutputType() == defaultMode->getHdrOutputType()
-                    : true;
+            bool hdrOutputTypeMatches = mode.getHdrOutputType() == defaultMode->getHdrOutputType();
             return mode.getResolution() == defaultMode->getResolution() &&
                     mode.getDpi() == defaultMode->getDpi() &&
                     (allowAllGroups || policy->allowGroupSwitching ||
