@@ -158,7 +158,7 @@ private:
     wp<BufferFreedListener> getBufferFreedListener();
 
     uint64_t mConsumerUsage;
-    int mBufferCount;
+    int mRequestedBufferCount;
 
     // mBufferFreedListener is the listener object that will be called when
     // an old buffer is being freed. If it is not NULL it will be called from

@@ -751,12 +751,23 @@ status_t BufferQueueConsumer::allowUnlimitedSlots(bool allowUnlimitedSlots) {
 status_t BufferQueueConsumer::setMaxBufferCount(int bufferCount) {
     ATRACE_CALL();
 
-    if (bufferCount < 1 || bufferCount > BufferQueueDefs::NUM_BUFFER_SLOTS) {
+    if (bufferCount < 1) {
         BQ_LOGE("setMaxBufferCount: invalid count %d", bufferCount);
         return BAD_VALUE;
     }
-
     std::lock_guard<std::mutex> lock(mCore->mMutex);
+    BQ_LOGV("%s: from %d to %d", __func__, mCore->mMaxBufferCount, bufferCount);
+
+    if (bufferCount > BufferQueueDefs::NUM_BUFFER_SLOTS && !mCore->mAllowExtendedSlotCount) {
+        BQ_LOGE("setMaxBufferCount: invalid count %d for legacy array", bufferCount);
+        return BAD_VALUE;
+    }
+
+    // Arbitrary soft-limit for "unlimited" to circumvent malicious/errant OOMs
+    if (bufferCount > BufferQueueDefs::MAX_EXTENDED_BUFFER_SLOTS) {
+        BQ_LOGE("setMaxBufferCount: invalid count %d to prevent OOM", bufferCount);
+        return BAD_VALUE;
+    }
 
     if (mCore->mConnectedApi != BufferQueueCore::NO_CONNECTED_API) {
         BQ_LOGE("setMaxBufferCount: producer is already connected");
@@ -769,6 +780,7 @@ status_t BufferQueueConsumer::setMaxBufferCount(int bufferCount) {
                 mCore->mMaxAcquiredBufferCount);
         return BAD_VALUE;
     }
+    mCore->increaseSlotCountLocked(bufferCount);
 
     int delta = mCore->getMaxBufferCountLocked(mCore->mAsyncMode,
             mCore->mDequeueBufferCannotBlock, bufferCount) -

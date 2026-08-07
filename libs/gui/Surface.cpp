@@ -18,6 +18,7 @@
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 //#define LOG_NDEBUG 0
 
+#include <com_android_graphics_libgui_flags.h>
 #include <gui/Surface.h>
 
 #include <condition_variable>
@@ -2457,7 +2458,6 @@ int Surface::connect(int api, const sp<SurfaceListener>& listener, bool reportBu
     ATRACE_CALL();
     SURF_LOGV("Surface::connect");
     Mutex::Autolock lock(mMutex);
-    IGraphicBufferProducer::QueueBufferOutput output;
     mReportRemovedBuffers = reportBufferRemoval;
 
     if (listener != nullptr) {
@@ -2465,15 +2465,29 @@ int Surface::connect(int api, const sp<SurfaceListener>& listener, bool reportBu
                                                          needsAcquiredNotify, needsDroppedNotify);
     }
 
+    IGraphicBufferProducer::QueueBufferOutput output;
+
     int err =
             mGraphicBufferProducer->connect(mListenerProxy, api, mProducerControlledByApp, &output);
     if (err == NO_ERROR) {
+        if (com::android::graphics::libgui::flags::bigger_imagereader()) {
+            if (output.maxBufferCount > BufferQueueDefs::MAX_EXTENDED_BUFFER_SLOTS) {
+                ALOGE("Surface::connect: maxBufferCount out of bounds (%d > %d)",
+                      output.maxBufferCount, BufferQueueDefs::MAX_EXTENDED_BUFFER_SLOTS);
+                return BAD_VALUE;
+            }
+            if (output.maxBufferCount > static_cast<int>(mSlots.size())) {
+                mSlots.resize(output.maxBufferCount);
+            }
+        }
         mDefaultWidth = output.width;
         mDefaultHeight = output.height;
         mNextFrameNumber = output.nextFrameNumber;
         mMaxBufferCount = output.maxBufferCount;
         mIsSlotExpansionAllowed = output.isSlotExpansionAllowed;
+    }
 
+    if (err == NO_ERROR) {
         // Ignore transform hint if sticky transform is set or transform to display inverse flag is
         // set. Transform hint should be ignored if the client is expected to always submit buffers
         // in the same orientation.
@@ -3070,6 +3084,10 @@ void Surface::clearBuffersForDisconnectLocked() {
     }
     mDequeuedSlots.clear();
     mQueueInProgressSlots.clear();
+
+    if (com::android::graphics::libgui::flags::bigger_imagereader()) {
+        mSlots.resize(NUM_BUFFER_SLOTS);
+    }
 }
 
 status_t Surface::getAndFlushBuffersFromSlots(const std::vector<int32_t>& slots,

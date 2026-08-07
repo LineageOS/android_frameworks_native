@@ -20,6 +20,7 @@
 #include "Constants.h"
 #include "MockConsumer.h"
 
+#include <com_android_graphics_libgui_flags.h>
 #include <gtest/gtest.h>
 
 #include <utils/String8.h>

@@ -24,6 +24,11 @@ namespace android {
         // will fail.
         static constexpr int NUM_BUFFER_SLOTS = 64;
 
+        // When extended slot count is enabled, this is the maximum number of buffers
+        // the client can request. This is enforced as an upper bound to prevent
+        // extremely large allocations (OOM) by a malicious or errant client process.
+        static constexpr int MAX_EXTENDED_BUFFER_SLOTS = 1024;
+
         enum {
             // A flag returned by dequeueBuffer when the client needs to call
             // requestBuffer immediately thereafter.

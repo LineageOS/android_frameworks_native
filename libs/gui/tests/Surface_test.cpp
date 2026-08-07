@@ -2974,6 +2974,18 @@ TEST_F(SurfaceTest, UnlimitedSlots_SecondSurface_UnderstandsExtraSlots) {
     ASSERT_EQ(NO_ERROR, surface2->disconnect(NATIVE_WINDOW_API_CPU));
 }
 
+TEST_F(SurfaceTest, ClearBuffersForDisconnect_ResizesSlotsToDefault) {
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        GTEST_SKIP() << "Test requires bigger_imagereader flag to be enabled";
+    }
+    auto [consumer, surface] = BufferItemConsumer::create(TEST_PRODUCER_USAGE_BITS);
+    ASSERT_NE(nullptr, surface.get());
+
+    ASSERT_EQ(NO_ERROR, surface->setMaxDequeuedBufferCount(100));
+    ASSERT_EQ(NO_ERROR, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make()));
+    ASSERT_EQ(NO_ERROR, surface->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
 TEST_F(SurfaceTest, isBufferOwned) {
     const int TEST_USAGE_FLAGS = GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_HW_RENDER;
     auto [bufferItemConsumer, surface] = BufferItemConsumer::create(TEST_USAGE_FLAGS);

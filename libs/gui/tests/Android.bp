@@ -104,6 +104,7 @@ cc_test {
     shared_libs: [
         "libSurfaceFlingerProp",
         "libGLESv1_CM",
+        "libaconfig_storage_read_api_cc",
         "libgui",
         "libgui_test_server_aidl-cpp",
         "libinput",
