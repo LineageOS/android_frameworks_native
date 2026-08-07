@@ -2563,4 +2563,105 @@ TEST_F(SchedulerTest, ContentRequirementsDirtyTracking) {
     EXPECT_TRUE(requirements == summary);
 }
 
+TEST_F(SchedulerTest, registerFollowerVirtualDisplaySkipsPacesetterPromotionAndDemotion)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()),
+                                std::make_shared<android::mock::VSyncTracker>());
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+
+    EXPECT_CALL(mSchedulerCallback, enableLayerCachingTexturePool(_, _)).Times(0);
+    EXPECT_CALL(*mEventThread, onNewVsyncSchedule(_)).Times(0);
+
+    const auto virtualDisplayIdVariant =
+            *asVirtualDisplayIdVariant(DisplayIdVariant(kVirtualDisplayId1));
+    auto mode = DisplayMode::Builder(virtualDisplayIdVariant)
+                        .setId(DisplayModeId(0))
+                        .setResolution({1080, 1920})
+                        .setVsyncPeriod((60_Hz).getPeriodNsecs())
+                        .build();
+    DisplayModes modes = ftl::init::map(DisplayModeId(0), std::move(mode));
+    auto virtualSelector = std::make_shared<RefreshRateSelector>(modes, DisplayModeId(0));
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector, std::make_shared<android::mock::VSyncTracker>());
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+}
+
+TEST_F(SchedulerTest, unregisterFollowerVirtualDisplaySkipsPacesetterPromotionAndDemotion)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode60->getId()),
+                                std::make_shared<android::mock::VSyncTracker>());
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    const auto virtualDisplayIdVariant =
+            *asVirtualDisplayIdVariant(DisplayIdVariant(kVirtualDisplayId1));
+    auto mode = DisplayMode::Builder(virtualDisplayIdVariant)
+                        .setId(DisplayModeId(0))
+                        .setResolution({1080, 1920})
+                        .setVsyncPeriod((60_Hz).getPeriodNsecs())
+                        .build();
+    DisplayModes modes = ftl::init::map(DisplayModeId(0), std::move(mode));
+    auto virtualSelector = std::make_shared<RefreshRateSelector>(modes, DisplayModeId(0));
+
+    mScheduler->registerDisplay(kVirtualDisplayId1, ui::DisplayConnectionType::Internal,
+                                virtualSelector, std::make_shared<android::mock::VSyncTracker>());
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+
+    EXPECT_CALL(mSchedulerCallback, enableLayerCachingTexturePool(_, _)).Times(0);
+    EXPECT_CALL(*mEventThread, onNewVsyncSchedule(_)).Times(0);
+
+    mScheduler->unregisterDisplay(kVirtualDisplayId1);
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+}
+
+TEST_F(SchedulerTest, unregisterPacesetterTriggersPacesetterPromotionAndDemotion)
+FTL_FAKE_GUARD(kMainThreadContext) {
+    SET_FLAG_FOR_TEST(flags::vd_aware_scheduler, true);
+
+    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
+                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
+                                                                      kDisplay1Mode120->getId()),
+                                std::make_shared<android::mock::VSyncTracker>());
+    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
+
+    mScheduler->registerDisplay(kDisplayId2, ui::DisplayConnectionType::External,
+                                std::make_shared<RefreshRateSelector>(kDisplay3Modes,
+                                                                      kDisplay3Mode60->getId()),
+                                std::make_shared<android::mock::VSyncTracker>());
+    mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON);
+
+    EXPECT_EQ(mScheduler->pacesetterDisplayId(), std::make_optional<DisplayIdVariant>(kDisplayId1));
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+
+    EXPECT_CALL(mSchedulerCallback,
+                enableLayerCachingTexturePool(DisplayIdVariant(kDisplayId1), false));
+    EXPECT_CALL(mSchedulerCallback,
+                enableLayerCachingTexturePool(DisplayIdVariant(kDisplayId2), true));
+    EXPECT_CALL(*mEventThread, onNewVsyncSchedule(_)).Times(1);
+
+    mScheduler->unregisterDisplay(kDisplayId1);
+
+    testing::Mock::VerifyAndClearExpectations(&mSchedulerCallback);
+    testing::Mock::VerifyAndClearExpectations(mEventThread);
+}
+
 } // namespace android::scheduler
