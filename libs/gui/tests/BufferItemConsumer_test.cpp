@@ -335,6 +335,81 @@ TEST_F(BufferItemConsumerTest, UnlimitedSlots_AcquireDetachAll) {
     }
 }
 
+TEST_F(BufferItemConsumerTest, UnlimitedSlots_HugeConsumer) {
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        GTEST_SKIP() << "Test requires bigger_imagereader flag to be enabled";
+    }
+
+    constexpr int kHugeConsumerSize = 512;
+    auto [consumer, surface] = BufferItemConsumer::create(kUsage, kHugeConsumerSize);
+
+    consumer->setName(String8("HugeConsumerTestBQ"));
+
+    int bufferCount;
+    ASSERT_EQ(OK, surface->query(NATIVE_WINDOW_MAX_BUFFER_COUNT, &bufferCount));
+    ASSERT_EQ(bufferCount, BufferQueueDefs::NUM_BUFFER_SLOTS)
+            << "Before connecting, the number of buffer slots is the default.";
+
+    sp<SurfaceListener> listener = sp<StubSurfaceListener>::make();
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, listener));
+
+    ASSERT_EQ(OK, surface->query(NATIVE_WINDOW_MAX_BUFFER_COUNT, &bufferCount));
+    ASSERT_GT(bufferCount, kHugeConsumerSize)
+            << "After connecting, the number of buffer slots is increased.";
+
+    std::vector<std::tuple<sp<GraphicBuffer>, sp<Fence>>> buffersAndFences;
+    buffersAndFences.reserve(kHugeConsumerSize);
+    for (int i = 0; i < kHugeConsumerSize; i++) {
+        sp<GraphicBuffer> buffer;
+        sp<Fence> fence;
+        ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+        ASSERT_EQ(OK, surface->queueBuffer(buffer, fence));
+
+        BufferItem item;
+        ASSERT_EQ(OK, consumer->acquireBuffer(&item, /*presentWhen*/ 0));
+        ASSERT_NE(item.mGraphicBuffer, nullptr);
+        buffersAndFences.push_back({item.mGraphicBuffer, item.mFence});
+    }
+
+    for (auto& [buffer, fence] : buffersAndFences) {
+        ASSERT_EQ(OK, consumer->releaseBuffer(buffer, fence));
+    }
+}
+
+TEST_F(BufferItemConsumerTest, SetMaxAcquiredBufferCount_WithExpandedSlots) {
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        GTEST_SKIP() << "Test requires bigger_imagereader flag to be enabled";
+    }
+
+    constexpr int kInitialSize = 128;
+    constexpr int kUpdatedSize = 70;
+    auto [consumer, surface] = BufferItemConsumer::create(kUsage, kInitialSize);
+
+    consumer->setName(String8("SetMaxAcquiredTestBQ"));
+    sp<SurfaceListener> listener = sp<StubSurfaceListener>::make();
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, listener));
+
+    ASSERT_EQ(OK, consumer->setMaxAcquiredBufferCount(kUpdatedSize));
+
+    std::vector<std::tuple<sp<GraphicBuffer>, sp<Fence>>> buffersAndFences;
+    buffersAndFences.reserve(kUpdatedSize);
+    for (int i = 0; i < kUpdatedSize; i++) {
+        sp<GraphicBuffer> buffer;
+        sp<Fence> fence;
+        ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+        ASSERT_EQ(OK, surface->queueBuffer(buffer, fence));
+
+        BufferItem item;
+        ASSERT_EQ(OK, consumer->acquireBuffer(&item, /*presentWhen*/ 0));
+        ASSERT_NE(item.mGraphicBuffer, nullptr);
+        buffersAndFences.push_back({item.mGraphicBuffer, item.mFence});
+    }
+
+    for (auto& [buffer, fence] : buffersAndFences) {
+        ASSERT_EQ(OK, consumer->releaseBuffer(buffer, fence));
+    }
+}
+
 TEST_F(BufferItemConsumerTest, OnSetFrameRateCallback) {
     class MockListener : public BufferItemConsumer::FrameAvailableListener {
     public:

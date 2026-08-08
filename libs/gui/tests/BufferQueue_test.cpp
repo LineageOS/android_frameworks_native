@@ -2060,4 +2060,113 @@ TEST_F(BufferQueueTest, TestHpProducerListenerOnBuffersDiscardedPropagation) {
     ASSERT_EQ(mockBinder->mBufferIds, testBufferIds);
 }
 
+TEST_F(BufferQueueTest, SetMaxBufferCount_WithUnlimitedSlotsAndDynamicScaling) {
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        GTEST_SKIP() << "Test requires bigger_imagereader flag to be enabled";
+    }
+
+    createBufferQueue();
+    sp<MockConsumer> dc(new MockConsumer);
+    mConsumer->consumerConnect(dc, false);
+
+    int hugeCount = 128;
+    ASSERT_EQ(OK, mConsumer->allowUnlimitedSlots(true));
+    ASSERT_EQ(OK, mConsumer->setMaxBufferCount(hugeCount));
+
+    IGraphicBufferProducer::QueueBufferOutput output;
+    ASSERT_EQ(OK,
+              mProducer->connect(new StubProducerListener, NATIVE_WINDOW_API_CPU, false, &output));
+
+    const int kDequeuedCount = 70;
+    ASSERT_EQ(OK, mProducer->setMaxDequeuedBufferCount(kDequeuedCount));
+
+    int slot;
+    sp<Fence> fence;
+    sp<GraphicBuffer> buffer;
+
+    for (int i = 0; i < kDequeuedCount; i++) {
+        ASSERT_EQ(IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION,
+                  mProducer->dequeueBuffer(&slot, &fence, 1, 1, 0, GRALLOC_USAGE_SW_WRITE_OFTEN,
+                                           nullptr, nullptr));
+        ASSERT_EQ(OK, mProducer->requestBuffer(slot, &buffer));
+    }
+
+    // Attempt to shrink to below currently active bounds.
+    // 70 buffers are currently dequeued, so trying to shrink dequeued limits to 10 should fail.
+    ASSERT_EQ(BAD_VALUE, mProducer->setMaxDequeuedBufferCount(10));
+
+    // Disconnect and test slot recycling
+    ASSERT_EQ(OK, mProducer->disconnect(NATIVE_WINDOW_API_CPU));
+
+    // Reconnect and verify slots can be recycled and acquired up to the expanded count
+    ASSERT_EQ(OK,
+              mProducer->connect(new StubProducerListener, NATIVE_WINDOW_API_CPU, false, &output));
+    ASSERT_EQ(OK, mProducer->setMaxDequeuedBufferCount(kDequeuedCount));
+    for (int i = 0; i < kDequeuedCount; i++) {
+        int recycledSlot;
+        ASSERT_EQ(IGraphicBufferProducer::BUFFER_NEEDS_REALLOCATION,
+                  mProducer->dequeueBuffer(&recycledSlot, &fence, 1, 1, 0,
+                                           GRALLOC_USAGE_SW_WRITE_OFTEN, nullptr, nullptr));
+        ASSERT_EQ(OK, mProducer->requestBuffer(recycledSlot, &buffer));
+        ASSERT_NE(nullptr, buffer.get());
+    }
+    ASSERT_EQ(OK, mProducer->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
+TEST_F(BufferQueueTest, SetMaxBufferCount_ExceedsMaxExtendedSlotCount_ReturnsBadValue) {
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        GTEST_SKIP() << "Test requires bigger_imagereader flag to be enabled";
+    }
+    createBufferQueue();
+    sp<MockConsumer> dc(new MockConsumer);
+    mConsumer->consumerConnect(dc, false);
+    ASSERT_EQ(OK, mConsumer->allowUnlimitedSlots(true));
+    ASSERT_EQ(BAD_VALUE,
+              mConsumer->setMaxBufferCount(BufferQueueDefs::MAX_EXTENDED_BUFFER_SLOTS + 1));
+}
+
+TEST_F(BufferQueueTest, SetMaxBufferCount_ExceedsLegacySlotCountWithoutUnlimited_ReturnsBadValue) {
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        GTEST_SKIP() << "Test requires bigger_imagereader flag to be enabled";
+    }
+    createBufferQueue();
+    sp<MockConsumer> dc(new MockConsumer);
+    mConsumer->consumerConnect(dc, false);
+    ASSERT_EQ(OK, mConsumer->allowUnlimitedSlots(false));
+    ASSERT_EQ(BAD_VALUE, mConsumer->setMaxBufferCount(BufferQueueDefs::NUM_BUFFER_SLOTS + 1));
+}
+
+TEST_F(BufferQueueTest, Connect_WithExpandedSlotCount_ReturnsMaxBufferCount) {
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        GTEST_SKIP() << "Test requires bigger_imagereader flag to be enabled";
+    }
+    createBufferQueue();
+    sp<MockConsumer> dc(new MockConsumer);
+    mConsumer->consumerConnect(dc, false);
+    ASSERT_EQ(OK, mConsumer->allowUnlimitedSlots(true));
+    ASSERT_EQ(OK, mConsumer->setMaxBufferCount(128));
+
+    IGraphicBufferProducer::QueueBufferOutput output;
+    ASSERT_EQ(OK,
+              mProducer->connect(new StubProducerListener, NATIVE_WINDOW_API_CPU, false, &output));
+    ASSERT_EQ(128, output.maxBufferCount);
+    ASSERT_EQ(OK, mProducer->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
+TEST_F(BufferQueueTest, ConnectLegacy_WithExpandedSlotCount) {
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        GTEST_SKIP() << "Test requires bigger_imagereader flag to be enabled";
+    }
+    createBufferQueue();
+    sp<MockConsumer> dc(new MockConsumer);
+    mConsumer->consumerConnect(dc, false);
+    ASSERT_EQ(OK, mConsumer->allowUnlimitedSlots(true));
+    ASSERT_EQ(OK, mConsumer->setMaxBufferCount(128));
+
+    IGraphicBufferProducer::QueueBufferOutput output;
+    ASSERT_EQ(OK,
+              mProducer->connect(new StubProducerListener, NATIVE_WINDOW_API_CPU, false, &output));
+    ASSERT_EQ(OK, mProducer->disconnect(NATIVE_WINDOW_API_CPU));
+}
+
 } // namespace android

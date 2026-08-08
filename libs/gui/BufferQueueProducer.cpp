@@ -30,6 +30,7 @@
 #define EGL_EGLEXT_PROTOTYPES
 
 #include <binder/IPCThreadState.h>
+#include <com_android_graphics_libgui_flags.h>
 #include <gui/BufferItem.h>
 #include <gui/BufferQueueCore.h>
 #include <gui/BufferQueueHelpers.h>
@@ -1441,6 +1442,22 @@ status_t BufferQueueProducer::connect(const sp<IProducerListener>& listener,
     producerControlledByApp = false;
 #endif
     std::lock_guard<std::mutex> lock(mCore->mMutex);
+
+    if (com::android::graphics::libgui::flags::bigger_imagereader()) {
+        if (mCore->mMaxBufferCount > BufferQueueDefs::NUM_BUFFER_SLOTS) {
+            BQ_LOGE("%s, Unable to legacy BQ connect to consumer with expanded slot count. "
+                    "Required max buffer count: %d",
+                    __func__, mCore->mMaxBufferCount);
+        }
+    }
+
+    return connectCommonLocked(listener, api, producerControlledByApp, output);
+}
+
+status_t BufferQueueProducer::connectCommonLocked(const sp<IProducerListener>& listener, int api,
+                                                  bool producerControlledByApp,
+                                                  QueueBufferOutput* output) {
+    ATRACE_CALL();
     mConsumerName = mCore->mConsumerName;
     BQ_LOGV("connect: api=%d producerControlledByApp=%s", api,
             producerControlledByApp ? "true" : "false");

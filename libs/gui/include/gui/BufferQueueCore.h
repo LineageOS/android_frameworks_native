@@ -141,6 +141,10 @@ private:
     // all slots, even if they're currently dequeued, queued, or acquired.
     void freeAllBuffersLocked();
 
+    // Increases the slot array size up to slotCount. The array is never shrunk
+    // to avoid destroying active GraphicBuffer references in existing slots.
+    void increaseSlotCountLocked(int slotCount);
+
     // If delta is positive, makes more slots available. If negative, takes
     // away slots. Returns false if the request can't be met.
     bool adjustAvailableSlotsLocked(int delta);

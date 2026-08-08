@@ -52,6 +52,7 @@ cc_library_headers {
     min_sdk_version: "29",
     apex_available: [
         "//apex_available:platform",
+        "//apex_available:anyapex",
         "com.android.media.swcodec",
         "test_com.android.media.swcodec",
         "com.android.virt",

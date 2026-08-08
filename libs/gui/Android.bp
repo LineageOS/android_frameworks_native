@@ -434,6 +434,7 @@ cc_defaults {
         "libaconfig_storage_read_api_cc",
         "libbinder",
         "libGLESv2",
+        "libaconfig_storage_read_api_cc",
     ],
     export_static_lib_headers: [
         "libguiflags",

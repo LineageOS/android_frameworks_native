@@ -242,6 +242,9 @@ private:
     // This is required by the IBinder::DeathRecipient interface
     virtual void binderDied(const wp<IBinder>& who);
 
+    status_t connectCommonLocked(const sp<IProducerListener>& listener, int api,
+                                 bool producerControlledByApp, QueueBufferOutput* output);
+
     // Returns the slot of the next free buffer if one is available or
     // BufferQueueCore::INVALID_BUFFER_SLOT otherwise
     int getFreeBufferLocked() const;

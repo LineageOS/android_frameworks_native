@@ -482,6 +482,8 @@ private:
     void demotePacesetterDisplay(PromotionParams) REQUIRES(kMainThreadContext)
             EXCLUDES(mDisplayLock, mPolicyLock);
 
+    void updateVirtualDisplayRatesLocked() REQUIRES(kMainThreadContext, mDisplayLock);
+
     void registerDisplayInternal(DisplayIdVariant, std::optional<ui::DisplayConnectionType>,
                                  RefreshRateSelectorPtr, VsyncSchedulePtr,
                                  Fps virtualDisplayRequestedRefreshRate)
@@ -561,7 +563,7 @@ private:
             std::optional<DisplayIdVariant> desiredPacesetterId = std::nullopt) const
             REQUIRES(kMainThreadContext) EXCLUDES(mDisplayLock);
     DisplayIdVariant selectPacesetterDisplayLocked(
-            std::optional<DisplayIdVariant> desiredPacesetterId) const
+            std::optional<DisplayIdVariant> desiredPacesetterId = std::nullopt) const
             REQUIRES(kMainThreadContext, mDisplayLock);
 
     bool isLockstepFollowerLocked(DisplayIdVariant) const

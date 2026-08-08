@@ -172,6 +172,11 @@ class ICInterface : public SharedRefBase {
     static inline AIBinder_Class* defineClass(const char* interfaceDescriptor,
                                               AIBinder_Class_onTransact onTransact);
 
+    static inline AIBinder_Class* defineClass(const char* interfaceDescriptor,
+                                              AIBinder_Class_onTransact onTransact,
+                                              const char** methodNames, const char* const* schemas,
+                                              size_t count);
+
    private:
     class ICInterfaceData {
        public:
@@ -299,6 +304,28 @@ AIBinder_Class* ICInterface::defineClass(const char* interfaceDescriptor,
     (void)codeToFunction;
     (void)functionCount;
 #endif  // defined(__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__) || __ANDROID_API__ >= 36
+    return clazz;
+}
+
+AIBinder_Class* ICInterface::defineClass(const char* interfaceDescriptor,
+                                         AIBinder_Class_onTransact onTransact,
+                                         const char** methodNames, const char* const* schemas,
+                                         size_t count) {
+    AIBinder_Class* clazz = defineClass(interfaceDescriptor, onTransact, methodNames, count);
+    if (clazz == nullptr) {
+        return nullptr;
+    }
+#if defined(__ANDROID_BINDER_HAS_SCHEMA_MAP__) && \
+        (defined(__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__) || __ANDROID_API__ >= 38)
+    if (API_LEVEL_AT_LEAST(38)) {
+        if (&AIBinder_Class_setTransactionCodeToFunctionSchemaMap && schemas != nullptr) {
+            AIBinder_Class_setTransactionCodeToFunctionSchemaMap(clazz, schemas, count);
+        }
+    }
+#else
+    (void)schemas;
+#endif  // defined(__ANDROID_BINDER_HAS_SCHEMA_MAP__) &&
+        // (defined(__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__) || __ANDROID_API__ >= 38)
     return clazz;
 }
 
