@@ -215,8 +215,15 @@ class StaticVector final : details::ArrayTraits<T>,
   ~StaticVector() { std::destroy(begin(), end()); }
 
   StaticVector& operator=(const StaticVector& other) {
-    StaticVector copy(other);
-    swap(copy);
+    if (this == &other) return *this;
+    if constexpr (std::is_nothrow_copy_constructible_v<T>) {
+      clear();
+      uninitialized_copy(other.begin(), other.end(), begin());
+      size_ = other.size_;
+    } else {
+      StaticVector copy(other);
+      swap(copy);
+    }
     return *this;
   }
 
@@ -236,8 +243,11 @@ class StaticVector final : details::ArrayTraits<T>,
   bool empty() const { return size() == 0; }
   bool full() const { return size() == max_size(); }
 
-  iterator begin() { return std::launder(reinterpret_cast<pointer>(data_)); }
+  iterator begin() { return data(); }
   iterator end() { return begin() + size(); }
+
+  pointer data() { return unconst(std::as_const(*this).data()); }
+  const_pointer data() const { return std::launder(reinterpret_cast<const_pointer>(data_)); }
 
   using Iter::begin;
   using Iter::end;

@@ -122,6 +122,9 @@ class SmallVector final : details::ArrayTraits<T>, details::ArrayComparators<Sma
   DISPATCH(size_type, size, const)
   DISPATCH(bool, empty, const)
 
+  DISPATCH(pointer, data, )
+  DISPATCH(const_pointer, data, const)
+
   DISPATCH(iterator, begin, )
   DISPATCH(const_iterator, begin, const)
   DISPATCH(const_iterator, cbegin, const)
@@ -338,6 +341,7 @@ class SmallVector<T, 0> final : details::ArrayTraits<T>,
   using Impl::empty;
   using Impl::max_size;
   using Impl::size;
+  using Impl::data;
 
   using Impl::reserve;
 
