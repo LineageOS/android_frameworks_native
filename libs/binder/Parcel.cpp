@@ -3031,18 +3031,25 @@ void Parcel::ipcSetDataReference(const uint8_t* data, size_t dataSize, const bin
     mOwner = relFunc;
 
 #ifdef BINDER_WITH_KERNEL_IPC
+
+    // Validate objects.
     binder_size_t minOffset = 0;
+    bool hasUnsupportedObject = false;
     for (size_t i = 0; i < kernelFields->mObjectsSize; i++) {
         binder_size_t offset = kernelFields->mObjects[i];
+
+        // The kernel should always provide offsets in order.
         if (offset < minOffset) {
             ALOGE("%s: bad object offset %" PRIu64 " < %" PRIu64 "\n",
                   __func__, (uint64_t)offset, (uint64_t)minOffset);
-            kernelFields->mObjectsSize = 0;
-            break;
+            hasUnsupportedObject = true;
+            continue;
         }
+
         const flat_binder_object* flat
             = reinterpret_cast<const flat_binder_object*>(mData + offset);
         uint32_t type = flat->hdr.type;
+
         if (!(type == BINDER_TYPE_BINDER || type == BINDER_TYPE_HANDLE ||
               type == BINDER_TYPE_FD)) {
             // We should never receive other types (eg BINDER_TYPE_FDA) as long as we don't support
@@ -3055,15 +3062,23 @@ void Parcel::ipcSetDataReference(const uint8_t* data, size_t dataSize, const bin
 
             // WARNING: callers of ipcSetDataReference need to make sure they
             // don't rely on mObjectsSize in their release_func.
-            kernelFields->mObjectsSize = 0;
-            break;
+            hasUnsupportedObject = true;
+            continue;
         }
+
         if (type == BINDER_TYPE_FD) {
-            // FDs from the kernel are always owned
+            // Set this Parcel as FD owner for fdsan.
             FdTag(flat->handle, nullptr, this);
         }
+
         minOffset = offset + sizeof(flat_binder_object);
     }
+
+    if (hasUnsupportedObject) {
+        closeFileDescriptors(0);
+        kernelFields->mObjectsSize = 0;
+    }
+
     scanForFds();
 #else  // BINDER_WITH_KERNEL_IPC
     LOG_ALWAYS_FATAL_IF(objectsCount != 0,
