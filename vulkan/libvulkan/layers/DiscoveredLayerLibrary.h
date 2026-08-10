@@ -39,10 +39,7 @@ inline const char kSystemDebugLayerLibraryDir[] = "/data/local/debug/vulkan";
 #endif
 const char kSystemPlatformLayerLibraryDir[] = "/system/" LIBDIR "/vulkan";
 const char kSystemOEMLayerLibraryDir[] = "/product/" LIBDIR "/vulkan";
-const char kGraphicsMainlineModuleOptInDir[] =
-    "/apex/com.google.android.graphics/" LIBDIR;
-const char kGraphicsMainlineModuleOptOutDir[] =
-    "/apex/com.android.graphics/" LIBDIR;
+const char kGraphicsMainlineModuleDir[] = "/apex/com.android.graphics/" LIBDIR;
 
 // This class encapsulates an individual layer library file that the loader
 // discovered.

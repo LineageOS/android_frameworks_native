@@ -315,7 +315,7 @@ TEST_F(VulkanLayersTest, DiscoverImplicitLibraries) {
     EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
         .WillOnce(Return(std::vector<std::string>{
             "libVkLayer_foo.so", "libVkLayer_bar.so", "invalid.so"}));
-    EXPECT_CALL(env_, ListDirectory("/apex/com.google.android.graphics/lib64"))
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
         .WillOnce(Return(std::vector<std::string>{"invalid2.so"}));
 
     // Disable others
@@ -352,15 +352,11 @@ TEST_F(VulkanLayersTest, DiscoverImplicitLibrariesFromSettings) {
     EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
         .WillOnce(Return(std::vector<std::string>{}));
 #if defined(__LP64__)
-    const std::string apex_in_dir = "/apex/com.google.android.graphics/lib64";
-    const std::string apex_out_dir = "/apex/com.android.graphics/lib64";
+    const std::string apex_dir = "/apex/com.android.graphics/lib64";
 #else
-    const std::string apex_in_dir = "/apex/com.google.android.graphics/lib";
-    const std::string apex_out_dir = "/apex/com.android.graphics/lib";
+    const std::string apex_dir = "/apex/com.android.graphics/lib";
 #endif
-    EXPECT_CALL(env_, ListDirectory(apex_in_dir))
-        .WillOnce(Return(std::vector<std::string>{}));
-    EXPECT_CALL(env_, ListDirectory(apex_out_dir))
+    EXPECT_CALL(env_, ListDirectory(apex_dir))
         .WillOnce(Return(std::vector<std::string>{}));
 
     // Mock paths: first is APK (zip), second is regular directory
@@ -549,7 +545,7 @@ TEST_F(VulkanLayersTest, FilterDuplicateLayers) {
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_dup.so"}));
     EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_dup.so"}));
-    EXPECT_CALL(env_, ListDirectory("/apex/com.google.android.graphics/lib64"))
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
         .WillOnce(Return(std::vector<std::string>{"invalid2.so"}));
 
     ON_CALL(env_, GetProperty("ro.vulkan.layers.platform"))
