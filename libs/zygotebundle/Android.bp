@@ -82,26 +82,49 @@ LLNDK_LIBRARIES = [
     ],
 })
 
-// Starts before apex activation (including bootstrap: true binaries)
+// Starts early before zygote processes
 EARLY_PROCESSES = [
-    "init_second_stage",
+    // bootstrap: true. starts before bootstrap apexes (early-init & first-stage)
     "apexd",
-    "servicemanager",
+    "e2fsck",
+    "fsck.f2fs",
+    "init_second_stage",
     "modprobe",
     "secilc",
-    "fsck.f2fs",
-    "e2fsck",
-    "vold", // vold depends on i18n apex (bootstrap-apex), but starts before normal apexes
+
+    // starts before normal apexes (init ~ late-fs ~ early post-fs-data)
+    "android.system.suspend-service",
+    "keystore2",
+    "lmkd",
+    "logd",
+    "servicemanager",
+    "tombstoned",
+    "vold",
+
+    // TODO(b/543366456) Remove these. These are post-apex & pre-zygote processes. These
+    // are excluded because of boot-time regression when they use the bundle.
+    "audioserver",
+    "cameraserver",
+    // TODO(b/545863214) mediaserver uses "prefer32", which is not supported yet
+    // "mediaserver",
+    "netd",
+    "statsd",
+    "surfaceflinger",
 ]
 
 // libzygote_bundle is to provide a consolidated library for zygote-forked processes.
 cc_library_bundle {
     name: "libzygote_bundle",
 
-    // root_modules: [
-    //     "app_process",
-    // ] + JNI_LIBRARIES + PUBLIC_LIBRARIES,
-    bundled_libs: ["libactivitymanager_aidl"],
+    // /TODO(b/514160704): generate this automatically
+    // version_script: "libzygote_bundle.map",
+    // ldflags: [
+    //     "-Wl,--undefined-version",
+    // ],
+
+    root_modules: [
+        "app_process",
+    ] + JNI_LIBRARIES + PUBLIC_LIBRARIES,
 
     // The zygote bundle can't have any libs used by early processes or LLNDK libs.
     // Otherwise, they will depend on the zygote bundle and crash when they start
@@ -128,18 +151,22 @@ cc_library_bundle {
         "ld-android",
         "libdl_android",
         "libc++",
+
         // Inject_bssl_hash libs
         "libcrypto",
+
         // Libs with symbol conflicts
-        "libharfbuzz_ng",
-        "libharfbuzz_subset",
-        "libandroid_runtime",
-        "libmedia_jni_utils",
-        "libprotobuf-cpp-full",
-        "libmediadrmmetrics_full",
+        "libharfbuzz_subset", // libharfbuzz_ng
+        "libmedia_jni_utils", // libandroid_runtime
+        "libprotobuf-cpp-full", // libprotobuf-cpp-lite
+        "libmediadrmmetrics_full", // libmediadrmmetrics_lite
+
         // TODO(b/522196294) linking hwasan-disabled modules (e.g. libdng_sdk) fails on a hwasan build.
         // Remove these when Soong can exclude those libs automatically
         "libcompiler_rt",
         "libdng_sdk",
+
+        // TODO(b/545009439) support "rust" binaries so that "keystore2" can exclude this
+        "libsqlite",
     ] + JNI_LIBRARIES + PUBLIC_LIBRARIES,
 }
