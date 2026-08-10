@@ -174,6 +174,7 @@ struct QueuedTransactionState {
     std::vector<gui::EarlyWakeupInfo> earlyWakeupInfos;
     std::vector<gui::TransactionBarrier> transactionBarriers;
     ftl::Flags<adpf::Workload> workloadHint;
+    std::vector<TransactionScreenCaptureRequest> screenCaptureRequests;
 
 private:
     friend class TransactionTracingTest_addTransactions_Test;

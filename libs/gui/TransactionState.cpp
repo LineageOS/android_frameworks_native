@@ -57,6 +57,36 @@ status_t TransactionListenerCallbacks::readFromParcel(const Parcel* parcel) {
     return NO_ERROR;
 }
 
+status_t TransactionScreenCaptureRequest::writeToParcel(Parcel* parcel) const {
+    const bool isDisplayCapture = std::holds_alternative<gui::DisplayCaptureArgs>(args);
+    SAFE_PARCEL(parcel->writeBool, isDisplayCapture);
+    if (isDisplayCapture) {
+        SAFE_PARCEL(parcel->writeParcelable, std::get<gui::DisplayCaptureArgs>(args));
+    } else {
+        SAFE_PARCEL(parcel->writeParcelable, std::get<gui::LayerCaptureArgs>(args));
+    }
+    SAFE_PARCEL(parcel->writeStrongBinder, IInterface::asBinder(listener));
+    return NO_ERROR;
+}
+
+status_t TransactionScreenCaptureRequest::readFromParcel(const Parcel* parcel) {
+    bool isDisplayCapture = false;
+    SAFE_PARCEL(parcel->readBool, &isDisplayCapture);
+    if (isDisplayCapture) {
+        gui::DisplayCaptureArgs displayArgs;
+        SAFE_PARCEL(parcel->readParcelable, &displayArgs);
+        args = std::move(displayArgs);
+    } else {
+        gui::LayerCaptureArgs layerArgs;
+        SAFE_PARCEL(parcel->readParcelable, &layerArgs);
+        args = std::move(layerArgs);
+    }
+    sp<IBinder> binder;
+    SAFE_PARCEL(parcel->readStrongBinder, &binder);
+    listener = interface_cast<gui::IScreenCaptureListener>(binder);
+    return NO_ERROR;
+}
+
 status_t TransactionState::writeToParcel(Parcel* parcel) const {
     SAFE_PARCEL(parcel->writeUint64, mId);
     SAFE_PARCEL(parcel->writeUint32, mFlags);
@@ -93,6 +123,7 @@ status_t TransactionState::writeToParcel(Parcel* parcel) const {
         SAFE_PARCEL(mOoprTransaction.writeToParcel, parcel);
     }
     SAFE_PARCEL(parcel->writeInt32, mOriginPidForFrameTimeline.val());
+    SAFE_PARCEL(parcel->writeParcelableVector, mScreenCaptureRequests);
 
     return NO_ERROR;
 }
@@ -158,6 +189,10 @@ status_t TransactionState::readFromParcel(const Parcel* parcel) {
     int32_t originPid;
     SAFE_PARCEL(parcel->readInt32, &originPid);
     mOriginPidForFrameTimeline = gui::Pid(originPid);
+
+    mScreenCaptureRequests.clear();
+    SAFE_PARCEL(parcel->readParcelableVector, &mScreenCaptureRequests);
+
     return NO_ERROR;
 }
 
@@ -246,6 +281,10 @@ void TransactionState::merge(TransactionState&& other,
         mBarriers.erase(mBarriers.begin(), mBarriers.begin() + numToRemove);
     }
 
+    mScreenCaptureRequests.insert(mScreenCaptureRequests.end(),
+                                  std::make_move_iterator(other.mScreenCaptureRequests.begin()),
+                                  std::make_move_iterator(other.mScreenCaptureRequests.end()));
+
     other.clear();
 }
 
@@ -276,6 +315,8 @@ void TransactionState::clear() {
     mComposerStates.clear();
     mDisplayStates.clear();
     mBarriers.clear();
+    mOriginPidForFrameTimeline = gui::Pid::INVALID;
+    mScreenCaptureRequests.clear();
 }
 
 layer_state_t* TransactionState::getLayerState(const sp<SurfaceControl>& sc) {
