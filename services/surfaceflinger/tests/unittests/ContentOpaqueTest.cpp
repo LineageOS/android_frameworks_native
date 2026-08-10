@@ -41,7 +41,6 @@ protected:
                                         .includeMetadata = false,
                                         .displays = mFrontEndDisplayInfos,
                                         .globalShadowSettings = globalShadowSettings,
-                                        .supportsBlur = true,
                                         .supportedLayerGenericMetadata = {},
                                         .genericLayerMetadataKeyMap = {}};
         mSnapshotBuilder.update(args);

@@ -407,12 +407,14 @@ prop {
 }
 
 # Indicates whether background blurs are supported.
+# DEPRECATED: App-level blur APIs are standard, background blurs should always be supported.
 prop {
     api_name: "supports_background_blur"
     type: Boolean
     scope: Public
     access: Readonly
     prop_name: "ro.surface_flinger.supports_background_blur"
+    deprecated: true
 }
 
 # Sets the timeout used to rate limit DISPLAY_UPDATE_IMMINENT Power HAL notifications.
