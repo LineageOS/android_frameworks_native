@@ -199,6 +199,33 @@ VulkanInterface& SkiaVkRenderEngine::getVulkanInterface(bool protectedContext) {
     return sVulkanInterface;
 }
 
+VkSemaphore SkiaVkRenderEngine::importSemaphoreOrSyncWait(VulkanInterface& interface,
+                                                          base::borrowed_fd fenceFd) {
+    if (fenceFd.get() < 0) {
+        return VK_NULL_HANDLE;
+    }
+
+    int dupedFd = dup(fenceFd.get());
+    if (dupedFd < 0) {
+        ALOGE("failed to create duplicate fence fd: %d", dupedFd);
+        sync_wait(fenceFd.get(), -1);
+        return VK_NULL_HANDLE;
+    }
+
+    if (interface.areSemaphoresEmulated()) {
+        SFTRACE_NAME("Emulated importSemaphoreFromSyncFd");
+        if (sync_wait(dupedFd, -1) < 0) {
+            ALOGE("%s: sync_wait failed for fd %d: %s (%d)", __func__, dupedFd, strerror(errno),
+                  errno);
+        }
+        close(dupedFd);
+        return VK_NULL_HANDLE;
+    } else {
+        // importSemaphoreFromSyncFd(...) takes ownership of dupedFd
+        return interface.importSemaphoreFromSyncFd(dupedFd);
+    }
+}
+
 int SkiaVkRenderEngine::getContextPriority() {
     // EGL_CONTEXT_PRIORITY_REALTIME_NV
     constexpr int kRealtimePriority = 0x3357;

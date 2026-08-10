@@ -26,6 +26,7 @@
 #include <common/trace.h>
 #include <log/log_main.h>
 #include <sync/sync.h>
+#include <vulkan/vulkan_core.h>
 
 namespace android::renderengine::skia {
 
@@ -66,21 +67,12 @@ std::unique_ptr<SkiaGpuContext> GaneshVkRenderEngine::createContext(
 
 void GaneshVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
                                          const ftl::Flags<DrawingOptions> /*options*/) {
-    if (fenceFd.get() < 0) return;
-
-    const int dupedFd = dup(fenceFd.get());
-    if (dupedFd < 0) {
-        ALOGE("failed to create duplicate fence fd: %d", dupedFd);
-        sync_wait(fenceFd.get(), -1);
-        return;
+    VkSemaphore waitSemaphore = importSemaphoreOrSyncWait(getVulkanInterface(context), fenceFd);
+    if (waitSemaphore != VK_NULL_HANDLE) {
+        GrBackendSemaphore beSemaphore = GrBackendSemaphores::MakeVk(waitSemaphore);
+        constexpr bool kDeleteAfterWait = true;
+        context->grDirectContext()->wait(1, &beSemaphore, kDeleteAfterWait);
     }
-
-    base::unique_fd fenceDup(dupedFd);
-    VkSemaphore waitSemaphore =
-            getVulkanInterface(isProtected()).importSemaphoreFromSyncFd(fenceDup.release());
-    GrBackendSemaphore beSemaphore = GrBackendSemaphores::MakeVk(waitSemaphore);
-    constexpr bool kDeleteAfterWait = true;
-    context->grDirectContext()->wait(1, &beSemaphore, kDeleteAfterWait);
 }
 
 base::expected<base::unique_fd, status_t> GaneshVkRenderEngine::flushAndSubmit(

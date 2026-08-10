@@ -188,10 +188,11 @@ static void benchDrawLayers(RenderEngine& re, const std::vector<LayerSettings>& 
             nsecs_t cpuWorkDone = systemTime(SYSTEM_TIME_MONOTONIC);
 
             waitFence->waitForever(LOG_TAG);
-            nsecs_t gpuWorkDone = waitFence->getSignalTime();
+            nsecs_t gpuWorkDone = waitFence->isValid() ? waitFence->getSignalTime()
+                                                       : systemTime(SYSTEM_TIME_MONOTONIC);
 
             nsecs_t cpuDuration = cpuWorkDone - start;
-            nsecs_t gpuDuration = gpuWorkDone - cpuWorkDone;
+            nsecs_t gpuDuration = (gpuWorkDone > cpuWorkDone) ? (gpuWorkDone - cpuWorkDone) : 0;
             constexpr double kNsPerSec = 1000000000.0;
             benchState.SetIterationTime((cpuDuration + gpuDuration) / kNsPerSec);
 

@@ -44,9 +44,6 @@ protected:
 
     void SetUp() override {
         const auto& factory = GetParam();
-        if (!factory->apiSupported()) {
-            GTEST_SKIP() << "API not supported for factory: " << factory->name();
-        }
 
         // Verify that the flag is indeed enabled, otherwise skip stateful tests
         if (!FlagManager::getInstance().kawase2_off_critical_path()) {

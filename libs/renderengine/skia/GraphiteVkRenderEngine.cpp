@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include "vulkan/vulkan_core.h"
 #define ATRACE_TAG ATRACE_TAG_GRAPHICS
 
 #include "GraphiteVkRenderEngine.h"
@@ -201,7 +202,7 @@ std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(
     return context;
 }
 
-void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fenceFd,
+void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
                                            const ftl::Flags<DrawingOptions> options) {
     const bool canDropGpuWork = options.test(DrawingOptions::CanDropGpuWork);
     if (mWaitFenceCanDropGpuWork.has_value()) {
@@ -214,20 +215,11 @@ void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext*, base::borrowed_fd fe
         return;
     }
 
-    if (fenceFd.get() < 0) return;
-
-    int dupedFd = dup(fenceFd.get());
-    if (dupedFd < 0) {
-        ALOGE("failed to create duplicate fence fd: %d", dupedFd);
-        sync_wait(fenceFd.get(), -1);
-        return;
+    VkSemaphore waitSemaphore = importSemaphoreOrSyncWait(getVulkanInterface(context), fenceFd);
+    if (waitSemaphore != VK_NULL_HANDLE) {
+        auto beSemaphore = graphite::BackendSemaphores::MakeVulkan(waitSemaphore);
+        mStagedWaitSemaphores.push_back(beSemaphore);
     }
-
-    base::unique_fd fenceDup(dupedFd);
-    VkSemaphore waitSemaphore =
-            getVulkanInterface(isProtected()).importSemaphoreFromSyncFd(fenceDup.release());
-    auto beSemaphore = graphite::BackendSemaphores::MakeVulkan(waitSemaphore);
-    mStagedWaitSemaphores.push_back(beSemaphore);
 }
 
 base::expected<base::unique_fd, status_t> GraphiteVkRenderEngine::flushAndSubmit(
