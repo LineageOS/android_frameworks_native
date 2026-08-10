@@ -137,9 +137,6 @@ public:
     // Send a hint about the imminent start of a new CPU workload
     virtual void notifyDisplayUpdateImminentAndCpuReset() = 0;
 
-    // Called when the idle timer expires
-    virtual void onIdleTimeout() = 0;
-
     // --- The following methods specifically run on binder threads ---
     // Retrieve  a SessionManager for HintManagerService to call
     virtual sp<IBinder> getOrCreateSessionManagerForBinder(uid_t uid) = 0;
@@ -192,14 +189,13 @@ public:
     void notifyCpuLoadUp() override;
     void notifyDisplayUpdateImminentAndCpuReset() override;
 
-    // Called when the idle timer expires
-    void onIdleTimeout() override;
-
     // --- The following methods specifically run on binder threads ---
     sp<IBinder> getOrCreateSessionManagerForBinder(uid_t uid) override;
 
 private:
     friend class PowerAdvisorTest;
+
+    void sendDisplayUpdateImminentBoostAndCpuReset();
 
     std::unique_ptr<power::PowerHalController> mPowerHal;
     std::atomic_bool mBootFinished = false;
@@ -208,6 +204,7 @@ private:
     std::unordered_set<DisplayId> mExpensiveDisplays;
     bool mNotifiedExpensiveRendering = false;
 
+    const std::chrono::nanoseconds mPowerIdleTimeoutNs;
     std::atomic_bool mSendUpdateImminent = true;
     std::atomic<nsecs_t> mLastScreenUpdatedTime = 0;
     std::optional<scheduler::OneShotTimer> mScreenUpdateTimer;

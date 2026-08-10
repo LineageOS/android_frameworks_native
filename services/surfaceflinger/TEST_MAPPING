@@ -63,6 +63,9 @@
   ],
   "presubmit": [
     {
+      "name": "libsurfaceflinger_unittest"
+    },
+    {
       "name": "SurfaceFlingerOOPR_test"
     },
     {

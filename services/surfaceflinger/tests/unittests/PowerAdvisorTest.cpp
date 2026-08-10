@@ -83,6 +83,10 @@ public:
                 ->mScreenUpdateTimer.has_value();
     }
 
+    void setLastScreenUpdatedTime(nsecs_t time) {
+        static_cast<impl::PowerAdvisor*>(mPowerAdvisor.get())->mLastScreenUpdatedTime = time;
+    }
+
     struct GpuTestConfig {
         Duration frame1GpuFenceDuration;
         Duration frame2GpuFenceDuration;
@@ -830,8 +834,38 @@ TEST_F(PowerAdvisorTest, trackCommittedWorkloads) {
     ASSERT_EQ(getCommittedWorkload(), Workload::VISIBLE_REGION | Workload::DISPLAY_CHANGES);
 }
 
-TEST_F(PowerAdvisorTest, onIdleTimeout) {
+TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOn_throttlesBoostByTimestamp) {
     SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, true);
+    mPowerAdvisor->onBootFinished();
+    startPowerHintSession();
+
+    // First call: initial state (mLastScreenUpdatedTime == 0), should send hint
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(1)
+            .WillOnce(Return(testing::ByMove(HalResult<void>::ok())));
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+
+    // Second call (throttled): should NOT send hint
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(0);
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+
+    // Simulate idle gap >= 80ms by rewinding mLastScreenUpdatedTime
+    setLastScreenUpdatedTime(0);
+
+    // Third call (unthrottled after idle gap): should send hint again
+    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
+            .Times(1)
+            .WillOnce(Return(testing::ByMove(HalResult<void>::ok())));
+    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
+    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
+}
+
+TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOff_throttlesBoost) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer,
+                      false);
     mPowerAdvisor->onBootFinished();
     startPowerHintSession();
 
@@ -848,15 +882,6 @@ TEST_F(PowerAdvisorTest, onIdleTimeout) {
     mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
     testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
 
-    // Timeout fires, unthrottling the hint
-    mPowerAdvisor->onIdleTimeout();
-
-    // Third call (unthrottled): should send hint again
-    EXPECT_CALL(*mMockPowerHintSession, sendHint(hal::SessionHint::CPU_LOAD_RESET))
-            .Times(1)
-            .WillOnce(Return(testing::ByMove(HalResult<void>::ok())));
-    mPowerAdvisor->notifyDisplayUpdateImminentAndCpuReset();
-    testing::Mock::VerifyAndClearExpectations(mMockPowerHintSession.get());
 }
 
 TEST_F(PowerAdvisorTest, enablePowerHintSession_DisablesSession) {

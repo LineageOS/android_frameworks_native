@@ -179,7 +179,6 @@ public:
             PowerIdleTimerHandler(SurfaceFlinger* flinger) : mFlinger(flinger) {}
             void handleMessage(const Message&) override {
                 ftl::FakeGuard guard(kMainThreadContext);
-                mFlinger->mPowerAdvisor->onIdleTimeout();
                 mFlinger->disableExpensiveRendering();
             }
         };
