@@ -46,6 +46,7 @@ cc_test {
         "libbinder",
         "libandroid",
         "libjnigraphics",
+        "hwui_flags_cc_lib",
     ],
 
     data: [

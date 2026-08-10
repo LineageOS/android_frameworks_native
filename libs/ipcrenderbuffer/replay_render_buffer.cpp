@@ -22,8 +22,10 @@
 #include <SkEncodedImageFormat.h>
 #include <SkImage.h>
 #include <SkPngEncoder.h>
+#include <SkPngRustEncoder.h>
 #include <SkSurface.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
+#include <com_android_graphics_hwui_flags.h>
 
 #include <getopt.h>
 #include <gui/OoprQueue.h>
@@ -117,9 +119,14 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    SkPngEncoder::Options options; // Use default options for now
-    sk_sp<SkData> pngData =
-            SkPngEncoder::Encode(nullptr, image.get(), options); // Encode using SkPngEncoder
+    sk_sp<SkData> pngData;
+    if (com::android::graphics::hwui::flags::enable_rust_png()) {
+        SkPngRustEncoder::Options options;
+        pngData = SkPngRustEncoder::Encode(nullptr, image.get(), options);
+    } else {
+        SkPngEncoder::Options options;
+        pngData = SkPngEncoder::Encode(nullptr, image.get(), options);
+    }
     if (pngData) {
         std::ofstream pngFile("/data/replay.png", std::ios::binary);
         pngFile.write(reinterpret_cast<const char*>(pngData->data()), pngData->size());

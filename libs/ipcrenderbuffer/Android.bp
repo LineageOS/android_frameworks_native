@@ -49,6 +49,7 @@ cc_binary {
         "libgui",
         "libbinder",
         "libutils",
+        "hwui_flags_cc_lib",
     ],
     defaults: ["skia_deps"],
     local_include_dirs: ["include"], // If your viewer app has local headers
