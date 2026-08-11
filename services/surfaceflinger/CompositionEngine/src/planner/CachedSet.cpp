@@ -138,6 +138,31 @@ bool CachedSet::hasBufferUpdate() const {
     return false;
 }
 
+bool CachedSet::hasOnlyLowPriorityBufferUpdate() const {
+    bool hasUpdate = false;
+    for (const Layer& layer : mLayers) {
+        const LayerState* state = layer.getState();
+        // Moving layers must not be deferred to prevent visual stutter/freezing.
+        if (state->isMoving()) {
+            return false;
+        }
+        if (layer.getFramesSinceBufferUpdate() == 0) {
+            hasUpdate = true;
+            if (state->getSystemContentPriority() >= 0) {
+                return false;
+            }
+        }
+    }
+    return hasUpdate;
+}
+
+bool CachedSet::canDeferLowPriorityUpdate(size_t maxDeferralAttempts) const {
+    if (!hasRenderedBuffer() || mLowPriorityDeferralCount >= maxDeferralAttempts) {
+        return false;
+    }
+    return hasOnlyLowPriorityBufferUpdate();
+}
+
 bool CachedSet::hasReadyBuffer() const {
     return mTexture && mDrawFence->getStatus() == Fence::Status::Signaled;
 }
@@ -440,6 +465,10 @@ void CachedSet::dump(std::string& result) const {
             std::chrono::duration_cast<std::chrono::milliseconds>(now - mLastUpdate);
     base::StringAppendF(&result, "  + Fingerprint %016zx, last update %sago, age %zd\n",
                         mFingerprint, durationString(lastUpdate).c_str(), mAge);
+    if (mIsStale || mLowPriorityDeferralCount > 0) {
+        base::StringAppendF(&result, "    Stale: %s, LowPriorityDeferralCount: %zu\n",
+                            mIsStale ? "true" : "false", mLowPriorityDeferralCount);
+    }
     {
         const auto b = mTexture ? mTexture->get()->getBuffer().get() : nullptr;
         base::StringAppendF(&result, "    Override buffer: %p\n", b);

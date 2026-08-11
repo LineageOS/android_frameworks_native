@@ -79,6 +79,9 @@ Flattener::Tunables buildFlattenerTuneables() {
              base::GetBoolProperty(
                     std::string("debug.sf.layer_caching_enable_excluded_protected_layers"),
                     Flattener::Tunables::kDefaultEnableExcludedProtectedLayers);
+    const auto maxLowPriorityDeferralAttempts = base::GetUintProperty<
+            size_t>(std::string("debug.sf.layer_caching_max_low_priority_deferral_attempts"),
+                    Flattener::Tunables::kDefaultMaxLowPriorityDeferralAttempts);
     return Flattener::Tunables{
             .mActiveLayerTimeout = activeLayerTimeout,
             .mActiveFpsThreshold = activeFpsThreshold,
@@ -87,6 +90,7 @@ Flattener::Tunables buildFlattenerTuneables() {
             .mMinPoolSize = minPoolSize,
             .mMaxPoolSize = maxPoolSize,
             .mEnableExcludedProtectedLayers = enableExcludedProtectedLayers,
+            .mMaxLowPriorityDeferralAttempts = maxLowPriorityDeferralAttempts,
     };
 }
 

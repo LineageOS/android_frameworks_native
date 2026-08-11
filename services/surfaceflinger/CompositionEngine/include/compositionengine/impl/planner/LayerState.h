@@ -269,6 +269,10 @@ public:
 
     bool isProtected() const { return mIsProtected.get(); }
 
+    int32_t getSystemContentPriority() const {
+        return getOutputLayer()->getLayerFE().getCompositionState()->systemContentPriority;
+    }
+
     gui::CachingHint getCachingHint() const { return mCachingHint.get(); }
 
     bool isDimmingEnabled() const { return mIsDimmingEnabled.get(); }

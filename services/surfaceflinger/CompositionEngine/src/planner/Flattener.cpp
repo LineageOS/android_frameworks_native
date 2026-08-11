@@ -307,10 +307,11 @@ bool Flattener::mergeWithCachedSets(const std::vector<const LayerState*>& layers
         if (mNewCachedSet &&
             mNewCachedSet->getFirstLayer().getState()->getId() == (*incomingLayerIter)->getId()) {
             if (mNewCachedSet->hasBufferUpdate()) {
-                ALOGV("[%s] Dropping new cached set", __func__);
+                ALOGV("[%s] Dropping new cached set because it had another buffer update",
+                      __func__);
                 mNewCachedSet = std::nullopt;
             } else if (mNewCachedSet->hasReadyBuffer()) {
-                ALOGV("[%s] Found ready buffer", __func__);
+                ALOGV("[%s] Found ready buffer, promoting mNewCachedSet", __func__);
                 size_t skipCount = mNewCachedSet->getLayerCount();
                 while (skipCount != 0) {
                     auto* peekThroughLayer = mNewCachedSet->getHolePunchLayer();
@@ -345,8 +346,24 @@ bool Flattener::mergeWithCachedSets(const std::vector<const LayerState*>& layers
             }
         }
 
-        if (!currentLayerIter->hasBufferUpdate()) {
+        // Check if the cached set has any buffer update this frame.
+        const bool hasBufferUpdate = currentLayerIter->hasBufferUpdate();
+        // A buffer update can be deferred if it only contains low-priority layer
+        // updates, layers are not moving, and max deferral attempts have not been exceeded.
+        const bool deferLowPriorityUpdate = hasBufferUpdate &&
+                FlagManager::getInstance().layer_caching_low_priority_deferral() &&
+                currentLayerIter->canDeferLowPriorityUpdate(
+                        mTunables.mMaxLowPriorityDeferralAttempts);
+
+        if (!hasBufferUpdate || deferLowPriorityUpdate) {
             currentLayerIter->incrementAge();
+
+            if (deferLowPriorityUpdate) {
+                ALOGV("[%s] Deferring low-priority layer buffer update (attempt %zu)", __func__,
+                      currentLayerIter->getLowPriorityDeferralCount() + 1);
+                currentLayerIter->deferLowPriorityUpdate();
+            }
+
             merged.emplace_back(*currentLayerIter);
 
             // Skip the incoming layers corresponding to this valid current layer
@@ -413,23 +430,24 @@ std::vector<Flattener::Run> Flattener::findCandidateRuns(time_point now) const {
     bool runHasFirstLayer = false;
 
     for (auto currentSet = mLayers.cbegin(); currentSet != mLayers.cend(); ++currentSet) {
-        bool layerIsInactive = now - currentSet->getLastUpdate() > mTunables.mActiveLayerTimeout;
+        bool setIsInactive = (now - currentSet->getLastUpdate() > mTunables.mActiveLayerTimeout) ||
+                currentSet->isStale();
         const bool layerHasBlur = currentSet->hasBlurBehind();
         const bool layerDeniedFromCaching = currentSet->cachingHintExcludesLayers() ||
                                             currentSet->hasProtectedLayers();
 
         // Layers should also be considered inactive whenever their framerate is lower than 1fps.
-        if (!layerIsInactive && currentSet->getLayerCount() == kNumLayersFpsConsideration) {
+        if (!setIsInactive && currentSet->getLayerCount() == kNumLayersFpsConsideration) {
             auto layerFps = Fps::fromValue(currentSet->getFirstLayer().getState()->getFps());
             using namespace fps_approx_ops;
             if (layerFps.isValid() && layerFps <= mTunables.mActiveFpsThreshold) {
                 SFTRACE_FORMAT("layer is considered inactive due to low FPS [%s] %f",
                                currentSet->getFirstLayer().getName().c_str(), layerFps.getValue());
-                layerIsInactive = true;
+                setIsInactive = true;
             }
         }
 
-        if (!layerDeniedFromCaching && layerIsInactive &&
+        if (!layerDeniedFromCaching && setIsInactive &&
             (firstLayer || runHasFirstLayer || !layerHasBlur) &&
             !currentSet->hasKnownColorShift()) {
             if (isPartOfRun) {
@@ -516,6 +534,11 @@ void Flattener::buildCachedSets(time_point now) {
 
     mNewCachedSet.emplace(*bestRun->getStart());
     mNewCachedSet->setLastUpdate(now);
+    // We must clear the texture state as the new CachedSet starts with a copy of the
+    // start layer's state, but needs its own distinct buffer and draw fence.
+    mNewCachedSet->clearTexture();
+    mNewCachedSet->setStale(false);
+    mNewCachedSet->resetLowPriorityDeferralCount();
     auto currentSet = bestRun->getStart();
     bool appendedToNewSet = false;
     while (mNewCachedSet->getLayerCount() < bestRun->getLayerLength()) {

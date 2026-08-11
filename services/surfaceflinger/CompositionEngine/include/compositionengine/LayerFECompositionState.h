@@ -21,6 +21,7 @@
 #include <android/gui/BorderSettings.h>
 #include <android/gui/BoxShadowSettings.h>
 #include <android/gui/CachingHint.h>
+#include <android/gui/ISystemContentPriorityConstants.h>
 #include <common/LayerFilter.h>
 #include <gui/DisplayLuts.h>
 #include <gui/HdrMetadata.h>
@@ -327,6 +328,8 @@ struct LayerFECompositionState {
     int64_t pictureProfilePriority;
 
     gui::CachingHint cachingHint = gui::CachingHint::Enabled;
+
+    int32_t systemContentPriority = gui::ISystemContentPriorityConstants::Unset;
 
     std::shared_ptr<gui::DisplayLuts> luts;
 

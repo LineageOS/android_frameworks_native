@@ -1615,5 +1615,346 @@ TEST_F(FlattenerTest, flattenLayers_ooprSubsequentLayerNotDiscarded) {
     EXPECT_EQ(overrideBuffer2, overrideBuffer3); // Layer 1 and Layer 2 are flattened together!
 }
 
+TEST_F(FlattenerTest, flattenLayers_solidColorBeforeSingleOoprLayer_trimsSolidColorAndCachesOopr) {
+    auto& layerState1 = mTestLayers[0]->layerState;
+    const auto& overrideBuffer1 = layerState1->getOutputLayer()->getState().overrideInfo.buffer;
+
+    auto& layerState2 = mTestLayers[1]->layerState;
+    const auto& overrideBuffer2 = layerState2->getOutputLayer()->getState().overrideInfo.buffer;
+
+    // Layer 0: Cheap Solid Color
+    mTestLayers[0]->layerFECompositionState.color = half4(255.f, 0.f, 0.f, 255.f);
+    mTestLayers[0]->layerFECompositionState.buffer = nullptr;
+    mTestLayers[0]->layerFECompositionState.renderCommandBufferFrameId = 0;
+    layerState1->update(&mTestLayers[0]->outputLayer);
+
+    // Layer 1: OOPR layer
+    mTestLayers[1]->layerFECompositionState.renderCommandBufferFrameId = 10;
+    mTestLayers[1]->layerFECompositionState.buffer = nullptr;
+    layerState2->update(&mTestLayers[1]->outputLayer);
+
+    const std::vector<const LayerState*> layers = {
+            layerState1.get(),
+            layerState2.get(),
+    };
+
+    initializeFlattener(layers);
+    mTime += 200ms;
+
+    // The flattener trims Layer 0 because it is a cheap solid color layer.
+    // Layer 1 (single OOPR layer) should still be cached!
+    initializeOverrideBuffer(layers);
+    EXPECT_EQ(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    EXPECT_EQ(nullptr, overrideBuffer1);
+    EXPECT_EQ(nullptr, overrideBuffer2);
+
+    initializeOverrideBuffer(layers);
+    EXPECT_EQ(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    EXPECT_EQ(nullptr, overrideBuffer1); // Layer 0 is trimmed and not cached
+    EXPECT_NE(nullptr, overrideBuffer2); // Layer 1 (OOPR) is cached on its own!
+}
+
+TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_defersDecompositionAndReusesBuffer) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              layer_caching_low_priority_deferral,
+                      true);
+
+    auto& layerState1 = mTestLayers[0]->layerState;
+    const auto& overrideBuffer1 = layerState1->getOutputLayer()->getState().overrideInfo.buffer;
+
+    auto& layerState2 = mTestLayers[1]->layerState;
+    const auto& overrideBuffer2 = layerState2->getOutputLayer()->getState().overrideInfo.buffer;
+
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[1]->layerFECompositionState.systemContentPriority = -5;
+
+    const std::vector<const LayerState*> layers = {
+            layerState1.get(),
+            layerState2.get(),
+    };
+
+    initializeFlattener(layers);
+    mTime += 200ms;
+
+    // Frame 1: Build new cached set
+    initializeOverrideBuffer(layers);
+    EXPECT_EQ(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    // Frame 2: Apply cached set
+    initializeOverrideBuffer(layers);
+    EXPECT_NE(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    EXPECT_NE(nullptr, overrideBuffer1);
+    EXPECT_EQ(overrideBuffer1, overrideBuffer2);
+    const auto cachedBuffer = overrideBuffer1;
+
+    // Frame 3: Low priority buffer update on Layer 0
+    layerState1->resetFramesSinceBufferUpdate();
+    initializeOverrideBuffer(layers);
+
+    EXPECT_NE(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+
+    // Decomposition is deferred! Cached buffer is reused!
+    EXPECT_EQ(cachedBuffer, overrideBuffer1);
+    EXPECT_EQ(cachedBuffer, overrideBuffer2);
+
+    // A new cached set is scheduled for background re-caching
+    EXPECT_TRUE(mFlattener->getNewCachedSetForTesting().has_value());
+
+    // Frame 3 Render: Background re-cache finishes
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    // Frame 4: Apply new cached set
+    layerState1->incrementFramesSinceBufferUpdate();
+    mTime += 16ms;
+    initializeOverrideBuffer(layers);
+
+    EXPECT_NE(getNonBufferHash(layers),
+              mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    EXPECT_NE(nullptr, overrideBuffer1);
+    EXPECT_EQ(overrideBuffer1, overrideBuffer2);
+    // Should be a different buffer from the original cached one
+    EXPECT_NE(cachedBuffer, overrideBuffer1);
+}
+
+TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_exceedingMax_decomposes) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              layer_caching_low_priority_deferral,
+                      true);
+
+    auto& layerState1 = mTestLayers[0]->layerState;
+    const auto& overrideBuffer1 = layerState1->getOutputLayer()->getState().overrideInfo.buffer;
+
+    auto& layerState2 = mTestLayers[1]->layerState;
+    const auto& overrideBuffer2 = layerState2->getOutputLayer()->getState().overrideInfo.buffer;
+
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[1]->layerFECompositionState.systemContentPriority = -5;
+
+    const std::vector<const LayerState*> layers = {
+            layerState1.get(),
+            layerState2.get(),
+    };
+
+    initializeFlattener(layers);
+    mTime += 200ms;
+
+    // Frame 1: Build new cached set
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillRepeatedly(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    // Frame 2: Apply cached set
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    EXPECT_NE(nullptr, overrideBuffer1);
+    const auto cachedBuffer = overrideBuffer1;
+
+    // Defer for max allowed attempts (6)
+    for (size_t i = 0; i < Flattener::Tunables::kDefaultMaxLowPriorityDeferralAttempts; ++i) {
+        layerState1->resetFramesSinceBufferUpdate();
+        initializeOverrideBuffer(layers);
+        mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+        EXPECT_EQ(cachedBuffer, overrideBuffer1);
+    }
+
+    // Next buffer update exceeds max deferrals -> decomposes!
+    layerState1->resetFramesSinceBufferUpdate();
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+
+    EXPECT_EQ(nullptr, overrideBuffer1);
+    EXPECT_EQ(nullptr, overrideBuffer2);
+}
+
+TEST_F(FlattenerTest, flattenLayers_highPriorityBufferUpdate_decomposesImmediately) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              layer_caching_low_priority_deferral,
+                      true);
+
+    auto& layerState1 = mTestLayers[0]->layerState;
+    const auto& overrideBuffer1 = layerState1->getOutputLayer()->getState().overrideInfo.buffer;
+
+    auto& layerState2 = mTestLayers[1]->layerState;
+
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = 0;
+
+    const std::vector<const LayerState*> layers = {
+            layerState1.get(),
+            layerState2.get(),
+    };
+
+    initializeFlattener(layers);
+    mTime += 200ms;
+
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+    EXPECT_NE(nullptr, overrideBuffer1);
+
+    // High priority update on Layer 0
+    layerState1->resetFramesSinceBufferUpdate();
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+
+    EXPECT_EQ(nullptr, overrideBuffer1);
+}
+
+TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_withGeometryChange_decomposes) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              layer_caching_low_priority_deferral,
+                      true);
+
+    auto& layerState1 = mTestLayers[0]->layerState;
+    const auto& overrideBuffer1 = layerState1->getOutputLayer()->getState().overrideInfo.buffer;
+
+    auto& layerState2 = mTestLayers[1]->layerState;
+
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[1]->layerFECompositionState.systemContentPriority = -5;
+
+    const std::vector<const LayerState*> layers = {
+            layerState1.get(),
+            layerState2.get(),
+    };
+
+    initializeFlattener(layers);
+    mTime += 200ms;
+
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+    EXPECT_NE(nullptr, overrideBuffer1);
+
+    // Low priority update with geometry change (displayFrame)
+    layerState1->resetFramesSinceBufferUpdate();
+    mTestLayers[0]->outputLayerCompositionState.displayFrame = Rect(0, 0, 50, 50);
+    layerState1->update(&mTestLayers[0]->outputLayer);
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+
+    // Geometry change forces immediate decomposition
+    EXPECT_EQ(nullptr, overrideBuffer1);
+}
+
+TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_flagDisabled_decomposesImmediately) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              layer_caching_low_priority_deferral,
+                      false);
+
+    auto& layerState1 = mTestLayers[0]->layerState;
+    const auto& overrideBuffer1 = layerState1->getOutputLayer()->getState().overrideInfo.buffer;
+
+    auto& layerState2 = mTestLayers[1]->layerState;
+
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[1]->layerFECompositionState.systemContentPriority = -5;
+
+    const std::vector<const LayerState*> layers = {
+            layerState1.get(),
+            layerState2.get(),
+    };
+
+    initializeFlattener(layers);
+    mTime += 200ms;
+
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+    EXPECT_NE(nullptr, overrideBuffer1);
+
+    // Low priority update when flag is disabled decomposes immediately
+    layerState1->resetFramesSinceBufferUpdate();
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+
+    EXPECT_EQ(nullptr, overrideBuffer1);
+}
+
+TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_movingLayer_decomposesImmediately) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
+                              layer_caching_low_priority_deferral,
+                      true);
+
+    auto& layerState1 = mTestLayers[0]->layerState;
+    const auto& overrideBuffer1 = layerState1->getOutputLayer()->getState().overrideInfo.buffer;
+
+    auto& layerState2 = mTestLayers[1]->layerState;
+
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[1]->layerFECompositionState.systemContentPriority = -5;
+
+    const std::vector<const LayerState*> layers = {
+            layerState1.get(),
+            layerState2.get(),
+    };
+
+    initializeFlattener(layers);
+    mTime += 200ms;
+
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    mFlattener->renderCachedSets(mOutputState, std::nullopt, true);
+
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+    EXPECT_NE(nullptr, overrideBuffer1);
+
+    // Low priority update on a moving layer decomposes immediately
+    layerState1->resetFramesSinceBufferUpdate();
+    layerState1->setIsMoving(true);
+    initializeOverrideBuffer(layers);
+    mFlattener->flattenLayers(layers, getNonBufferHash(layers), mTime);
+
+    EXPECT_EQ(nullptr, overrideBuffer1);
+}
+
 } // namespace
 } // namespace android::compositionengine
