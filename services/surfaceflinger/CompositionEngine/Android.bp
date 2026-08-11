@@ -144,6 +144,7 @@ cc_test {
         "tests/planner/CachedSetTest.cpp",
         "tests/planner/FlattenerTest.cpp",
         "tests/planner/LayerStateTest.cpp",
+        "tests/planner/PlannerTest.cpp",
         "tests/planner/PredictorTest.cpp",
         "tests/planner/TexturePoolTest.cpp",
         "tests/CompositionEngineTest.cpp",
