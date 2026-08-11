@@ -40,6 +40,8 @@
 
 #include "mock/DisplayHardware/MockHWComposer.h"
 
+#include <com_android_graphics_surfaceflinger_flags.h>
+#include <common/test/FlagUtils.h>
 #include "DisplayHardware/VirtualDisplay/VirtualDisplaySurface.h"
 
 using namespace std::literals::chrono_literals;
@@ -446,6 +448,50 @@ TEST_F(VirtualDisplaySurfaceTest, Mixed_UsageChangeReusesHwcSlot) {
     EXPECT_NE(nullptr, hwcBuffer2);
     EXPECT_EQ(bufferId2, hwcBuffer2->getId());
 
+    mVirtualDisplay->onFrameCommitted();
+}
+
+TEST_F(VirtualDisplaySurfaceTest, Gpu_Composition_ClientTargetAcquireFence) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::vd_aware_scheduler, true);
+
+    SetUpForGpu();
+
+    EXPECT_EQ(OK, mVirtualDisplay->beginFrame(/*mustRecompose*/ true));
+    EXPECT_EQ(OK, mVirtualDisplay->prepareFrame(VirtualDisplaySurface::CompositionType::Gpu));
+
+    ANativeWindowBuffer* buffer;
+    int fenceFd;
+    ASSERT_EQ(NO_ERROR, dequeueBuffer(&buffer, &fenceFd));
+    int validFenceFd = dup(0);
+    ASSERT_EQ(NO_ERROR, queueBuffer(buffer, validFenceFd));
+
+    const auto& acquireFence = mVirtualDisplay->getClientTargetAcquireFence();
+    EXPECT_NE(Fence::NO_FENCE.get(), acquireFence.get());
+    EXPECT_TRUE(acquireFence->isValid());
+
+    EXPECT_EQ(OK, mVirtualDisplay->advanceFrame(1.0f));
+    mVirtualDisplay->onFrameCommitted();
+
+    EXPECT_EQ(Fence::NO_FENCE.get(), mVirtualDisplay->getClientTargetAcquireFence().get());
+}
+
+TEST_F(VirtualDisplaySurfaceTest, Gpu_Composition_ClientTargetAcquireFence_FlagDisabled) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::vd_aware_scheduler, false);
+
+    SetUpForGpu();
+
+    EXPECT_EQ(OK, mVirtualDisplay->beginFrame(/*mustRecompose*/ true));
+    EXPECT_EQ(OK, mVirtualDisplay->prepareFrame(VirtualDisplaySurface::CompositionType::Gpu));
+
+    ANativeWindowBuffer* buffer;
+    int fenceFd;
+    ASSERT_EQ(NO_ERROR, dequeueBuffer(&buffer, &fenceFd));
+    int validFenceFd = dup(0);
+    ASSERT_EQ(NO_ERROR, queueBuffer(buffer, validFenceFd));
+
+    EXPECT_EQ(Fence::NO_FENCE.get(), mVirtualDisplay->getClientTargetAcquireFence().get());
+
+    EXPECT_EQ(OK, mVirtualDisplay->advanceFrame(1.0f));
     mVirtualDisplay->onFrameCommitted();
 }
 

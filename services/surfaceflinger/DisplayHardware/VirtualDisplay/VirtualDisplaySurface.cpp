@@ -47,6 +47,7 @@
 
 #include "SinkSurfaceHelper.h"
 #include "VirtualDisplaySurface.h"
+#include "common/FlagManager.h"
 
 namespace android {
 
@@ -449,9 +450,15 @@ const sp<Fence>& VirtualDisplaySurface::getClientTargetAcquireFence() const {
         return Fence::NO_FENCE;
     }
 
-    return mCurrentFrame->clientComposedBufferItem.mFence
-            ? mCurrentFrame->clientComposedBufferItem.mFence
-            : Fence::NO_FENCE;
+    if (mCurrentFrame->clientComposedBufferItem.mFence) {
+        return mCurrentFrame->clientComposedBufferItem.mFence;
+    }
+
+    if (FlagManager::getInstance().vd_aware_scheduler()) {
+        return mCurrentFrame->clientTargetAcquireFence;
+    }
+
+    return Fence::NO_FENCE;
 }
 
 void VirtualDisplaySurface::onBufferFreed(const sp<GraphicBuffer>& graphicBuffer)
@@ -516,6 +523,9 @@ void VirtualDisplaySurface::onRenderFrameAvailable() {
 
     sp<GraphicBuffer> buffer = item.mGraphicBuffer;
     sp<Fence> fence = item.mFence;
+    if (FlagManager::getInstance().vd_aware_scheduler()) {
+        frameInfo.clientTargetAcquireFence = fence;
+    }
 
     ALOGI("%s: Preparing to submit frame to %s. BufferId=%" PRIu64, __func__,
           mSinkHelper->getName().c_str(), buffer->getId());

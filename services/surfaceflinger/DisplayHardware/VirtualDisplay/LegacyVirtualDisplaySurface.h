@@ -269,6 +269,7 @@ private:
     bool mMustRecompose = false;
 
     bool mForceHwcCopy;
+    sp<Fence> mGpuClientTargetAcquireFence = Fence::NO_FENCE;
 };
 
 } // namespace android
