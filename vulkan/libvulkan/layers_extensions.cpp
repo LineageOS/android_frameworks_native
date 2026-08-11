@@ -45,6 +45,8 @@ using namespace com::android::graphics::libvulkan;
 #include <VulkanProperties.sysprop.h>
 using namespace android::sysprop;
 
+extern "C" android_namespace_t* android_get_exported_namespace(const char*);
+
 // TODO(b/143296676): This file currently builds up global data structures as it
 // loads, and never cleans them up. This means we're doing heap allocations
 // without going through an app-provided allocator, but worse, we'll leak those
@@ -79,22 +81,16 @@ struct Layer {
 
 namespace {
 
+// Well-known paths that some layer libraries live in
 const char kSystemDebugLayerLibraryDir[] = "/data/local/debug/vulkan";
 #if defined(__LP64__)
-const char kSystemPlatformLayerLibraryDir[] = "/system/lib64/vulkan";
-const char kSystemOEMLayerLibraryDir[] = "/product/lib64/vulkan";
-const char kGraphicsMainlineModuleOptInDir[] =
-    "/apex/com.google.android.graphics/lib64";
-const char kGraphicsMainlineModuleOptOutDir[] =
-    "/apex/com.android.graphics/lib64";
+#define LIBDIR "lib64"
 #else
-const char kSystemPlatformLayerLibraryDir[] = "/system/lib/vulkan";
-const char kSystemOEMLayerLibraryDir[] = "/product/lib/vulkan";
-const char kGraphicsMainlineModuleOptInDir[] =
-    "/apex/com.google.android.graphics/lib";
-const char kGraphicsMainlineModuleOptOutDir[] =
-    "/apex/com.android.graphics/lib";
+#define LIBDIR "lib"
 #endif
+const char kSystemPlatformLayerLibraryDir[] = "/system/" LIBDIR "/vulkan";
+const char kSystemOEMLayerLibraryDir[] = "/product/" LIBDIR "/vulkan";
+const char kGraphicsMainlineModuleDir[] = "/apex/com.android.graphics/" LIBDIR;
 
 class LayerLibrary {
    public:
@@ -166,6 +162,35 @@ bool LayerLibrary::Open() {
         // any symbol dependencies will be resolved by system libraries. They
         // can't safely use libc++_shared, for example. Which is one reason
         // (among several) we only allow them in non-user builds.
+        if (android::base::StartsWith(path_, kGraphicsMainlineModuleDir)) {
+            // Libraries in the Graphics mainline module (e.g. VVL) are loaded
+            // from the graphics namespace, which we need to look up
+            android_namespace_t* graphics_namespace =
+                android_get_exported_namespace("com_android_graphics");
+            if (!graphics_namespace) {
+                ALOGE(
+                    "failed to load layer library '%s': could not find "
+                    "graphics namespace",
+                    path_.c_str());
+                refcount_ = 0;
+                return false;
+            }
+            const android_dlextinfo dlextinfo = {
+                .flags = ANDROID_DLEXT_USE_NAMESPACE,
+                .library_namespace = graphics_namespace,
+            };
+            dlhandle_ = android_dlopen_ext(path_.c_str(), RTLD_NOW | RTLD_LOCAL,
+                                           &dlextinfo);
+            if (!dlhandle_) {
+                ALOGE(
+                    "failed to load layer library '%s': android_dlopen_ext "
+                    "failed",
+                    path_.c_str());
+                refcount_ = 0;
+                return false;
+            }
+            return true;
+        }
         auto app_namespace = android::GraphicsEnv::getInstance().getAppNamespace();
         if (app_namespace &&
             !(android::base::StartsWith(path_, kSystemDebugLayerLibraryDir) ||
@@ -610,14 +635,8 @@ void DiscoverLayers() {
     if (android::GraphicsEnv::getInstance().isDebuggable()) {
         DiscoverLayersInPathList(kSystemDebugLayerLibraryDir,
                                  LayerType::IMPLICIT);
-        // Only 1 of the following Graphics mainline module directories should
-        // contain one or more layer libraries (e.g. Vulkan Validation Layer or
-        // VVL).  We'll check the opt-in directory first (the preferred path).
-        // If for some reason, the same layer library were in both paths, we
-        // want to use the one in the opt-in directory.
-        DiscoverLayersInPathList(kGraphicsMainlineModuleOptInDir,
-                                 LayerType::IMPLICIT);
-        DiscoverLayersInPathList(kGraphicsMainlineModuleOptOutDir,
+        // Discover implicit layers in the Graphics mainline module directory
+        DiscoverLayersInPathList(kGraphicsMainlineModuleDir,
                                  LayerType::IMPLICIT);
     }
 
