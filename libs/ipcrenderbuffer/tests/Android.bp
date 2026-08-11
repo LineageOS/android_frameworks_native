@@ -47,6 +47,7 @@ cc_test {
         "libandroid",
         "libjnigraphics",
         "hwui_flags_cc_lib",
+        "libvulkan",
     ],
 
     data: [

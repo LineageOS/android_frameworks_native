@@ -30,14 +30,11 @@ OoprServer::OoprServer() = default;
 
 OoprServer::~OoprServer() = default;
 
-void OoprServer::handleOoprTransaction(const sp<IBinder>& applyToken,
-                                       const gui::OoprTransaction& transaction) {
+void OoprServer::handleOoprTransaction(const gui::OoprTransaction& transaction) {
     ATRACE_CALL();
-    sp<IBinder> targetToken =
-            transaction.renderResourceToken ? transaction.renderResourceToken : applyToken;
-    if (!targetToken || transaction.empty()) return;
+    if (!transaction.renderResourceToken || transaction.empty()) return;
 
-    std::shared_ptr<OoprServerCache> cache = getCache(targetToken);
+    std::shared_ptr<OoprServerCache> cache = getCache(transaction.renderResourceToken);
     if (!cache) return;
     std::lock_guard<std::mutex> lock(cache->mLock);
     for (const auto& binding : transaction.bitmapBindings) {
