@@ -127,6 +127,10 @@ class MockLayerEnvironment : public LayerEnvironment {
                 LoadLibraryInNamespace,
                 (const std::string& path, android::NativeLoaderNamespace* ns),
                 (const, override));
+    MOCK_METHOD(std::unique_ptr<DynamicLibrary>,
+                LoadLibraryInExportedNamespace,
+                (const std::string& path, const std::string& ns_name),
+                (const, override));
 
     void SetUpDefaultLoadLibrary() {
         ON_CALL(*this, LoadLibrary(_))
@@ -138,6 +142,11 @@ class MockLayerEnvironment : public LayerEnvironment {
                                          android::NativeLoaderNamespace*) {
                 return GetPreConfiguredOrNewMock(path);
             }));
+        ON_CALL(*this, LoadLibraryInExportedNamespace(_, _))
+            .WillByDefault(
+                Invoke([this](const std::string& path, const std::string&) {
+                    return GetPreConfiguredOrNewMock(path);
+                }));
     }
 
     MockDynamicLibrary* PreConfigureLibrary(const std::string& path) {
@@ -1163,6 +1172,41 @@ TEST_F(VulkanLayersTest, OrderDuplicateExplicit) {
     const auto& active = enabled.GetActiveLayers();
     ASSERT_EQ(active.size(), 1u);
     EXPECT_EQ(active[0]->GetLayer().GetName(), "VK_LAYER_exp1");
+}
+
+TEST_F(VulkanLayersTest, LoadGraphicsMainlineLibraryInCorrectNamespace) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
+
+    // Mock paths to only discover in graphics mainline module
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{}));
+    EXPECT_CALL(env_, ListDirectory(kGraphicsMainlineModuleDir))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_graphics.so"}));
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+
+    // We expect the library to be loaded in the "com_android_graphics"
+    // namespace
+    std::string full_path =
+        std::string(kGraphicsMainlineModuleDir) + "/libVkLayer_graphics.so";
+    EXPECT_CALL(
+        env_, LoadLibraryInExportedNamespace(full_path, "com_android_graphics"))
+        .Times(1);
+
+    auto* mock_graphics = env_.PreConfigureLibrary(full_path);
+    ON_CALL(*mock_graphics, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_graphics", 1, 1, "Graphics Layer"),
+         {},
+         {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    const auto* layer = identified_layers_.FindLayer("VK_LAYER_graphics");
+    ASSERT_NE(layer, nullptr);
+    EXPECT_EQ(layer->GetName(), "VK_LAYER_graphics");
 }
 
 }  // namespace layers

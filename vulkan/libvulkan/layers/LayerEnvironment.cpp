@@ -16,9 +16,12 @@
 
 #include "LayerEnvironment.h"
 #include <android-base/properties.h>
+#include <android/dlext.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <graphicsenv/GraphicsEnv.h>
+
+extern "C" android_namespace_t* android_get_exported_namespace(const char*);
 #include <log/log.h>
 #include <nativebridge/native_bridge.h>
 #include <nativeloader/native_loader.h>
@@ -225,6 +228,30 @@ std::unique_ptr<DynamicLibrary> LayerEnvironment::LoadLibraryInNamespace(
         return nullptr;
     }
     return std::make_unique<AndroidDynamicLibrary>(handle, true, native_bridge);
+}
+
+std::unique_ptr<DynamicLibrary>
+LayerEnvironment::LoadLibraryInExportedNamespace(
+    const std::string& path,
+    const std::string& ns_name) const {
+    android_namespace_t* ns = android_get_exported_namespace(ns_name.c_str());
+    if (!ns) {
+        ALOGE("failed to load library '%s': could not find namespace '%s'",
+              path.c_str(), ns_name.c_str());
+        return nullptr;
+    }
+    const android_dlextinfo dlextinfo = {
+        .flags = ANDROID_DLEXT_USE_NAMESPACE,
+        .library_namespace = ns,
+    };
+    void* handle =
+        android_dlopen_ext(path.c_str(), RTLD_NOW | RTLD_LOCAL, &dlextinfo);
+    if (!handle) {
+        ALOGE("failed to load library '%s' in namespace '%s': %s", path.c_str(),
+              ns_name.c_str(), dlerror());
+        return nullptr;
+    }
+    return std::make_unique<AndroidDynamicLibrary>(handle, false, false);
 }
 
 }  // namespace layers
