@@ -77,6 +77,10 @@ using oopr_set = std::set<K>;
 #include <mutex>
 #include <optional>
 
+namespace skgpu::graphite {
+class Recorder;
+}
+
 namespace android {
 
 struct OoprRenderFuncs {
@@ -304,14 +308,15 @@ struct OoprServerCache;
 struct OoprExecuteContext {
     OoprServerCache* cache = nullptr;
     SkCanvas* canvas = nullptr;
+    ::skgpu::graphite::Recorder* recorder = nullptr;
     SkMatrix rootMatrix = SkMatrix::I();
     SkRect rootClip = SkRect::MakeEmpty();
 
     static OoprExecuteContext forCanvas(OoprServerCache* cache, SkCanvas* canvas) {
         if (!canvas) {
-            return OoprExecuteContext{cache, nullptr, SkMatrix::I(), SkRect::MakeEmpty()};
+            return OoprExecuteContext{cache, nullptr, nullptr, SkMatrix::I(), SkRect::MakeEmpty()};
         }
-        return OoprExecuteContext{cache, canvas, canvas->getTotalMatrix(),
+        return OoprExecuteContext{cache, canvas, canvas->recorder(), canvas->getTotalMatrix(),
                                   SkRect::Make(canvas->getDeviceClipBounds())};
     }
 };

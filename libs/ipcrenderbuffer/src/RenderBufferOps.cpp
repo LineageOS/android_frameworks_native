@@ -363,7 +363,8 @@ struct NodeImageResolveResult {
     SkIPoint filterOffset = SkIPoint::Make(0, 0);
 };
 
-static NodeImageResolveResult resolveImageRef(OoprImageRef ref, OoprServerCache* cache) {
+static NodeImageResolveResult resolveImageRef(OoprImageRef ref, OoprServerCache* cache,
+                                             skgpu::graphite::Recorder* recorder) {
     NodeImageResolveResult result;
     if (ref.kind == OoprImageRefKind::Bitmap) {
         auto it = cache->bitmaps.find(ref.bitmap);
@@ -378,9 +379,12 @@ static NodeImageResolveResult resolveImageRef(OoprImageRef ref, OoprServerCache*
                               to_string(ref.bitmap).c_str());
                     }
                 } else if (!it->second.heapBitmap.drawsNothing()) {
-                    it->second.image = SkImages::RasterFromBitmap(it->second.heapBitmap);
+                    sk_sp<SkImage> rasterImg = SkImages::RasterFromBitmap(it->second.heapBitmap);
+                    if (rasterImg) {
+                        it->second.image = SkImages::TextureFromImage(recorder, rasterImg.get());
+                    }
                     if (!it->second.image) {
-                        ALOGE("resolveImageRef failed: RasterFromBitmap returned null for "
+                        ALOGE("resolveImageRef failed: TextureFromImage returned null for "
                               "heapBitmap of %s",
                               to_string(ref.bitmap).c_str());
                     }
@@ -422,25 +426,30 @@ static NodeImageResolveResult resolveImageRef(OoprImageRef ref, OoprServerCache*
     return result;
 }
 
-SkPaint fromShmemPaint(const ShmemPaint& paint, OoprServerCache* cache) {
+SkPaint fromShmemPaint(const ShmemPaint& paint, OoprServerCache* cache,
+                       skgpu::graphite::Recorder* recorder) {
     if (!paint.data.data) {
         return SkPaint();
     }
     SkReadBuffer reader(paint.data.data.get(), paint.data.size);
     reader.setAllowSkSL(true);
+    struct DeserialContext {
+        OoprServerCache* cache;
+        skgpu::graphite::Recorder* recorder;
+    };
+    DeserialContext deserialCtx{cache, recorder};
     SkDeserialProcs procs;
-    procs.fImageCtx = cache;
-    procs.fImageDataProc =
-            [](sk_sp<SkData> data, std::optional<SkAlphaType>, void* ctx) -> sk_sp<SkImage> {
-        if (!data || data->size() != sizeof(OoprImageRef)) {
+    procs.fImageCtx = &deserialCtx;
+    procs.fImageProc = [](const void* data, size_t length, void* ctx) -> sk_sp<SkImage> {
+        if (length != sizeof(OoprImageRef)) {
             return nullptr;
         }
         OoprImageRef nodeImage;
-        memcpy(&nodeImage, data->data(), sizeof(nodeImage));
-        auto* cache = static_cast<OoprServerCache*>(ctx);
+        memcpy(&nodeImage, data, sizeof(nodeImage));
+        auto* dCtx = static_cast<DeserialContext*>(ctx);
 
         // TODO: do we need to compose a shader to apply the image filter offset?
-        NodeImageResolveResult result = resolveImageRef(nodeImage, cache);
+        NodeImageResolveResult result = resolveImageRef(nodeImage, dCtx->cache, dCtx->recorder);
 
         return result.image;
     };
@@ -538,7 +547,8 @@ struct SaveLayerOp : IPCRenderBufferOp {
     void execute(const OoprExecuteContext& ctx) {
         const SkRect* boundsPtr = hasBounds ? &bounds : nullptr;
         SkPaint p;
-        const SkPaint* paintPtr = hasPaint ? &(p = fromShmemPaint(paint, ctx.cache)) : nullptr;
+        const SkPaint* paintPtr =
+                hasPaint ? &(p = fromShmemPaint(paint, ctx.cache, ctx.recorder)) : nullptr;
         ctx.canvas->saveLayer(boundsPtr, paintPtr);
     }
 
@@ -778,7 +788,7 @@ struct DrawPaintOp : IPCRenderBufferOp {
     ShmemPaint paint;
 
     void execute(const OoprExecuteContext& ctx) {
-        ctx.canvas->drawPaint(fromShmemPaint(paint, ctx.cache));
+        ctx.canvas->drawPaint(fromShmemPaint(paint, ctx.cache, ctx.recorder));
     }
 
     std::string toString() const { return "DrawPaintOp" + shmemPaintToString(paint); }
@@ -795,7 +805,7 @@ struct DrawBehindOp : IPCRenderBufferOp {
     ShmemPaint paint;
 
     void execute(const OoprExecuteContext& ctx) {
-        SkCanvasPriv::DrawBehind(ctx.canvas, fromShmemPaint(paint, ctx.cache));
+        SkCanvasPriv::DrawBehind(ctx.canvas, fromShmemPaint(paint, ctx.cache, ctx.recorder));
     }
     std::string toString() const { return "DrawBehindOp"; }
 };
@@ -837,7 +847,7 @@ struct DrawPathOp : IPCRenderBufferOp {
     void execute(const OoprExecuteContext& ctx) {
         const SkPath path =
                 SkPath::ReadFromMemory(pathData.data.get(), pathData.size).value_or(SkPath());
-        ctx.canvas->drawPath(path, fromShmemPaint(paint, ctx.cache));
+        ctx.canvas->drawPath(path, fromShmemPaint(paint, ctx.cache, ctx.recorder));
     }
     std::string toString() const { return "DrawPathOp"; }
 };
@@ -857,7 +867,7 @@ struct DrawRectOp : IPCRenderBufferOp {
     ShmemPaint paint;
 
     void execute(const OoprExecuteContext& ctx) {
-        ctx.canvas->drawRect(rect, fromShmemPaint(paint, ctx.cache));
+        ctx.canvas->drawRect(rect, fromShmemPaint(paint, ctx.cache, ctx.recorder));
     }
 
     std::string toString() const {
@@ -881,7 +891,7 @@ struct DrawRegionOp : IPCRenderBufferOp {
     void execute(const OoprExecuteContext& ctx) {
         SkRegion region;
         region.readFromMemory(regionData.data.get(), regionData.size);
-        ctx.canvas->drawRegion(region, fromShmemPaint(paint, ctx.cache));
+        ctx.canvas->drawRegion(region, fromShmemPaint(paint, ctx.cache, ctx.recorder));
     }
 
     std::string toString() const { return "DrawRegionOp"; }
@@ -902,7 +912,7 @@ struct DrawOvalOp : IPCRenderBufferOp {
     ShmemPaint paint;
 
     void execute(const OoprExecuteContext& ctx) {
-        ctx.canvas->drawOval(oval, fromShmemPaint(paint, ctx.cache));
+        ctx.canvas->drawOval(oval, fromShmemPaint(paint, ctx.cache, ctx.recorder));
     }
     std::string toString() const { return std::string("DrawOvalOp") + rectToString(oval); }
 };
@@ -924,7 +934,7 @@ struct DrawArcOp : IPCRenderBufferOp {
 
     void execute(const OoprExecuteContext& ctx) {
         ctx.canvas->drawArc(oval, startAngle, sweepAngle, useCenter,
-                            fromShmemPaint(paint, ctx.cache));
+                            fromShmemPaint(paint, ctx.cache, ctx.recorder));
     }
     std::string toString() const {
         return std::string("DrawArcOp") + rectToString(oval) + std::string(" startAngle: ") +
@@ -951,7 +961,7 @@ struct DrawRRectOp : IPCRenderBufferOp {
     ShmemPaint paint;
 
     void execute(const OoprExecuteContext& ctx) {
-        ctx.canvas->drawRRect(rrect, fromShmemPaint(paint, ctx.cache));
+        ctx.canvas->drawRRect(rrect, fromShmemPaint(paint, ctx.cache, ctx.recorder));
     }
     std::string toString() const {
         return std::string("DrawRRectOp") + std::string(rrect.dumpToString(false).c_str());
@@ -1031,7 +1041,7 @@ struct DrawImageOp : IPCRenderBufferOp {
     bool hasPaint;
 
     void execute(const OoprExecuteContext& ctx) {
-        NodeImageResolveResult result = resolveImageRef(nodeImage, ctx.cache);
+        NodeImageResolveResult result = resolveImageRef(nodeImage, ctx.cache, ctx.recorder);
         if (!result.image) {
             return;
         }
@@ -1046,7 +1056,8 @@ struct DrawImageOp : IPCRenderBufferOp {
         }
 
         SkPaint p;
-        const SkPaint* paintPtr = hasPaint ? &(p = fromShmemPaint(paint, ctx.cache)) : nullptr;
+        const SkPaint* paintPtr =
+                hasPaint ? &(p = fromShmemPaint(paint, ctx.cache, ctx.recorder)) : nullptr;
         ctx.canvas->drawImage(result.image, drawX, drawY, sampling, paintPtr);
     }
     std::string toString() const { return "DrawImageOp"; }
@@ -1095,7 +1106,7 @@ struct DrawImageRectOp : IPCRenderBufferOp {
     SkCanvas::SrcRectConstraint constraint;
 
     void execute(const OoprExecuteContext& ctx) {
-        NodeImageResolveResult result = resolveImageRef(nodeImage, ctx.cache);
+        NodeImageResolveResult result = resolveImageRef(nodeImage, ctx.cache, ctx.recorder);
         if (!result.image) {
             return;
         }
@@ -1111,7 +1122,8 @@ struct DrawImageRectOp : IPCRenderBufferOp {
         }
 
         SkPaint p;
-        const SkPaint* paintPtr = hasPaint ? &(p = fromShmemPaint(paint, ctx.cache)) : nullptr;
+        const SkPaint* paintPtr =
+                hasPaint ? &(p = fromShmemPaint(paint, ctx.cache, ctx.recorder)) : nullptr;
         ctx.canvas->drawImageRect(result.image, drawSrc, drawDst, sampling, paintPtr, constraint);
     }
     std::string toString() const { return "DrawImageRectOp"; }
@@ -1234,7 +1246,7 @@ struct DrawTextBlobOp : IPCRenderBufferOp {
         procs.fTypefaceStreamProc = deserializeTypeFace;
         sk_sp<SkTextBlob> blob = SkTextBlob::Deserialize(blobData.data.get(), blobData.size, procs);
         if (blob) {
-            ctx.canvas->drawTextBlob(blob, x, y, fromShmemPaint(paint, ctx.cache));
+            ctx.canvas->drawTextBlob(blob, x, y, fromShmemPaint(paint, ctx.cache, ctx.recorder));
         } else {
             ALOGE("Failed to deserialize text blob");
         }
@@ -1274,7 +1286,7 @@ struct DrawPatchOp : IPCRenderBufferOp {
 
     void execute(const OoprExecuteContext& ctx) {
         ctx.canvas->drawPatch(points.data.get(), colors.data.get(), texCoords.data.get(), mode,
-                              fromShmemPaint(paint, ctx.cache));
+                              fromShmemPaint(paint, ctx.cache, ctx.recorder));
     }
     std::string toString() const { return "DrawPatchOp"; }
 };
@@ -1300,7 +1312,7 @@ struct DrawPointsOp : IPCRenderBufferOp {
 
     void execute(const OoprExecuteContext& ctx) {
         ctx.canvas->drawPoints(mode, {points.data.get(), points.size},
-                               fromShmemPaint(paint, ctx.cache));
+                               fromShmemPaint(paint, ctx.cache, ctx.recorder));
     }
     std::string toString() const { return "DrawPointsOp"; }
 };
@@ -1502,20 +1514,21 @@ struct SetNodeSurfaceFilterOp : IPCRenderBufferOp {
             return;
         }
 
-        SkPaint p = fromShmemPaint(paint, ctx.cache);
+        skgpu::graphite::Recorder* recorder = node.surface->recorder();
+        if (!recorder) {
+            ALOGE("SetNodeSurfaceFilterOp: node surface has no Graphite recorder");
+            return;
+        }
+
+        SkPaint p = fromShmemPaint(paint, ctx.cache, recorder);
         if (!p.getImageFilter()) {
             ALOGE("Node is missing image filter, handle=%s", to_string(handle).c_str());
             return;
         }
 
-        skgpu::graphite::Recorder* recorder = node.surface->recorder();
-        if (recorder) {
-            node.images[kOoprNodeImageIndex_Filter] =
-                    SkImages::MakeWithFilter(recorder, snapshot, p.getImageFilter(), subset,
-                                             clipBounds, &node.filterSubset, &node.filterOffset);
-        } else {
-            ALOGE("SetNodeSurfaceFilterOp: node surface has no Graphite recorder");
-        }
+        node.images[kOoprNodeImageIndex_Filter] =
+                SkImages::MakeWithFilter(recorder, snapshot, p.getImageFilter(), subset,
+                                         clipBounds, &node.filterSubset, &node.filterOffset);
 
         if (!node.images[kOoprNodeImageIndex_Filter]) {
             ALOGE("Failed to create filter image, handle=%s", to_string(handle).c_str());
