@@ -163,6 +163,28 @@ impl Drop for HidActiveSession {
     }
 }
 
+/// Serves as consolidated cleanup upon worker termination, cancellation, panic,
+/// or any initialization/I/O error happening during polling task execution.
+struct PollingTaskCleanupGuard {
+    session_arc: Arc<Mutex<Option<HidActiveSession>>>,
+    fmq_arc: Arc<Mutex<MessageQueue<HidReportPacket>>>,
+}
+
+impl Drop for PollingTaskCleanupGuard {
+    fn drop(&mut self) {
+        if let Ok(mut session_guard) = self.session_arc.lock() {
+            if let Some(active) = session_guard.as_mut() {
+                let is_same = active.fmq.as_ref().is_some_and(|f| Arc::ptr_eq(f, &self.fmq_arc));
+                if is_same {
+                    active.fmq = None;
+                    active.fmq_cancel_tx = None;
+                    active.fmq_terminating = false;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct HidDeviceNative {
     pub device_info: HidDeviceInfo,
@@ -472,33 +494,11 @@ impl HidDeviceNative {
         calling_uid: u32,
         fd_clone: std::fs::File,
         fmq_arc: Arc<Mutex<MessageQueue<HidReportPacket>>>,
-        cancel_rx: tokio::sync::watch::Receiver<bool>,
+        mut cancel_rx: tokio::sync::watch::Receiver<bool>,
         session_arc: Arc<Mutex<Option<HidActiveSession>>>,
     ) {
-        Self::run_hidraw_polling_loop(&hidraw_path, calling_uid, fd_clone, &fmq_arc, cancel_rx)
-            .await;
+        let _guard = PollingTaskCleanupGuard { session_arc, fmq_arc: fmq_arc.clone() };
 
-        // Serves as consolidated cleanup upon worker termination or any initialization/I/O
-        // error happening in `run_hidraw_polling_loop()`.
-        if let Ok(mut session_guard) = session_arc.lock() {
-            if let Some(active) = session_guard.as_mut() {
-                let is_same = active.fmq.as_ref().is_some_and(|f| Arc::ptr_eq(f, &fmq_arc));
-                if is_same {
-                    active.fmq = None;
-                    active.fmq_cancel_tx = None;
-                    active.fmq_terminating = false;
-                }
-            }
-        }
-    }
-
-    async fn run_hidraw_polling_loop(
-        hidraw_path: &str,
-        calling_uid: u32,
-        fd_clone: std::fs::File,
-        fmq_arc: &Arc<Mutex<MessageQueue<HidReportPacket>>>,
-        mut cancel_rx: tokio::sync::watch::Receiver<bool>,
-    ) {
         use std::io::Read;
         log::debug!("Starting input polling for device {} (app ID {})", hidraw_path, calling_uid);
 
