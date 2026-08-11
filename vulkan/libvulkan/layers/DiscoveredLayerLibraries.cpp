@@ -40,7 +40,11 @@ void DiscoveredLayerLibraries::DiscoverImplicitLibraries() {
     // 1) Android is built debuggable (i.e. "userdebug" or "eng" build)
     // 2) The application APK is built debuggable
     // 3) The application APK's manifest indicates that it is "injectable"
-    if (env_.IsDebuggable()) {
+    bool isDebuggable = env_.IsDebuggable();
+    std::string prognameProp = env_.GetProperty("debug.vulkan.progname");
+
+    if (isDebuggable ||
+        (env_.IsOSDebuggable() && prognameProp == env_.GetProcessName())) {
         // Scan the graphics mainline module's directory:
         DiscoverLibrariesInPathList(kGraphicsMainlineModuleDir, implicit_libs_,
                                     LayerType::Implicit);
@@ -48,8 +52,10 @@ void DiscoveredLayerLibraries::DiscoverImplicitLibraries() {
         // Scan the old kSystemDebugLayerLibraryDir directory:
         DiscoverLibrariesInPathList(kSystemDebugLayerLibraryDir, implicit_libs_,
                                     LayerType::Implicit);
+    }
 
-        // Scan the implicit layer paths from settings:
+    // Scan the implicit layer paths from settings:
+    if (isDebuggable) {
         DiscoverLibrariesInPathList(env_.GetImplicitLayerPaths(),
                                     implicit_libs_, LayerType::Implicit);
     }
