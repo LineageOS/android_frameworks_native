@@ -173,6 +173,9 @@ void OoprClientCache::setBitmapGraphicBuffer(OoprBitmapHandle bitmap,
 void OoprClientCache::bindSkImage(sk_sp<SkImage> from, OoprBitmapHandle to) {
     std::lock_guard<std::mutex> lg(mLock);
     OoprBitmapProxy& bmpProxy = bitmaps[to];
+    if (bmpProxy.boundImage != 0) {
+        mappings.erase(bmpProxy.boundImage);
+    }
     mappings[from->uniqueID()] = OoprImageRef{.kind = OoprImageRefKind::Bitmap, .bitmap = to};
     bmpProxy.boundImage = from->uniqueID();
 }
@@ -251,6 +254,8 @@ void OoprClientCache::flushToCanvasAndBuildTransaction(IPCRecordingCanvas* canva
         }
         return false;
     });
+
+    logMetricsLocked();
 }
 
 void OoprClientCache::destroyNode(OoprNodeHandle handle) {
@@ -286,6 +291,60 @@ void OoprClientCache::eraseNodeMappings(const OoprNodeProxy& node) {
             mappings.erase(img);
         }
     }
+}
+
+OoprClientStats OoprClientCache::getStatsLocked() const {
+    return OoprClientStats{
+            .nodeCount = nodes.size(),
+            .bitmapCount = bitmaps.size(),
+            .mappingCount = mappings.size(),
+            .typefaceCount = typefaces.size(),
+    };
+}
+
+OoprClientStats OoprClientCache::getStats() const {
+    std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(mLock));
+    return getStatsLocked();
+}
+
+void OoprClientCache::logMetricsLocked() const {
+    OoprClientStats stats = getStatsLocked();
+    ATRACE_INT64("oopr_client_nodes", (int64_t)stats.nodeCount);
+    ATRACE_INT64("oopr_client_bitmaps", (int64_t)stats.bitmapCount);
+    ATRACE_INT64("oopr_client_mappings", (int64_t)stats.mappingCount);
+    ATRACE_INT64("oopr_client_typefaces", (int64_t)stats.typefaceCount);
+}
+
+void OoprClientCache::logMetrics() const {
+    std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(mLock));
+    logMetricsLocked();
+}
+
+OoprServerStats OoprServerCache::getStatsLocked() const {
+    return OoprServerStats{
+            .nodeCount = nodes.size(),
+            .bitmapCount = bitmaps.size(),
+            .typefaceCount = typefaces.size(),
+            .pendingBitmapBindingsCount = mPendingBitmapBindings.size(),
+    };
+}
+
+OoprServerStats OoprServerCache::getStats() const {
+    std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(mLock));
+    return getStatsLocked();
+}
+
+void OoprServerCache::logMetricsLocked() const {
+    OoprServerStats stats = getStatsLocked();
+    ATRACE_INT64("oopr_server_nodes", (int64_t)stats.nodeCount);
+    ATRACE_INT64("oopr_server_bitmaps", (int64_t)stats.bitmapCount);
+    ATRACE_INT64("oopr_server_typefaces", (int64_t)stats.typefaceCount);
+    ATRACE_INT64("oopr_server_pending_bitmaps", (int64_t)stats.pendingBitmapBindingsCount);
+}
+
+void OoprServerCache::logMetrics() const {
+    std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(mLock));
+    logMetricsLocked();
 }
 
 struct ShmemPaint {
@@ -1688,13 +1747,14 @@ void executeOps(const RList<IPCRenderBufferOp>* opList, const OoprExecuteContext
     }
 }
 
-bool renderCommandBufferToCanvas(OoprServerCache* cache, RenderCommandBufferConsumer* consumer,
-                                 SkCanvas* canvas, uint64_t targetFrameId, OoprRenderFuncs funcs,
-                                 float alpha) {
+bool renderCommandBufferToCanvas(OoprServerCache* cache,
+                                 const RenderCommandBufferConsumer* consumer,
+                                 SkCanvas* canvas, uint64_t targetFrameId,
+                                 OoprRenderFuncs funcs, float alpha) {
     std::lock_guard<std::mutex> lock(cache->mLock);
     cache->funcs = funcs;
 
-    IpcRenderRegion* ipcRegion = consumer->getRenderRegion();
+    const IpcRenderRegion* ipcRegion = consumer->getRenderRegion();
     if (ipcRegion->mCmds.isEmpty()) {
         return false;
     }
@@ -1715,20 +1775,7 @@ bool renderCommandBufferToCanvas(OoprServerCache* cache, RenderCommandBufferCons
                   currentFrameId);
         }
 
-        OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
-
-        if constexpr (DUMP_OPS) {
-            ALOGI("UpdateOps:");
-        }
-        OoprExecuteContext updateCtx = OoprExecuteContext::forCanvas(cache, canvas);
-        executeOps(&frame->mUpdateOps, updateCtx);
-        frame->mUpdateOps.clear();
-
-        if constexpr (DUMP_OPS) {
-            ALOGI("LayerOps:");
-        }
-        executeOps(&frame->mLayerOps, updateCtx);
-        frame->mLayerOps.clear();
+        const OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
 
         if constexpr (DUMP_OPS) {
             ALOGI("DrawingOps:");
@@ -1767,23 +1814,35 @@ void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsume
 
     ATRACE_FORMAT("OOPR_drainRenderCommandBuffer %" PRIu64, targetFrameId);
 
+    OoprExecuteContext updateCtx = OoprExecuteContext::forCanvas(cache, nullptr);
+
     while (!ipcRegion->mCmds.isEmpty()) {
         uint64_t currentFrameId = ipcRegion->mCmds.getLo() + 1;
-        if (currentFrameId >= targetFrameId) {
+        if (currentFrameId > targetFrameId) {
             break;
         }
-        ATRACE_FORMAT("OOPR_skipFrame %" PRIu64, currentFrameId);
-        OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
 
-        OoprExecuteContext updateCtx = OoprExecuteContext::forCanvas(cache, nullptr);
-        executeOps(&frame->mUpdateOps, updateCtx);
-        executeOps(&frame->mLayerOps, updateCtx);
-        // We skip mDrawingOps because they have no side effect
-        executeOps(&frame->mCleanupOps, updateCtx);
-        ipcRegion->mCmds.pop();
+        const OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
+
+        if (currentFrameId > consumer->getLastDrainedFrameId()) {
+            ATRACE_FORMAT("OOPR_drainOps %" PRIu64, currentFrameId);
+            executeOps(&frame->mUpdateOps, updateCtx);
+            executeOps(&frame->mLayerOps, updateCtx);
+            consumer->setLastDrainedFrameId(currentFrameId);
+        }
+
+        if (currentFrameId < targetFrameId) {
+            ATRACE_FORMAT("OOPR_skipFrame %" PRIu64, currentFrameId);
+            // We skip mDrawingOps because they have no side effect
+            executeOps(&frame->mCleanupOps, updateCtx);
+            ipcRegion->mCmds.pop();
+        } else {
+            // Target frame: keep in queue for drawing
+            break;
+        }
     }
 
-    ATRACE_INT64("oopr_nodes", (int64_t)cache->nodes.size());
+    cache->logMetricsLocked();
 }
 
 std::string shmemPaintToString(const ShmemPaint& paint) {

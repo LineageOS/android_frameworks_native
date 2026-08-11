@@ -236,7 +236,14 @@ struct OoprNodeProxy {
         eShouldErase = 1 << 3,
     };
 
-    uint32_t flags;
+    uint32_t flags = 0;
+};
+
+struct OoprClientStats {
+    size_t nodeCount = 0;
+    size_t bitmapCount = 0;
+    size_t mappingCount = 0;
+    size_t typefaceCount = 0;
 };
 
 class IPCRecordingCanvas;
@@ -260,6 +267,11 @@ struct OoprClientCache {
     void eraseBitmapMappings(const OoprBitmapProxy& proxy) REQUIRES(mLock);
     sp<IBinder> getRenderResourceToken() const { return mToken; }
     void setRenderResourceToken(const sp<IBinder>& token) { mToken = token; }
+
+    OoprClientStats getStats() const;
+    OoprClientStats getStatsLocked() const;
+    void logMetrics() const;
+    void logMetricsLocked() const;
 
     sp<IBinder> mToken;
     std::mutex mLock;
@@ -304,6 +316,13 @@ struct OoprExecuteContext {
     }
 };
 
+struct OoprServerStats {
+    size_t nodeCount = 0;
+    size_t bitmapCount = 0;
+    size_t typefaceCount = 0;
+    size_t pendingBitmapBindingsCount = 0;
+};
+
 struct OoprServerCache {
     std::mutex mLock;
 
@@ -313,12 +332,18 @@ struct OoprServerCache {
     oopr_map<uint32_t, sk_sp<SkTypeface>> typefaces GUARDED_BY(mLock);
 
     OoprRenderFuncs funcs;
+
+    OoprServerStats getStats() const;
+    OoprServerStats getStatsLocked() const;
+    void logMetrics() const;
+    void logMetricsLocked() const;
 };
 
 void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsumer* consumer,
                               uint64_t targetFrameId, OoprRenderFuncs funcs = {});
 
-bool renderCommandBufferToCanvas(OoprServerCache* cache, RenderCommandBufferConsumer* consumer,
+bool renderCommandBufferToCanvas(OoprServerCache* cache,
+                                 const RenderCommandBufferConsumer* consumer,
                                  SkCanvas* canvas, uint64_t targetFrameId,
                                  OoprRenderFuncs funcs = {}, float alpha = 1.0f);
 
