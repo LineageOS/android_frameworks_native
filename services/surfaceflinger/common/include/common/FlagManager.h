@@ -118,7 +118,6 @@ public:
     bool display_command_modeset() const;
     bool enable_user_preferred_hdr_mode() const;
     bool frame_rate_category_mrr() const;
-    bool graphite_renderengine() const;
     bool idle_screen_refresh_rate_timeout() const;
     bool kawase2_off_critical_path() const;
     bool layer_caching_allow_excluded_protected_layers() const;
@@ -135,7 +134,6 @@ public:
     bool small_blur_region_improvements() const;
     bool skip_invisible_windows_in_input() const;
     bool synced_resolution_switch() const;
-    bool vulkan_renderengine() const;
     bool wb_framebuffersurface2() const;
     bool wb_virtualdisplay2() const;
     /// IMPORTANT - please keep alphabetize to reduce merge conflicts
