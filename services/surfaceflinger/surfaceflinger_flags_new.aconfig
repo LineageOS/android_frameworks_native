@@ -384,6 +384,16 @@ flag {
 } # layer_caching_geometry_changes
 
 flag {
+  name: "layer_caching_low_priority_deferral"
+  namespace: "core_graphics"
+  description: "Defer layer caching for low priority layer updates"
+  bug: "526705215"
+  metadata {
+    purpose: PURPOSE_FEATURE
+  }
+} # layer_caching_low_priority_deferral
+
+flag {
   name: "layer_caching_new_layer_exclusion"
   namespace: "core_graphics"
   description: "Optimize layer caching by excluding new layers from planning for a tunable duration"

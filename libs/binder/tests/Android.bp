@@ -79,6 +79,30 @@ cc_test {
 }
 
 cc_test {
+    name: "binderPermissionCacheUnitTest",
+    target: {
+        darwin: {
+            enabled: false,
+        },
+    },
+    srcs: [
+        "binderPermissionCacheUnitTest.cpp",
+    ],
+    shared_libs: [
+        "liblog",
+        "libbinder",
+        "libcutils",
+        "libutils",
+    ],
+    static_libs: [
+        "libfakeservicemanager",
+        "android.os.binder.flags-aconfig-cc",
+    ],
+    test_suites: ["general-tests"],
+    require_root: true,
+}
+
+cc_test {
     name: "binderStatsPusherUnitTest",
     target: {
         darwin: {

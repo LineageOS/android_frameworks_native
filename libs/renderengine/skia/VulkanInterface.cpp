@@ -21,12 +21,17 @@
 #include <include/gpu/vk/VulkanBackendContext.h>
 #include <include/gpu/vk/VulkanMemoryAllocator.h>
 
+#include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <common/FlagManager.h>
 #include <common/ThreadStateCrashLogger.h>
+#include <common/trace.h>
 #include <log/log_main.h>
+#include <sync/sync.h>
+#include <unistd.h>
 #include <utils/Timers.h>
 
+#include <cerrno>
 #include <cinttypes>
 #include <cstring>
 #include <sstream>
@@ -38,6 +43,15 @@ namespace renderengine {
 namespace skia {
 
 using base::StringAppendF;
+
+bool VulkanInterface::isVirtualDevice() const {
+    if (mPhysicalDeviceProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+        return true;
+    }
+    const static bool virtualDeviceSysProp =
+            android::base::GetBoolProperty("ro.hardware.virtual_device", false);
+    return virtualDeviceSysProp;
+}
 
 VulkanBackendContext VulkanInterface::createSkiaVulkanBackendContext(bool threadSafeVMA) {
     VulkanBackendContext backendContext;
@@ -63,55 +77,60 @@ VulkanBackendContext VulkanInterface::createSkiaVulkanBackendContext(bool thread
     return backendContext;
 };
 
-VkSemaphore VulkanInterface::createExportableSemaphore() {
-    VkExportSemaphoreCreateInfo exportInfo;
-    exportInfo.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO;
-    exportInfo.pNext = nullptr;
-    exportInfo.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
-
-    VkSemaphoreCreateInfo semaphoreInfo;
-    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    semaphoreInfo.pNext = &exportInfo;
-    semaphoreInfo.flags = 0;
-
-    VkSemaphore semaphore;
+VkSemaphore VulkanInterface::createSemaphore(const void* pNext, const char* label) {
+    VkSemaphoreCreateInfo semaphoreInfo{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+            .pNext = pNext,
+            .flags = 0,
+    };
+    VkSemaphore semaphore = VK_NULL_HANDLE;
     VkResult err = mFuncs.vkCreateSemaphore(mDevice, &semaphoreInfo, nullptr, &semaphore);
-    if (VK_SUCCESS != err) {
-        ALOGE("%s: failed to create semaphore. err %d\n", __func__, err);
+    if (err != VK_SUCCESS) {
+        ALOGE("%s: failed to create semaphore (%s). err %d\n", __func__, label ? label : "", err);
         return VK_NULL_HANDLE;
     }
-    mMemoryTracker->setVkObjectLabel(semaphore, "ExportedSemaphore");
-
+    if (label) {
+        mMemoryTracker->setVkObjectLabel(semaphore, label);
+    }
     return semaphore;
+}
+
+VkSemaphore VulkanInterface::createExportableSemaphore() {
+    if (mSemaphoresEmulated) {
+        SFTRACE_NAME("Emulated createExportableSemaphore");
+        return createSemaphore(nullptr, "EmulatedExportedSemaphore");
+    }
+
+    VkExportSemaphoreCreateInfo exportInfo{
+            .sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
+            .pNext = nullptr,
+            .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+    };
+    return createSemaphore(&exportInfo, "ExportedSemaphore");
 }
 
 // syncFd cannot be <= 0
 VkSemaphore VulkanInterface::importSemaphoreFromSyncFd(int syncFd) {
-    VkSemaphoreCreateInfo semaphoreInfo;
-    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    semaphoreInfo.pNext = nullptr;
-    semaphoreInfo.flags = 0;
-
-    VkSemaphore semaphore;
-    VkResult err = mFuncs.vkCreateSemaphore(mDevice, &semaphoreInfo, nullptr, &semaphore);
-    if (VK_SUCCESS != err) {
-        ALOGE("%s: failed to create import semaphore", __func__);
+    VkSemaphore semaphore = createSemaphore(nullptr, "ImportedSemaphore");
+    if (semaphore == VK_NULL_HANDLE) {
+        close(syncFd);
         return VK_NULL_HANDLE;
     }
-    mMemoryTracker->setVkObjectLabel(semaphore, "ImportedSemaphore");
 
-    VkImportSemaphoreFdInfoKHR importInfo;
-    importInfo.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR;
-    importInfo.pNext = nullptr;
-    importInfo.semaphore = semaphore;
-    importInfo.flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT;
-    importInfo.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
-    importInfo.fd = syncFd;
+    VkImportSemaphoreFdInfoKHR importInfo{
+            .sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
+            .pNext = nullptr,
+            .semaphore = semaphore,
+            .flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
+            .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+            .fd = syncFd,
+    };
 
-    err = mFuncs.vkImportSemaphoreFdKHR(mDevice, &importInfo);
+    VkResult err = mFuncs.vkImportSemaphoreFdKHR(mDevice, &importInfo);
     if (VK_SUCCESS != err) {
         mFuncs.vkDestroySemaphore(mDevice, semaphore, nullptr);
-        ALOGE("%s: failed to import semaphore", __func__);
+        ALOGE("%s: failed to import semaphore. err %d\n", __func__, err);
+        close(syncFd);
         return VK_NULL_HANDLE;
     }
 
@@ -119,6 +138,12 @@ VkSemaphore VulkanInterface::importSemaphoreFromSyncFd(int syncFd) {
 }
 
 int VulkanInterface::exportSemaphoreSyncFd(VkSemaphore semaphore) {
+    if (mSemaphoresEmulated) {
+        SFTRACE_NAME("Emulated exportSemaphoreSyncFd");
+        mFuncs.vkQueueWaitIdle(mQueue);
+        return -1;
+    }
+
     int res;
 
     VkSemaphoreGetFdInfoKHR getFdInfo;
@@ -385,16 +410,23 @@ void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
             (semProps.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT);
 
     if (!sufficientSemaphoreSyncFdSupport) {
-        BAIL("Vulkan device does not support sufficient external semaphore sync fd features. "
-             "exportFromImportedHandleTypes 0x%x (needed 0x%x) "
-             "compatibleHandleTypes 0x%x (needed 0x%x) "
-             "externalSemaphoreFeatures 0x%x (needed 0x%x) ",
-             semProps.exportFromImportedHandleTypes, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
-             semProps.compatibleHandleTypes, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
-             semProps.externalSemaphoreFeatures,
-             VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT |
-                     VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT);
+        if (isVirtualDevice()) {
+            ALOGW("Vulkan device lacks external semaphore sync fd features, but virtual device "
+                  "detected. Enabling emulated semaphore synchronization.");
+            mSemaphoresEmulated = true;
+        } else {
+            BAIL("Vulkan device does not support sufficient external semaphore sync fd features. "
+                 "exportFromImportedHandleTypes 0x%x (needed 0x%x) "
+                 "compatibleHandleTypes 0x%x (needed 0x%x) "
+                 "externalSemaphoreFeatures 0x%x (needed 0x%x) ",
+                 semProps.exportFromImportedHandleTypes,
+                 VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, semProps.compatibleHandleTypes,
+                 VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, semProps.externalSemaphoreFeatures,
+                 VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT |
+                         VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT);
+        }
     } else {
+        mSemaphoresEmulated = false;
         ALOGD("Vulkan device supports sufficient external semaphore sync fd features. "
               "exportFromImportedHandleTypes 0x%x (needed 0x%x) "
               "compatibleHandleTypes 0x%x (needed 0x%x) "
@@ -470,8 +502,10 @@ void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
     std::vector<const char*> renderEngineDesiredDevExtNames = {
             VK_EXT_DEVICE_FAULT_EXTENSION_NAME,
             VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME,
-            VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
     };
+    if (!mSemaphoresEmulated) {
+        renderEngineDesiredDevExtNames.push_back(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
+    }
     const bool tryTrackingVulkanGpuMemory =
             FlagManager::getInstance().renderengine_track_vulkan_gpu_memory();
     if (tryTrackingVulkanGpuMemory) {
@@ -560,8 +594,10 @@ void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
         mEnabledInstanceExtNames.push_back(instExt);
     }
 
-    if (!mVulkanExtensions.hasExtension(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME, 1)) {
-        BAIL("Vulkan driver doesn't support external semaphore fd");
+    if (!mSemaphoresEmulated &&
+        !mVulkanExtensions.hasExtension(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME, 1)) {
+        BAIL("Vulkan driver lacks external semaphore fd support, and they're not allowed to be "
+             "emulated on physical devices");
     }
     if (protectedContent && !mProtectedMemoryFeatures.protectedMemory) {
         BAIL("Protected memory not supported");
@@ -623,13 +659,18 @@ void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
     mFuncs.vkDeviceWaitIdle = vkDeviceWaitIdle;
     mFuncs.vkDestroyDevice = vkDestroyDevice;
 
+    VK_GET_DEV_PROC(device, QueueWaitIdle);
+    mFuncs.vkQueueWaitIdle = vkQueueWaitIdle;
+
     VK_GET_DEV_PROC(device, CreateSemaphore);
-    VK_GET_DEV_PROC(device, ImportSemaphoreFdKHR);
-    VK_GET_DEV_PROC(device, GetSemaphoreFdKHR);
+    if (!mSemaphoresEmulated) {
+        VK_GET_DEV_PROC(device, ImportSemaphoreFdKHR);
+        VK_GET_DEV_PROC(device, GetSemaphoreFdKHR);
+        mFuncs.vkImportSemaphoreFdKHR = vkImportSemaphoreFdKHR;
+        mFuncs.vkGetSemaphoreFdKHR = vkGetSemaphoreFdKHR;
+    }
     VK_GET_DEV_PROC(device, DestroySemaphore);
     mFuncs.vkCreateSemaphore = vkCreateSemaphore;
-    mFuncs.vkImportSemaphoreFdKHR = vkImportSemaphoreFdKHR;
-    mFuncs.vkGetSemaphoreFdKHR = vkGetSemaphoreFdKHR;
     mFuncs.vkDestroySemaphore = vkDestroySemaphore;
 
     // At this point, everything's succeeded and we can continue
@@ -686,6 +727,7 @@ void VulkanInterface::teardown() {
     // Misc. fields that can be trivially reset without special deletion:
     mInitialized = false;
     mIsOwned = false;
+    mSemaphoresEmulated = false;
     mPhysicalDevice = VK_NULL_HANDLE; // Implicitly destroyed by destroying mInstance.
     mQueue = VK_NULL_HANDLE;          // Implicitly destroyed by destroying mDevice.
     mQueueIndex = 0;

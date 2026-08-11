@@ -151,6 +151,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(isolate_display_refresh);
     DUMP_ACONFIG_FLAG(late_vsync_dispatch_immediate_wakeup);
     DUMP_ACONFIG_FLAG(layer_caching_desktop_rollout);
+    DUMP_ACONFIG_FLAG(layer_caching_low_priority_deferral);
     DUMP_ACONFIG_FLAG(lower_blur_fps);
     DUMP_ACONFIG_FLAG(luts_api);
     DUMP_ACONFIG_FLAG(migrate_display_events_to_binder);
@@ -356,6 +357,7 @@ FLAG_MANAGER_ACONFIG_FLAG(isolate_display_refresh, "debug.sf.isolate_display_ref
 FLAG_MANAGER_ACONFIG_FLAG(late_vsync_dispatch_immediate_wakeup,
                           "debug.sf.late_vsync_dispatch_immediate_wakeup");
 FLAG_MANAGER_ACONFIG_FLAG(layer_caching_desktop_rollout, "");
+FLAG_MANAGER_ACONFIG_FLAG(layer_caching_low_priority_deferral, "");
 FLAG_MANAGER_ACONFIG_FLAG(lower_blur_fps, "");
 FLAG_MANAGER_ACONFIG_FLAG(migrate_display_events_to_binder, "");
 FLAG_MANAGER_ACONFIG_FLAG(mirror_uid_filtering, "");
@@ -376,7 +378,7 @@ FLAG_MANAGER_ACONFIG_FLAG(use_experimental_work_duration,
                           "debug.sf.use_experimental_work_duration");
 FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict, "debug.sf.use_last_vsync_predict");
 FLAG_MANAGER_ACONFIG_FLAG(use_last_vsync_predict_v2, "debug.sf.use_last_vsync_predict_v2");
-FLAG_MANAGER_ACONFIG_FLAG(vd_aware_scheduler, "");
+FLAG_MANAGER_ACONFIG_FLAG(vd_aware_scheduler, "debug.sf.vd_aware_scheduler");
 FLAG_MANAGER_ACONFIG_FLAG(recompute_vsync_before_dispatch,
                           "debug.sf.recompute_vsync_before_dispatch");
 FLAG_MANAGER_ACONFIG_FLAG(workload_hints_disabled, "");

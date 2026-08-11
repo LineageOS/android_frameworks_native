@@ -30,7 +30,7 @@ public:
     OoprServer();
     ~OoprServer() override;
 
-    void handleOoprTransaction(const sp<IBinder>& token, const gui::OoprTransaction& transaction);
+    void handleOoprTransaction(const gui::OoprTransaction& transaction);
 
     std::shared_ptr<OoprServerCache> getCache(const sp<IBinder>& token);
 

@@ -315,7 +315,7 @@ TEST_F(VulkanLayersTest, DiscoverImplicitLibraries) {
     EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
         .WillOnce(Return(std::vector<std::string>{
             "libVkLayer_foo.so", "libVkLayer_bar.so", "invalid.so"}));
-    EXPECT_CALL(env_, ListDirectory("/apex/com.google.android.graphics/lib64"))
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
         .WillOnce(Return(std::vector<std::string>{"invalid2.so"}));
 
     // Disable others
@@ -342,6 +342,87 @@ TEST_F(VulkanLayersTest, DiscoverImplicitLibraries) {
     EXPECT_TRUE(libraries.GetSystemLibraries().empty());
 }
 
+// Test discovery for a non-APK, native process scenario, where the OS is
+// debuggable, and the process name is equal to "debug.vulkan.progname"
+TEST_F(VulkanLayersTest, DiscoverImplicitLibrariesForProgname) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.progname"))
+        .WillRepeatedly(Return("my_process"));
+    EXPECT_CALL(env_, GetProcessName()).WillRepeatedly(Return("my_process"));
+
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_foo.so"}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{"invalid2.so"}));
+
+    // Disable others
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    DiscoveredLayerLibraries libraries(env_);
+    libraries.DiscoverLibraries();
+
+    const auto& implicit = libraries.GetImplicitLibraries();
+    ASSERT_EQ(implicit.size(), 1u);
+    EXPECT_EQ(implicit[0]->GetFilename(), "libVkLayer_foo.so");
+}
+
+// Test native process scenario where the process name does not match
+// "debug.vulkan.progname"
+TEST_F(VulkanLayersTest, DiscoverImplicitLibraries_ProcessSpecificMismatch) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.progname"))
+        .WillRepeatedly(Return("other_process"));
+    EXPECT_CALL(env_, GetProcessName()).WillRepeatedly(Return("my_process"));
+
+    // Disable others
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    DiscoveredLayerLibraries libraries(env_);
+    libraries.DiscoverLibraries();
+
+    EXPECT_TRUE(libraries.GetImplicitLibraries().empty());
+}
+
+// Test that the debug settings are ignored during a native process scenario
+TEST_F(VulkanLayersTest, DiscoverImplicitLibraries_SettingsGuarded) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.progname"))
+        .WillRepeatedly(Return("my_process"));
+    EXPECT_CALL(env_, GetProcessName()).WillRepeatedly(Return("my_process"));
+
+    // We have settings paths, but they should be ignored
+    EXPECT_CALL(env_, GetImplicitLayerPaths())
+        .WillRepeatedly(Return("/settings/path"));
+
+    // VVL/old debug are still scanned
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_foo.so"}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{"invalid2.so"}));
+
+    // Disable others
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    DiscoveredLayerLibraries libraries(env_);
+    libraries.DiscoverLibraries();
+
+    const auto& implicit = libraries.GetImplicitLibraries();
+    // Should only contain the one from /data/local/debug/vulkan, not
+    // /settings/path
+    ASSERT_EQ(implicit.size(), 1u);
+    EXPECT_EQ(implicit[0]->GetFilename(), "libVkLayer_foo.so");
+    EXPECT_EQ(implicit[0]->GetPath(),
+              "/data/local/debug/vulkan/libVkLayer_foo.so");
+}
+
 // Test the case of "layer APKs", each having 1 library, being discovered
 TEST_F(VulkanLayersTest, DiscoverImplicitLibrariesFromSettings) {
     EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
@@ -351,16 +432,7 @@ TEST_F(VulkanLayersTest, DiscoverImplicitLibrariesFromSettings) {
     // Mock default implicit directories to be empty
     EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
         .WillOnce(Return(std::vector<std::string>{}));
-#if defined(__LP64__)
-    const std::string apex_in_dir = "/apex/com.google.android.graphics/lib64";
-    const std::string apex_out_dir = "/apex/com.android.graphics/lib64";
-#else
-    const std::string apex_in_dir = "/apex/com.google.android.graphics/lib";
-    const std::string apex_out_dir = "/apex/com.android.graphics/lib";
-#endif
-    EXPECT_CALL(env_, ListDirectory(apex_in_dir))
-        .WillOnce(Return(std::vector<std::string>{}));
-    EXPECT_CALL(env_, ListDirectory(apex_out_dir))
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
         .WillOnce(Return(std::vector<std::string>{}));
 
     // Mock paths: first is APK (zip), second is regular directory
@@ -432,6 +504,7 @@ TEST_F(VulkanLayersTest, DiscoverSystemLibraries) {
     EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
 
     // Mock properties
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
     EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform"))
         .WillRepeatedly(Return("libVkLayer_plat1.so:libVkLayer_plat2.so"));
     EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.oem"))
@@ -549,7 +622,7 @@ TEST_F(VulkanLayersTest, FilterDuplicateLayers) {
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_dup.so"}));
     EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_dup.so"}));
-    EXPECT_CALL(env_, ListDirectory("/apex/com.google.android.graphics/lib64"))
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
         .WillOnce(Return(std::vector<std::string>{"invalid2.so"}));
 
     ON_CALL(env_, GetProperty("ro.vulkan.layers.platform"))
@@ -592,20 +665,17 @@ TEST_F(VulkanLayersTest, FilterDuplicateLayers) {
               "/data/local/debug/vulkan/libVkLayer_dup.so");
 }
 
-// Test A CASE WE SHOULD DISALLOW: where one EL is implicitly enabled via a
-// setting in a non-debuggable scenario.
-//
-// TODO: In the future, only allow an EL to be implicitly enabled via a setting
-// in a debuggable scenario.
+// Test a case where one EL is implicitly enabled via a setting in a debuggable
+// scenario.
 TEST_F(VulkanLayersTest, FilterImplicitEnablementSettings) {
-    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
 
     EXPECT_CALL(env_, GetExplicitLayerPaths())
         .WillRepeatedly(Return("/path/to"));
     EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
-    EXPECT_CALL(env_, ListDirectory("/path/to"))
-        .WillOnce(Return(std::vector<std::string>{"libVkLayer_foo.so",
-                                                  "libVkLayer_bar.so"}));
+    ON_CALL(env_, ListDirectory("/path/to"))
+        .WillByDefault(Return(std::vector<std::string>{"libVkLayer_foo.so",
+                                                       "libVkLayer_bar.so"}));
     EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
 
     EXPECT_CALL(env_, GetDebugLayers()).WillRepeatedly(Return("VK_LAYER_foo"));
@@ -646,22 +716,375 @@ TEST_F(VulkanLayersTest, FilterImplicitEnablementSettings) {
     EXPECT_EQ(imp_list[0]->GetName(), "VK_LAYER_foo");
 }
 
+// Test that layer settings (GetDebugLayers) overrides properties
+TEST_F(VulkanLayersTest, ImplicitEnablement_SettingsOverridesProperties) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
+
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, ListDirectory("/path/to"))
+        .WillOnce(Return(std::vector<std::string>{
+            "libVkLayer_foo.so", "libVkLayer_bar.so", "libVkLayer_baz.so"}));
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{}));
+
+    // Configure all enablement sources
+    EXPECT_CALL(env_, GetDebugLayers()).WillRepeatedly(Return("VK_LAYER_foo"));
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layers"))
+        .WillRepeatedly(Return("VK_LAYER_bar"));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layer.0"))
+        .WillRepeatedly(Return("VK_LAYER_baz"));
+
+    auto* mock_foo = env_.PreConfigureLibrary("/path/to/libVkLayer_foo.so");
+    ON_CALL(*mock_foo, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_foo", 1, 1, "Foo"), {}, {}});
+
+    auto* mock_bar = env_.PreConfigureLibrary("/path/to/libVkLayer_bar.so");
+    ON_CALL(*mock_bar, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[1])));
+    Lib1::layers.push_back(
+        {CreateLayerProps("VK_LAYER_bar", 1, 1, "Bar"), {}, {}});
+
+    auto* mock_baz = env_.PreConfigureLibrary("/path/to/libVkLayer_baz.so");
+    ON_CALL(*mock_baz, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[2])));
+    Lib2::layers.push_back(
+        {CreateLayerProps("VK_LAYER_baz", 1, 1, "Baz"), {}, {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    // Only VK_LAYER_foo should be implicitly enabled
+    const auto* foo = identified_layers_.FindLayer("VK_LAYER_foo");
+    ASSERT_NE(foo, nullptr);
+    EXPECT_TRUE(foo->IsImplicitlyEnabled());
+
+    const auto* bar = identified_layers_.FindLayer("VK_LAYER_bar");
+    ASSERT_NE(bar, nullptr);
+    EXPECT_FALSE(bar->IsImplicitlyEnabled());
+
+    const auto* baz = identified_layers_.FindLayer("VK_LAYER_baz");
+    ASSERT_NE(baz, nullptr);
+    EXPECT_FALSE(baz->IsImplicitlyEnabled());
+}
+
+// Test that global property (debug.vulkan.layers) overrides priority properties
+TEST_F(VulkanLayersTest,
+       ImplicitEnablement_GlobalPropertyOverridesPriorityProperties) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
+
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, ListDirectory("/path/to"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_bar.so",
+                                                  "libVkLayer_baz.so"}));
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{}));
+
+    // Settings is empty
+    EXPECT_CALL(env_, GetDebugLayers()).WillRepeatedly(Return(""));
+
+    // Configure global and priority properties
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layers"))
+        .WillRepeatedly(Return("VK_LAYER_bar"));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layer.0"))
+        .WillRepeatedly(Return("VK_LAYER_baz"));
+
+    auto* mock_bar = env_.PreConfigureLibrary("/path/to/libVkLayer_bar.so");
+    ON_CALL(*mock_bar, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_bar", 1, 1, "Bar"), {}, {}});
+
+    auto* mock_baz = env_.PreConfigureLibrary("/path/to/libVkLayer_baz.so");
+    ON_CALL(*mock_baz, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[1])));
+    Lib1::layers.push_back(
+        {CreateLayerProps("VK_LAYER_baz", 1, 1, "Baz"), {}, {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    // Only VK_LAYER_bar should be implicitly enabled
+    const auto* bar = identified_layers_.FindLayer("VK_LAYER_bar");
+    ASSERT_NE(bar, nullptr);
+    EXPECT_TRUE(bar->IsImplicitlyEnabled());
+
+    const auto* baz = identified_layers_.FindLayer("VK_LAYER_baz");
+    ASSERT_NE(baz, nullptr);
+    EXPECT_FALSE(baz->IsImplicitlyEnabled());
+}
+
+// Test that priority properties are applied in order
+TEST_F(VulkanLayersTest, ImplicitEnablement_PriorityProperties) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
+
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, ListDirectory("/path/to"))
+        .WillOnce(Return(
+            std::vector<std::string>{"libVkLayer_l0.so", "libVkLayer_l1.so"}));
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{}));
+
+    // Settings and global property are empty
+    EXPECT_CALL(env_, GetDebugLayers()).WillRepeatedly(Return(""));
+
+    // Configure priority properties
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layer.0"))
+        .WillRepeatedly(Return("VK_LAYER_l0"));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layer.1"))
+        .WillRepeatedly(Return("VK_LAYER_l1"));
+
+    auto* mock_l0 = env_.PreConfigureLibrary("/path/to/libVkLayer_l0.so");
+    ON_CALL(*mock_l0, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_l0", 1, 1, "L0"), {}, {}});
+
+    auto* mock_l1 = env_.PreConfigureLibrary("/path/to/libVkLayer_l1.so");
+    ON_CALL(*mock_l1, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[1])));
+    Lib1::layers.push_back(
+        {CreateLayerProps("VK_LAYER_l1", 1, 1, "L1"), {}, {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    // Both should be implicitly enabled
+    const auto* l0 = identified_layers_.FindLayer("VK_LAYER_l0");
+    ASSERT_NE(l0, nullptr);
+    EXPECT_TRUE(l0->IsImplicitlyEnabled());
+
+    const auto* l1 = identified_layers_.FindLayer("VK_LAYER_l1");
+    ASSERT_NE(l1, nullptr);
+    EXPECT_TRUE(l1->IsImplicitlyEnabled());
+
+    // Verify ordering in GetImplicitlyEnabledLayers()
+    auto imp_list = identified_layers_.GetImplicitlyEnabledLayers();
+    ASSERT_EQ(imp_list.size(), 2u);
+    EXPECT_EQ(imp_list[0]->GetName(), "VK_LAYER_l0");
+    EXPECT_EQ(imp_list[1]->GetName(), "VK_LAYER_l1");
+}
+
+// Test that process-specific properties apply and override settings, even if
+// properties are empty
+TEST_F(
+    VulkanLayersTest,
+    ImplicitEnablement_ProcessSpecificPropertiesOverrideSettings_EmptyProperties) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProcessName()).WillRepeatedly(Return("my_app"));
+
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, ListDirectory("/path/to"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_foo.so"}));
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{}));
+
+    // Settings is NOT empty
+    EXPECT_CALL(env_, GetDebugLayers()).WillRepeatedly(Return("VK_LAYER_foo"));
+
+    // Properties are empty, but process-specific applies
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.progname"))
+        .WillRepeatedly(Return("my_app"));
+
+    auto* mock_foo = env_.PreConfigureLibrary("/path/to/libVkLayer_foo.so");
+    ON_CALL(*mock_foo, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_foo", 1, 1, "Foo"), {}, {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    // VK_LAYER_foo should NOT be implicitly enabled because properties were
+    // checked and they were empty
+    const auto* foo = identified_layers_.FindLayer("VK_LAYER_foo");
+    ASSERT_NE(foo, nullptr);
+    EXPECT_FALSE(foo->IsImplicitlyEnabled());
+}
+
+// Test that process-specific properties apply and override settings, when
+// properties are NOT empty
+TEST_F(VulkanLayersTest,
+       ImplicitEnablement_ProcessSpecificPropertiesOverrideSettings_NotEmpty) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProcessName()).WillRepeatedly(Return("my_app"));
+
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, ListDirectory("/path/to"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_foo.so",
+                                                  "libVkLayer_bar.so"}));
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{}));
+
+    // Settings has VK_LAYER_foo
+    EXPECT_CALL(env_, GetDebugLayers()).WillRepeatedly(Return("VK_LAYER_foo"));
+
+    // Properties has VK_LAYER_bar, process-specific applies
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.progname"))
+        .WillRepeatedly(Return("my_app"));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layers"))
+        .WillRepeatedly(Return("VK_LAYER_bar"));
+
+    auto* mock_foo = env_.PreConfigureLibrary("/path/to/libVkLayer_foo.so");
+    ON_CALL(*mock_foo, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_foo", 1, 1, "Foo"), {}, {}});
+
+    auto* mock_bar = env_.PreConfigureLibrary("/path/to/libVkLayer_bar.so");
+    ON_CALL(*mock_bar, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[1])));
+    Lib1::layers.push_back(
+        {CreateLayerProps("VK_LAYER_bar", 1, 1, "Bar"), {}, {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    // Only VK_LAYER_bar should be implicitly enabled
+    const auto* foo = identified_layers_.FindLayer("VK_LAYER_foo");
+    ASSERT_NE(foo, nullptr);
+    EXPECT_FALSE(foo->IsImplicitlyEnabled());
+
+    const auto* bar = identified_layers_.FindLayer("VK_LAYER_bar");
+    ASSERT_NE(bar, nullptr);
+    EXPECT_TRUE(bar->IsImplicitlyEnabled());
+}
+
+// Test that process-specific properties do NOT apply if process name
+// mismatches, falling back to settings
+TEST_F(
+    VulkanLayersTest,
+    ImplicitEnablement_ProcessSpecificPropertiesMismatch_FallbackToSettings) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProcessName()).WillRepeatedly(Return("my_app"));
+
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, ListDirectory("/path/to"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_foo.so",
+                                                  "libVkLayer_bar.so"}));
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{}));
+
+    // Settings has VK_LAYER_foo
+    EXPECT_CALL(env_, GetDebugLayers()).WillRepeatedly(Return("VK_LAYER_foo"));
+
+    // Properties has VK_LAYER_bar, but process-specific mismatches ("other_app"
+    // vs "my_app")
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.progname"))
+        .WillRepeatedly(Return("other_app"));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layers"))
+        .WillRepeatedly(Return("VK_LAYER_bar"));
+
+    auto* mock_foo = env_.PreConfigureLibrary("/path/to/libVkLayer_foo.so");
+    ON_CALL(*mock_foo, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_foo", 1, 1, "Foo"), {}, {}});
+
+    auto* mock_bar = env_.PreConfigureLibrary("/path/to/libVkLayer_bar.so");
+    ON_CALL(*mock_bar, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[1])));
+    Lib1::layers.push_back(
+        {CreateLayerProps("VK_LAYER_bar", 1, 1, "Bar"), {}, {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    // Only VK_LAYER_foo should be implicitly enabled (from settings)
+    const auto* foo = identified_layers_.FindLayer("VK_LAYER_foo");
+    ASSERT_NE(foo, nullptr);
+    EXPECT_TRUE(foo->IsImplicitlyEnabled());
+
+    const auto* bar = identified_layers_.FindLayer("VK_LAYER_bar");
+    ASSERT_NE(bar, nullptr);
+    EXPECT_FALSE(bar->IsImplicitlyEnabled());
+}
+
+// Test that process-specific properties do NOT apply if process name
+// mismatches, and Settings is empty, falling back to global properties (since
+// debuggable)
+TEST_F(
+    VulkanLayersTest,
+    ImplicitEnablement_ProcessSpecificPropertiesMismatch_FallbackToGlobalProperties) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetProcessName()).WillRepeatedly(Return("my_app"));
+
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths())
+        .WillRepeatedly(Return("/path/to"));
+    EXPECT_CALL(env_, ListDirectory("/path/to"))
+        .WillOnce(Return(std::vector<std::string>{"libVkLayer_bar.so"}));
+    EXPECT_CALL(env_, ListDirectory("/data/local/debug/vulkan"))
+        .WillOnce(Return(std::vector<std::string>{}));
+    EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
+        .WillOnce(Return(std::vector<std::string>{}));
+
+    // Settings is empty
+    EXPECT_CALL(env_, GetDebugLayers()).WillRepeatedly(Return(""));
+
+    // Properties has VK_LAYER_bar, process-specific mismatches, but applies
+    // globally
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.progname"))
+        .WillRepeatedly(Return("other_app"));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layers"))
+        .WillRepeatedly(Return("VK_LAYER_bar"));
+
+    auto* mock_bar = env_.PreConfigureLibrary("/path/to/libVkLayer_bar.so");
+    ON_CALL(*mock_bar, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_bar", 1, 1, "Bar"), {}, {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    const auto* bar = identified_layers_.FindLayer("VK_LAYER_bar");
+    ASSERT_NE(bar, nullptr);
+    EXPECT_TRUE(bar->IsImplicitlyEnabled());
+}
+
 // Test a layer ordering case where the following order is honored:
 //   - An implicitly-enabled layer will come first
 //   - An explicitly-enabled layer will come second
 //   - An SL will come last
-//
-// This is A CASE WE SHOULD partially DISALLOW: because an EL is implicitly
-// enabled via a setting in a non-debuggable scenario.
 TEST_F(VulkanLayersTest, OrderParity) {
-    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(true));
 
     EXPECT_CALL(env_, GetExplicitLayerPaths())
         .WillRepeatedly(Return("/path/to"));
     EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
-    EXPECT_CALL(env_, ListDirectory("/path/to"))
-        .WillOnce(Return(std::vector<std::string>{"libVkLayer_exp1.so",
-                                                  "libVkLayer_exp2.so"}));
+    ON_CALL(env_, ListDirectory("/path/to"))
+        .WillByDefault(Return(std::vector<std::string>{"libVkLayer_exp1.so",
+                                                       "libVkLayer_exp2.so"}));
 
     ON_CALL(env_, GetProperty("ro.vulkan.layers.platform"))
         .WillByDefault(Return("libVkLayer_sys.so"));

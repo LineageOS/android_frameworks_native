@@ -263,3 +263,10 @@ flag {
     bug: "332537925"
 }
 
+flag {
+  name: "enable_input_jank_tracker"
+  namespace: "input"
+  description: "Enable touch and input jank tracking in libinput and FrameTimeline"
+  bug: "469937491"
+}
+

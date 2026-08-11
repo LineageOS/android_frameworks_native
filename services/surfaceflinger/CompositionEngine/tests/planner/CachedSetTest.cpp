@@ -32,6 +32,7 @@ namespace android::compositionengine {
 using namespace std::chrono_literals;
 
 using testing::_;
+using testing::ByMove;
 using testing::DoAll;
 using testing::Invoke;
 using testing::Return;
@@ -1062,6 +1063,135 @@ TEST_F(CachedSetTest, addBlur) {
 
     EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _)).WillOnce(Invoke(drawLayers));
     cachedSet.render(mRenderEngine, mTexturePool, mOutputState, true);
+}
+
+TEST_F(CachedSetTest, hasOnlyLowPriorityBufferUpdate_returnsTrueWhenAllUpdatingLayersLowPriority) {
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[0]->layerState->resetFramesSinceBufferUpdate();
+
+    mTestLayers[1]->layerFECompositionState.systemContentPriority =
+            gui::ISystemContentPriorityConstants::Unset;
+    mTestLayers[1]->layerState->incrementFramesSinceBufferUpdate();
+
+    CachedSet cachedSet(*mTestLayers[0]->cachedSetLayer);
+    cachedSet.addLayer(mTestLayers[1]->cachedSetLayer->getState(), kStartTime + 10ms);
+
+    EXPECT_TRUE(cachedSet.hasBufferUpdate());
+    EXPECT_TRUE(cachedSet.hasOnlyLowPriorityBufferUpdate());
+}
+
+TEST_F(CachedSetTest,
+       hasOnlyLowPriorityBufferUpdate_returnsFalseWhenAnyUpdatingLayerNotLowPriority) {
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[0]->layerState->resetFramesSinceBufferUpdate();
+
+    mTestLayers[1]->layerFECompositionState.systemContentPriority = 0;
+    mTestLayers[1]->layerState->resetFramesSinceBufferUpdate();
+
+    CachedSet cachedSet(*mTestLayers[0]->cachedSetLayer);
+    cachedSet.addLayer(mTestLayers[1]->cachedSetLayer->getState(), kStartTime + 10ms);
+
+    EXPECT_TRUE(cachedSet.hasBufferUpdate());
+    EXPECT_FALSE(cachedSet.hasOnlyLowPriorityBufferUpdate());
+}
+
+TEST_F(CachedSetTest,
+       hasOnlyLowPriorityBufferUpdate_returnsFalseWhenUpdatingLayerHasUnsetPriority) {
+    mTestLayers[0]->layerFECompositionState.systemContentPriority =
+            gui::ISystemContentPriorityConstants::Unset;
+    mTestLayers[0]->layerState->resetFramesSinceBufferUpdate();
+
+    CachedSet cachedSet(*mTestLayers[0]->cachedSetLayer);
+
+    EXPECT_TRUE(cachedSet.hasBufferUpdate());
+    EXPECT_FALSE(cachedSet.hasOnlyLowPriorityBufferUpdate());
+}
+
+TEST_F(CachedSetTest, hasOnlyLowPriorityBufferUpdate_returnsFalseWhenNoBufferUpdate) {
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[0]->layerState->incrementFramesSinceBufferUpdate();
+
+    mTestLayers[1]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[1]->layerState->incrementFramesSinceBufferUpdate();
+
+    CachedSet cachedSet(*mTestLayers[0]->cachedSetLayer);
+    cachedSet.addLayer(mTestLayers[1]->cachedSetLayer->getState(), kStartTime + 10ms);
+
+    EXPECT_FALSE(cachedSet.hasBufferUpdate());
+    EXPECT_FALSE(cachedSet.hasOnlyLowPriorityBufferUpdate());
+}
+
+TEST_F(CachedSetTest, hasOnlyLowPriorityBufferUpdate_returnsFalseWhenLayerIsMoving) {
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[0]->layerState->resetFramesSinceBufferUpdate();
+    mTestLayers[0]->layerState->setIsMoving(true);
+
+    CachedSet cachedSet(*mTestLayers[0]->cachedSetLayer);
+
+    EXPECT_TRUE(cachedSet.hasBufferUpdate());
+    EXPECT_FALSE(cachedSet.hasOnlyLowPriorityBufferUpdate());
+}
+
+TEST_F(CachedSetTest, canDeferLowPriorityUpdate_returnsTrueWhenValid) {
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[0]->layerState->resetFramesSinceBufferUpdate();
+
+    CachedSet cachedSet(*mTestLayers[0]->cachedSetLayer);
+
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    cachedSet.render(mRenderEngine, mTexturePool, mOutputState, true);
+
+    EXPECT_TRUE(cachedSet.canDeferLowPriorityUpdate(6));
+}
+
+TEST_F(CachedSetTest, canDeferLowPriorityUpdate_returnsFalseWhenNoRenderedBuffer) {
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[0]->layerState->resetFramesSinceBufferUpdate();
+
+    CachedSet cachedSet(*mTestLayers[0]->cachedSetLayer);
+
+    // No render() call -> hasRenderedBuffer() is false
+    EXPECT_FALSE(cachedSet.canDeferLowPriorityUpdate(6));
+}
+
+TEST_F(CachedSetTest, canDeferLowPriorityUpdate_returnsFalseWhenExceedingMaxAttempts) {
+    mTestLayers[0]->layerFECompositionState.systemContentPriority = -5;
+    mTestLayers[0]->layerState->resetFramesSinceBufferUpdate();
+
+    CachedSet cachedSet(*mTestLayers[0]->cachedSetLayer);
+
+    EXPECT_CALL(mRenderEngine, drawLayers(_, _, _, _, _))
+            .WillOnce(Return(ByMove(ftl::yield<FenceResult>(Fence::NO_FENCE))));
+    cachedSet.render(mRenderEngine, mTexturePool, mOutputState, true);
+
+    for (size_t i = 0; i < 6; ++i) {
+        cachedSet.deferLowPriorityUpdate();
+    }
+
+    EXPECT_FALSE(cachedSet.canDeferLowPriorityUpdate(6));
+}
+
+TEST_F(CachedSetTest, lowPriorityDeferralTrackingAndStaleState) {
+    CachedSet cachedSet(*mTestLayers[0]->cachedSetLayer);
+    EXPECT_FALSE(cachedSet.isStale());
+    EXPECT_EQ(0u, cachedSet.getLowPriorityDeferralCount());
+
+    cachedSet.setStale(true);
+    EXPECT_TRUE(cachedSet.isStale());
+
+    cachedSet.deferLowPriorityUpdate();
+    cachedSet.deferLowPriorityUpdate();
+    EXPECT_EQ(2u, cachedSet.getLowPriorityDeferralCount());
+
+    cachedSet.resetLowPriorityDeferralCount();
+    cachedSet.setStale(false);
+    EXPECT_EQ(0u, cachedSet.getLowPriorityDeferralCount());
+    EXPECT_FALSE(cachedSet.isStale());
+
+    cachedSet.deferLowPriorityUpdate();
+    EXPECT_EQ(1u, cachedSet.getLowPriorityDeferralCount());
+    EXPECT_TRUE(cachedSet.isStale());
 }
 
 } // namespace

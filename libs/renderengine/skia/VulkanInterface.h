@@ -60,15 +60,19 @@ public:
 
     VulkanBackendContext createSkiaVulkanBackendContext(bool threadSafeVMA);
     VkSemaphore createExportableSemaphore();
+    // Takes ownership of syncFd, closes it on failure. If ownership transfer is not desired,
+    // duplicate and release it first. syncFd MUST be > 0
     VkSemaphore importSemaphoreFromSyncFd(int syncFd);
     int exportSemaphoreSyncFd(VkSemaphore semaphore);
     void destroySemaphore(VkSemaphore semaphore);
 
+    bool areSemaphoresEmulated() const { return mSemaphoresEmulated; }
     bool isInitialized() const { return mInitialized; }
     bool isProtected() const { return mIsProtected; }
     bool isProtectedInTeardown() const { return mIsProtectedInTeardown; }
     bool isProtectedInterfaceRecoverable() const { return mIsProtectedInterfaceRecoverable; }
     bool isRealtimePriority() const { return mIsRealtimePriority; }
+    bool isVirtualDevice() const;
 
     uint32_t driverVersion() const { return mPhysicalDeviceProperties.driverVersion; }
 
@@ -77,12 +81,15 @@ public:
     void traceMemoryStats() const;
 
 private:
+    VkSemaphore createSemaphore(const void* pNext = nullptr, const char* label = nullptr);
+
     struct VulkanFuncs {
         PFN_vkCreateSemaphore vkCreateSemaphore = nullptr;
         PFN_vkImportSemaphoreFdKHR vkImportSemaphoreFdKHR = nullptr;
         PFN_vkGetSemaphoreFdKHR vkGetSemaphoreFdKHR = nullptr;
         PFN_vkDestroySemaphore vkDestroySemaphore = nullptr;
 
+        PFN_vkQueueWaitIdle vkQueueWaitIdle = nullptr;
         PFN_vkDeviceWaitIdle vkDeviceWaitIdle = nullptr;
         PFN_vkDestroyDevice vkDestroyDevice = nullptr;
         PFN_vkDestroyInstance vkDestroyInstance = nullptr;
@@ -96,6 +103,7 @@ private:
     // Note: keep all field defaults in sync with teardown()
     bool mInitialized = false;
     bool mIsOwned = false;
+    bool mSemaphoresEmulated = false;
     VkInstance mInstance = VK_NULL_HANDLE;
     VkPhysicalDevice mPhysicalDevice = VK_NULL_HANDLE;
     VkDevice mDevice = VK_NULL_HANDLE;

@@ -21,6 +21,9 @@
 #include "VulkanInterface.h"
 #include "compat/SkiaGpuContext.h"
 
+#include <android-base/unique_fd.h>
+#include <vulkan/vulkan_core.h>
+
 namespace android {
 namespace renderengine {
 namespace skia {
@@ -101,6 +104,14 @@ protected:
 
     // TODO: b/300533018 - refactor this to be non-static
     static VulkanInterface& getVulkanInterface(bool protectedContext);
+    static VulkanInterface& getVulkanInterface(const SkiaGpuContext* context) {
+        return getVulkanInterface(context->supportsProtectedContent());
+    }
+
+    // Attempts to to import a fence fd into a VkSemaphore. Synchronously waits if semaphores are
+    // emulated. Returns VK_NULL_HANDLE on failure or if fell back to sync wait.
+    static VkSemaphore importSemaphoreOrSyncWait(VulkanInterface& interface,
+                                                 base::borrowed_fd fenceFd);
 };
 
 } // namespace skia

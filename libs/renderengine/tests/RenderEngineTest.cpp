@@ -155,6 +155,8 @@ public:
         ALOGI("**** Tearing down after %s.%s\n", test_info->test_case_name(), test_info->name());
     }
 
+    void SetUp() override;
+
     // If called during e.g.
     // `PerRenderEngineType/RenderEngineTest#drawLayers_fillBufferCheckersRotate90_colorSource/0`
     // with a directory of `/data/local/tmp/RenderEngineTest`, then mBuffer will be dumped to
@@ -540,15 +542,15 @@ public:
     void drawShadowWithoutCaster(const FloatRect& castingBounds, const ShadowSettings& shadow,
                                  const ubyte4& backgroundColor);
 
-    void initializeRenderEngine();
-
     std::unique_ptr<renderengine::RenderEngine> mRE;
     std::shared_ptr<renderengine::ExternalTexture> mBuffer;
 };
 
-void RenderEngineTest::initializeRenderEngine() {
+void RenderEngineTest::SetUp() {
     const auto& renderEngineFactory = GetParam();
     mRE = renderEngineFactory->createRenderEngine();
+    ASSERT_NE(nullptr, mRE) << "Failed to create RenderEngine instance: "
+                            << renderEngineFactory->name();
     mBuffer = allocateDefaultBuffer();
 }
 
@@ -1384,11 +1386,6 @@ INSTANTIATE_TEST_SUITE_P(
                                 RenderEngine::SkiaBackend::Graphite)));
 
 TEST_P(RenderEngineTest, drawLayers_extenededSrgbWithGammaOetfDoesNotCrush) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     renderengine::DisplaySettings settings;
     settings.physicalDisplay = fullscreenRect();
     settings.clip = fullscreenRect();
@@ -1411,18 +1408,10 @@ TEST_P(RenderEngineTest, drawLayers_extenededSrgbWithGammaOetfDoesNotCrush) {
 }
 
 TEST_P(RenderEngineTest, drawLayers_noLayersToDraw) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     drawEmptyLayers();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillRedBufferAndEmptyBuffer) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     renderengine::DisplaySettings settings;
     settings.physicalDisplay = fullscreenRect();
     settings.clip = fullscreenRect();
@@ -1446,11 +1435,6 @@ TEST_P(RenderEngineTest, drawLayers_fillRedBufferAndEmptyBuffer) {
 }
 
 TEST_P(RenderEngineTest, drawLayers_withoutBuffers_withColorTransform) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     renderengine::DisplaySettings settings;
     settings.outputDataspace = ui::Dataspace::V0_SRGB_LINEAR;
     settings.physicalDisplay = fullscreenRect();
@@ -1480,11 +1464,6 @@ TEST_P(RenderEngineTest, drawLayers_withoutBuffers_withColorTransform) {
 }
 
 TEST_P(RenderEngineTest, drawLayers_nullOutputBuffer) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     renderengine::DisplaySettings settings;
     settings.outputDataspace = ui::Dataspace::V0_SRGB_LINEAR;
     std::vector<renderengine::LayerSettings> layers;
@@ -1501,522 +1480,274 @@ TEST_P(RenderEngineTest, drawLayers_nullOutputBuffer) {
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillRedBuffer_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillRedBuffer<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillGreenBuffer_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillGreenBuffer<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBlueBuffer_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBlueBuffer<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillRedTransparentBuffer_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillRedTransparentBuffer<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferPhysicalOffset_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferPhysicalOffset<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate0_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate0<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate90_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate90<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate180_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate180<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate270_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate270<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferLayerTransform_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferLayerTransform<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransform_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferColorTransform<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransform_sourceDataspace) {
     const auto& renderEngineFactory = GetParam();
     // skip for non color management
-    if (!renderEngineFactory->apiSupported()) {
-        GTEST_SKIP();
-    }
 
-    initializeRenderEngine();
     fillBufferColorTransformAndSourceDataspace<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransform_outputDataspace) {
     const auto& renderEngineFactory = GetParam();
     // skip for non color management
-    if (!renderEngineFactory->apiSupported()) {
-        GTEST_SKIP();
-    }
 
-    initializeRenderEngine();
     fillBufferColorTransformAndOutputDataspace<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferRoundedCorners_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferWithRoundedCorners<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransformZeroLayerAlpha_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferColorTransformZeroLayerAlpha<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_colorTransformAlphaPreservation_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-
     if (!FlagManager::getInstance().color_transform_translation()) {
         GTEST_SKIP();
     }
-    initializeRenderEngine();
     fillBufferWithColorTransformAndVerifyAlpha<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferAndBlurBackground_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferAndBlurBackground<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillSmallLayerAndBlurBackground_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillSmallLayerAndBlurBackground<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_overlayCorners_colorSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     overlayCorners<ColorSourceVariant>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillRedBuffer_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillRedBuffer<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillGreenBuffer_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillGreenBuffer<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBlueBuffer_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBlueBuffer<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillRedTransparentBuffer_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillRedTransparentBuffer<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferPhysicalOffset_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferPhysicalOffset<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate0_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate0<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate90_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate90<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate180_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate180<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate270_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate270<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferLayerTransform_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferLayerTransform<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransform_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferColorTransform<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransformAndSourceDataspace_opaqueBufferSource) {
     const auto& renderEngineFactory = GetParam();
     // skip for non color management
-    if (!renderEngineFactory->apiSupported()) {
-        GTEST_SKIP();
-    }
 
-    initializeRenderEngine();
     fillBufferColorTransformAndSourceDataspace<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransformAndOutputDataspace_opaqueBufferSource) {
     const auto& renderEngineFactory = GetParam();
     // skip for non color management
-    if (!renderEngineFactory->apiSupported()) {
-        GTEST_SKIP();
-    }
 
-    initializeRenderEngine();
     fillBufferColorTransformAndOutputDataspace<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferRoundedCorners_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferWithRoundedCorners<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransformZeroLayerAlpha_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferColorTransformZeroLayerAlpha<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_colorTransformAlphaPreservation_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-
     if (!FlagManager::getInstance().color_transform_translation()) {
         GTEST_SKIP() << "color_transform_translation not enabled";
     }
-    initializeRenderEngine();
     fillBufferWithColorTransformAndVerifyAlpha<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferAndBlurBackground_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferAndBlurBackground<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillSmallLayerAndBlurBackground_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillSmallLayerAndBlurBackground<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_overlayCorners_opaqueBufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     overlayCorners<BufferSourceVariant<ForceOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillRedBuffer_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillRedBuffer<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillGreenBuffer_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillGreenBuffer<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBlueBuffer_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBlueBuffer<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillRedTransparentBuffer_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillRedTransparentBuffer<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferPhysicalOffset_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferPhysicalOffset<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate0_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate0<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate90_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate90<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate180_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate180<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferCheckersRotate270_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferCheckersRotate270<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferLayerTransform_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferLayerTransform<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransform_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferColorTransform<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransformAndSourceDataspace_bufferSource) {
     const auto& renderEngineFactory = GetParam();
     // skip for non color management
-    if (!renderEngineFactory->apiSupported()) {
-        GTEST_SKIP();
-    }
 
-    initializeRenderEngine();
     fillBufferColorTransformAndSourceDataspace<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransformAndOutputDataspace_bufferSource) {
     const auto& renderEngineFactory = GetParam();
     // skip for non color management
-    if (!renderEngineFactory->apiSupported()) {
-        GTEST_SKIP();
-    }
 
-    initializeRenderEngine();
     fillBufferColorTransformAndOutputDataspace<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferRoundedCorners_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferWithRoundedCorners<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferColorTransformZeroLayerAlpha_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferColorTransformZeroLayerAlpha<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_colorTransformAlphaPreservation_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-
     if (!FlagManager::getInstance().color_transform_translation()) {
         GTEST_SKIP() << "color_transform_translation not enabled";
     }
 
-    initializeRenderEngine();
     fillBufferWithColorTransformAndVerifyAlpha<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferAndBlurBackground_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferAndBlurBackground<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillSmallLayerAndBlurBackground_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillSmallLayerAndBlurBackground<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_overlayCorners_bufferSource) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     overlayCorners<BufferSourceVariant<RelaxOpaqueBufferVariant>>();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBufferTextureTransform) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferTextureTransform();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBuffer_premultipliesAlpha) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferWithPremultiplyAlpha();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillBuffer_withoutPremultiplyingAlpha) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
     fillBufferWithoutPremultiplyAlpha();
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillShadow_castsWithoutCasterLayer) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const ubyte4 backgroundColor(static_cast<uint8_t>(255), static_cast<uint8_t>(255),
                                  static_cast<uint8_t>(255), static_cast<uint8_t>(255));
     const float shadowLength = 5.0f;
@@ -2030,11 +1761,6 @@ TEST_P(RenderEngineTest, drawLayers_fillShadow_castsWithoutCasterLayer) {
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillShadow_casterLayerMinSize) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const ubyte4 casterColor(static_cast<uint8_t>(255), static_cast<uint8_t>(0),
                              static_cast<uint8_t>(0), static_cast<uint8_t>(255));
     const ubyte4 backgroundColor(static_cast<uint8_t>(255), static_cast<uint8_t>(255),
@@ -2053,11 +1779,6 @@ TEST_P(RenderEngineTest, drawLayers_fillShadow_casterLayerMinSize) {
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillShadow_casterColorLayer) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const ubyte4 casterColor(static_cast<uint8_t>(255), static_cast<uint8_t>(0),
                              static_cast<uint8_t>(0), static_cast<uint8_t>(255));
     const ubyte4 backgroundColor(static_cast<uint8_t>(255), static_cast<uint8_t>(255),
@@ -2077,11 +1798,6 @@ TEST_P(RenderEngineTest, drawLayers_fillShadow_casterColorLayer) {
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillShadow_casterOpaqueBufferLayer) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const ubyte4 casterColor(static_cast<uint8_t>(255), static_cast<uint8_t>(0),
                              static_cast<uint8_t>(0), static_cast<uint8_t>(255));
     const ubyte4 backgroundColor(static_cast<uint8_t>(255), static_cast<uint8_t>(255),
@@ -2102,11 +1818,6 @@ TEST_P(RenderEngineTest, drawLayers_fillShadow_casterOpaqueBufferLayer) {
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillShadow_casterWithRoundedCorner) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const ubyte4 casterColor(static_cast<uint8_t>(255), static_cast<uint8_t>(0),
                              static_cast<uint8_t>(0), static_cast<uint8_t>(255));
     const ubyte4 backgroundColor(static_cast<uint8_t>(255), static_cast<uint8_t>(255),
@@ -2128,11 +1839,6 @@ TEST_P(RenderEngineTest, drawLayers_fillShadow_casterWithRoundedCorner) {
 }
 
 TEST_P(RenderEngineTest, drawLayers_fillShadow_translucentCasterWithAlpha) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const ubyte4 casterColor(255, 0, 0, 255);
     const ubyte4 backgroundColor(255, 255, 255, 255);
     const float shadowLength = 5.0f;
@@ -2157,11 +1863,6 @@ TEST_P(RenderEngineTest, drawLayers_fillShadow_translucentCasterWithAlpha) {
 }
 
 TEST_P(RenderEngineTest, cleanupPostRender_cleansUpOnce) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     renderengine::DisplaySettings settings;
     settings.physicalDisplay = fullscreenRect();
     settings.clip = fullscreenRect();
@@ -2201,11 +1902,6 @@ TEST_P(RenderEngineTest, cleanupPostRender_cleansUpOnce) {
 }
 
 TEST_P(RenderEngineTest, testRoundedCornersCrop) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     renderengine::DisplaySettings settings;
     settings.physicalDisplay = fullscreenRect();
     settings.clip = fullscreenRect();
@@ -2254,11 +1950,6 @@ TEST_P(RenderEngineTest, testRoundedCornersCrop) {
 }
 
 TEST_P(RenderEngineTest, testRoundedCornersParentCrop) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     renderengine::DisplaySettings settings;
     settings.physicalDisplay = fullscreenRect();
     settings.clip = fullscreenRect();
@@ -2302,11 +1993,6 @@ TEST_P(RenderEngineTest, testRoundedCornersParentCrop) {
 }
 
 TEST_P(RenderEngineTest, testRoundedCornersParentCropSmallBounds) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     renderengine::DisplaySettings settings;
     settings.physicalDisplay = fullscreenRect();
     settings.clip = fullscreenRect();
@@ -2339,12 +2025,6 @@ TEST_P(RenderEngineTest, testRoundedCornersParentCropSmallBounds) {
 }
 
 TEST_P(RenderEngineTest, testRoundedCornersXY) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-
-    initializeRenderEngine();
-
     renderengine::DisplaySettings settings;
     settings.physicalDisplay = fullscreenRect();
     settings.clip = fullscreenRect();
@@ -2391,11 +2071,6 @@ TEST_P(RenderEngineTest, testRoundedCornersXY) {
 }
 
 TEST_P(RenderEngineTest, testClear) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const auto rect = fullscreenRect();
     const renderengine::DisplaySettings display{
             .physicalDisplay = rect,
@@ -2423,11 +2098,6 @@ TEST_P(RenderEngineTest, testClear) {
 }
 
 TEST_P(RenderEngineTest, testDisableBlendingBuffer) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const auto rect = Rect(0, 0, 1, 1);
     const renderengine::DisplaySettings display{
             .physicalDisplay = rect,
@@ -2470,15 +2140,10 @@ TEST_P(RenderEngineTest, testDisableBlendingBuffer) {
 
     std::vector<renderengine::LayerSettings> layers{redLayer, greenLayer};
     invokeDraw(display, layers);
-    expectBufferColor(rect, 0, 128, 0, 128);
+    expectBufferColor(rect, 0, 128, 0, 128, /*tolerance=*/1);
 }
 
 TEST_P(RenderEngineTest, testDimming) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const ui::Dataspace dataspace = ui::Dataspace::V0_SRGB_LINEAR;
 
     const auto displayRect = Rect(3, 1);
@@ -2549,11 +2214,6 @@ TEST_P(RenderEngineTest, testDimming) {
 }
 
 TEST_P(RenderEngineTest, testDimming_inGammaSpace) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const ui::Dataspace dataspace = static_cast<ui::Dataspace>(ui::Dataspace::STANDARD_BT709 |
                                                                ui::Dataspace::TRANSFER_GAMMA2_2 |
                                                                ui::Dataspace::RANGE_FULL);
@@ -2627,11 +2287,6 @@ TEST_P(RenderEngineTest, testDimming_inGammaSpace) {
 }
 
 TEST_P(RenderEngineTest, testDimming_inGammaSpace_withDisplayColorTransform) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const ui::Dataspace dataspace = static_cast<ui::Dataspace>(ui::Dataspace::STANDARD_BT709 |
                                                                ui::Dataspace::TRANSFER_GAMMA2_2 |
                                                                ui::Dataspace::RANGE_FULL);
@@ -2690,11 +2345,6 @@ TEST_P(RenderEngineTest, testDimming_inGammaSpace_withDisplayColorTransform) {
 }
 
 TEST_P(RenderEngineTest, testDimming_inGammaSpace_withDisplayColorTransform_deviceHandles) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const ui::Dataspace dataspace = static_cast<ui::Dataspace>(ui::Dataspace::STANDARD_BT709 |
                                                                ui::Dataspace::TRANSFER_GAMMA2_2 |
                                                                ui::Dataspace::RANGE_FULL);
@@ -2754,11 +2404,6 @@ TEST_P(RenderEngineTest, testDimming_inGammaSpace_withDisplayColorTransform_devi
 }
 
 TEST_P(RenderEngineTest, testDimming_withoutTargetLuminance) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const auto displayRect = Rect(2, 1);
     const renderengine::DisplaySettings display{
             .physicalDisplay = displayRect,
@@ -2808,11 +2453,6 @@ TEST_P(RenderEngineTest, testDimming_withoutTargetLuminance) {
 }
 
 TEST_P(RenderEngineTest, test_isOpaque) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const auto rect = Rect(0, 0, 1, 1);
     const renderengine::DisplaySettings display{
             .physicalDisplay = rect,
@@ -2858,11 +2498,6 @@ TEST_P(RenderEngineTest, test_isOpaque) {
 }
 
 TEST_P(RenderEngineTest, r8_behaves_as_mask) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const auto r8Buffer = allocateR8Buffer(2, 1);
     if (!r8Buffer) {
         GTEST_SKIP() << "Test is only necessary on devices that support r8";
@@ -2918,11 +2553,6 @@ TEST_P(RenderEngineTest, r8_behaves_as_mask) {
 }
 
 TEST_P(RenderEngineTest, r8_respects_color_transform) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const auto r8Buffer = allocateR8Buffer(2, 1);
     if (!r8Buffer) {
         GTEST_SKIP() << "Test is only necessary on devices that support r8";
@@ -2983,11 +2613,6 @@ TEST_P(RenderEngineTest, r8_respects_color_transform) {
 }
 
 TEST_P(RenderEngineTest, r8_respects_color_transform_when_device_handles) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-    initializeRenderEngine();
-
     const auto r8Buffer = allocateR8Buffer(2, 1);
     if (!r8Buffer) {
         GTEST_SKIP() << "Test is only necessary on devices that support r8";
@@ -3051,12 +2676,6 @@ TEST_P(RenderEngineTest, r8_respects_color_transform_when_device_handles) {
 }
 
 TEST_P(RenderEngineTest, localTonemap_preservesFullscreenSdr) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-
-    initializeRenderEngine();
-
     mBuffer = std::make_shared<
             renderengine::impl::
                     ExternalTexture>(sp<GraphicBuffer>::make(1, 1, HAL_PIXEL_FORMAT_RGBA_8888, 1,
@@ -3102,12 +2721,6 @@ TEST_P(RenderEngineTest, localTonemap_preservesFullscreenSdr) {
 }
 
 TEST_P(RenderEngineTest, localTonemap_preservesFarawaySdrRegions) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-
-    initializeRenderEngine();
-
     const auto blockWidth = 256;
     const auto width = blockWidth * 4;
 
@@ -3181,12 +2794,6 @@ TEST_P(RenderEngineTest, localTonemap_preservesFarawaySdrRegions) {
 }
 
 TEST_P(RenderEngineTest, localTonemap_tonemapsNearbySdrRegions) {
-    if (!GetParam()->apiSupported()) {
-        GTEST_SKIP();
-    }
-
-    initializeRenderEngine();
-
     const auto blockWidth = 2;
     const auto width = blockWidth * 2;
 

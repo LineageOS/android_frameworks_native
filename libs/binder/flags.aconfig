@@ -15,9 +15,12 @@ flag {
 }
 
 flag {
-    name: "invalidate_permission_cache"
+    name: "invalidate_permission_cache_fix"
     namespace: "private_compute"
     description: "Guard the PermissionCache system property invalidation logic"
     is_fixed_read_only: true
     bug: "537888584"
+    metadata {
+        purpose: PURPOSE_BUGFIX
+    }
 }

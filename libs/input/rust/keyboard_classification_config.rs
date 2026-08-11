@@ -35,6 +35,8 @@ pub static CLASSIFIED_DEVICES: &[(
     KeyboardType,
     /* is_finalized */ bool,
 )] = &[
+    // Fintie Keyboard
+    (0x0172, 0x0449, KeyboardType::Alphabetic, true),
     // HP X4000 Wireless Mouse
     (0x03f0, 0xa407, KeyboardType::NonAlphabetic, true),
     // Microsoft Wireless Mobile Mouse 6000

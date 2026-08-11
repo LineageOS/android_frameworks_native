@@ -24,12 +24,11 @@ class OoprClient : public OoprClientCache {
 public:
     static OoprClient* getInstance();
     bool isEnabled();
-    sp<BBinder> getDefaultRenderResourceToken();
+    sp<IBinder> getDefaultRenderResourceToken();
     void enableOutOfProcessRendering();
 
 private:
     bool mEnableOOPR = false;
-    sp<BBinder> mToken;
     OoprClient();
     virtual ~OoprClient();
 };

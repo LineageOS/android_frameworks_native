@@ -26,13 +26,9 @@
 #include <gui/TraceUtils.h>
 #include <include/core/SkPath.h>
 #include <include/core/SkPathBuilder.h>
-#include <include/gpu/ganesh/SkImageGanesh.h>
-#include <include/pathops/SkPathOps.h>
-#include <optional>
-#if defined(SK_GRAPHITE)
 #include <include/gpu/graphite/Image.h>
 #include <include/gpu/graphite/Recorder.h>
-#endif
+#include <include/pathops/SkPathOps.h>
 #include <src/image/SkSurface_Raster.h>
 
 #include "SkFontScanner_FreeType.h"
@@ -157,7 +153,12 @@ void OoprClientCache::destroyBitmap(OoprBitmapHandle bitmap) {
 void OoprClientCache::setBitmapHeapBitmap(OoprBitmapHandle bitmap, const SkBitmap& skBitmap) {
     std::lock_guard<std::mutex> lg(mLock);
     OoprBitmapProxy& bmpProxy = bitmaps[bitmap];
+    uint32_t genId = skBitmap.getGenerationID();
+    if (bmpProxy.mLastBitmapGenId == genId) {
+        return;
+    }
     bmpProxy.mHeapBitmap = skBitmap;
+    bmpProxy.mLastBitmapGenId = genId;
     bmpProxy.flags |= OoprBitmapProxy::eHeapBitmapDirty;
 }
 
@@ -308,24 +309,29 @@ static NodeImageResolveResult resolveImageRef(OoprImageRef ref, OoprServerCache*
     if (ref.kind == OoprImageRefKind::Bitmap) {
         auto it = cache->bitmaps.find(ref.bitmap);
         if (it != cache->bitmaps.end()) {
-            if (it->second.graphicBuffer) {
-                result.image = cache->funcs.getOrCreateBackendTexture(it->second.graphicBuffer);
-                if (!result.image) {
-                    ALOGE("resolveImageRef failed: getOrCreateBackendTexture returned null for "
-                          "graphicBuffer of %s",
+            if (!it->second.image) {
+                if (it->second.graphicBuffer) {
+                    it->second.image =
+                            cache->funcs.getOrCreateBackendTexture(it->second.graphicBuffer);
+                    if (!it->second.image) {
+                        ALOGE("resolveImageRef failed: getOrCreateBackendTexture returned null for "
+                              "graphicBuffer of %s",
+                              to_string(ref.bitmap).c_str());
+                    }
+                } else if (!it->second.heapBitmap.drawsNothing()) {
+                    it->second.image = SkImages::RasterFromBitmap(it->second.heapBitmap);
+                    if (!it->second.image) {
+                        ALOGE("resolveImageRef failed: RasterFromBitmap returned null for "
+                              "heapBitmap of %s",
+                              to_string(ref.bitmap).c_str());
+                    }
+                } else {
+                    ALOGE("resolveImageRef failed: %s has neither graphicBuffer nor valid "
+                          "heapBitmap",
                           to_string(ref.bitmap).c_str());
                 }
-            } else if (!it->second.heapBitmap.drawsNothing()) {
-                result.image = SkImages::PinnableRasterFromBitmap(it->second.heapBitmap);
-                if (!result.image) {
-                    ALOGE("resolveImageRef failed: PinnableRasterFromBitmap returned null for "
-                          "heapBitmap of %s",
-                          to_string(ref.bitmap).c_str());
-                }
-            } else {
-                ALOGE("resolveImageRef failed: %s has neither graphicBuffer nor valid heapBitmap",
-                      to_string(ref.bitmap).c_str());
             }
+            result.image = it->second.image;
         } else {
             ALOGE("resolveImageRef failed: %s not found in server cache",
                   to_string(ref.bitmap).c_str());
@@ -442,7 +448,7 @@ T* allocOp(RenderCommandBuffer& region) {
     })
 
 struct SaveOp : IPCRenderBufferOp {
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) { c->save(); }
+    void execute(const OoprExecuteContext& ctx) { ctx.canvas->save(); }
 
     std::string toString() const { return std::string("SaveOp"); }
 };
@@ -453,9 +459,7 @@ SaveOp* createSaveOp(RenderCommandBuffer& region) {
 }
 
 struct RestoreOp : IPCRenderBufferOp {
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->restore();
-    }
+    void execute(const OoprExecuteContext& ctx) { ctx.canvas->restore(); }
 
     std::string toString() const { return std::string("RestoreOp"); }
 };
@@ -471,11 +475,11 @@ struct SaveLayerOp : IPCRenderBufferOp {
     bool hasBounds;
     bool hasPaint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext& ctx) {
         const SkRect* boundsPtr = hasBounds ? &bounds : nullptr;
         SkPaint p;
-        const SkPaint* paintPtr = hasPaint ? &(p = fromShmemPaint(paint, cache)) : nullptr;
-        c->saveLayer(boundsPtr, paintPtr);
+        const SkPaint* paintPtr = hasPaint ? &(p = fromShmemPaint(paint, ctx.cache)) : nullptr;
+        ctx.canvas->saveLayer(boundsPtr, paintPtr);
     }
 
     std::string toString() const { return std::string("SaveLayerOp"); }
@@ -502,8 +506,8 @@ SaveLayerOp* createSaveLayerOp(RenderCommandBuffer& region, const SkRect* bounds
 struct SaveBehindOp : IPCRenderBufferOp {
     SkRect subset;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        SkAndroidFrameworkUtils::SaveBehind(c, subset.isEmpty() ? nullptr : &subset);
+    void execute(const OoprExecuteContext& ctx) {
+        SkAndroidFrameworkUtils::SaveBehind(ctx.canvas, subset.isEmpty() ? nullptr : &subset);
     }
 
     std::string toString() const {
@@ -524,9 +528,7 @@ SaveBehindOp* createSaveBehindOp(RenderCommandBuffer& region, const SkRect& subs
 struct ConcatOp : IPCRenderBufferOp {
     SkM44 matrix;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->concat(matrix);
-    }
+    void execute(const OoprExecuteContext& ctx) { ctx.canvas->concat(matrix); }
 
     std::string toString() const {
         return std::string("ConcatOp matrix: ") + skmatrixToString(matrix);
@@ -542,8 +544,8 @@ ConcatOp* createConcatOp(RenderCommandBuffer& region, const SkM44& matrix) {
 struct SetMatrixOp : IPCRenderBufferOp {
     SkM44 matrix;
 
-    void execute(SkCanvas* c, const SkMatrix& original, const SkRect&, OoprServerCache* cache) {
-        c->setMatrix(SkM44(original) * matrix);
+    void execute(const OoprExecuteContext& ctx) {
+        ctx.canvas->setMatrix(SkM44(ctx.rootMatrix) * matrix);
     }
 
     std::string toString() const {
@@ -560,9 +562,7 @@ SetMatrixOp* createSetMatrixOp(RenderCommandBuffer& region, const SkM44& matrix)
 struct ScaleOp : IPCRenderBufferOp {
     SkScalar sx, sy;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->scale(sx, sy);
-    }
+    void execute(const OoprExecuteContext& ctx) { ctx.canvas->scale(sx, sy); }
 
     std::string toString() const {
         return std::string("ScaleOp sx: ") + std::to_string(sx) + std::string(" sy: ") +
@@ -580,9 +580,7 @@ ScaleOp* createScaleOp(RenderCommandBuffer& region, SkScalar sx, SkScalar sy) {
 struct TranslateOp : IPCRenderBufferOp {
     SkScalar dx, dy;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->translate(dx, dy);
-    }
+    void execute(const OoprExecuteContext& ctx) { ctx.canvas->translate(dx, dy); }
 
     std::string toString() const {
         return std::string("TranslateOp dx: ") + std::to_string(dx) + std::string(" dy: ") +
@@ -602,10 +600,10 @@ struct ClipPathOp : IPCRenderBufferOp {
     bool aa;
     RSpan<uint8_t> pathData;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext& ctx) {
         const SkPath path =
                 SkPath::ReadFromMemory(pathData.data.get(), pathData.size).value_or(SkPath());
-        c->clipPath(path, op, aa);
+        ctx.canvas->clipPath(path, op, aa);
     }
 
     std::string toString() const { return "ClipPathOp"; }
@@ -627,9 +625,7 @@ struct ClipRectOp : IPCRenderBufferOp {
     SkClipOp op;
     bool aa;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->clipRect(rect, op, aa);
-    }
+    void execute(const OoprExecuteContext& ctx) { ctx.canvas->clipRect(rect, op, aa); }
 
     std::string toString() const {
         return std::string("ClipRectOp: rect: ") + rectToString(rect) + std::string(" op: ") +
@@ -651,9 +647,7 @@ struct ClipRRectOp : IPCRenderBufferOp {
     SkClipOp op;
     bool aa;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->clipRRect(rrect, op, aa);
-    }
+    void execute(const OoprExecuteContext& ctx) { ctx.canvas->clipRRect(rrect, op, aa); }
 
     std::string toString() const {
         std::string rectAsString = std::string(rrect.dumpToString(false).c_str());
@@ -675,10 +669,10 @@ struct ClipRegionOp : IPCRenderBufferOp {
     SkClipOp op;
     RSpan<uint8_t> regionData;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext& ctx) {
         SkRegion region;
         region.readFromMemory(regionData.data.get(), regionData.size);
-        c->clipRegion(region, op);
+        ctx.canvas->clipRegion(region, op);
     }
 
     std::string toString() const { return "ClipRegionOp"; }
@@ -691,9 +685,7 @@ ClipRegionOp* createClipRegionOp(RenderCommandBuffer& region, const SkRegion& r,
 struct ClipShaderOp : IPCRenderBufferOp {
     SkClipOp op;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        IPCRENDERBUFFER_UNIMPLEMENTED;
-    }
+    void execute(const OoprExecuteContext&) { IPCRENDERBUFFER_UNIMPLEMENTED; }
 
     std::string toString() const { return "ClipShaderOp"; }
 };
@@ -704,13 +696,13 @@ ClipShaderOp* createClipShaderOp(RenderCommandBuffer& region, const sk_sp<SkShad
 }
 
 struct ResetClipOp : IPCRenderBufferOp {
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect& initialClip, OoprServerCache* cache) {
-        SkAndroidFrameworkUtils::ResetClip(c);
-        if (!initialClip.isEmpty()) {
-            SkMatrix ctm = c->getTotalMatrix();
-            c->setMatrix(SkMatrix::I());
-            c->clipRect(initialClip, SkClipOp::kIntersect, false);
-            c->setMatrix(ctm);
+    void execute(const OoprExecuteContext& ctx) {
+        SkAndroidFrameworkUtils::ResetClip(ctx.canvas);
+        if (!ctx.rootClip.isEmpty()) {
+            SkMatrix ctm = ctx.canvas->getTotalMatrix();
+            ctx.canvas->setMatrix(SkMatrix::I());
+            ctx.canvas->clipRect(ctx.rootClip, SkClipOp::kIntersect, false);
+            ctx.canvas->setMatrix(ctm);
         }
     }
 
@@ -725,8 +717,8 @@ ResetClipOp* createResetClipOp(RenderCommandBuffer& region) {
 struct DrawPaintOp : IPCRenderBufferOp {
     ShmemPaint paint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->drawPaint(fromShmemPaint(paint, cache));
+    void execute(const OoprExecuteContext& ctx) {
+        ctx.canvas->drawPaint(fromShmemPaint(paint, ctx.cache));
     }
 
     std::string toString() const { return "DrawPaintOp" + shmemPaintToString(paint); }
@@ -742,8 +734,8 @@ DrawPaintOp* createDrawPaintOp(RenderCommandBuffer& region, const SkPaint& p,
 struct DrawBehindOp : IPCRenderBufferOp {
     ShmemPaint paint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        SkCanvasPriv::DrawBehind(c, fromShmemPaint(paint, cache));
+    void execute(const OoprExecuteContext& ctx) {
+        SkCanvasPriv::DrawBehind(ctx.canvas, fromShmemPaint(paint, ctx.cache));
     }
     std::string toString() const { return "DrawBehindOp"; }
 };
@@ -759,10 +751,10 @@ struct DrawShadowRecOp : IPCRenderBufferOp {
     RSpan<uint8_t> pathData;
     SkDrawShadowRec rec;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext& ctx) {
         const SkPath path =
                 SkPath::ReadFromMemory(pathData.data.get(), pathData.size).value_or(SkPath());
-        c->private_draw_shadow_rec(path, rec);
+        ctx.canvas->private_draw_shadow_rec(path, rec);
     }
 
     std::string toString() const { return "DrawShadowRecOp"; }
@@ -782,10 +774,10 @@ struct DrawPathOp : IPCRenderBufferOp {
     ShmemPaint paint;
     RSpan<uint8_t> pathData;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext& ctx) {
         const SkPath path =
                 SkPath::ReadFromMemory(pathData.data.get(), pathData.size).value_or(SkPath());
-        c->drawPath(path, fromShmemPaint(paint, cache));
+        ctx.canvas->drawPath(path, fromShmemPaint(paint, ctx.cache));
     }
     std::string toString() const { return "DrawPathOp"; }
 };
@@ -804,9 +796,8 @@ struct DrawRectOp : IPCRenderBufferOp {
     SkRect rect;
     ShmemPaint paint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        SkPaint deserializedPaint = fromShmemPaint(paint, cache);
-        c->drawRect(rect, deserializedPaint);
+    void execute(const OoprExecuteContext& ctx) {
+        ctx.canvas->drawRect(rect, fromShmemPaint(paint, ctx.cache));
     }
 
     std::string toString() const {
@@ -827,10 +818,10 @@ struct DrawRegionOp : IPCRenderBufferOp {
     RSpan<uint8_t> regionData;
     ShmemPaint paint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext& ctx) {
         SkRegion region;
         region.readFromMemory(regionData.data.get(), regionData.size);
-        c->drawRegion(region, fromShmemPaint(paint, cache));
+        ctx.canvas->drawRegion(region, fromShmemPaint(paint, ctx.cache));
     }
 
     std::string toString() const { return "DrawRegionOp"; }
@@ -850,8 +841,8 @@ struct DrawOvalOp : IPCRenderBufferOp {
     SkRect oval;
     ShmemPaint paint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->drawOval(oval, fromShmemPaint(paint, cache));
+    void execute(const OoprExecuteContext& ctx) {
+        ctx.canvas->drawOval(oval, fromShmemPaint(paint, ctx.cache));
     }
     std::string toString() const { return std::string("DrawOvalOp") + rectToString(oval); }
 };
@@ -871,8 +862,9 @@ struct DrawArcOp : IPCRenderBufferOp {
     bool useCenter;
     ShmemPaint paint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->drawArc(oval, startAngle, sweepAngle, useCenter, fromShmemPaint(paint, cache));
+    void execute(const OoprExecuteContext& ctx) {
+        ctx.canvas->drawArc(oval, startAngle, sweepAngle, useCenter,
+                            fromShmemPaint(paint, ctx.cache));
     }
     std::string toString() const {
         return std::string("DrawArcOp") + rectToString(oval) + std::string(" startAngle: ") +
@@ -898,8 +890,8 @@ struct DrawRRectOp : IPCRenderBufferOp {
     SkRRect rrect;
     ShmemPaint paint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->drawRRect(rrect, fromShmemPaint(paint, cache));
+    void execute(const OoprExecuteContext& ctx) {
+        ctx.canvas->drawRRect(rrect, fromShmemPaint(paint, ctx.cache));
     }
     std::string toString() const {
         return std::string("DrawRRectOp") + std::string(rrect.dumpToString(false).c_str());
@@ -919,12 +911,12 @@ struct DrawAnnotationOp : IPCRenderBufferOp {
     RSpan<char> key;
     RSpan<uint8_t> value;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext& ctx) {
         sk_sp<SkData> data;
         if (value.size > 0) {
             data = SkData::MakeWithCopy(value.data.get(), value.size);
         }
-        c->drawAnnotation(rect, key.data.get(), data.get());
+        ctx.canvas->drawAnnotation(rect, key.data.get(), data.get());
     }
     std::string toString() const { return "DrawAnnotationOp"; }
 };
@@ -947,9 +939,7 @@ DrawAnnotationOp* createDrawAnnotationOp(RenderCommandBuffer& region, const SkRe
 }
 
 struct DrawDrawableOp : IPCRenderBufferOp {
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        IPCRENDERBUFFER_UNIMPLEMENTED;
-    }
+    void execute(const OoprExecuteContext&) { IPCRENDERBUFFER_UNIMPLEMENTED; }
     std::string toString() const { return "DrawDrawableOp"; }
 };
 DrawDrawableOp* createDrawDrawableOp(RenderCommandBuffer& region, SkDrawable* drawable,
@@ -961,9 +951,7 @@ DrawDrawableOp* createDrawDrawableOp(RenderCommandBuffer& region, SkDrawable* dr
 }
 
 struct DrawPictureOp : IPCRenderBufferOp {
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        IPCRENDERBUFFER_UNIMPLEMENTED;
-    }
+    void execute(const OoprExecuteContext&) { IPCRENDERBUFFER_UNIMPLEMENTED; }
     std::string toString() const { return "DrawPictureOp"; }
 };
 DrawPictureOp* createDrawPictureOp(RenderCommandBuffer& region, const SkPicture* picture,
@@ -976,29 +964,30 @@ DrawPictureOp* createDrawPictureOp(RenderCommandBuffer& region, const SkPicture*
 
 struct DrawImageOp : IPCRenderBufferOp {
     OoprImageRef nodeImage;
-    SkScalar x;
-    SkScalar y;
+    SkScalar left;
+    SkScalar top;
     SkSamplingOptions sampling;
     ShmemPaint paint;
     bool hasPaint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        NodeImageResolveResult result = resolveImageRef(nodeImage, cache);
+    void execute(const OoprExecuteContext& ctx) {
+        NodeImageResolveResult result = resolveImageRef(nodeImage, ctx.cache);
         if (!result.image) {
             return;
         }
 
-        SkScalar drawX = x;
-        SkScalar drawY = y;
+        SkScalar drawX = left;
+        SkScalar drawY = top;
 
-        if (nodeImage.nodeImage.index == kOoprNodeImageIndex_Filter) {
+        if (nodeImage.kind == OoprImageRefKind::NodeImage &&
+            nodeImage.nodeImage.index == kOoprNodeImageIndex_Filter) {
             drawX = result.filterOffset.x();
             drawY = result.filterOffset.y();
         }
 
         SkPaint p;
-        const SkPaint* paintPtr = hasPaint ? &(p = fromShmemPaint(paint, cache)) : nullptr;
-        c->drawImage(result.image, drawX, drawY, sampling, paintPtr);
+        const SkPaint* paintPtr = hasPaint ? &(p = fromShmemPaint(paint, ctx.cache)) : nullptr;
+        ctx.canvas->drawImage(result.image, drawX, drawY, sampling, paintPtr);
     }
     std::string toString() const { return "DrawImageOp"; }
 };
@@ -1012,17 +1001,19 @@ std::optional<OoprImageRef> findImageRef(const SkImage* image, OoprClientCache* 
     return it->second;
 }
 
-DrawImageOp* createDrawImageOp(RenderCommandBuffer& region, const SkImage* image, SkScalar x,
-                               SkScalar y, const SkSamplingOptions& sampling, const SkPaint* paint,
-                               OoprClientCache* clientCache) {
+DrawImageOp* createDrawImageOp(RenderCommandBuffer& region, const SkImage* image, SkScalar left,
+                               SkScalar top, const SkSamplingOptions& sampling,
+                               const SkPaint* paint, OoprClientCache* clientCache) {
     std::optional<OoprImageRef> optImageRef = findImageRef(image, clientCache);
-    if (!optImageRef) return nullptr;
+    if (!optImageRef) {
+        return nullptr;
+    }
 
     DrawImageOp* op = allocOp<DrawImageOp>(region);
     OP_REQUIRE(op);
     op->nodeImage = *optImageRef;
-    op->x = x;
-    op->y = y;
+    op->left = left;
+    op->top = top;
     op->sampling = sampling;
     if (paint) {
         OP_REQUIRE(toShmemPaint(region, *paint, op->paint, clientCache));
@@ -1043,8 +1034,8 @@ struct DrawImageRectOp : IPCRenderBufferOp {
     bool hasPaint;
     SkCanvas::SrcRectConstraint constraint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        NodeImageResolveResult result = resolveImageRef(nodeImage, cache);
+    void execute(const OoprExecuteContext& ctx) {
+        NodeImageResolveResult result = resolveImageRef(nodeImage, ctx.cache);
         if (!result.image) {
             return;
         }
@@ -1052,15 +1043,16 @@ struct DrawImageRectOp : IPCRenderBufferOp {
         SkRect drawSrc = src;
         SkRect drawDst = dst;
 
-        if (nodeImage.nodeImage.index == kOoprNodeImageIndex_Filter) {
+        if (nodeImage.kind == OoprImageRefKind::NodeImage &&
+            nodeImage.nodeImage.index == kOoprNodeImageIndex_Filter) {
             drawSrc = SkRect::Make(result.filterSubset);
             drawDst = SkRect::MakeXYWH(result.filterOffset.x(), result.filterOffset.y(),
                                        drawSrc.width(), drawSrc.height());
         }
 
         SkPaint p;
-        const SkPaint* paintPtr = hasPaint ? &(p = fromShmemPaint(paint, cache)) : nullptr;
-        c->drawImageRect(result.image, drawSrc, drawDst, sampling, paintPtr, constraint);
+        const SkPaint* paintPtr = hasPaint ? &(p = fromShmemPaint(paint, ctx.cache)) : nullptr;
+        ctx.canvas->drawImageRect(result.image, drawSrc, drawDst, sampling, paintPtr, constraint);
     }
     std::string toString() const { return "DrawImageRectOp"; }
 };
@@ -1092,12 +1084,12 @@ struct UploadTypefaceOp : IPCRenderBufferOp {
     uint32_t fontId;
     RSpan<uint8_t> data;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext& ctx) {
         if (data.data.get() && data.size > 0) {
             SkMemoryStream stream(data.data.get(), data.size);
             sk_sp<SkTypeface> tf = SkTypeface::MakeDeserialize(&stream, nullptr);
             if (tf) {
-                cache->typefaces[fontId] = tf;
+                ctx.cache->typefaces[fontId] = tf;
             } else {
                 ALOGE("Failed to deserialize Typeface for font id %u", fontId);
             }
@@ -1176,13 +1168,13 @@ struct DrawTextBlobOp : IPCRenderBufferOp {
     SkScalar y;
     RSpan<uint8_t> blobData;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext& ctx) {
         SkDeserialProcs procs;
-        procs.fTypefaceCtx = cache;
+        procs.fTypefaceCtx = ctx.cache;
         procs.fTypefaceStreamProc = deserializeTypeFace;
         sk_sp<SkTextBlob> blob = SkTextBlob::Deserialize(blobData.data.get(), blobData.size, procs);
         if (blob) {
-            c->drawTextBlob(blob, x, y, fromShmemPaint(paint, cache));
+            ctx.canvas->drawTextBlob(blob, x, y, fromShmemPaint(paint, ctx.cache));
         } else {
             ALOGE("Failed to deserialize text blob");
         }
@@ -1220,9 +1212,9 @@ struct DrawPatchOp : IPCRenderBufferOp {
     SkBlendMode mode;
     ShmemPaint paint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->drawPatch(points.data.get(), colors.data.get(), texCoords.data.get(), mode,
-                     fromShmemPaint(paint, cache));
+    void execute(const OoprExecuteContext& ctx) {
+        ctx.canvas->drawPatch(points.data.get(), colors.data.get(), texCoords.data.get(), mode,
+                              fromShmemPaint(paint, ctx.cache));
     }
     std::string toString() const { return "DrawPatchOp"; }
 };
@@ -1246,8 +1238,9 @@ struct DrawPointsOp : IPCRenderBufferOp {
     RSpan<SkPoint> points;
     ShmemPaint paint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        c->drawPoints(mode, {points.data.get(), points.size}, fromShmemPaint(paint, cache));
+    void execute(const OoprExecuteContext& ctx) {
+        ctx.canvas->drawPoints(mode, {points.data.get(), points.size},
+                               fromShmemPaint(paint, ctx.cache));
     }
     std::string toString() const { return "DrawPointsOp"; }
 };
@@ -1267,7 +1260,7 @@ struct DrawVerticesOp : IPCRenderBufferOp {
     ShmemPaint paint;
     RSpan<uint8_t> verticesData;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext&) {
         IPCRENDERBUFFER_UNIMPLEMENTED;
 #if 0
     SkReadBuffer readBuffer(verticesData.data.get(), verticesData.size);
@@ -1306,9 +1299,7 @@ DrawVerticesOp* createDrawVerticesOp(RenderCommandBuffer& region, const SkVertic
 };*/
 
 struct DrawSkMeshOp : IPCRenderBufferOp {
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        IPCRENDERBUFFER_UNIMPLEMENTED;
-    }
+    void execute(const OoprExecuteContext&) { IPCRENDERBUFFER_UNIMPLEMENTED; }
     std::string toString() const { return "DrawSkMeshOp"; }
 };
 DrawSkMeshOp* createDrawSkMeshOp(RenderCommandBuffer& region, const SkMesh& mesh,
@@ -1321,9 +1312,7 @@ DrawSkMeshOp* createDrawSkMeshOp(RenderCommandBuffer& region, const SkMesh& mesh
 }
 
 struct DrawAtlasOp : IPCRenderBufferOp {
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        IPCRENDERBUFFER_UNIMPLEMENTED;
-    }
+    void execute(const OoprExecuteContext&) { IPCRENDERBUFFER_UNIMPLEMENTED; }
     std::string toString() const { return "DrawAtlasOp"; }
 };
 DrawAtlasOp* createDrawAtlasOp(RenderCommandBuffer& region, const SkImage* atlas,
@@ -1339,9 +1328,7 @@ DrawAtlasOp* createDrawAtlasOp(RenderCommandBuffer& region, const SkImage* atlas
 struct DrawProxySurfaceControlOp : IPCRenderBufferOp {
     int proxyId;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        IPCRENDERBUFFER_UNIMPLEMENTED;
-    }
+    void execute(const OoprExecuteContext&) { IPCRENDERBUFFER_UNIMPLEMENTED; }
 
     std::string toString() const { return "DrawProxySurfaceControlOp"; }
 };
@@ -1355,7 +1342,7 @@ DrawProxySurfaceControlOp* createDrawProxySurfaceControlOp(RenderCommandBuffer& 
 struct BeginRenderTargetOp : IPCRenderBufferOp {
     OoprNodeHandle handle;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {}
+    void execute(const OoprExecuteContext&) {}
 
     std::string toString() const { return "BeginRenderTargetOp handle=" + to_string(handle); }
 };
@@ -1367,7 +1354,7 @@ BeginRenderTargetOp* createBeginRenderTargetOp(RenderCommandBuffer& region, Oopr
 }
 
 struct EndRenderTargetOp : IPCRenderBufferOp {
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {}
+    void execute(const OoprExecuteContext&) {}
 
     std::string toString() const { return "EndRenderTargetOp"; }
 };
@@ -1380,9 +1367,7 @@ EndRenderTargetOp* createEndRenderTargetOp(RenderCommandBuffer& region) {
 struct CreateNodeOp : IPCRenderBufferOp {
     OoprNodeHandle handle;
 
-    void execute(SkCanvas*, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        cache->nodes.try_emplace(handle);
-    }
+    void execute(const OoprExecuteContext& ctx) { ctx.cache->nodes.try_emplace(handle); }
 
     std::string toString() const { return std::string("CreateNodeOp handle=") + to_string(handle); }
 };
@@ -1400,13 +1385,8 @@ struct SetNodeSurfaceOp : IPCRenderBufferOp {
     int32_t width;
     int32_t height;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        sk_sp<SkSurface> surface = cache->funcs.createHardwareSurface(width, height);
-
-        if (!surface) {
-            SkImageInfo info = SkImageInfo::MakeN32Premul(width, height);
-            surface = SkSurfaces::Raster(info);
-        }
+    void execute(const OoprExecuteContext& ctx) {
+        sk_sp<SkSurface> surface = ctx.cache->funcs.createHardwareSurface(width, height);
 
         if (!surface) {
             ALOGE("Failed to create surface for SetNodeSurfaceOp handle=%s",
@@ -1414,7 +1394,7 @@ struct SetNodeSurfaceOp : IPCRenderBufferOp {
             return;
         }
 
-        OoprNode& node = cache->nodes[handle];
+        OoprNode& node = ctx.cache->nodes[handle];
         node.surface = surface;
     }
 
@@ -1441,9 +1421,9 @@ struct SetNodeSurfaceFilterOp : IPCRenderBufferOp {
     SkIRect clipBounds;
     ShmemPaint paint;
 
-    void execute(SkCanvas* c, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        auto it = cache->nodes.find(handle);
-        if (it == cache->nodes.end()) {
+    void execute(const OoprExecuteContext& ctx) {
+        auto it = ctx.cache->nodes.find(handle);
+        if (it == ctx.cache->nodes.end()) {
             ALOGE("Failed to find surface corresponding to handle=%s", to_string(handle).c_str());
             return;
         }
@@ -1455,33 +1435,26 @@ struct SetNodeSurfaceFilterOp : IPCRenderBufferOp {
 
         sk_sp<SkImage> snapshot = node.images[kOoprNodeImageIndex_Raw];
         if (!snapshot) {
+            snapshot = node.surface->makeTemporaryImage();
+            node.images[kOoprNodeImageIndex_Raw] = snapshot;
+        }
+        if (!snapshot) {
             return;
         }
 
-        SkPaint p = fromShmemPaint(paint, cache);
+        SkPaint p = fromShmemPaint(paint, ctx.cache);
         if (!p.getImageFilter()) {
             ALOGE("Node is missing image filter, handle=%s", to_string(handle).c_str());
             return;
         }
 
-        if (GrRecordingContext* context = node.surface->recordingContext(); context) {
-            // Ganesh
-            node.images[kOoprNodeImageIndex_Filter] =
-                    SkImages::MakeWithFilter(context, snapshot, p.getImageFilter(), subset,
-                                             clipBounds, &node.filterSubset, &node.filterOffset);
-        }
-#if defined(SK_GRAPHITE)
-        else if (skgpu::graphite::Recorder* recorder = node.surface->recorder(); recorder) {
-            // Graphite
+        skgpu::graphite::Recorder* recorder = node.surface->recorder();
+        if (recorder) {
             node.images[kOoprNodeImageIndex_Filter] =
                     SkImages::MakeWithFilter(recorder, snapshot, p.getImageFilter(), subset,
                                              clipBounds, &node.filterSubset, &node.filterOffset);
-        }
-#endif
-        else {
-            node.images[kOoprNodeImageIndex_Filter] =
-                    SkImages::MakeWithFilter(snapshot, p.getImageFilter(), subset, clipBounds,
-                                             &node.filterSubset, &node.filterOffset);
+        } else {
+            ALOGE("SetNodeSurfaceFilterOp: node surface has no Graphite recorder");
         }
 
         if (!node.images[kOoprNodeImageIndex_Filter]) {
@@ -1513,9 +1486,7 @@ SetNodeSurfaceFilterOp* createSetNodeSurfaceFilterOp(RenderCommandBuffer& region
 struct DestroyNodeOp : IPCRenderBufferOp {
     OoprNodeHandle handle;
 
-    void execute(SkCanvas*, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        cache->nodes.erase(handle);
-    }
+    void execute(const OoprExecuteContext& ctx) { ctx.cache->nodes.erase(handle); }
 
     std::string toString() const {
         return std::string("DestroyNodeOp handle=") + to_string(handle);
@@ -1534,9 +1505,7 @@ DestroyNodeOp* createDestroyNodeOp(RenderCommandBuffer& region, OoprNodeHandle h
 struct CreateBitmapOp : IPCRenderBufferOp {
     OoprBitmapHandle bitmap;
 
-    void execute(SkCanvas*, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        cache->bitmaps[bitmap] = OoprBitmap();
-    }
+    void execute(const OoprExecuteContext& ctx) { ctx.cache->bitmaps[bitmap] = OoprBitmap(); }
 
     std::string toString() const {
         return std::string("CreateBitmapOp bitmap=") + to_string(bitmap);
@@ -1561,7 +1530,7 @@ struct SetBitmapHeapBitmapOp : IPCRenderBufferOp {
     uint32_t rowBytes;
     RSpan<uint8_t> pixels;
 
-    void execute(SkCanvas*, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
+    void execute(const OoprExecuteContext& ctx) {
         ATRACE_NAME("OOPR_execute_SetBitmapHeapBitmap");
         SkImageInfo info = SkImageInfo::Make((int)width, (int)height, (SkColorType)colorType,
                                              (SkAlphaType)alphaType);
@@ -1577,9 +1546,9 @@ struct SetBitmapHeapBitmapOp : IPCRenderBufferOp {
         memcpy(skBitmap.getPixels(), pixels.data.get(), pixels.size);
         skBitmap.setImmutable();
 
-        OoprBitmap& serverBmp = cache->bitmaps[bitmap];
+        OoprBitmap& serverBmp = ctx.cache->bitmaps[bitmap];
         serverBmp.heapBitmap = skBitmap;
-        serverBmp.image = SkImages::PinnableRasterFromBitmap(skBitmap);
+        serverBmp.image = nullptr;
     }
 
     std::string toString() const {
@@ -1609,17 +1578,18 @@ SetBitmapHeapBitmapOp* createSetBitmapHeapBitmapOp(RenderCommandBuffer& region,
 struct SetBitmapGraphicBufferOp : IPCRenderBufferOp {
     OoprBitmapHandle bitmap;
 
-    void execute(SkCanvas*, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        auto it = cache->mPendingBitmapBindings.find(bitmap);
-        if (it != cache->mPendingBitmapBindings.end()) {
-            OoprBitmap& serverBmp = cache->bitmaps[bitmap];
+    void execute(const OoprExecuteContext& ctx) {
+        auto it = ctx.cache->mPendingBitmapBindings.find(bitmap);
+        if (it != ctx.cache->mPendingBitmapBindings.end()) {
+            OoprBitmap& serverBmp = ctx.cache->bitmaps[bitmap];
             serverBmp.graphicBuffer = it->second;
-            cache->mPendingBitmapBindings.erase(it);
+            serverBmp.image = nullptr;
+            ctx.cache->mPendingBitmapBindings.erase(it);
         } else {
             ALOGE("SetBitmapGraphicBufferOp::execute: handle %s not found in "
                   "mPendingBitmapBindings "
                   "(pending size=%zu)",
-                  to_string(bitmap).c_str(), cache->mPendingBitmapBindings.size());
+                  to_string(bitmap).c_str(), ctx.cache->mPendingBitmapBindings.size());
         }
     }
 
@@ -1641,9 +1611,7 @@ SetBitmapGraphicBufferOp* createSetBitmapGraphicBufferOp(RenderCommandBuffer& re
 struct DestroyBitmapOp : IPCRenderBufferOp {
     OoprBitmapHandle bitmap;
 
-    void execute(SkCanvas*, const SkMatrix&, const SkRect&, OoprServerCache* cache) {
-        cache->bitmaps.erase(bitmap);
-    }
+    void execute(const OoprExecuteContext& ctx) { ctx.cache->bitmaps.erase(bitmap); }
 
     std::string toString() const {
         return std::string("DestroyBitmapOp bitmap=") + to_string(bitmap);
@@ -1721,14 +1689,10 @@ bool applyHolePunches(SkCanvas* canvas, const IPCRenderBufferOp* childOp,
     return saved;
 }
 
-void renderOps(const RList<IPCRenderBufferOp>* opList, OoprServerCache* cache, SkCanvas* canvas,
-               const SkMatrix& rootMatrix, const SkRect& rootClip,
-               const RList<OoprHolePunch>* punches) {
+void executeOps(const RList<IPCRenderBufferOp>* opList, const OoprExecuteContext& ctx) {
     OoprNode* boundNode = nullptr;
 
     for (const IPCRenderBufferOp* childOp = opList->mHead; childOp; childOp = childOp->next) {
-        // ATRACE_NAME(opTypeToString(childOp->type).c_str());
-
         if constexpr (DUMP_OPS) {
             ALOGI("Executing %s", opToString(childOp).c_str());
         }
@@ -1740,8 +1704,8 @@ void renderOps(const RList<IPCRenderBufferOp>* opList, OoprServerCache* cache, S
             }
 
             BeginRenderTargetOp* co = (BeginRenderTargetOp*)childOp;
-            auto it = cache->nodes.find(co->handle);
-            if (it == cache->nodes.end()) {
+            auto it = ctx.cache->nodes.find(co->handle);
+            if (it == ctx.cache->nodes.end()) {
                 ALOGE("BeginRenderTargetOp node is missing from cache!");
                 return;
             }
@@ -1763,25 +1727,21 @@ void renderOps(const RList<IPCRenderBufferOp>* opList, OoprServerCache* cache, S
             boundNode->images[kOoprNodeImageIndex_Raw] = boundNode->surface->makeTemporaryImage();
             boundNode = nullptr;
         } else {
-            SkMatrix initialMatrix = rootMatrix;
-            SkRect initialClip = rootClip;
-            SkCanvas* boundCanvas = canvas;
+            OoprExecuteContext childCtx = boundNode
+                    ? OoprExecuteContext::forCanvas(ctx.cache, boundNode->surface->getCanvas(),
+                                                    ctx.punches)
+                    : ctx;
 
-            if (boundNode) {
-                initialMatrix = SkMatrix::I();
-                initialClip =
-                        SkRect::MakeWH(boundNode->surface->width(), boundNode->surface->height());
-                boundCanvas = boundNode->surface->getCanvas();
-            }
-
-            bool appliedHolePunch = applyHolePunches(boundCanvas, childOp, punches, initialMatrix);
+            bool appliedHolePunch = applyHolePunches(childCtx.canvas, childOp, childCtx.punches,
+                                                     childCtx.rootMatrix);
 
             // Execute the op
             switch (childOp->type) {
-#define X(ty)                                                                    \
-    case kOoprOpType_##ty:                                                       \
-        ((ty*)childOp)->execute(boundCanvas, initialMatrix, initialClip, cache); \
-        break;
+#define X(ty)                              \
+    case kOoprOpType_##ty: {               \
+        ((ty*)childOp)->execute(childCtx); \
+        break;                             \
+    }
                 OOPR_OP_TYPES
 #undef X
                 default: {
@@ -1791,7 +1751,7 @@ void renderOps(const RList<IPCRenderBufferOp>* opList, OoprServerCache* cache, S
             }
 
             if (appliedHolePunch) {
-                boundCanvas->restore();
+                childCtx.canvas->restore();
             }
         }
     }
@@ -1851,29 +1811,28 @@ bool renderCommandBufferToCanvas(OoprServerCache* cache, RenderCommandBufferCons
 
         OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
 
-        SkMatrix rootMatrix = canvas->getTotalMatrix();
-        SkRect rootClip = SkRect::Make(canvas->getDeviceClipBounds());
-
         if constexpr (DUMP_OPS) {
             ALOGI("UpdateOps:");
         }
-        renderOps(&frame->mUpdateOps, cache, canvas, rootMatrix, rootClip, nullptr);
+        OoprExecuteContext updateCtx = OoprExecuteContext::forCanvas(cache, canvas, nullptr);
+        executeOps(&frame->mUpdateOps, updateCtx);
         frame->mUpdateOps.clear();
 
         if constexpr (DUMP_OPS) {
             ALOGI("LayerOps:");
         }
-        renderOps(&frame->mLayerOps, cache, canvas, rootMatrix, rootClip, nullptr);
+        executeOps(&frame->mLayerOps, updateCtx);
         frame->mLayerOps.clear();
 
         if constexpr (DUMP_OPS) {
             ALOGI("DrawingOps:");
         }
-        renderOps(&frame->mDrawingOps, cache, canvas, rootMatrix, rootClip, &frame->mPunches);
+        OoprExecuteContext drawCtx = OoprExecuteContext::forCanvas(cache, canvas, &frame->mPunches);
+        executeOps(&frame->mDrawingOps, drawCtx);
 
         constexpr bool drawHolePunches = false;
         if constexpr (drawHolePunches) {
-            drawDebugHolePunches(canvas, frame, rootMatrix);
+            drawDebugHolePunches(canvas, frame, drawCtx.rootMatrix);
         }
 
         if constexpr (DUMP_OPS) {
@@ -1894,9 +1853,6 @@ void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsume
 
     ATRACE_FORMAT("OOPR_drainRenderCommandBuffer %" PRIu64, targetFrameId);
 
-    SkMatrix rootMatrix = SkMatrix::I();
-    SkRect rootClip = SkRect::MakeEmpty();
-
     while (!ipcRegion->mCmds.isEmpty()) {
         uint64_t currentFrameId = ipcRegion->mCmds.getLo() + 1;
         if (currentFrameId >= targetFrameId) {
@@ -1905,10 +1861,11 @@ void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsume
         ATRACE_FORMAT("OOPR_skipFrame %" PRIu64, currentFrameId);
         OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
 
-        renderOps(&frame->mUpdateOps, cache, nullptr, rootMatrix, rootClip, nullptr);
-        renderOps(&frame->mLayerOps, cache, nullptr, rootMatrix, rootClip, nullptr);
+        OoprExecuteContext updateCtx = OoprExecuteContext::forCanvas(cache, nullptr);
+        executeOps(&frame->mUpdateOps, updateCtx);
+        executeOps(&frame->mLayerOps, updateCtx);
         // We skip mDrawingOps because they have no side effect
-        renderOps(&frame->mCleanupOps, cache, nullptr, rootMatrix, rootClip, nullptr);
+        executeOps(&frame->mCleanupOps, updateCtx);
         ipcRegion->mCmds.pop();
     }
 

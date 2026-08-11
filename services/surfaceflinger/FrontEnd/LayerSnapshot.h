@@ -139,7 +139,6 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     uint32_t touchCropId;
     TrackedPrimitive<gui::Uid, TrackedField::kOwnerUid> uid{gui::Uid::INVALID};
     gui::Pid pid = gui::Pid::INVALID;
-    int32_t systemContentPriority = gui::ISystemContentPriorityConstants::Unset;
     std::optional<FloatRect> mirrorCrop;
     enum class Reachability : uint32_t {
         // Can traverse the hierarchy from a root node and reach this snapshot

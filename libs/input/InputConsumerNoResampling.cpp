@@ -17,6 +17,7 @@
 #define LOG_TAG "InputConsumerNoResampling"
 #define ATRACE_TAG ATRACE_TAG_INPUT
 
+#include <format>
 #include <inttypes.h>
 #include <mutex>
 #include <set>
@@ -265,7 +266,8 @@ InputConsumerNoResampling::InputConsumerNoResampling(
                                                       mChannel->getName().c_str(), this)),
         mLifetimeTraceCookie(static_cast<int32_t>(reinterpret_cast<std::uintptr_t>(this))),
         mTimelinePublisher(sp<TimelinePublisher>::make(this, mLooper)),
-        mFdEvents(0) {
+        mFdEvents(0),
+        mJankTracker(std::format("InputConsumer[{}]", mChannel->getName())) {
     LOG_ALWAYS_FATAL_IF(mLooper == nullptr);
     mCallback = sp<LooperEventCallback>::make([weakCallbacks = mCallbacks, this](int events) {
         sp<InputConsumerCallbacks> strongCallbacks = weakCallbacks.promote();
@@ -493,6 +495,7 @@ std::expected<void, status_t> InputConsumerNoResampling::consumeMessage(const In
             }
             if (canResample &&
                 (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL)) {
+                mJankTracker.processConsumedMotion(msg.body.motion);
                 std::unique_ptr<MotionEvent> motionEvent = createMotionEvent(msg);
                 if (auto resamplerIter = mResamplers.find(deviceId);
                     resamplerIter != mResamplers.cend()) {
@@ -579,7 +582,7 @@ void InputConsumerNoResampling::notifyBatchedInputPending() {
 }
 
 std::expected<void, status_t> InputConsumerNoResampling::handleMessage(
-        const InputMessage& msg) const {
+        const InputMessage& msg) {
     switch (msg.header.type) {
         case InputMessage::Type::KEY: {
             std::unique_ptr<KeyEvent> keyEvent = createKeyEvent(msg);
@@ -589,6 +592,8 @@ std::expected<void, status_t> InputConsumerNoResampling::handleMessage(
         }
 
         case InputMessage::Type::MOTION: {
+            mJankTracker.processConsumedMotion(msg.body.motion);
+
             std::unique_ptr<MotionEvent> motionEvent = createMotionEvent(msg);
             return invokeCallback([&](sp<InputConsumerCallbacks> callbacks) {
                 return callbacks->onMotionEvent(std::move(motionEvent), msg.header.seq);
@@ -664,6 +669,9 @@ InputConsumerNoResampling::createBatchedMotionEvent(const std::optional<nsecs_t>
             addSample(*motionEvent, messages.front());
             mBatchedSequenceNumbers[*firstSeqForBatch].push_back(messages.front().header.seq);
         }
+
+        mJankTracker.processConsumedMotion(messages.front().body.motion);
+
         messages.pop();
     }
 
@@ -732,6 +740,13 @@ std::expected<bool, status_t> InputConsumerNoResampling::consumeBatchedInputEven
 
 std::expected<bool, status_t> InputConsumerNoResampling::consumeBatchedInputEvents(
         std::optional<nsecs_t> requestedFrameTime) {
+    if (requestedFrameTime.has_value()) {
+        nsecs_t resampleLatency = 0;
+        if (!mResamplers.empty()) {
+            resampleLatency = mResamplers.begin()->second->getResampleLatency().count();
+        }
+        mJankTracker.onNewFrame(*requestedFrameTime - resampleLatency);
+    }
     return consumeBatchedInputEvents(/*deviceId=*/std::nullopt, requestedFrameTime);
 }
 

@@ -25,6 +25,7 @@
 #include <string>
 
 #include <input/Input.h>
+#include <input/InputJankTracker.h>
 #include <input/InputTransport.h>
 #include <input/Resampler.h>
 #include <utils/Errors.h>
@@ -135,6 +136,15 @@ public:
     void finishInputEvent(uint32_t seq, bool handled);
 
     sp<TimelinePublisher> getTimelinePublisher();
+
+    /**
+     * Returns the latest input jank telemetry evaluated during the most recent
+     * frame consumption cycle. Intended to be used to pass the telemetry data to
+     * FrameTimelineInfo sent to SurfaceFlinger.
+     */
+    JankFrameTelemetry getLastJankFrameTelemetry() const {
+        return mJankTracker.getLastFrameTelemetry();
+    }
 
     /**
      * If you want to consume all events immediately (disable batching), then you still must call
@@ -275,7 +285,7 @@ private:
      * @param msg
      * @return {} on success, or an unexpected error code if dispatching to the callback fails.
      */
-    std::expected<void, status_t> handleMessage(const InputMessage& msg) const;
+    std::expected<void, status_t> handleMessage(const InputMessage& msg);
 
     /**
      * Invokes a callback on the promoted `InputConsumerCallbacks`.
@@ -370,6 +380,11 @@ private:
      * Notifies the receiver about pending batches.
      */
     void notifyBatchedInputPending();
+
+    /**
+     * Tracks jank for pointer input events consumed on this channel.
+     */
+    InputJankTracker mJankTracker;
 };
 
 } // namespace android

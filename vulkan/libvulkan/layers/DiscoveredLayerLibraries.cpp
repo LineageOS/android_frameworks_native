@@ -40,35 +40,22 @@ void DiscoveredLayerLibraries::DiscoverImplicitLibraries() {
     // 1) Android is built debuggable (i.e. "userdebug" or "eng" build)
     // 2) The application APK is built debuggable
     // 3) The application APK's manifest indicates that it is "injectable"
-    if (env_.IsDebuggable()) {
+    bool isDebuggable = env_.IsDebuggable();
+    std::string prognameProp = env_.GetProperty("debug.vulkan.progname");
+
+    if (isDebuggable ||
+        (env_.IsOSDebuggable() && prognameProp == env_.GetProcessName())) {
+        // Scan the graphics mainline module's directory:
+        DiscoverLibrariesInPathList(kGraphicsMainlineModuleDir, implicit_libs_,
+                                    LayerType::Implicit);
+
         // Scan the old kSystemDebugLayerLibraryDir directory:
-        ALOGD("Scanning implicit debug directory: %s",
-              kSystemDebugLayerLibraryDir);
-        std::vector<std::string> files =
-            env_.ListDirectory(kSystemDebugLayerLibraryDir);
-        for (const auto& file : files) {
-            AddLibraryIfValid(kSystemDebugLayerLibraryDir, file, implicit_libs_,
-                              LayerType::Implicit);
-        }
+        DiscoverLibrariesInPathList(kSystemDebugLayerLibraryDir, implicit_libs_,
+                                    LayerType::Implicit);
+    }
 
-        // Scan the graphics mainline module's opt-in directory unless it's
-        // empty; in which case, scan the opt-out directory:
-        files.clear();
-        files = env_.ListDirectory(kGraphicsMainlineModuleOptInDir);
-        if (!files.empty()) {
-            for (const auto& file : files) {
-                AddLibraryIfValid(kGraphicsMainlineModuleOptInDir, file,
-                                  implicit_libs_, LayerType::Implicit);
-            }
-        } else {
-            files = env_.ListDirectory(kGraphicsMainlineModuleOptOutDir);
-            for (const auto& file : files) {
-                AddLibraryIfValid(kGraphicsMainlineModuleOptOutDir, file,
-                                  implicit_libs_, LayerType::Implicit);
-            }
-        }
-
-        // Scan the implicit layer paths from settings:
+    // Scan the implicit layer paths from settings:
+    if (isDebuggable) {
         DiscoverLibrariesInPathList(env_.GetImplicitLayerPaths(),
                                     implicit_libs_, LayerType::Implicit);
     }

@@ -32,8 +32,8 @@ OoprClient* OoprClient::getInstance() {
     return &sInstance;
 }
 
-OoprClient::OoprClient() : mToken(sp<BBinder>::make()) {
-    setRenderResourceToken(mToken);
+OoprClient::OoprClient() {
+    setRenderResourceToken(sp<BBinder>::make());
 }
 
 OoprClient::~OoprClient() = default;
@@ -48,8 +48,8 @@ void OoprClient::enableOutOfProcessRendering() {
     }
 }
 
-sp<BBinder> OoprClient::getDefaultRenderResourceToken() {
-    return mToken;
+sp<IBinder> OoprClient::getDefaultRenderResourceToken() {
+    return getRenderResourceToken();
 }
 
 bool OoprClient::isEnabled() {

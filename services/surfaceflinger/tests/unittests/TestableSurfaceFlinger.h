@@ -282,6 +282,9 @@ public:
     void resetScheduler(scheduler::Scheduler* scheduler) { mFlinger->mScheduler.reset(scheduler); }
 
     scheduler::TestableScheduler& mutableScheduler() { return *mScheduler; }
+    mock::FrameTimeline& mutableFrameTimeline() {
+        return static_cast<mock::FrameTimeline&>(*mFlinger->mFrameTimeline);
+    }
     scheduler::mock::SchedulerCallback& mockSchedulerCallback() { return mSchedulerCallback; }
 
     void setInternalDisplayPrimaries(const ui::DisplayPrimaries& primaries) {
