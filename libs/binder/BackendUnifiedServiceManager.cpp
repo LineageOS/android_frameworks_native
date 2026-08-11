@@ -166,9 +166,9 @@ Status BackendUnifiedServiceManager::updateCache(const std::string& serviceName,
         binder::ScopedTrace aidlTrace(ATRACE_TAG_AIDL,
                                       "BinderCacheWithInvalidation::updateCache failed: "
                                       "isBinderAlive_false");
-    }
-    // If we reach here we know service isn't lazy
-    else if (mCacheForGetService->isClientSideCachingEnabled(serviceName)) {
+    } else if (!mCacheForGetService) {
+        ALOGE("mCacheForGetService is null, skipping cache update. Likely out of memory");
+    } else if (mCacheForGetService->isClientSideCachingEnabled(serviceName)) {
         binder::ScopedTrace aidlTrace(ATRACE_TAG_AIDL,
                                       "BinderCacheWithInvalidation::updateCache successful");
         return mCacheForGetService->setItem(serviceName, binder);
@@ -182,6 +182,10 @@ Status BackendUnifiedServiceManager::updateCache(const std::string& serviceName,
 
 bool BackendUnifiedServiceManager::returnIfCached(const std::string& serviceName,
                                                   os::Service* _out) {
+    if (!mCacheForGetService) {
+        ALOGE("mCacheForGetService is null, cannot return cached service. Likely out of memory");
+        return false;
+    }
     sp<IBinder> item = mCacheForGetService->getItem(serviceName);
     // TODO(b/363177618): Enable caching for binders which are always null.
     if (item != nullptr && item->isBinderAlive()) {
