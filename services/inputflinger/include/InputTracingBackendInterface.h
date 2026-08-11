@@ -23,6 +23,7 @@
 
 #include <array>
 #include <flat_set>
+#include <functional>
 #include <map>
 #include <variant>
 #include <vector>
@@ -166,6 +167,32 @@ public:
     /** Trace an evdev device being removed from the system. */
     virtual void traceEvdevDeviceRemoval(RawDeviceId deviceId,
                                          const TracedEventMetadata& metadata) = 0;
+
+    /** Callback type for when the backend's incremental state is cleared. */
+    using IncrementalStateClearedCallback = std::function<void()>;
+
+    /**
+     * Register a callback to be called whenever the backend's incremental state is cleared.
+     *
+     * When this happens, any data that's needed to correctly interpret subsequent traced events
+     * (such as descriptions of evdev devices, which are important context for raw events) should be
+     * retraced.
+     *
+     * The callbacks are run on a Perfetto background thread while holding an internal lock in the
+     * backend. To avoid deadlocks:
+     * - The callback must not call registerIncrementalStateClearedCallback or
+     *   deregisterIncrementalStateClearedCallback.
+     * - The callback must not acquire any locks that are held by callers of
+     *   deregisterIncrementalStateClearedCallback.
+     *
+     * @param owner A pointer to the object owning the callback, used to identify it for
+     * deregistration.
+     */
+    virtual void registerIncrementalStateClearedCallback(
+            void* owner, IncrementalStateClearedCallback callback) = 0;
+
+    /** Deregister a previously registered callback. */
+    virtual void deregisterIncrementalStateClearedCallback(void* owner) = 0;
 };
 
 } // namespace android::input_trace

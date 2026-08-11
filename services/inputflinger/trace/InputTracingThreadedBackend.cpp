@@ -120,6 +120,17 @@ void ThreadedBackend<Backend>::traceEvdevDeviceRemoval(RawDeviceId deviceId,
 }
 
 template <typename Backend>
+void ThreadedBackend<Backend>::registerIncrementalStateClearedCallback(
+        void* owner, IncrementalStateClearedCallback callback) {
+    mBackend.registerIncrementalStateClearedCallback(owner, std::move(callback));
+}
+
+template <typename Backend>
+void ThreadedBackend<Backend>::deregisterIncrementalStateClearedCallback(void* owner) {
+    mBackend.deregisterIncrementalStateClearedCallback(owner);
+}
+
+template <typename Backend>
 void ThreadedBackend<Backend>::threadLoop() {
     std::vector<TraceEntry> entries;
 

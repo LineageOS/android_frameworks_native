@@ -50,6 +50,9 @@ public:
                                   const TracedEventMetadata& metadata) override;
     void traceEvdevDeviceRemoval(RawDeviceId deviceId,
                                  const TracedEventMetadata& metadata) override;
+    void registerIncrementalStateClearedCallback(void* owner,
+                                                 IncrementalStateClearedCallback callback) override;
+    void deregisterIncrementalStateClearedCallback(void* owner) override;
 
     /** Returns a function that, when called, will block until the tracing thread is idle. */
     std::function<void()> getIdleWaiterForTesting();

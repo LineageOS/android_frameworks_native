@@ -49,6 +49,32 @@ public:
     /** Informs the tracer of a change in IME connection state, to be recorded in trace metadata. */
     void setImeConnectionActive(bool active);
 
+    using IncrementalStateClearedCallback =
+            input_trace::InputTracingBackendInterface::IncrementalStateClearedCallback;
+
+    /**
+     * Registers a callback to be called whenever incremental state is cleared.
+     *
+     * When this happens, any data that's needed to correctly interpret subsequent traced events
+     * (such as descriptions of evdev devices, which are important context for raw events) should be
+     * retraced.
+     *
+     * The callbacks are run on a Perfetto background thread while holding an internal lock in the
+     * backend. To avoid deadlocks:
+     * - The callback must not call registerIncrementalStateClearedCallback or
+     *   deregisterIncrementalStateClearedCallback.
+     * - The callback must not acquire any locks that are held by callers of
+     *   deregisterIncrementalStateClearedCallback.
+     *
+     * @param owner A pointer to the object owning the callback, used to identify it for
+     * deregistration.
+     */
+    void registerIncrementalStateClearedCallback(void* owner,
+                                                 IncrementalStateClearedCallback callback);
+
+    /** Deregisters a previously registered callback. */
+    void deregisterIncrementalStateClearedCallback(void* owner);
+
 private:
     std::shared_ptr<input_trace::InputTracingBackendInterface> mBackend;
 

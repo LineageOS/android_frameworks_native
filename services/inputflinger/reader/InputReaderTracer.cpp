@@ -102,4 +102,13 @@ void InputReaderTracer::setImeConnectionActive(bool active) {
     mImeConnectionActive = active;
 }
 
+void InputReaderTracer::registerIncrementalStateClearedCallback(
+        void* owner, IncrementalStateClearedCallback callback) {
+    mBackend->registerIncrementalStateClearedCallback(owner, std::move(callback));
+}
+
+void InputReaderTracer::deregisterIncrementalStateClearedCallback(void* owner) {
+    mBackend->deregisterIncrementalStateClearedCallback(owner);
+}
+
 } // namespace android

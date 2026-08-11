@@ -1093,6 +1093,10 @@ EventHub::EventHub(void)
 }
 
 EventHub::~EventHub(void) {
+    if (mTracer) {
+        mTracer->deregisterIncrementalStateClearedCallback(this);
+    }
+
     closeAllDevicesLocked();
 
     ::close(mEpollFd);
@@ -1116,6 +1120,22 @@ void EventHub::addDeviceInotify() {
     mDeviceWd = inotify_add_watch(mINotifyFd, DEVICE_PATH, IN_DELETE | IN_CREATE);
     LOG_ALWAYS_FATAL_IF(mDeviceWd < 0, "Could not register INotify for %s: %s", DEVICE_PATH,
                         strerror(errno));
+}
+
+void EventHub::setTracer(std::shared_ptr<InputReaderTracer> tracer) {
+    if (mTracer) {
+        mTracer->deregisterIncrementalStateClearedCallback(this);
+    }
+    mTracer = std::move(tracer);
+    if (mTracer) {
+        mTracer->registerIncrementalStateClearedCallback(this, [this]() {
+            onTraceIncrementalStateCleared();
+        });
+    }
+}
+
+void EventHub::onTraceIncrementalStateCleared() {
+    // TODO(b/394861376): Re-trace initial device states.
 }
 
 InputDeviceIdentifier EventHub::getDeviceIdentifier(RawDeviceId deviceId) const {
