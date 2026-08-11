@@ -19,6 +19,7 @@
 #include <android-base/result-gmock.h>
 #include <android-base/result.h>
 #include <attestation/HmacKeyManager.h>
+#include <com_android_input_flags.h>
 #include <ftl/enum.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -26,6 +27,7 @@
 #include <input/Input.h>
 #include <input/InputConsumerNoResampling.h>
 #include <input/InputTransport.h>
+#include <input/ScopedFlagOverride.h>
 #include <utils/Errors.h>
 
 using ::testing::Matcher;
@@ -89,15 +91,22 @@ struct PublishMotionArgs {
 
     PublishMotionArgs(int32_t action, nsecs_t downTime, const std::vector<Pointer>& pointers,
                       const uint32_t seq);
+    PublishMotionArgs(int32_t action, nsecs_t downTime, nsecs_t eventTime,
+                      const std::vector<Pointer>& pointers, const uint32_t seq);
 };
 
 PublishMotionArgs::PublishMotionArgs(int32_t inAction, nsecs_t inDownTime,
+                                     const std::vector<Pointer>& pointers, const uint32_t inSeq)
+      : PublishMotionArgs(inAction, inDownTime, systemTime(SYSTEM_TIME_MONOTONIC), pointers,
+                          inSeq) {}
+
+PublishMotionArgs::PublishMotionArgs(int32_t inAction, nsecs_t inDownTime, nsecs_t inEventTime,
                                      const std::vector<Pointer>& pointers, const uint32_t inSeq)
       : action(inAction),
         downTime(inDownTime),
         seq(inSeq),
         eventId(InputEvent::nextId()),
-        eventTime(systemTime(SYSTEM_TIME_MONOTONIC)) {
+        eventTime(inEventTime) {
     hmac = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
             16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
 
@@ -343,6 +352,13 @@ protected:
     void publishAndConsumeTouchModeEvent();
     void publishAndConsumeMotionEvent(int32_t action, nsecs_t downTime,
                                       const std::vector<Pointer>& pointers);
+    void publishAndConsumeMotionEvent(int32_t action, nsecs_t downTime, nsecs_t eventTime,
+                                      const std::vector<Pointer>& pointers);
+    std::pair<uint32_t, nsecs_t> publishMotionEventOnly(
+            int32_t action, nsecs_t downTime, nsecs_t eventTime,
+            const std::vector<Pointer>& pointers);
+    void consumeBatchedInputEvents(nsecs_t frameTime);
+    JankFrameTelemetry getLastJankFrameTelemetry();
 
     void TearDown() override {
         // Destroy the consumer, flushing any of the pending ack's.
@@ -370,6 +386,8 @@ protected:
         BLOCK_LOOPER,
         CALL_STOP_PROCESSING,
         CREATE_CONSUMER_WITH_CHANNEL,
+        CALL_CONSUME_BATCHED_INPUT_EVENTS,
+        CALL_GET_LAST_FRAME_TELEMETRY,
     };
     void sendMessage(LooperMessage message);
     struct ReportTimelineArgs {
@@ -380,6 +398,9 @@ protected:
     // The input to the function "InputConsumer::reportTimeline". Populated on the test thread and
     // accessed on the looper thread.
     BlockingQueue<ReportTimelineArgs> mReportTimelineArgs;
+    BlockingQueue<nsecs_t> mConsumeBatchedFrameTimes;
+    BlockingQueue<bool> mConsumeBatchedResponses;
+    BlockingQueue<JankFrameTelemetry> mTelemetryResponses;
     // The output of calling "InputConsumer::probablyHasInput()". Populated on the looper thread and
     // accessed on the test thread.
     BlockingQueue<bool> mProbablyHasInputResponses;
@@ -561,6 +582,18 @@ void InputPublisherAndConsumerNoResamplingTest::handleMessage(const Message& mes
             LOG_ALWAYS_FATAL_IF(!channel.has_value(), "No channel for handover!");
             mConsumer = std::make_unique<InputConsumerNoResampling>(std::move(*channel), mLooper,
                                                                     mTestCallbacks, nullptr);
+            break;
+        }
+        case LooperMessage::CALL_CONSUME_BATCHED_INPUT_EVENTS: {
+            std::optional<nsecs_t> frameTime = mConsumeBatchedFrameTimes.pop();
+            if (frameTime.has_value()) {
+                mConsumer->consumeBatchedInputEvents(*frameTime);
+            }
+            mConsumeBatchedResponses.push(true);
+            break;
+        }
+        case LooperMessage::CALL_GET_LAST_FRAME_TELEMETRY: {
+            mTelemetryResponses.push(mConsumer->getLastJankFrameTelemetry());
             break;
         }
     }
@@ -798,8 +831,14 @@ void InputPublisherAndConsumerNoResamplingTest::publishAndConsumeBatchedMotionMo
 
 void InputPublisherAndConsumerNoResamplingTest::publishAndConsumeMotionEvent(
         int32_t action, nsecs_t downTime, const std::vector<Pointer>& pointers) {
+    publishAndConsumeMotionEvent(action, downTime, systemTime(SYSTEM_TIME_MONOTONIC), pointers);
+}
+
+void InputPublisherAndConsumerNoResamplingTest::publishAndConsumeMotionEvent(
+        int32_t action, nsecs_t downTime, nsecs_t eventTime,
+        const std::vector<Pointer>& pointers) {
     uint32_t seq = mSeq++;
-    PublishMotionArgs args(action, downTime, pointers, seq);
+    PublishMotionArgs args(action, downTime, eventTime, pointers, seq);
     nsecs_t publishTime = systemTime(SYSTEM_TIME_MONOTONIC);
     publishMotionEvent(*mPublisher, args);
 
@@ -808,6 +847,33 @@ void InputPublisherAndConsumerNoResamplingTest::publishAndConsumeMotionEvent(
     verifyArgsEqualToEvent(args, *event);
 
     verifyFinishedSignal(*mPublisher, seq, publishTime);
+}
+
+std::pair<uint32_t, nsecs_t>
+InputPublisherAndConsumerNoResamplingTest::publishMotionEventOnly(
+        int32_t action, nsecs_t downTime, nsecs_t eventTime,
+        const std::vector<Pointer>& pointers) {
+    uint32_t seq = mSeq++;
+    PublishMotionArgs args(action, downTime, eventTime, pointers, seq);
+    nsecs_t publishTime = systemTime(SYSTEM_TIME_MONOTONIC);
+    publishMotionEvent(*mPublisher, args);
+    std::optional<bool> pending = mBatchedInputPendingNotifications.popWithTimeout(TIMEOUT);
+    EXPECT_TRUE(pending.has_value()) << "Timed out waiting for batch pending notification";
+    return {seq, publishTime};
+}
+
+void InputPublisherAndConsumerNoResamplingTest::consumeBatchedInputEvents(nsecs_t frameTime) {
+    mConsumeBatchedFrameTimes.push(nsecs_t(frameTime));
+    sendMessage(LooperMessage::CALL_CONSUME_BATCHED_INPUT_EVENTS);
+    std::optional<bool> consumed = mConsumeBatchedResponses.popWithTimeout(TIMEOUT);
+    ASSERT_TRUE(consumed.has_value()) << "Timed out waiting for consumeBatchedInputEvents";
+}
+
+JankFrameTelemetry InputPublisherAndConsumerNoResamplingTest::getLastJankFrameTelemetry() {
+    sendMessage(LooperMessage::CALL_GET_LAST_FRAME_TELEMETRY);
+    std::optional<JankFrameTelemetry> telemetry = mTelemetryResponses.popWithTimeout(TIMEOUT);
+    EXPECT_TRUE(telemetry.has_value());
+    return telemetry.value_or(JankFrameTelemetry{});
 }
 
 void InputPublisherAndConsumerNoResamplingTest::publishAndConsumeFocusEvent() {
@@ -1179,6 +1245,46 @@ TEST_F(InputPublisherAndConsumerNoResamplingTest, ChannelDeathDoesNotCrash) {
 
     // Wait for the motion event to be consumed.
     assertReceivedMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_DOWN));
+}
+
+TEST_F(InputPublisherAndConsumerNoResamplingTest, JankTracker_TracksConsumedMotionEvent) {
+    SCOPED_FLAG_OVERRIDE(enable_input_jank_tracker, true);
+    mAutoConsumeBatches = false;
+
+    const nsecs_t downTime = 1'000'000'000;
+    publishAndConsumeMotionEvent(AMOTION_EVENT_ACTION_DOWN, downTime, downTime,
+                                 {Pointer{.id = 0, .x = 20, .y = 30}});
+
+    // MOVE eventTime at (downTime + 1ms) = 1.001s
+    const nsecs_t moveTime = downTime + 1'000'000;
+    auto [moveSeq, movePublishTime] =
+            publishMotionEventOnly(AMOTION_EVENT_ACTION_MOVE, downTime, moveTime,
+                                   {Pointer{.id = 0, .x = 25, .y = 35}});
+
+    // First frame boundary at 1.008s (creates frame [1.000s, 1.008s])
+    const nsecs_t frameTime1 = downTime + 8'000'000;
+    consumeBatchedInputEvents(frameTime1);
+    assertReceivedMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_MOVE));
+    verifyFinishedSignal(*mPublisher, moveSeq, movePublishTime);
+
+    // Second frame boundary at 1.016s (evaluates frame [1.000s, 1.008s])
+    const nsecs_t frameTime2 = downTime + 16'000'000;
+    consumeBatchedInputEvents(frameTime2);
+
+    JankFrameTelemetry telemetry = getLastJankFrameTelemetry();
+    EXPECT_GE(telemetry.totalFrameCount, 1);
+    EXPECT_NE(telemetry.latestInputEventId,
+              android::os::IInputConstants::INVALID_INPUT_EVENT_ID);
+
+    const nsecs_t upTime = downTime + 24'000'000;
+    publishAndConsumeMotionEvent(AMOTION_EVENT_ACTION_UP, downTime, upTime,
+                                 {Pointer{.id = 0, .x = 30, .y = 40}});
+
+    telemetry = getLastJankFrameTelemetry();
+    EXPECT_EQ(telemetry.totalFrameCount, 0);
+    EXPECT_EQ(telemetry.consumedInputEventCount, 0);
+    EXPECT_EQ(telemetry.latestInputEventId,
+              android::os::IInputConstants::INVALID_INPUT_EVENT_ID);
 }
 
 } // namespace android

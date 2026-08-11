@@ -22,6 +22,7 @@
  * The InputConsumer is used by the application to receive events from the input dispatcher.
  */
 
+#include "InputJankTracker.h"
 #include "InputTransport.h"
 
 namespace android {
@@ -124,6 +125,15 @@ public:
     bool probablyHasInput() const;
 
     std::string dump() const;
+
+    /**
+     * Returns the latest input jank telemetry evaluated during the most recent
+     * frame consumption cycle. Intended to be used to pass the telemetry data to
+     * FrameTimelineInfo sent to SurfaceFlinger.
+     */
+    JankFrameTelemetry getLastJankFrameTelemetry() const {
+        return mJankTracker.getLastFrameTelemetry();
+    }
 
 private:
     // True if touch resampling is enabled.
@@ -251,6 +261,9 @@ private:
     // events are finished. It should not grow infinitely because if an event is not ack'd, ANR
     // will be raised for that connection, and no further events will be posted to that channel.
     std::unordered_map<uint32_t /*seq*/, nsecs_t /*consumeTime*/> mConsumeTimes;
+
+    // Tracks jank for pointer input events consumed on this channel.
+    InputJankTracker mJankTracker;
 
     status_t consumeBatch(InputEventFactoryInterface* factory, nsecs_t frameTime, uint32_t* outSeq,
                           InputEvent** outEvent);

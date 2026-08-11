@@ -22,6 +22,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <format>
 #include <inttypes.h>
 #include <math.h>
 #include <poll.h>
@@ -217,7 +218,8 @@ InputConsumer::InputConsumer(std::unique_ptr<InputChannel> channel, bool enableT
                                        mChannel->getName().c_str(), this)),
         mLifetimeTraceCookie(
                 static_cast<int32_t>(reinterpret_cast<std::uintptr_t>(this) & 0xFFFFFFFF)),
-        mMsgDeferred(false) {
+        mMsgDeferred(false),
+        mJankTracker(std::format("InputConsumer[{}]", mChannel->getName())) {
     ATRACE_ASYNC_BEGIN(mLifetimeTraceTag.c_str(), /*cookie=*/mLifetimeTraceCookie);
 }
 
@@ -235,6 +237,12 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
     ALOGD_IF(DEBUG_TRANSPORT_CONSUMER,
              "channel '%s' consumer ~ consume: consumeBatches=%s, frameTime=%" PRId64,
              mChannel->getName().c_str(), toString(consumeBatches), frameTime);
+
+    nsecs_t resampleLatency = 0;
+    if (mResampleTouch) {
+        resampleLatency = std::chrono::nanoseconds(RESAMPLE_LATENCY).count();
+    }
+    mJankTracker.onNewFrame(frameTime - resampleLatency);
 
     *outSeq = 0;
     *outEvent = nullptr;
@@ -363,6 +371,9 @@ InputConsumer::ConsumeResult InputConsumer::consume(InputEventFactoryInterface* 
 
                 updateTouchState(mMsg);
                 initializeMotionEvent(*motionEvent, mMsg);
+
+                mJankTracker.processConsumedMotion(mMsg.body.motion);
+
                 *outSeq = mMsg.header.seq;
                 *outEvent = motionEvent;
 
@@ -484,6 +495,9 @@ status_t InputConsumer::consumeSamples(InputEventFactoryInterface* factory, Batc
     for (size_t i = 0; i < count; i++) {
         InputMessage& msg = batch.samples[i];
         updateTouchState(msg);
+
+        mJankTracker.processConsumedMotion(msg.body.motion);
+
         if (i) {
             SeqChain seqChain;
             seqChain.seq = msg.header.seq;
