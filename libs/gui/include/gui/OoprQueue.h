@@ -216,8 +216,6 @@ struct IPCRenderBufferOp {
     uint32_t type;
 };
 
-struct OoprHolePunch;
-
 struct OoprFrame {
     // For creating and updating resources, has side effects
     RList<IPCRenderBufferOp> mUpdateOps;
@@ -228,8 +226,8 @@ struct OoprFrame {
     // For rendering to main render target, no side effects
     RList<IPCRenderBufferOp> mDrawingOps;
 
-    // For punch-hole handling
-    RList<OoprHolePunch> mPunches;
+    // Set if any drawing op uses a clear or destructive blend mode requiring layer isolation
+    bool mRequiresIsolation = false;
 
     // For freeing resources, has side effects
     RList<IPCRenderBufferOp> mCleanupOps;
