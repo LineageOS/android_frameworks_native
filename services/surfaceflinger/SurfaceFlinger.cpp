@@ -3735,6 +3735,15 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
     }
     if (optionalOffloadedRefreshArgs) {
         offloadedCompositionFuture->wait();
+        for (auto& [layer, layerFE] : offloadedLayers) {
+            CompositionResult compositionResult{layerFE->stealCompositionResult()};
+            if (compositionResult.lastClientCompositionFence) {
+                layer->setWasClientComposed(compositionResult.lastClientCompositionFence);
+            }
+            if (com_android_graphics_libgui_flags_apply_picture_profiles()) {
+                mActivePictureTracker.onLayerComposed(*layer, *layerFE, compositionResult);
+            }
+        }
         moveSnapshotsFromCompositionArgs(offloadedLayers);
     }
     mTimeStats->recordFrameDuration(pacesetterTarget.frameBeginTime().ns(), systemTime());
