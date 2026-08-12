@@ -40,16 +40,18 @@ using ui::Dataspace;
 using ui::RenderIntent;
 
 // ordered list of known SDR color modes
-const std::array<ColorMode, 3> sSdrColorModes = {
+const std::array<ColorMode, 4> sSdrColorModes = {
         ColorMode::DISPLAY_BT2020,
         ColorMode::DISPLAY_P3,
         ColorMode::SRGB,
+        ColorMode::NATIVE,
 };
 
 // ordered list of known HDR color modes
-const std::array<ColorMode, 2> sHdrColorModes = {
+const std::array<ColorMode, 3> sHdrColorModes = {
         ColorMode::BT2100_PQ,
         ColorMode::BT2100_HLG,
+        ColorMode::NATIVE,
 };
 
 // ordered list of known SDR render intents
