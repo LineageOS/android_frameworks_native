@@ -1050,7 +1050,6 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
     mPowerIdleTimerHandler = sp<TimerHandler>::make([this]() {
         ftl::FakeGuard guard(kMainThreadContext);
         mIdleTimerActive = false;
-        mPowerAdvisor->onIdleTimeout();
         disableExpensiveRendering();
     });
     mRegionSamplingIdleTimerHandler = sp<TimerHandler>::make([this]() {
