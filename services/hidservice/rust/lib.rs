@@ -20,6 +20,9 @@ mod hid_device_native;
 mod hid_manager_native;
 mod raw_hid;
 
+/// Window focus tracking trait and implementations.
+pub mod focus_tracker;
+
 /// Permission checking trait and implementations.
 pub mod permission;
 
