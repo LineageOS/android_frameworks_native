@@ -184,7 +184,6 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(connected_display_hdr_v3);
     DUMP_ACONFIG_FLAG(correct_dpi_with_display_size);
     DUMP_ACONFIG_FLAG(display_command_modeset);
-    DUMP_ACONFIG_FLAG(enable_user_preferred_hdr_mode);
     DUMP_ACONFIG_FLAG(fence_handling);
     DUMP_ACONFIG_FLAG(follower_arbitrary_refresh_rate_selection);
     DUMP_ACONFIG_FLAG(follower_arbitrary_refresh_rate_selection_platform);
@@ -383,7 +382,6 @@ FLAG_MANAGER_ACONFIG_FLAG(workload_hints_disabled, "");
 
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(debug_gpu_present_times, "",
                                    com::android::graphics::libgui::flags);
-FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(enable_user_preferred_hdr_mode, "", com::android::window::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(extended_jank_api, "", com::android::window::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(luts_api, "", android::hardware::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(no_more_resync, "", android::view::flags);

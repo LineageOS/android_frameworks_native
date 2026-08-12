@@ -116,7 +116,6 @@ public:
     bool connected_display_hdr_v3() const;
     bool correct_dpi_with_display_size() const;
     bool display_command_modeset() const;
-    bool enable_user_preferred_hdr_mode() const;
     bool frame_rate_category_mrr() const;
     bool idle_screen_refresh_rate_timeout() const;
     bool kawase2_off_critical_path() const;
