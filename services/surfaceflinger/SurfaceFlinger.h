@@ -528,6 +528,7 @@ private:
 
     // IBinder overrides:
     status_t onTransact(uint32_t code, const Parcel& data, Parcel* reply, uint32_t flags) override;
+    status_t shellCommand(int in, int out, int err, const std::vector<String16>& args);
     status_t dump(int fd, const Vector<String16>& args) override { return priorityDump(fd, args); }
 
     // ISurfaceComposer implementation:
