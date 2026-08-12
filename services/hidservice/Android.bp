@@ -23,6 +23,7 @@ rust_defaults {
     ],
     rustlibs: [
         "android.hardware.common.fmq-V1-rust",
+        "android.view.window_manager_native_aidl-rust",
         "android.hardware.hid-rust",
         "framework-permission-aidl-rust",
         "libandroid_hardware_input_flags_rust",

@@ -33,6 +33,7 @@ fuzz_target!(|data: &[u8]| {
             HidManager::new(
                 std::sync::Arc::new(hidservice::permission::MockPermissionChecker::new(true)),
                 futures::stream::pending().boxed(),
+                std::sync::Arc::new(hidservice::focus_tracker::FocusTracker::new()),
             )
             .await
         }),

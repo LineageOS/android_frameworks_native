@@ -33,8 +33,11 @@
 #include <common/trace.h>
 #include <sync/sync.h>
 
+#include <chrono>
+#include <cinttypes>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include <vulkan/vulkan.h>
 #include "log/log_main.h"
@@ -46,68 +49,6 @@ using VulkanInterfaceOptions = skia::VulkanInterface::VulkanInterfaceOptions;
 
 static skia::VulkanInterface sVulkanInterface;
 static skia::VulkanInterface sProtectedContentVulkanInterface;
-
-static void sSetupVulkanInterface(bool protectedInterfaceCanTeardown) {
-    if (!sVulkanInterface.isInitialized()) {
-        sVulkanInterface.init(VulkanInterfaceOptions::None);
-        // We will have to abort if non-protected VkDevice creation fails (then nothing works).
-        LOG_ALWAYS_FATAL_IF(!sVulkanInterface.isInitialized(),
-                            "Could not initialize Vulkan RenderEngine!");
-    }
-    if (!sProtectedContentVulkanInterface.isInitialized()) {
-        ftl::Flags<VulkanInterfaceOptions> options =
-            VulkanInterfaceOptions::ProtectedContentEnabled;
-        if (protectedInterfaceCanTeardown) {
-            options |= VulkanInterfaceOptions::ProtectedInterfaceRecoverable;
-        }
-
-        sProtectedContentVulkanInterface.init(options);
-        if (!sProtectedContentVulkanInterface.isInitialized()) {
-            ALOGE("Could not initialize protected content Vulkan RenderEngine.");
-        }
-    }
-}
-
-bool RenderEngine::canSupport(GraphicsApi graphicsApi) {
-    switch (graphicsApi) {
-        case GraphicsApi::GL:
-            return true;
-        case GraphicsApi::Vk: {
-            // Static local variables are initialized once, on first invocation of the function.
-            static const bool canSupportVulkan = []() {
-                if (!sVulkanInterface.isInitialized()) {
-                    sVulkanInterface.init(VulkanInterfaceOptions::None);
-                    ALOGD("%s: initialized == %s.", __func__,
-                          sVulkanInterface.isInitialized() ? "true" : "false");
-                    if (!sVulkanInterface.isInitialized()) {
-                        sVulkanInterface.teardown();
-                        return false;
-                    }
-                }
-                return true;
-            }();
-            return canSupportVulkan;
-        }
-    }
-}
-
-void RenderEngine::teardown(GraphicsApi graphicsApi) {
-    switch (graphicsApi) {
-        case GraphicsApi::GL:
-            break;
-        case GraphicsApi::Vk: {
-            if (sVulkanInterface.isInitialized()) {
-                sVulkanInterface.teardown();
-                ALOGD("Tearing down the unprotected VulkanInterface.");
-            }
-            if (sProtectedContentVulkanInterface.isInitialized()) {
-                sProtectedContentVulkanInterface.teardown();
-                ALOGD("Tearing down the protected VulkanInterface.");
-            }
-            break;
-        }
-    }
-}
 
 static void teardownProtectedInterface() {
      sProtectedContentVulkanInterface.teardown();
@@ -133,12 +74,58 @@ SkiaVkRenderEngine::SkiaVkRenderEngine(const RenderEngineCreationArgs& args)
 
 SkiaVkRenderEngine::~SkiaVkRenderEngine() {
     finishRenderingAndAbandonContexts();
-    // Teardown VulkanInterfaces after Skia contexts have been abandoned
-    teardown(GraphicsApi::Vk);
+    // Teardown of VulkanInterfaces must occur after Skia contexts have been abandoned
+    if (sVulkanInterface.isInitialized()) {
+        sVulkanInterface.teardown();
+        ALOGD("Tearing down the unprotected VulkanInterface.");
+    }
+    if (sProtectedContentVulkanInterface.isInitialized()) {
+        sProtectedContentVulkanInterface.teardown();
+        ALOGD("Tearing down the protected VulkanInterface.");
+    }
+}
+
+void SkiaVkRenderEngine::setupVulkanInterface() {
+    // Some Vulkan commands required by init can fail during early stages of driver initialization
+    // on some devices, so we're aggressive about ensuring successful initialization (we trust that
+    // the caller knows the device meets our minimum Vulkan requirements). Does NOT use exponential
+    // backoff, as failures here are unlikely a resource contention issue, so fixed delays minimize
+    // wait time.
+    const uint32_t kMaxInitRetries = 10;
+    const chrono::milliseconds kInitRetryDelay = 25ms;
+    mVulkanInitRetries = 0;
+    while (!sVulkanInterface.isInitialized() && mVulkanInitRetries < kMaxInitRetries) {
+        sVulkanInterface.init(VulkanInterfaceOptions::None);
+        if (!sVulkanInterface.isInitialized()) {
+            mVulkanInitRetries++;
+            ALOGE("Vulkan RenderEngine initialization attempt %" PRIu32
+                  " failed! Retrying in %lld ms.",
+                  mVulkanInitRetries,
+                  std::chrono::duration_cast<std::chrono::milliseconds>(kInitRetryDelay).count());
+            this_thread::sleep_for((kInitRetryDelay));
+        }
+    }
+    // We will have to abort if non-protected VkDevice creation fails (then nothing works).
+    LOG_ALWAYS_FATAL_IF(!sVulkanInterface.isInitialized(),
+                        "Could not initialize Vulkan RenderEngine after %" PRIu32
+                        " attempts! Check for driver support or initialization issues.",
+                        mVulkanInitRetries);
+    if (!sProtectedContentVulkanInterface.isInitialized()) {
+        ftl::Flags<VulkanInterfaceOptions> options =
+                VulkanInterfaceOptions::ProtectedContentEnabled;
+        if (mSupportsProtectedContextRecovery) {
+            options |= VulkanInterfaceOptions::ProtectedInterfaceRecoverable;
+        }
+
+        sProtectedContentVulkanInterface.init(options);
+        if (!sProtectedContentVulkanInterface.isInitialized()) {
+            ALOGE("Could not initialize protected content Vulkan RenderEngine.");
+        }
+    }
 }
 
 SkiaRenderEngine::Contexts SkiaVkRenderEngine::createContexts() {
-    sSetupVulkanInterface(mSupportsProtectedContextRecovery);
+    setupVulkanInterface();
     // More work would need to be done in order to have multiple RenderEngine instances. In
     // particular, they would not be able to share the same VulkanInterface(s).
     LOG_ALWAYS_FATAL_IF(!sVulkanInterface.takeOwnership(),
@@ -240,6 +227,12 @@ void SkiaVkRenderEngine::appendBackendSpecificInfoToDump(
         std::string& result, const ftl::Flags<DumpOptions> /*options*/) {
     // Subclasses will prepend a backend-specific name / section header
     StringAppendF(&result, "Vulkan device initialized: %d\n", sVulkanInterface.isInitialized());
+    if (mVulkanInitRetries > 0) {
+        StringAppendF(&result,
+                      " - WARNING: Vulkan initialization had to be retried %" PRIu32
+                      " time%s! Please report this issue directly to your device's manufacturer.\n",
+                      mVulkanInitRetries, mVulkanInitRetries > 1 ? "s" : "");
+    }
     StringAppendF(&result, "Vulkan protected device initialized: %d\n",
                   sProtectedContentVulkanInterface.isInitialized());
 

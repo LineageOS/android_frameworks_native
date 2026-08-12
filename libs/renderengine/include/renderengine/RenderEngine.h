@@ -36,7 +36,16 @@
 #include <memory>
 
 /**
- * Allows to override the RenderEngine backend.
+ * Debug flag for enabling or disabling Skia's Graphite Vulkan backend for testing purposes.
+ *  - Always takes precedence over the legacy debug.renderengine.backend Ganesh choice.
+ *  - Takes precedence over ro.surface_flinger.renderengine_graphite_vulkan, but ONLY when
+ *    ro.debuggable==true.
+ */
+#define PROPERTY_DEBUG_RENDERENGINE_GRAPHITE "debug.renderengine.graphite"
+
+/**
+ * Legacy debug flag for deciding between Skia Ganesh's GL or Vulkan backend. Only applicable if
+ * Graphite is not enabled. Valid values: "skiaglthreaded" or "skiavkthreaded"
  */
 #define PROPERTY_DEBUG_RENDERENGINE_BACKEND "debug.renderengine.backend"
 
@@ -185,25 +194,6 @@ public:
     };
 
     static std::unique_ptr<RenderEngine> create(const RenderEngineCreationArgs& args);
-
-    // Check if the device supports the given GraphicsApi.
-    //
-    // If called for GraphicsApi::VK then underlying (unprotected) VK resources will be preserved
-    // to optimize subsequent VK initialization, but teardown(GraphicsApi::VK) must be invoked if
-    // the caller subsequently decides to NOT use VK.
-    //
-    // The first call may require significant resource initialization, but subsequent checks are
-    // cached internally.
-    static bool canSupport(GraphicsApi graphicsApi);
-
-    // Teardown any GPU API resources that were previously initialized but are no longer needed.
-    //
-    // Must be called with GraphicsApi::VK if canSupport(GraphicsApi::VK) was previously invoked but
-    // the caller subsequently decided to not use VK.
-    //
-    // This is safe to call if there is nothing to teardown, but NOT safe to call if a RenderEngine
-    // instance exists. The RenderEngine destructor will handle its own teardown logic.
-    static void teardown(GraphicsApi graphicsApi);
 
     virtual ~RenderEngine() = 0;
 

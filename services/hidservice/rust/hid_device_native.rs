@@ -15,7 +15,11 @@
  */
 
 //! Representation of a connected human interface device (HID).
+
+use crate::error::{HidError, HidResult};
+use crate::focus_tracker::FocusTracker;
 use crate::raw_hid;
+
 use android_hardware_hid::aidl::android::hardware::hid::{
     AidlReport::AidlReport, HidDeviceInfo::HidDeviceInfo, HidReportPacket::HidReportPacket,
     HidTransport::HidTransport,
@@ -24,7 +28,6 @@ use binder::binder_impl::IBinderInternal;
 use binder::{DeathRecipient, IBinder, SpIBinder};
 use fmq::{MQDescriptor, MessageQueue, SynchronizedReadWrite};
 
-use crate::error::{HidError, HidResult};
 use anyhow::{Error, Result};
 use nix::libc;
 use std::fs::OpenOptions;
@@ -163,26 +166,59 @@ impl Drop for HidActiveSession {
     }
 }
 
+/// Serves as consolidated cleanup upon worker termination, cancellation, panic,
+/// or any initialization/I/O error happening during polling task execution.
+struct PollingTaskCleanupGuard {
+    session_arc: Arc<Mutex<Option<HidActiveSession>>>,
+    fmq_arc: Arc<Mutex<MessageQueue<HidReportPacket>>>,
+    focus_tracker: Arc<FocusTracker>,
+}
+
+impl Drop for PollingTaskCleanupGuard {
+    fn drop(&mut self) {
+        self.focus_tracker.client_stopped();
+        if let Ok(mut session_guard) = self.session_arc.lock() {
+            if let Some(active) = session_guard.as_mut() {
+                let is_same = active.fmq.as_ref().is_some_and(|f| Arc::ptr_eq(f, &self.fmq_arc));
+                if is_same {
+                    active.fmq = None;
+                    active.fmq_cancel_tx = None;
+                    active.fmq_terminating = false;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct HidDeviceNative {
     pub device_info: HidDeviceInfo,
     pub session: Arc<Mutex<Option<HidActiveSession>>>,
+    pub focus_tracker: Arc<FocusTracker>,
 }
 
 #[cfg(test)]
 impl HidDeviceNative {
     pub fn new_for_test(device_info: HidDeviceInfo) -> Self {
-        Self { device_info, session: std::sync::Arc::new(std::sync::Mutex::new(None)) }
+        Self {
+            device_info,
+            session: Arc::new(std::sync::Mutex::new(None)),
+            focus_tracker: Arc::new(crate::focus_tracker::FocusTracker::new_for_test()),
+        }
     }
 }
 
 impl HidDeviceNative {
     /// Create a HidDeviceNative object from a hidraw device path
-    pub fn from_path(path: &str) -> Result<Self> {
-        Self::from_path_with_reader(path, &IoctlHidrawReader)
+    pub fn from_path(path: &str, focus_tracker: Arc<FocusTracker>) -> Result<Self> {
+        Self::from_path_with_reader(path, &IoctlHidrawReader, focus_tracker)
     }
 
-    pub fn from_path_with_reader(path: &str, reader: &dyn HidrawDataReader) -> Result<Self> {
+    pub fn from_path_with_reader(
+        path: &str,
+        reader: &dyn HidrawDataReader,
+        focus_tracker: Arc<FocusTracker>,
+    ) -> Result<Self> {
         match OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(path) {
             Ok(file) => {
                 // SAFETY:
@@ -190,7 +226,11 @@ impl HidDeviceNative {
                 let borrowed_fd = unsafe { BorrowedFd::borrow_raw(file.as_raw_fd()) };
                 let raw_data = reader.read_raw_data(borrowed_fd)?;
                 let device_info = Self::process_raw_data(raw_data, path);
-                Ok(HidDeviceNative { device_info, session: Arc::new(Mutex::new(None)) })
+                Ok(HidDeviceNative {
+                    device_info,
+                    session: Arc::new(Mutex::new(None)),
+                    focus_tracker,
+                })
             }
             Err(e) => {
                 log::error!("Unable to open the file {}, found error {}", path, e);
@@ -401,6 +441,7 @@ impl HidDeviceNative {
             fmq_arc,
             cancel_rx,
             session_clone,
+            self.focus_tracker.clone(),
         ));
 
         Ok(desc)
@@ -472,33 +513,17 @@ impl HidDeviceNative {
         calling_uid: u32,
         fd_clone: std::fs::File,
         fmq_arc: Arc<Mutex<MessageQueue<HidReportPacket>>>,
-        cancel_rx: tokio::sync::watch::Receiver<bool>,
-        session_arc: Arc<Mutex<Option<HidActiveSession>>>,
-    ) {
-        Self::run_hidraw_polling_loop(&hidraw_path, calling_uid, fd_clone, &fmq_arc, cancel_rx)
-            .await;
-
-        // Serves as consolidated cleanup upon worker termination or any initialization/I/O
-        // error happening in `run_hidraw_polling_loop()`.
-        if let Ok(mut session_guard) = session_arc.lock() {
-            if let Some(active) = session_guard.as_mut() {
-                let is_same = active.fmq.as_ref().is_some_and(|f| Arc::ptr_eq(f, &fmq_arc));
-                if is_same {
-                    active.fmq = None;
-                    active.fmq_cancel_tx = None;
-                    active.fmq_terminating = false;
-                }
-            }
-        }
-    }
-
-    async fn run_hidraw_polling_loop(
-        hidraw_path: &str,
-        calling_uid: u32,
-        fd_clone: std::fs::File,
-        fmq_arc: &Arc<Mutex<MessageQueue<HidReportPacket>>>,
         mut cancel_rx: tokio::sync::watch::Receiver<bool>,
+        session_arc: Arc<Mutex<Option<HidActiveSession>>>,
+        focus_tracker: Arc<FocusTracker>,
     ) {
+        focus_tracker.client_started();
+        let _guard = PollingTaskCleanupGuard {
+            session_arc,
+            fmq_arc: fmq_arc.clone(),
+            focus_tracker: focus_tracker.clone(),
+        };
+
         use std::io::Read;
         log::debug!("Starting input polling for device {} (app ID {})", hidraw_path, calling_uid);
 
@@ -538,6 +563,12 @@ impl HidDeviceNative {
                             };
 
                             let data = &read_buf[..n];
+
+                            let uid_i32 = i32::try_from(calling_uid).unwrap_or(-1);
+                            if uid_i32 < 0 || !focus_tracker.is_uid_focused(uid_i32) {
+                                continue;
+                            }
+
                             let packets = Self::package_report_chunks(data);
 
                             let mut queue_full = false;
@@ -760,9 +791,14 @@ mod tests {
             })
         });
 
-        let device =
-            HidDeviceNative::from_path_with_reader(file_path.to_str().unwrap(), &mock_reader)
-                .unwrap();
+        let mock_focus_tracker = FocusTracker::new_for_test();
+
+        let device = HidDeviceNative::from_path_with_reader(
+            file_path.to_str().unwrap(),
+            &mock_reader,
+            Arc::new(mock_focus_tracker),
+        )
+        .unwrap();
 
         assert_eq!(device.device_info.name, "Mock");
         assert_eq!(device.device_info.vendorId, 0x12);
@@ -808,7 +844,11 @@ mod tests {
     #[test]
     fn test_from_path_open_failure() {
         let mock_reader = MockHidrawDataReader::new();
-        let result = HidDeviceNative::from_path_with_reader("/non/existent/path", &mock_reader);
+        let result = HidDeviceNative::from_path_with_reader(
+            "/non/existent/path",
+            &mock_reader,
+            Arc::new(FocusTracker::new_for_test()),
+        );
         assert!(result.is_err());
     }
 

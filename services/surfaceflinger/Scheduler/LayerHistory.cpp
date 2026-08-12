@@ -198,8 +198,11 @@ auto LayerHistory::summarize(nsecs_t now) -> Summary {
             constexpr bool roundOutwards = true;
             Rect transformed = transform.transform(bounds, roundOutwards);
 
-            const float layerArea = transformed.getWidth() * transformed.getHeight();
-            float weight = mDisplayArea ? layerArea / mDisplayArea : 0.0f;
+            const float layerArea = transformed.isValid()
+                    ? static_cast<float>(transformed.getWidth()) *
+                            static_cast<float>(transformed.getHeight())
+                    : 0.0f;
+            float weight = mDisplayArea ? std::clamp(layerArea / mDisplayArea, 0.0f, 1.0f) : 0.0f;
 
             if (CC_UNLIKELY(SFTRACE_ENABLED())) {
                 const std::string categoryString = vote.category == FrameRateCategory::Default

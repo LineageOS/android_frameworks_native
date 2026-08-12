@@ -36,12 +36,6 @@ class SkiaRenderEngineBlurTest
 protected:
     static void SetUpTestSuite() { FlagManager::getMutableInstance().setUnitTestMode(); }
 
-    static void TearDownTestSuite() {
-        // Clean up EGL/Vulkan global cache threads to prevent crashes during exit()
-        RenderEngine::teardown(RenderEngine::GraphicsApi::GL);
-        RenderEngine::teardown(RenderEngine::GraphicsApi::Vk);
-    }
-
     void SetUp() override {
         const auto& factory = GetParam();
 

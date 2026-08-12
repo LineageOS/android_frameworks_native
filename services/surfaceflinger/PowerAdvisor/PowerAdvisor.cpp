@@ -69,7 +69,8 @@ static constexpr ftl::Flags<Workload> TRIGGER_LOAD_CHANGE_HINTS = Workload::EFFE
 
 PowerAdvisor::PowerAdvisor(std::function<void()>&& sfDisableExpensiveFn,
                            std::chrono::milliseconds timeout)
-      : mPowerHal(std::make_unique<power::PowerHalController>()) {
+      : mPowerHal(std::make_unique<power::PowerHalController>()),
+        mPowerIdleTimeoutNs(timeout) {
     if (FlagManager::getInstance().main_thread_idle_timer()) {
         return;
     }
@@ -158,6 +159,19 @@ void PowerAdvisor::notifyCpuLoadUp() {
     sendHintSessionHint(hal::SessionHint::CPU_LOAD_UP);
 }
 
+void PowerAdvisor::sendDisplayUpdateImminentBoostAndCpuReset() {
+    sendHintSessionHint(hal::SessionHint::CPU_LOAD_RESET);
+
+    if (!mHasDisplayUpdateImminent) {
+        ALOGV("Skipped sending DISPLAY_UPDATE_IMMINENT because HAL doesn't support it");
+    } else {
+        auto ret = getPowerHal().setBoost(hal::Boost::DISPLAY_UPDATE_IMMINENT, 0);
+        if (ret.isUnsupported()) {
+            mHasDisplayUpdateImminent = false;
+        }
+    }
+}
+
 void PowerAdvisor::notifyDisplayUpdateImminentAndCpuReset() {
     // Only start sending this notification once the system has booted so we don't introduce an
     // early-boot dependency on Power HAL
@@ -165,38 +179,30 @@ void PowerAdvisor::notifyDisplayUpdateImminentAndCpuReset() {
         return;
     }
 
+    if (FlagManager::getInstance().main_thread_idle_timer()) {
+        const nsecs_t now = systemTime();
+        const nsecs_t lastUpdate = mLastScreenUpdatedTime.exchange(now);
+        if (std::chrono::nanoseconds(now - lastUpdate) >= mPowerIdleTimeoutNs) {
+            sendDisplayUpdateImminentBoostAndCpuReset();
+        }
+        return;
+    }
+
     if (mSendUpdateImminent.exchange(false)) {
-        sendHintSessionHint(hal::SessionHint::CPU_LOAD_RESET);
+        sendDisplayUpdateImminentBoostAndCpuReset();
 
-        if (!mHasDisplayUpdateImminent) {
-            ALOGV("Skipped sending DISPLAY_UPDATE_IMMINENT because HAL doesn't support it");
-        } else {
-            auto ret = getPowerHal().setBoost(hal::Boost::DISPLAY_UPDATE_IMMINENT, 0);
-            if (ret.isUnsupported()) {
-                mHasDisplayUpdateImminent = false;
-            }
-        }
-
-        if (!FlagManager::getInstance().main_thread_idle_timer()) {
-            if (mScreenUpdateTimer) {
-                mScreenUpdateTimer->reset();
-            } else {
-                // If we don't have a screen update timer, then we don't throttle power hal calls so
-                // flip this bit back to allow for calling into power hal again.
-                mSendUpdateImminent.store(true);
-            }
-        }
-    }
-
-    if (!FlagManager::getInstance().main_thread_idle_timer()) {
         if (mScreenUpdateTimer) {
-            mLastScreenUpdatedTime.store(systemTime());
+            mScreenUpdateTimer->reset();
+        } else {
+            // If we don't have a screen update timer, then we don't throttle power hal calls so
+            // flip this bit back to allow for calling into power hal again.
+            mSendUpdateImminent.store(true);
         }
     }
-}
 
-void PowerAdvisor::onIdleTimeout() {
-    mSendUpdateImminent.store(true);
+    if (mScreenUpdateTimer) {
+        mLastScreenUpdatedTime.store(systemTime());
+    }
 }
 
 bool PowerAdvisor::usePowerHintSession() {

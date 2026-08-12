@@ -184,7 +184,6 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(connected_display_hdr_v3);
     DUMP_ACONFIG_FLAG(correct_dpi_with_display_size);
     DUMP_ACONFIG_FLAG(display_command_modeset);
-    DUMP_ACONFIG_FLAG(enable_user_preferred_hdr_mode);
     DUMP_ACONFIG_FLAG(fence_handling);
     DUMP_ACONFIG_FLAG(follower_arbitrary_refresh_rate_selection);
     DUMP_ACONFIG_FLAG(follower_arbitrary_refresh_rate_selection_platform);
@@ -193,7 +192,6 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(force_slower_follower_gpu_composition);
     DUMP_ACONFIG_FLAG(force_slower_follower_gpu_composition_platform);
     DUMP_ACONFIG_FLAG(frame_rate_category_mrr);
-    DUMP_ACONFIG_FLAG(graphite_renderengine);
     DUMP_ACONFIG_FLAG(kawase2_off_critical_path);
     DUMP_ACONFIG_FLAG(layer_caching_allow_excluded_protected_layers);
     DUMP_ACONFIG_FLAG(layer_caching_geometry_changes);
@@ -208,7 +206,6 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(skip_invisible_windows_in_input);
     DUMP_ACONFIG_FLAG(synced_resolution_switch);
     DUMP_ACONFIG_FLAG(virtual_display_content_filtering);
-    DUMP_ACONFIG_FLAG(vulkan_renderengine);
     DUMP_ACONFIG_FLAG(wb_framebuffersurface2);
     DUMP_ACONFIG_FLAG(wb_virtualdisplay2);
     /// IMPORTANT - please keep alphabetize to reduce merge conflicts
@@ -305,7 +302,6 @@ FLAG_MANAGER_ACONFIG_FLAG(force_slower_follower_gpu_composition,
 FLAG_MANAGER_ACONFIG_FLAG(force_slower_follower_gpu_composition_platform,
                           "debug.sf.force_slower_follower_gpu_composition_platform");
 FLAG_MANAGER_ACONFIG_FLAG(frame_rate_category_mrr, "debug.sf.frame_rate_category_mrr")
-FLAG_MANAGER_ACONFIG_FLAG(graphite_renderengine, "debug.renderengine.graphite")
 FLAG_MANAGER_ACONFIG_FLAG(kawase2_off_critical_path,
                           "debug.renderengine.kawase2_off_critical_path");
 FLAG_MANAGER_ACONFIG_FLAG(layer_caching_allow_excluded_protected_layers, "")
@@ -322,7 +318,6 @@ FLAG_MANAGER_ACONFIG_FLAG(small_blur_region_improvements, "");
 FLAG_MANAGER_ACONFIG_FLAG(skip_invisible_windows_in_input, "");
 FLAG_MANAGER_ACONFIG_FLAG(synced_resolution_switch, "");
 FLAG_MANAGER_ACONFIG_FLAG(virtual_display_content_filtering, "");
-FLAG_MANAGER_ACONFIG_FLAG(vulkan_renderengine, "debug.renderengine.vulkan")
 FLAG_MANAGER_ACONFIG_FLAG(wb_framebuffersurface2, "");
 FLAG_MANAGER_ACONFIG_FLAG(wb_virtualdisplay2, "");
 
@@ -387,7 +382,6 @@ FLAG_MANAGER_ACONFIG_FLAG(workload_hints_disabled, "");
 
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(debug_gpu_present_times, "",
                                    com::android::graphics::libgui::flags);
-FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(enable_user_preferred_hdr_mode, "", com::android::window::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(extended_jank_api, "", com::android::window::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(luts_api, "", android::hardware::flags);
 FLAG_MANAGER_ACONFIG_FLAG_IMPORTED(no_more_resync, "", android::view::flags);

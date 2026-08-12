@@ -227,10 +227,6 @@ skia::CallbackHandlerStats prime_cache(skia::GraphiteVkRenderEngine* grVkRE) {
 // prepopulated to used.
 // (The prime_cache helper is followed by a 'primeShaderCache' call).
 TEST(GraphiteRenderEnginePrecompileTest, prepopulation) {
-    if (!RenderEngine::canSupport(RenderEngine::GraphicsApi::Vk)) {
-        GTEST_SKIP();
-    }
-
     AutoTestCleaner keyCleaner(kTestKeysFilename);
     AutoTestCleaner sentinelCleaner(kTestSentinelFilename);
 
@@ -346,10 +342,6 @@ TEST(GraphiteRenderEnginePrecompileTest, prepopulation) {
 // serialized-key-based precompilation occurring after a file have been saved.
 // (The prime_cache helper is called twice).
 TEST(GraphiteRenderEnginePrecompileTest, precompile) {
-    if (!RenderEngine::canSupport(RenderEngine::GraphicsApi::Vk)) {
-        GTEST_SKIP();
-    }
-
     AutoTestCleaner keyCleaner(kTestKeysFilename);
     AutoTestCleaner sentinelCleaner(kTestSentinelFilename);
 
@@ -422,10 +414,6 @@ public:
 //   its prescence should block serialized-key-based precompilation
 //   if found on startup, both it and the key file should be deleted
 TEST(GraphiteRenderEnginePrecompileTest, sentinel) {
-    if (!RenderEngine::canSupport(RenderEngine::GraphicsApi::Vk)) {
-        GTEST_SKIP();
-    }
-
     AutoTestCleaner keyCleaner(kTestKeysFilename);
     AutoTestCleaner sentinelCleaner(kTestSentinelFilename);
 

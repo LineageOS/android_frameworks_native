@@ -20,6 +20,7 @@
 
 #include <stdint.h>
 #include <unistd.h>
+#include <atomic>
 
 #include <utils/String16.h>
 #include <utils/Singleton.h>

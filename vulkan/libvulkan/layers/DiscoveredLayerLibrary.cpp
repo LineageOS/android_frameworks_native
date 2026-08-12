@@ -30,13 +30,19 @@ std::shared_ptr<DynamicLibrary> DiscoveredLayerLibrary::Open(
     std::shared_ptr<DynamicLibrary> lib = loaded_lib_.lock();
     if (!lib) {
         auto* app_ns = env.GetAppNamespace();
+        bool is_graphics_path =
+            android::base::StartsWith(path_, kGraphicsMainlineModuleDir);
         // Don't use app namespace for system/debug paths
         bool is_system_path =
             android::base::StartsWith(path_, kSystemPlatformLayerLibraryDir) ||
             android::base::StartsWith(path_, kSystemOEMLayerLibraryDir) ||
             android::base::StartsWith(path_, kSystemDebugLayerLibraryDir);
 
-        if (app_ns && !is_system_path) {
+        if (is_graphics_path) {
+            ALOGV("Opening library %s in graphics namespace", path_.c_str());
+            lib = env.LoadLibraryInExportedNamespace(path_,
+                                                     "com_android_graphics");
+        } else if (app_ns && !is_system_path) {
             ALOGV("Opening library %s in app namespace", path_.c_str());
             lib = env.LoadLibraryInNamespace(path_, app_ns);
         } else {

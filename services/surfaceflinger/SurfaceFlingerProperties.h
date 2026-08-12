@@ -108,6 +108,8 @@ int32_t resync_on_tx_timeout(int64_t defaultValue);
 
 int32_t resync_on_choreographer_timeout(int64_t defaultValue);
 
+bool renderengine_graphite_vulkan(bool defaultValue);
+
 } // namespace sysprop
 } // namespace android
 #endif // SURFACEFLINGERPROPERTIES_H_
