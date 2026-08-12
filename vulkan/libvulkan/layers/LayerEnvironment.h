@@ -75,6 +75,9 @@ class LayerEnvironment {
     virtual std::unique_ptr<DynamicLibrary> LoadLibraryInNamespace(
         const std::string& path,
         android::NativeLoaderNamespace* ns) const;
+    virtual std::unique_ptr<DynamicLibrary> LoadLibraryInExportedNamespace(
+        const std::string& path,
+        const std::string& ns_name) const;
 };
 
 }  // namespace layers
