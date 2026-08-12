@@ -210,6 +210,7 @@ rust_library {
     host_supported: true,
     vendor_available: true,
     product_available: true,
+    ota_recovery_ramdisk_available: true,
     target: {
         darwin: {
             enabled: false,
