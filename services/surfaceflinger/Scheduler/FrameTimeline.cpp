@@ -2292,9 +2292,29 @@ void FrameTimeline::generateFrameStats(int32_t layer, size_t count, FrameStats* 
 }
 
 std::optional<size_t> FrameTimeline::getFirstSignalFenceIndex() const {
-    for (size_t i = 0; i < mPendingPresentFences.size(); i++) {
+    if (mPendingPresentFences.empty()) {
+        return {};
+    }
+
+    if (!FlagManager::getInstance().isolate_display_refresh()) {
+        for (size_t i = 0; i < mPendingPresentFences.size(); i++) {
+            const auto& [fence, _] = mPendingPresentFences[i];
+            if (fence && fence->getSignalTime() != Fence::SIGNAL_TIME_PENDING) {
+                return i;
+            }
+        }
+        return {};
+    }
+
+    const auto& [firstFence, _] = mPendingPresentFences.front();
+    if (!firstFence || !firstFence->isValid() ||
+        firstFence->getSignalTime() != Fence::SIGNAL_TIME_PENDING) {
+        return 0;
+    }
+
+    for (size_t i = 1; i < mPendingPresentFences.size(); i++) {
         const auto& [fence, _] = mPendingPresentFences[i];
-        if (fence && fence->getSignalTime() != Fence::SIGNAL_TIME_PENDING) {
+        if (fence && fence->isValid() && fence->getSignalTime() != Fence::SIGNAL_TIME_PENDING) {
             return i;
         }
     }

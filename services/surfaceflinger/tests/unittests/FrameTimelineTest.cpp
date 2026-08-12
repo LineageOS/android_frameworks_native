@@ -5645,4 +5645,162 @@ TEST_F(FrameTimelineTest, jankSeverityCutOff_severeJank_retainsOriginalJankType)
     EXPECT_NEAR(*surfaceFrame->getJankSeverityScore(), 0.6273f, 0.01f);
 }
 
+TEST_F(FrameTimelineTest, isolateDisplayRefresh_pendingValidFenceNotFlushedByNoFence) {
+    SET_FLAG_FOR_TEST(flags::isolate_display_refresh, true);
+
+    // Frame 0: Valid present fence, initially pending.
+    auto presentFence0 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceFrameToken0 =
+            mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(30ms)});
+    int64_t sfToken0 =
+            mTokenManager->generateTokenForPredictions({toNs(22ms), toNs(26ms), toNs(30ms)});
+    FrameTimelineInfo ftInfo0;
+    ftInfo0.vsyncId = surfaceFrameToken0;
+    ftInfo0.inputEventId = sInputEventId;
+
+    auto surfaceFrame0 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    mFrameTimeline->setSfWakeUp(sfToken0, toNs(22ms), RR_11, RR_11);
+    surfaceFrame0->setAcquireFenceTime(toNs(20ms));
+    surfaceFrame0->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame0);
+    mFrameTimeline->setSfPresent(toNs(26ms), presentFence0);
+
+    // Frame 1: Invalid present fence (NO_FENCE).
+    auto presentFence1 = FenceTime::NO_FENCE;
+    int64_t surfaceFrameToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(40ms), toNs(50ms), toNs(60ms)});
+    int64_t sfToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(52ms), toNs(56ms), toNs(60ms)});
+    FrameTimelineInfo ftInfo1;
+    ftInfo1.vsyncId = surfaceFrameToken1;
+    ftInfo1.inputEventId = sInputEventId;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    mFrameTimeline->setSfWakeUp(sfToken1, toNs(52ms), RR_11, RR_11);
+    surfaceFrame1->setAcquireFenceTime(toNs(50ms));
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+    mFrameTimeline->setSfPresent(toNs(56ms), presentFence1);
+
+    auto displayFrame0 = getDisplayFrame(0);
+
+    // With isolate_display_refresh enabled, Frame 0 should NOT be flushed as invalid
+    // just because Frame 1 had NO_FENCE.
+    EXPECT_EQ(displayFrame0->getActuals().presentTime, 0);
+    EXPECT_EQ(surfaceFrame0->getActuals().presentTime, 0);
+
+    // Now signal Frame 0's fence.
+    presentFence0->signalForTest(toNs(30ms));
+
+    // Flush by adding an empty display frame.
+    addEmptyDisplayFrame();
+
+    // Frame 0 should now be updated with its actual signal timestamp.
+    EXPECT_EQ(displayFrame0->getActuals().presentTime, toNs(30ms));
+    EXPECT_EQ(surfaceFrame0->getActuals().presentTime, toNs(30ms));
+    EXPECT_EQ(surfaceFrame0->getJankType(), JankType::None);
+}
+
+TEST_F(FrameTimelineTest, isolateDisplayRefresh_disabled_noFenceFlushesPendingFenceAsInvalid) {
+    SET_FLAG_FOR_TEST(flags::isolate_display_refresh, false);
+
+    // Frame 0: Valid present fence, initially pending.
+    auto presentFence0 = fenceFactory.createFenceTimeForTest(Fence::NO_FENCE);
+    int64_t surfaceFrameToken0 =
+            mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(30ms)});
+    int64_t sfToken0 =
+            mTokenManager->generateTokenForPredictions({toNs(22ms), toNs(26ms), toNs(30ms)});
+    FrameTimelineInfo ftInfo0;
+    ftInfo0.vsyncId = surfaceFrameToken0;
+    ftInfo0.inputEventId = sInputEventId;
+
+    auto surfaceFrame0 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    mFrameTimeline->setSfWakeUp(sfToken0, toNs(22ms), RR_11, RR_11);
+    surfaceFrame0->setAcquireFenceTime(toNs(20ms));
+    surfaceFrame0->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame0);
+    mFrameTimeline->setSfPresent(toNs(26ms), presentFence0);
+
+    // Frame 1: Invalid present fence (NO_FENCE).
+    auto presentFence1 = FenceTime::NO_FENCE;
+    int64_t surfaceFrameToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(40ms), toNs(50ms), toNs(60ms)});
+    int64_t sfToken1 =
+            mTokenManager->generateTokenForPredictions({toNs(52ms), toNs(56ms), toNs(60ms)});
+    FrameTimelineInfo ftInfo1;
+    ftInfo1.vsyncId = surfaceFrameToken1;
+    ftInfo1.inputEventId = sInputEventId;
+
+    auto surfaceFrame1 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo1, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    mFrameTimeline->setSfWakeUp(sfToken1, toNs(52ms), RR_11, RR_11);
+    surfaceFrame1->setAcquireFenceTime(toNs(50ms));
+    surfaceFrame1->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame1);
+
+    // When isolate_display_refresh is disabled, setSfPresent with NO_FENCE
+    // will immediately flush earlier pending fences as SIGNAL_TIME_INVALID.
+    mFrameTimeline->setSfPresent(toNs(56ms), presentFence1);
+
+    auto displayFrame0 = getDisplayFrame(0);
+
+    // Frame 0 was prematurely flushed with invalid signal time (-1)
+    EXPECT_EQ(displayFrame0->getActuals().presentTime, toNs(26ms));
+    EXPECT_EQ(surfaceFrame0->getActuals().presentTime, -1);
+    EXPECT_EQ(surfaceFrame0->getJankType(), JankType::Unknown);
+}
+
+TEST_F(FrameTimelineTest, isolateDisplayRefresh_invalidFenceWithNoPendingFenceFlushedImmediately) {
+    SET_FLAG_FOR_TEST(flags::isolate_display_refresh, true);
+
+    // Frame 0: Invalid present fence (NO_FENCE) with no prior pending fences.
+    auto presentFence0 = FenceTime::NO_FENCE;
+    int64_t surfaceFrameToken0 =
+            mTokenManager->generateTokenForPredictions({toNs(10ms), toNs(20ms), toNs(30ms)});
+    int64_t sfToken0 =
+            mTokenManager->generateTokenForPredictions({toNs(22ms), toNs(26ms), toNs(30ms)});
+    FrameTimelineInfo ftInfo0;
+    ftInfo0.vsyncId = surfaceFrameToken0;
+    ftInfo0.inputEventId = sInputEventId;
+
+    auto surfaceFrame0 =
+            mFrameTimeline->createSurfaceFrameForToken(ftInfo0, gui::Pid(sPidOne), sUidOne,
+                                                       sLayerIdOne, sLayerNameOne, sLayerNameOne,
+                                                       /*isBuffer*/ true, sGameMode,
+                                                       sContentPriority, LatchedFenceState::Unset,
+                                                       gui::Pid::INVALID);
+    mFrameTimeline->setSfWakeUp(sfToken0, toNs(22ms), RR_11, RR_11);
+    surfaceFrame0->setAcquireFenceTime(toNs(20ms));
+    surfaceFrame0->setPresentState(SurfaceFrame::PresentState::Presented);
+    mFrameTimeline->addSurfaceFrame(surfaceFrame0);
+
+    // When isolate_display_refresh is enabled and there are no prior pending fences,
+    // NO_FENCE should be processed immediately.
+    mFrameTimeline->setSfPresent(toNs(26ms), presentFence0);
+
+    auto displayFrame0 = getDisplayFrame(0);
+    EXPECT_EQ(displayFrame0->getActuals().presentTime, toNs(26ms));
+    EXPECT_EQ(surfaceFrame0->getActuals().presentTime, -1);
+    EXPECT_EQ(surfaceFrame0->getJankType(), JankType::Unknown);
+}
+
 } // namespace android::scheduler
