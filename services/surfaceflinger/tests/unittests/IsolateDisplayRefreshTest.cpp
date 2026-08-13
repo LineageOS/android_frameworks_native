@@ -155,6 +155,23 @@ public:
         mFlinger.setTransactionStateInternal(transaction);
     }
 
+    void updateInvisibleLayerBuffer() {
+        sp<GraphicBuffer> buffer =
+                sp<GraphicBuffer>::make(100, 100, PIXEL_FORMAT_RGBA_8888,
+                                        GRALLOC_USAGE_HW_COMPOSER | GRALLOC_USAGE_SW_READ_OFTEN |
+                                                GRALLOC_USAGE_SW_WRITE_OFTEN);
+        QueuedTransactionState transaction;
+        transaction.states.emplace_back();
+        transaction.states[0].layerId = INVISIBLE_LAYER_ID;
+        transaction.states[0].state.what = layer_state_t::eBufferChanged;
+        transaction.states[0].state.bufferData = std::make_shared<BufferData>();
+        transaction.states[0].state.bufferData->flags |= BufferData::BufferDataChange::fenceChanged;
+        transaction.states[0].state.bufferData->acquireFence = sp<Fence>::make();
+        transaction.states[0].state.bufferData->frameNumber = 1;
+        transaction.states[0].state.bufferData->buffer = buffer;
+        mFlinger.setTransactionStateInternal(transaction);
+    }
+
     sp<DisplayDevice> mPhysicalDisplay;
     sp<DisplayDevice> mVirtualDisplay;
 };
@@ -300,6 +317,29 @@ TEST_F(IsolateDisplayRefreshTest, testFlagDisabledBothRefreshOnInvisibleChange) 
             .WillOnce(Return(hal::Error::NONE));
 
     updateInvisibleLayer();
+    mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+    mPhysicalDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
+
+    mFlinger.commit(true);
+}
+
+TEST_F(IsolateDisplayRefreshTest, testFlagEnabledPhysicalRefreshesOnInvisibleBufferLatch) {
+    SET_FLAG_FOR_TEST(flags::isolate_display_refresh, true);
+
+    constexpr hal::HWDisplayId kPhysicalDisplayHwcId = PhysicalDisplay::HWC_DISPLAY_ID;
+    constexpr hal::HWDisplayId kVirtualDisplayHwcId = VirtualDisplay::HWC_DISPLAY_ID;
+    constexpr hal::HWLayerId kNewHwcLayer = 5005;
+
+    EXPECT_CALL(*mComposer, createLayer(_, _))
+            .WillRepeatedly(DoAll(SetArgPointee<1>(kNewHwcLayer), Return(hal::Error::NONE)));
+    EXPECT_CALL(*mComposer, destroyLayer(_, _)).WillRepeatedly(Return(hal::Error::NONE));
+
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kPhysicalDisplayHwcId, _, _, _, _, _, _, _))
+            .WillOnce(Return(hal::Error::NONE));
+    EXPECT_CALL(*mComposer, presentOrValidateDisplay(kVirtualDisplayHwcId, _, _, _, _, _, _, _))
+            .Times(0);
+
+    updateInvisibleLayerBuffer();
     mVirtualDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
     mPhysicalDisplay->getCompositionDisplay()->editState().dirtyRegion = Region(Rect::EMPTY_RECT);
 

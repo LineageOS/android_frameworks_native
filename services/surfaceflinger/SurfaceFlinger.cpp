@@ -3139,6 +3139,11 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
         frontend::LayerSnapshot* snapshot = mLayerSnapshotBuilder.getSnapshot(it->second->sequence);
         gui::GameMode gameMode = (snapshot) ? snapshot->gameMode : gui::GameMode::Unsupported;
         mLayersWithQueuedFrames.emplace(it->second, gameMode);
+        if (snapshot) {
+            invalidateLayerStackGeometry(snapshot->outputFilter.get());
+        } else {
+            invalidateLayerStackGeometry(LayerFilter{.layerStack = layer->layerStack});
+        }
     }
 
     updateLayerHistory(latchTime);
