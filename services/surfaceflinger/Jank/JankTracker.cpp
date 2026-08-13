@@ -227,4 +227,21 @@ void JankTracker::clearAndStopCollectingAllJankDataForTesting() {
     tracker.mJankData.clear();
 }
 
+void JankTracker::resetForTesting() {
+    BackgroundExecutor::getLowPriorityInstance().flushQueue();
+
+    sCollectAllJankDataForTesting = false;
+
+    JankTracker& tracker = getInstance();
+    {
+        const std::lock_guard<std::mutex> _l(tracker.mLock);
+        tracker.mJankListeners.clear();
+        sListenerCount = 0;
+    }
+    {
+        const std::lock_guard<std::mutex> _l(tracker.mJankDataLock);
+        tracker.mJankData.clear();
+    }
+}
+
 } // namespace android

@@ -52,6 +52,7 @@ protected:
     static void clearAndStartCollectingAllJankDataForTesting();
     static std::vector<gui::JankData> getCollectedJankDataForTesting(int32_t layerId);
     static void clearAndStopCollectingAllJankDataForTesting();
+    static void resetForTesting();
 
     friend class scheduler::FrameTimelineTest;
 

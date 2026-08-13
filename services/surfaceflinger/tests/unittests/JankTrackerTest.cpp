@@ -43,7 +43,12 @@ class JankTrackerTest : public Test {
 public:
     JankTrackerTest() {}
 
-    void SetUp() override { mListener = sp<StrictMock<MockJankListener>>::make(); }
+    void SetUp() override {
+        JankTracker::resetForTesting();
+        mListener = sp<StrictMock<MockJankListener>>::make();
+    }
+
+    void TearDown() override { JankTracker::resetForTesting(); }
 
     void addJankListener(int32_t layerId) {
         JankTracker::addJankListener(layerId, IInterface::asBinder(mListener));
