@@ -346,6 +346,8 @@ public:
         mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, oprTransaction);
         doDraw(&mIPCRecordingCanvas);
         mIPCRecordingCanvas.endRecording();
+        drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, frameId,
+                                 mServerCache.funcs);
         renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
                                     mIPCCanvasBackend.canvas, frameId, mServerCache.funcs);
     }
@@ -678,11 +680,12 @@ TEST_F(IPCRecordingCanvasTest, RenderTarget) NO_THREAD_SAFETY_ANALYSIS {
     mIPCRecordingCanvas.endRecording();
 
     // Replay
+    uint64_t frameId =
+            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId();
+    drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, frameId,
+                             mServerCache.funcs);
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
-                                mIPCCanvasBackend.canvas,
-                                mIPCRecordingCanvas.getRenderCommandBufferProducer()
-                                        ->getProducerFrameId(),
-                                mServerCache.funcs);
+                                mIPCCanvasBackend.canvas, frameId, mServerCache.funcs);
 
     // Verify
     sk_sp<SkSurface> expectedSurface = createTestSurface(width, height);
@@ -805,11 +808,12 @@ TEST_F(IPCRecordingCanvasTest, CreateAndRenderToSurface) NO_THREAD_SAFETY_ANALYS
     mIPCRecordingCanvas.endRecording();
 
     // Replay
+    uint64_t frameId =
+            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId();
+    drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, frameId,
+                             mServerCache.funcs);
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
-                                mIPCCanvasBackend.canvas,
-                                mIPCRecordingCanvas.getRenderCommandBufferProducer()
-                                        ->getProducerFrameId(),
-                                mServerCache.funcs);
+                                mIPCCanvasBackend.canvas, frameId, mServerCache.funcs);
 
     // Verify
     auto it = mServerCache.nodes.find(nodeHandle);
@@ -942,6 +946,7 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) NO_THREAD_SAFE
                                       nullptr, SkCanvas::kStrict_SrcRectConstraint);
     mIPCRecordingCanvas.endRecording();
 
+    drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, 1, mServerCache.funcs);
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
                                 mIPCCanvasBackend.canvas, 1, mServerCache.funcs);
 
@@ -1008,11 +1013,12 @@ TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) NO_THREAD_SAFETY_ANALYSIS {
 
     mIPCRecordingCanvas.endRecording();
 
+    uint64_t frameId =
+            mIPCRecordingCanvas.getRenderCommandBufferProducer()->getProducerFrameId();
+    drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, frameId,
+                             mServerCache.funcs);
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
-                                mIPCCanvasBackend.canvas,
-                                mIPCRecordingCanvas.getRenderCommandBufferProducer()
-                                        ->getProducerFrameId(),
-                                mServerCache.funcs);
+                                mIPCCanvasBackend.canvas, frameId, mServerCache.funcs);
 
     // The surface should now have an image updated with the filtered snapshot
     ASSERT_NE(mServerCache.nodes[nodeHandle].images[kOoprNodeImageIndex_Filter].get(), nullptr);
@@ -1176,6 +1182,8 @@ TEST_F(IPCRecordingCanvasTest, OffscreenLayerClearDoesNotSetIsolationFlag) {
     }
     EXPECT_TRUE(foundLayerDrawRect);
 
+    drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, frameId,
+                             mServerCache.funcs);
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
                                 mIPCCanvasBackend.canvas, frameId, mServerCache.funcs);
 
@@ -1301,6 +1309,67 @@ TEST_F(IPCRecordingCanvasTest, ClearOpRRectIsolatesLayerAndPreservesBackground) 
 
     compareSurfaces(expectedSurface, mIPCCanvasBackend.surface, "ClearOpRRectIsolation",
                     mServerCache.funcs);
+}
+
+TEST_F(IPCRecordingCanvasTest, DestroyedNodesAndBitmapsCleanedUpOnDrain) {
+    OoprNodeHandle nodeHandle{.id = 789};
+    OoprBitmapHandle bmpHandle{.id = 101112};
+
+    // Frame 1: Create node and bitmap on client
+    mClientCache.createNode(nodeHandle);
+    mClientCache.createBitmap(bmpHandle);
+
+    SkBitmap heapBmp;
+    heapBmp.allocN32Pixels(50, 50);
+    heapBmp.eraseColor(SK_ColorGREEN);
+    mClientCache.setBitmapHeapBitmap(bmpHandle, heapBmp);
+
+    mIPCRecordingCanvas.startRecording(512, 512);
+    gui::OoprTransaction tx1;
+    mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, tx1);
+    mIPCRecordingCanvas.drawColor(SK_ColorWHITE);
+    mIPCRecordingCanvas.endRecording();
+
+    EXPECT_EQ(mClientCache.getStats().nodeCount, 1u);
+    EXPECT_EQ(mClientCache.getStats().bitmapCount, 1u);
+
+    // Server drains and renders frame 1
+    drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, 1, mServerCache.funcs);
+    renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
+                                mIPCCanvasBackend.canvas, 1, mServerCache.funcs);
+
+    EXPECT_EQ(mServerCache.getStats().nodeCount, 1u);
+    EXPECT_EQ(mServerCache.getStats().bitmapCount, 1u);
+
+    // Frame 2: Client destroys node and bitmap
+    mClientCache.destroyNode(nodeHandle);
+    mClientCache.destroyBitmap(bmpHandle);
+
+    mIPCRecordingCanvas.startRecording(512, 512);
+    gui::OoprTransaction tx2;
+    mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, tx2);
+    mIPCRecordingCanvas.drawColor(SK_ColorBLUE);
+    mIPCRecordingCanvas.endRecording();
+
+    // Client cache has erased them locally
+    EXPECT_EQ(mClientCache.getStats().nodeCount, 0u);
+    EXPECT_EQ(mClientCache.getStats().bitmapCount, 0u);
+
+    // Frame 3: Client records another frame so frame 2 will be drained and popped
+    mIPCRecordingCanvas.startRecording(512, 512);
+    gui::OoprTransaction tx3;
+    mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, tx3);
+    mIPCRecordingCanvas.drawColor(SK_ColorRED);
+    mIPCRecordingCanvas.endRecording();
+
+    // Drain up to frame 3 -> Frame 2 is popped, running cleanup ops
+    drainRenderCommandBuffer(&mServerCache, &mRenderCommandBufferConsumer, 3, mServerCache.funcs);
+    renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
+                                mIPCCanvasBackend.canvas, 3, mServerCache.funcs);
+
+    // Server cache has now cleanly erased the destroyed node and bitmap
+    EXPECT_EQ(mServerCache.getStats().nodeCount, 0u);
+    EXPECT_EQ(mServerCache.getStats().bitmapCount, 0u);
 }
 
 } // namespace android

@@ -149,12 +149,12 @@ struct OoprQueue {
         return ptr;
     }
 
-    bool isFull() {
+    bool isFull() const {
         uint64_t lo = mLo.load(std::memory_order_acquire);
         uint64_t hi = mHi.load(std::memory_order_acquire);
         return hi == lo + kQueueSize;
     }
-    bool isEmpty() {
+    bool isEmpty() const {
         uint64_t lo = mLo.load(std::memory_order_acquire);
         uint64_t hi = mHi.load(std::memory_order_acquire);
         return hi == lo;
@@ -188,6 +188,17 @@ struct OoprQueue {
         mHi.store(hi + 1, std::memory_order_release);
     }
 
+    const FrameDataType* getReadPtr() const {
+        assert(!isEmpty());
+
+        uint64_t hi = mHi.load(std::memory_order_acquire);
+        uint64_t lo = mLo.load(std::memory_order_relaxed);
+        (void)hi;
+        size_t frameIndex = lo % kQueueSize;
+        const Frame* frame = &mFrames[frameIndex];
+        return &frame->data;
+    }
+
     FrameDataType* getReadPtr() {
         assert(!isEmpty());
 
@@ -207,8 +218,8 @@ struct OoprQueue {
         mLo.store(lo + 1, std::memory_order_release);
     }
 
-    uint64_t getLo() { return mLo.load(std::memory_order_acquire); }
-    uint64_t getHi() { return mHi.load(std::memory_order_acquire); }
+    uint64_t getLo() const { return mLo.load(std::memory_order_acquire); }
+    uint64_t getHi() const { return mHi.load(std::memory_order_acquire); }
 };
 
 struct IPCRenderBufferOp {
@@ -275,12 +286,17 @@ public:
     void* getContext() { return mContext; }
 
     IpcRenderRegion* getRenderRegion() { return mRenderRegion; }
+    const IpcRenderRegion* getRenderRegion() const { return mRenderRegion; }
 
     void getFrameSize(int& width, int& height);
+
+    uint64_t getLastDrainedFrameId() const { return mLastDrainedFrameId; }
+    void setLastDrainedFrameId(uint64_t frameId) { mLastDrainedFrameId = frameId; }
 
 private:
     base::unique_fd mAshmemFdRenderRegion;
     IpcRenderRegion* mRenderRegion = nullptr;
+    uint64_t mLastDrainedFrameId = 0;
 
     std::function<void(void*)> mContextFreeCallback;
     void* mContext = nullptr;
