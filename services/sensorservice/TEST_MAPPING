@@ -1,6 +1,9 @@
 {
   "presubmit": [
     {
+      "name": "libsensorservice_test"
+    },
+    {
       "name": "CtsSensorTestCases",
       "options": [
         {

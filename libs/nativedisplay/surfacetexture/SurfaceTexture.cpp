@@ -154,12 +154,13 @@ status_t SurfaceTexture::acquireBufferLocked(BufferItem* item, nsecs_t presentWh
     return NO_ERROR;
 }
 
-status_t SurfaceTexture::releaseBufferLocked(const sp<GraphicBuffer>& graphicBuffer) {
+status_t SurfaceTexture::releaseBufferLocked(const sp<GraphicBuffer>& graphicBuffer,
+                                             const sp<Fence>& releaseFence) {
     // release the buffer if it hasn't already been discarded by the
     // BufferQueue. This can happen, for example, when the producer of this
     // buffer has reallocated the original buffer slot after this buffer
     // was acquired.
-    status_t err = mConsumer->releaseBuffer(graphicBuffer, Fence::NO_FENCE, [&](auto& maybeBuffer) {
+    status_t err = mConsumer->releaseBuffer(graphicBuffer, releaseFence, [&](auto& maybeBuffer) {
         onBufferFreedLocked(maybeBuffer);
     });
 

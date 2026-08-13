@@ -2041,15 +2041,9 @@ void SkiaRenderEngine::drawLayersInternal(
                 canvas->clipRRect(bounds);
             }
 
-            if (layer.alpha != 1.0f) {
-                canvas->saveLayerAlphaf(nullptr, layer.alpha);
-            }
             renderCommandBufferToCanvas(layer.ooprCache.get(),
                                         layer.renderCommandBufferConsumer.get(), canvas,
-                                        layer.renderCommandBufferFrameId, mOoprFuncs);
-            if (layer.alpha != 1.0f) {
-                canvas->restore();
-            }
+                                        layer.renderCommandBufferFrameId, mOoprFuncs, layer.alpha);
         } else if (!bounds.isRect()) {
             paint.setAntiAlias(true);
             canvas->drawRRect(bounds, paint);

@@ -146,20 +146,6 @@ enum OoprOpType {
 
 // clang-format on
 
-enum OoprHolePunchKind : uint32_t {
-    kOoprHolePunchRRect,
-    kOoprHolePunchPath,
-};
-
-struct OoprHolePunch {
-    RPointer<OoprHolePunch> next;
-    RPointer<OoprHolePunch> prev;
-    RPointer<IPCRenderBufferOp> op;
-    OoprHolePunchKind kind;
-    SkRRect rrect;
-    RSpan<uint8_t> pathData;
-};
-
 // This handle has the same value on the client and server
 struct OoprNodeHandle {
     uint64_t id = 0;
@@ -308,15 +294,13 @@ struct OoprExecuteContext {
     SkCanvas* canvas = nullptr;
     SkMatrix rootMatrix = SkMatrix::I();
     SkRect rootClip = SkRect::MakeEmpty();
-    const RList<OoprHolePunch>* punches = nullptr;
 
-    static OoprExecuteContext forCanvas(OoprServerCache* cache, SkCanvas* canvas,
-                                        const RList<OoprHolePunch>* punches = nullptr) {
+    static OoprExecuteContext forCanvas(OoprServerCache* cache, SkCanvas* canvas) {
         if (!canvas) {
-            return OoprExecuteContext{cache, nullptr, SkMatrix::I(), SkRect::MakeEmpty(), punches};
+            return OoprExecuteContext{cache, nullptr, SkMatrix::I(), SkRect::MakeEmpty()};
         }
         return OoprExecuteContext{cache, canvas, canvas->getTotalMatrix(),
-                                  SkRect::Make(canvas->getDeviceClipBounds()), punches};
+                                  SkRect::Make(canvas->getDeviceClipBounds())};
     }
 };
 
@@ -335,7 +319,8 @@ void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsume
                               uint64_t targetFrameId, OoprRenderFuncs funcs = {});
 
 bool renderCommandBufferToCanvas(OoprServerCache* cache, RenderCommandBufferConsumer* consumer,
-                                 SkCanvas* canvas, uint64_t targetFrameId, OoprRenderFuncs = {});
+                                 SkCanvas* canvas, uint64_t targetFrameId,
+                                 OoprRenderFuncs funcs = {}, float alpha = 1.0f);
 
 class IPCRecordingCanvas : public SkCanvasVirtualEnforcer<SkNoDrawCanvas> {
 public:
@@ -418,27 +403,15 @@ public:
         return mRenderCommandBufferProducer;
     }
 
-    bool tryRecordHolePunch(const SkRRect& rrect, const SkPaint& paint);
-
-    struct ClipElement {
-        enum Kind { kRRect, kPath };
-        Kind kind;
-        SkRRect rrect;
-        SkPath path;
-        SkMatrix matrix;
-        SkClipOp op;
-        bool aa;
-    };
-
 private:
     RenderCommandBuffer& getCmdBuffer() {
         return mRenderCommandBufferProducer->getRenderRegion()->mCmds;
     }
 
-    typedef SkCanvasVirtualEnforcer<SkNoDrawCanvas> INHERITED;
+    void checkPaintIsolation(const SkPaint* paint);
+    void checkPaintIsolation(const SkPaint& paint) { checkPaintIsolation(&paint); }
 
-    std::vector<ClipElement> mClipStack;
-    std::vector<size_t> mSaveOffsets;
+    typedef SkCanvasVirtualEnforcer<SkNoDrawCanvas> INHERITED;
 
     std::shared_ptr<RenderCommandBufferProducer> mRenderCommandBufferProducer;
     OoprClientCache& mResourceCache;

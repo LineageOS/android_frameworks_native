@@ -1105,40 +1105,96 @@ static void expectBitmapsMatch(const SkBitmap& expected, const SkBitmap& actual)
     }
 }
 
-TEST_F(IPCRecordingCanvasTest, HolePunchRecording) {
+TEST_F(IPCRecordingCanvasTest, DestructiveBlendModeSetsIsolationFlag) {
     auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
     mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+
+    auto frame = producer->getRenderRegion()->mCmds.getReadPtr();
+    EXPECT_FALSE(frame->mRequiresIsolation);
 
     // Draw something normally
     SkPaint bluePaint;
     bluePaint.setColor(SK_ColorBLUE);
     mIPCRecordingCanvas.drawRect(SkRect::MakeWH(100, 100), bluePaint);
+    EXPECT_FALSE(frame->mRequiresIsolation);
 
-    // Punch a hole
+    // Draw with clear mode (destructive blend mode)
     SkPaint clearPaint;
     clearPaint.setBlendMode(SkBlendMode::kClear);
     mIPCRecordingCanvas.drawRect(SkRect::MakeLTRB(20, 20, 80, 80), clearPaint);
+    EXPECT_TRUE(frame->mRequiresIsolation);
 
     mIPCRecordingCanvas.endRecording();
 
-    auto frame = producer->getRenderRegion()->mCmds.getReadPtr();
-    // Verify that a punch was recorded
-    int punchCount = 0;
-    for (const auto* punch = frame->mPunches.mHead.get(); punch; punch = punch->next.get()) {
-        punchCount++;
-    }
-    EXPECT_EQ(punchCount, 1);
-
-    // Verify that the clear op itself was NOT recorded in DrawingOps
+    // Verify both operations were recorded in DrawingOps
     int drawOpCount = 0;
     for (const auto* op = frame->mDrawingOps.mHead.get(); op; op = op->next.get()) {
         drawOpCount++;
     }
-    // Only the blue drawRect should be there
-    EXPECT_EQ(drawOpCount, 1);
+    EXPECT_EQ(drawOpCount, 2);
 }
 
-TEST_F(IPCRecordingCanvasTest, HolePunchClipping) {
+TEST_F(IPCRecordingCanvasTest, OffscreenLayerClearDoesNotSetIsolationFlag) {
+    auto doDraw = [&](SkCanvas* canvas) {
+        auto ipcCanvas = static_cast<IPCRecordingCanvas*>(canvas);
+        OoprNodeHandle handle = {1};
+        ipcCanvas->createNode(handle);
+        ipcCanvas->setNodeSurface(handle, 100, 100);
+
+        ipcCanvas->beginRenderTarget(handle);
+        // Clear draw in an offscreen layer should NOT set mRequiresIsolation
+        // because offscreen layers render to their own isolated SkSurface.
+        SkPaint clearPaint;
+        clearPaint.setBlendMode(SkBlendMode::kClear);
+        ipcCanvas->drawRect(SkRect::MakeWH(50, 50), clearPaint);
+        ipcCanvas->endRenderTarget();
+
+        // Main canvas draw
+        SkPaint bluePaint;
+        bluePaint.setColor(SK_ColorBLUE);
+        ipcCanvas->drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
+    };
+
+    mIPCCanvasBackend.canvas->clear(SK_ColorRED);
+
+    auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
+    uint64_t frameId = producer->getProducerFrameId() + 1;
+    mIPCRecordingCanvas.startRecording(512, 512);
+    doDraw(&mIPCRecordingCanvas);
+    mIPCRecordingCanvas.endRecording();
+
+    auto frame = producer->getRenderRegion()->mCmds.getReadPtr();
+    EXPECT_FALSE(frame->mRequiresIsolation);
+
+    // Verify mLayerOps has the clear draw rect op
+    bool foundLayerDrawRect = false;
+    for (const auto* op = frame->mLayerOps.mHead.get(); op; op = op->next.get()) {
+        if (op->type == kOoprOpType_DrawRectOp) {
+            foundLayerDrawRect = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(foundLayerDrawRect);
+
+    renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
+                                mIPCCanvasBackend.canvas, frameId, mServerCache.funcs);
+
+    SkBitmap actual;
+    actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    readPixelsFromBackend(actual);
+
+    SkBitmap expected;
+    expected.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    SkCanvas expectedCanvas(expected);
+    expectedCanvas.clear(SK_ColorRED);
+    SkPaint bluePaint;
+    bluePaint.setColor(SK_ColorBLUE);
+    expectedCanvas.drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
+
+    expectBitmapsMatch(expected, actual);
+}
+
+TEST_F(IPCRecordingCanvasTest, ClearOpIsolatesLayerAndPreservesBackground) {
     SkRect hole = SkRect::MakeLTRB(100, 100, 200, 200);
 
     auto doDraw = [&](SkCanvas* c) {
@@ -1158,22 +1214,63 @@ TEST_F(IPCRecordingCanvasTest, HolePunchClipping) {
     actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
     readPixelsFromBackend(actual);
 
-    // Create expected result
+    // Create expected result: isolated layer composited onto RED background
     SkBitmap expected;
     expected.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
     SkCanvas expectedCanvas(expected);
     expectedCanvas.clear(SK_ColorRED);
-    expectedCanvas.save();
-    expectedCanvas.clipRect(hole, SkClipOp::kDifference);
+    expectedCanvas.saveLayer(nullptr, nullptr);
     SkPaint bluePaint;
     bluePaint.setColor(SK_ColorBLUE);
     expectedCanvas.drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
+    SkPaint clearPaint;
+    clearPaint.setBlendMode(SkBlendMode::kClear);
+    expectedCanvas.drawRect(hole, clearPaint);
     expectedCanvas.restore();
 
     expectBitmapsMatch(expected, actual);
 }
 
-TEST_F(IPCRecordingCanvasTest, HolePunchRRect) {
+TEST_F(IPCRecordingCanvasTest, DstOutIsolatesLayerAndPreservesBackground) {
+    SkRect hole = SkRect::MakeLTRB(100, 100, 200, 200);
+
+    auto doDraw = [&](SkCanvas* c) {
+        SkPaint bluePaint;
+        bluePaint.setColor(SK_ColorBLUE);
+        c->drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
+
+        SkPaint dstOutPaint;
+        dstOutPaint.setColor(SK_ColorBLACK);
+        dstOutPaint.setBlendMode(SkBlendMode::kDstOut);
+        c->drawRect(hole, dstOutPaint);
+    };
+
+    mIPCCanvasBackend.canvas->clear(SK_ColorRED);
+    renderWithIPCCanvas(doDraw);
+
+    SkBitmap actual;
+    actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    readPixelsFromBackend(actual);
+
+    // Create expected result: isolated layer composited onto RED background
+    SkBitmap expected;
+    expected.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    SkCanvas expectedCanvas(expected);
+    expectedCanvas.clear(SK_ColorRED);
+    expectedCanvas.saveLayer(nullptr, nullptr);
+    SkPaint bluePaint;
+    bluePaint.setColor(SK_ColorBLUE);
+    expectedCanvas.drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
+    SkPaint dstOutPaint;
+    dstOutPaint.setColor(SK_ColorBLACK);
+    dstOutPaint.setBlendMode(SkBlendMode::kDstOut);
+    expectedCanvas.drawRect(hole, dstOutPaint);
+    expectedCanvas.restore();
+
+    expectBitmapsMatch(expected, actual);
+}
+
+TEST_F(IPCRecordingCanvasTest, ClearOpRRectIsolatesLayerAndPreservesBackground) {
     SkRRect hole = SkRRect::MakeRectXY(SkRect::MakeLTRB(100, 100, 200, 200), 20, 20);
 
     auto doDraw = [&](SkCanvas* c) {
@@ -1192,235 +1289,18 @@ TEST_F(IPCRecordingCanvasTest, HolePunchRRect) {
     // Create expected result
     sk_sp<SkSurface> expectedSurface = createTestSurface(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
     expectedSurface->getCanvas()->clear(SK_ColorRED);
-    expectedSurface->getCanvas()->save();
-    expectedSurface->getCanvas()->clipRRect(hole, SkClipOp::kDifference, true);
+    expectedSurface->getCanvas()->saveLayer(nullptr, nullptr);
     SkPaint bluePaint;
     bluePaint.setColor(SK_ColorBLUE);
     expectedSurface->getCanvas()->drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE),
                                            bluePaint);
+    SkPaint clearPaint;
+    clearPaint.setBlendMode(SkBlendMode::kClear);
+    expectedSurface->getCanvas()->drawRRect(hole, clearPaint);
     expectedSurface->getCanvas()->restore();
 
-    compareSurfaces(expectedSurface, mIPCCanvasBackend.surface, "HolePunchRRect",
+    compareSurfaces(expectedSurface, mIPCCanvasBackend.surface, "ClearOpRRectIsolation",
                     mServerCache.funcs);
-}
-
-TEST_F(IPCRecordingCanvasTest, HolePunchDrawAfter) {
-    SkRect hole = SkRect::MakeLTRB(100, 100, 200, 200);
-    SkRect greenRect = SkRect::MakeLTRB(150, 150, 250, 250);
-
-    auto doDraw = [&](SkCanvas* c) {
-        SkPaint bluePaint;
-        bluePaint.setColor(SK_ColorBLUE);
-        c->drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
-
-        SkPaint clearPaint;
-        clearPaint.setBlendMode(SkBlendMode::kClear);
-        c->drawRect(hole, clearPaint);
-
-        SkPaint greenPaint;
-        greenPaint.setColor(SK_ColorGREEN);
-        c->drawRect(greenRect, greenPaint);
-    };
-
-    mIPCCanvasBackend.canvas->clear(SK_ColorRED);
-    renderWithIPCCanvas(doDraw);
-
-    SkBitmap actual;
-    actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    readPixelsFromBackend(actual);
-
-    // Create expected result
-    SkBitmap expected;
-    expected.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    SkCanvas expectedCanvas(expected);
-    expectedCanvas.clear(SK_ColorRED);
-
-    // Blue rect is clipped by hole
-    expectedCanvas.save();
-    expectedCanvas.clipRect(hole, SkClipOp::kDifference);
-    SkPaint bluePaint;
-    bluePaint.setColor(SK_ColorBLUE);
-    expectedCanvas.drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
-    expectedCanvas.restore();
-
-    // Green rect is NOT clipped
-    SkPaint greenPaint;
-    greenPaint.setColor(SK_ColorGREEN);
-    expectedCanvas.drawRect(greenRect, greenPaint);
-
-    expectBitmapsMatch(expected, actual);
-}
-
-TEST_F(IPCRecordingCanvasTest, HolePunchOffscreenLayer) {
-    auto doDraw = [&](SkCanvas* canvas) {
-        // Create an offscreen layer (simulated by RenderNode layer logic)
-        // IPCRecordingCanvas redirects commands to mLayerOps when inside beginRenderTarget
-        auto ipcCanvas = static_cast<IPCRecordingCanvas*>(canvas);
-        OoprNodeHandle handle = {1};
-        ipcCanvas->createNode(handle);
-        ipcCanvas->setNodeSurface(handle, 100, 100);
-
-        ipcCanvas->beginRenderTarget(handle);
-        // This clear draw in an offscreen layer should NOT be a hole punch.
-        // It should be recorded as a regular clear op in mLayerOps.
-        SkPaint clearPaint;
-        clearPaint.setBlendMode(SkBlendMode::kClear);
-        ipcCanvas->drawRect(SkRect::MakeWH(50, 50), clearPaint);
-        ipcCanvas->endRenderTarget();
-
-        // Main canvas draw
-        SkPaint bluePaint;
-        bluePaint.setColor(SK_ColorBLUE);
-        ipcCanvas->drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
-    };
-
-    mIPCCanvasBackend.canvas->clear(SK_ColorRED);
-
-    // Record the commands
-    auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
-    uint64_t frameId = producer->getProducerFrameId() + 1;
-    mIPCRecordingCanvas.startRecording(512, 512);
-    doDraw(&mIPCRecordingCanvas);
-    mIPCRecordingCanvas.endRecording();
-
-    auto frame = producer->getRenderRegion()->mCmds.getReadPtr();
-
-    // Verify NO punches were recorded (because the only clear was in a layer)
-    int punchCount = 0;
-    for (const auto* punch = frame->mPunches.mHead.get(); punch; punch = punch->next.get()) {
-        punchCount++;
-    }
-    EXPECT_EQ(punchCount, 0);
-
-    // Verify mLayerOps has a draw rect (which is our clear draw)
-    bool foundDrawRect = false;
-    for (const auto* op = frame->mLayerOps.mHead.get(); op; op = op->next.get()) {
-        if (op->type == kOoprOpType_DrawRectOp) {
-            foundDrawRect = true;
-            break;
-        }
-    }
-    EXPECT_TRUE(foundDrawRect);
-
-    // Now replay and verify visually (the clear should have worked normally on the offscreen layer,
-    // though we don't easily see it on the main canvas here without more setup,
-    // but the main point is it didn't punch a hole in the window).
-    renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
-                                mIPCCanvasBackend.canvas, frameId, mServerCache.funcs);
-
-    SkBitmap actual;
-    actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    readPixelsFromBackend(actual);
-
-    // Create expected result
-    SkBitmap expected;
-    expected.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    SkCanvas expectedCanvas(expected);
-    // The main canvas was cleared to RED, but then a full-size BLUE rect was drawn.
-    // The offscreen layer clear should have had no effect on this result.
-    expectedCanvas.clear(SK_ColorRED);
-    SkPaint bluePaint;
-    bluePaint.setColor(SK_ColorBLUE);
-    expectedCanvas.drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
-
-    expectBitmapsMatch(expected, actual);
-}
-
-TEST_F(IPCRecordingCanvasTest, HolePunchConcaveClip) {
-    // Create a concave clip by combining two rects into a path
-    SkPath concaveClip = SkPathBuilder()
-                                 .addRect(SkRect::MakeLTRB(50, 50, 450, 150))
-                                 .addRect(SkRect::MakeLTRB(50, 50, 150, 450))
-                                 .detach();
-    // This forms an L-shape (concave)
-
-    SkRect hole = SkRect::MakeLTRB(100, 100, 200, 200);
-
-    auto doDraw = [&](SkCanvas* c) {
-        c->save();
-        c->clipPath(concaveClip, SkClipOp::kIntersect, true);
-
-        // Draw blue filling the clip
-        SkPaint bluePaint;
-        bluePaint.setColor(SK_ColorBLUE);
-        c->drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
-
-        // Punch a hole. Because the current clip is concave,
-        // it must resolve to an SkPath.
-        SkPaint clearPaint;
-        clearPaint.setBlendMode(SkBlendMode::kClear);
-        c->drawRect(hole, clearPaint);
-
-        c->restore();
-    };
-
-    mIPCCanvasBackend.canvas->clear(SK_ColorRED);
-    renderWithIPCCanvas(doDraw);
-
-    // Verify recording kind
-    auto producer = mIPCRecordingCanvas.getRenderCommandBufferProducer();
-    auto frame = producer->getRenderRegion()->mCmds.getReadPtr();
-    ASSERT_NE(frame->mPunches.mHead.get(), nullptr);
-    EXPECT_EQ(frame->mPunches.mHead->kind, kOoprHolePunchPath);
-
-    SkBitmap actual;
-    actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    readPixelsFromBackend(actual);
-
-    // Create expected result
-    SkBitmap expected;
-    expected.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    SkCanvas expectedCanvas(expected);
-    expectedCanvas.clear(SK_ColorRED);
-
-    expectedCanvas.save();
-    expectedCanvas.clipPath(concaveClip, SkClipOp::kIntersect, true);
-    // The expected effect of the hole punch is to subtract the hole from everything
-    // that was drawn within the clip stack.
-    expectedCanvas.clipRect(hole, SkClipOp::kDifference);
-    SkPaint bluePaint;
-    bluePaint.setColor(SK_ColorBLUE);
-    expectedCanvas.drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
-    expectedCanvas.restore();
-
-    expectBitmapsMatch(expected, actual);
-}
-
-TEST_F(IPCRecordingCanvasTest, HolePunchDstOut) {
-    SkRect hole = SkRect::MakeLTRB(100, 100, 200, 200);
-
-    auto doDraw = [&](SkCanvas* c) {
-        SkPaint bluePaint;
-        bluePaint.setColor(SK_ColorBLUE);
-        c->drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
-
-        // Punch a hole using kDstOut + Black
-        SkPaint dstOutPaint;
-        dstOutPaint.setColor(SK_ColorBLACK);
-        dstOutPaint.setBlendMode(SkBlendMode::kDstOut);
-        c->drawRect(hole, dstOutPaint);
-    };
-
-    mIPCCanvasBackend.canvas->clear(SK_ColorRED);
-    renderWithIPCCanvas(doDraw);
-
-    SkBitmap actual;
-    actual.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    readPixelsFromBackend(actual);
-
-    // Create expected result
-    SkBitmap expected;
-    expected.allocN32Pixels(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
-    SkCanvas expectedCanvas(expected);
-    expectedCanvas.clear(SK_ColorRED);
-    expectedCanvas.save();
-    expectedCanvas.clipRect(hole, SkClipOp::kDifference);
-    SkPaint bluePaint;
-    bluePaint.setColor(SK_ColorBLUE);
-    expectedCanvas.drawRect(SkRect::MakeWH(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE), bluePaint);
-    expectedCanvas.restore();
-
-    expectBitmapsMatch(expected, actual);
 }
 
 } // namespace android

@@ -574,22 +574,22 @@ SensorService::~SensorService() {
     ALOGI("SensorService destructor starting");
     if (android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
 
-        std::vector<sp<hardware::sensor::ISensorClientListener>> listenersToUnregister;
+        std::vector<sp<IBinder>> bindersToUnregister;
         {
             Mutex::Autolock _l(mBinderStateRecipientsLock);
-            listenersToUnregister.reserve(mBinderStateRecipients.size());
+            bindersToUnregister.reserve(mBinderStateRecipients.size());
             for (const auto& pair : mBinderStateRecipients) {
-                listenersToUnregister.push_back(pair.first);
+                bindersToUnregister.push_back(pair.first);
             }
         }
 
-        if (!listenersToUnregister.empty()) {
+        if (!bindersToUnregister.empty()) {
             ALOGI("Unregistering %zu client listeners during shutdown.",
-                  listenersToUnregister.size());
-            for (const auto& listener : listenersToUnregister) {
+                  bindersToUnregister.size());
+            for (const auto& binder : bindersToUnregister) {
                 // unregisterClientListener locks mStateLock internally, but it's fine as
                 // the destructor does not hold the lock in this loop.
-                unregisterClientListener(listener);
+                unregisterClientListener(binder);
             }
             ALOGI("Finished unregistering all client listeners.");
         }
@@ -1968,7 +1968,7 @@ void SensorService::onClientDied(const sp<hardware::sensor::ISensorClientListene
     if (!android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
         return;
     }
-    unregisterClientListener(listener);
+    unregisterClientListener(IInterface::asBinder(listener));
 }
 
 status_t SensorService::registerClientListener(
@@ -1980,22 +1980,25 @@ status_t SensorService::registerClientListener(
         return BAD_VALUE;
     }
 
+    sp<IBinder> binder = IInterface::asBinder(listener);
+    if (binder == nullptr) {
+        return BAD_VALUE;
+    }
+
     pid_t pid = IPCThreadState::self()->getCallingPid();
     uid_t uid = IPCThreadState::self()->getCallingUid();
 
     sp<ClientStateRecipient> recipient;
     {
         Mutex::Autolock _l(mBinderStateRecipientsLock);
-        if (mBinderStateRecipients.contains(listener)) {
+        if (mBinderStateRecipients.contains(binder)) {
             ALOGW("Listener already registered (pid=%d, uid=%d). Ignoring duplicate "
                   "registration.", pid, uid);
             return ALREADY_EXISTS;
         }
         recipient = new ClientStateRecipient(this, listener, pid, uid);
-        mBinderStateRecipients[listener] = recipient;
+        mBinderStateRecipients[binder] = recipient;
     }
-
-    sp<IBinder> binder = IInterface::asBinder(listener);
 
     // Set the frozen state change callback first, because after linkToDeath is setup, removing it
     // can happen at any time from the death notification, which could lead to a race between
@@ -2004,7 +2007,7 @@ status_t SensorService::registerClientListener(
     if (frozenErr != OK) {
         ALOGE("Failed to addFrozenStateChangeCallback (pid=%d, uid=%d), error=%d. Aborting "
               "registration.", pid, uid, frozenErr);
-        unregisterClientListener(listener);
+        unregisterClientListener(binder);
         return frozenErr;
     }
 
@@ -2012,24 +2015,18 @@ status_t SensorService::registerClientListener(
     if (err != OK) {
         ALOGW("Failed to linkToDeath for listener (pid=%d, uid=%d), error=%d. Aborting "
               "registration.", pid, uid, err);
-        unregisterClientListener(listener);
+        unregisterClientListener(binder);
         return err;
     }
 
     return OK;
 }
 
-status_t SensorService::unregisterClientListener(
-        const sp<android::hardware::sensor::ISensorClientListener>& listener) {
+status_t SensorService::unregisterClientListener(const sp<IBinder>& binder) {
     if (!android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
         return UNKNOWN_TRANSACTION;
     }
 
-    if (listener == nullptr) {
-        return BAD_VALUE;
-    }
-
-    sp<IBinder> binder = IInterface::asBinder(listener);
     if (binder == nullptr) {
         return BAD_VALUE;
     }
@@ -2038,7 +2035,7 @@ status_t SensorService::unregisterClientListener(
     {
         Mutex::Autolock _l(mBinderStateRecipientsLock);
 
-        auto it = mBinderStateRecipients.find(listener);
+        auto it = mBinderStateRecipients.find(binder);
         if (it != mBinderStateRecipients.end()) {
             recipient = it->second;
             mBinderStateRecipients.erase(it);
