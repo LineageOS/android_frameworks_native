@@ -56,7 +56,6 @@ cc_defaults {
     defaults: ["test_libbinder_ndk_defaults"],
     // critical that libbinder/libbinder_ndk are shared for VTS
     shared_libs: [
-        "libandroid_runtime_lazy",
         "libbase",
         "libbinder",
         "libbinder_ndk",
