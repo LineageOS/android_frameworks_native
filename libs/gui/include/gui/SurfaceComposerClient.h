@@ -25,6 +25,9 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include <ftl/small_map.h>
+#include <ftl/small_vector.h>
+#include <span>
 
 #include <android-base/result.h>
 #include <binder/IBinder.h>
@@ -484,10 +487,10 @@ public:
     struct CallbackInfo {
         // All the callbacks that have been requested for a TransactionCompletedListener in the
         // Transaction
-        std::unordered_set<CallbackId, CallbackIdHash> callbackIds;
+        ftl::SmallVector<CallbackId, 2> callbackIds;
         // All the SurfaceControls that have been modified in this TransactionCompletedListener's
         // process that require a callback if there is one or more callbackIds set.
-        std::unordered_set<sp<SurfaceControl>, SCHash> surfaceControls;
+        ftl::SmallVector<sp<SurfaceControl>, 2> surfaceControls;
     };
 
     struct PresentationCallbackRAII : public RefBase {
@@ -512,7 +515,7 @@ public:
 
     protected:
         TransactionState mState;
-        std::unordered_map<sp<ITransactionCompletedListener>, CallbackInfo, TCLHash>
+        ftl::SmallMap<sp<ITransactionCompletedListener>, CallbackInfo, 2>
                 mListenerCallbacks;
 
         // Indicates that the Transaction may contain buffers that should be cached. The reason this
@@ -1230,13 +1233,12 @@ public:
 
     CallbackId addCallbackFunction(
             const TransactionCompletedCallback& callbackFunction,
-            const std::unordered_set<sp<SurfaceControl>, SurfaceComposerClient::SCHash>&
-                    surfaceControls,
+            std::span<const sp<SurfaceControl>> surfaceControls,
             CallbackId::Type callbackType);
 
     void addSurfaceControlToCallbacks(
             const sp<SurfaceControl>& surfaceControl,
-            const std::unordered_set<CallbackId, CallbackIdHash>& callbackIds);
+            std::span<const CallbackId> callbackIds);
 
     void addQueueStallListener(std::function<void(const std::string&)> stallListener, void* id);
     void removeQueueStallListener(void *id);
