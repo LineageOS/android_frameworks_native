@@ -248,4 +248,22 @@ TEST_F(JankTrackerTest, multipleLayersAreTrackedIndependently) {
     EXPECT_EQ(jankDataReceived, 5u);
 }
 
+TEST_F(JankTrackerTest, jankDataIsDroppedIfNoListenerForSpecificLayer) {
+    // Verifies that if there are listeners for some layers, but not for the specific layer
+    // receiving jank data, the data is dropped and not tracked.
+    // This tests the layer-specific early return in the background thread, which is
+    // critical to prevent memory leaks in mJankData for unregistered layers.
+    ASSERT_EQ(listenerCount(), 0u);
+
+    // Register a listener for layer 123 so that the global sListenerCount > 0
+    addJankListener(123);
+
+    // Add jank data for layer 456 (no listener registered for this layer)
+    addJankData(456, 1, 10);
+    flushBackgroundThread();
+
+    // Verify no data was collected for layer 456, ensuring the early return worked
+    EXPECT_EQ(getCollectedJankData(456).size(), 0u);
+}
+
 } // namespace android
