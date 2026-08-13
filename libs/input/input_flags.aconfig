@@ -233,6 +233,13 @@ flag {
 }
 
 flag {
+    name: "enable_click_intensity_slider"
+    namespace: "input"
+    description: "Enables a slider in Settings to control the click intensity of haptic feedback."
+    bug: "528363306"
+}
+
+flag {
   name: "prevent_eventhub_iterator_invalidation"
   namespace: "input"
   description: "Prevent iterator invalidation in EventHub when reopening devices."
