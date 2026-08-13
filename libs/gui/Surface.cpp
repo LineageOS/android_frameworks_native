@@ -282,9 +282,11 @@ sp<Surface> Surface::createEvilTwin() {
     ATRACE_CALL();
     std::scoped_lock _l(mMutex);
 
-    SURF_LOGE("Surface::createEvilTwin created. Previous surface %s connected. This operation is "
-              "unsupported and the behavior is undefined.",
-              mConnectedToCpu ? "was" : "was not");
+    if (mIsConnected) {
+        SURF_LOGE("Surface::createEvilTwin created. Previous surface was connected. This operation "
+                  "is "
+                  "unsupported and the behavior is undefined.");
+    }
 
 #if !defined(NO_BINDER)
     SURF_LOG_ALWAYS_FATAL_IF(mLocalBLASTBufferQueue != nullptr,

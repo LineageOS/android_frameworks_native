@@ -335,7 +335,8 @@ protected:
     /**
      * Release a buffer to the consumer owned by this SurfaceTexture.
      */
-    status_t releaseBufferLocked(const sp<GraphicBuffer>& graphicBuffer);
+    status_t releaseBufferLocked(const sp<GraphicBuffer>& graphicBuffer,
+                                 const sp<Fence>& releaseFence);
 
     // BufferItemConsumer::BufferFreedListener:
     virtual void onBufferFreed(const sp<GraphicBuffer>& graphicBuffer) override;
