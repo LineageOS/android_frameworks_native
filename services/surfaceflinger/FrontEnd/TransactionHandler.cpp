@@ -155,16 +155,9 @@ void TransactionHandler::popTransactionFromPending(
 
     auto& readyToApplyTransaction = transactions.back();
     readyToApplyTransaction.traverseStatesWithBuffers([&](const layer_state_t& state) {
-        const bool frameNumberChanged =
-                state.bufferData->flags.test(BufferData::BufferDataChange::frameNumberChanged);
-        if (frameNumberChanged) {
+        if (const auto frameNumber = state.getFrameNumber()) {
             flushState.bufferLayersReadyToPresent.emplace_or_replace(state.surface.get(),
-                                                                     state.bufferData->frameNumber);
-        } else {
-            // Barrier function only used for BBQ which always includes a frame number.
-            // This value only used for barrier logic.
-            flushState.bufferLayersReadyToPresent
-                    .emplace_or_replace(state.surface.get(), std::numeric_limits<uint64_t>::max());
+                                                                     *frameNumber);
         }
     });
 

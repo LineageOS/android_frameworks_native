@@ -192,6 +192,14 @@ void RequestedLayerState::merge(const ResolvedComposerState& resolvedComposerSta
         }
     }
 
+    if (clientState.what & layer_state_t::eRenderCommandBufferChanged) {
+        renderCommandBufferProducer = clientState.renderCommandBufferProducer;
+        renderCommandBufferConsumer = clientState.renderCommandBufferConsumer;
+    }
+    if (clientState.what & layer_state_t::eRenderCommandBufferFrameIdChanged) {
+        renderCommandBufferFrameId = clientState.renderCommandBufferFrameId;
+        renderCommandBufferFrameIdQueueTime = clientState.renderCommandBufferFrameIdQueueTime;
+    }
     if (clientState.what &
         (layer_state_t::eRenderCommandBufferChanged |
          layer_state_t::eRenderCommandBufferFrameIdChanged)) {

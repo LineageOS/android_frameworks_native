@@ -19,6 +19,7 @@
 
 #include <stdint.h>
 #include <sys/types.h>
+#include <optional>
 #include <span>
 
 #include <android/gui/BorderSettings.h>
@@ -326,6 +327,8 @@ struct layer_state_t {
     // states that are different.
     LayerChangedSet diff(const layer_state_t& other) const;
     bool hasBufferChanges() const;
+    std::optional<uint64_t> getFrameNumber() const;
+    bool hasFrameUpdate() const { return getFrameNumber().has_value(); }
 
     // Layer hierarchy updates.
     static constexpr auto HIERARCHY_CHANGES = layer_state_t::eLayerChanged |
