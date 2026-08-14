@@ -458,8 +458,7 @@ pub fn run_epoll_loop(
             Err(e) => return Err(anyhow::anyhow!("epoll_wait failed: {}", e)),
         };
 
-        for i in 0..n {
-            let ev = events[i as usize];
+        for &ev in events.iter().take(n) {
             if ev.data() == timer.as_fd().as_raw_fd() as u64 {
                 if let Err(e) = timer.wait() {
                     log::error!("Failed to read timerfd: {}", e);
