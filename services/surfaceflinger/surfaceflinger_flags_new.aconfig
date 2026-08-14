@@ -22,6 +22,14 @@ flag {
 } # arr_surfacecontrol_setframerate_api
 
 flag {
+  name: "blur_outline_regions"
+  namespace: "core_graphics"
+  description: "Enables setting blur outline regions (including paths) on SurfaceView."
+  bug: "505936232"
+  is_exported: true
+} # blur_outline_regions
+
+flag {
   name: "bugfix_apply_selected_mode_on_hotplug"
   namespace: "core_graphics"
   description: "Fix a bug where the mode selected as default if none was set, is not applied"

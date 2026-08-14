@@ -1618,10 +1618,24 @@ void SkiaRenderEngine::drawLayersInternal(
                             [this, canvas, &blurRect,
                              &blurInput](const sk_sp<SkImage>& temporaryBlurredImage,
                                          const BlurRegion& region) {
-                                mBlurFilter->drawBlurRegion(canvas, getBlurRRect(region),
-                                                            region.blurRadius, 1.0f, region.alpha,
-                                                            blurRect, temporaryBlurredImage,
-                                                            blurInput);
+                                if (FlagManager::getInstance().blur_outline_regions() &&
+                                    !region.pathData.empty()) {
+                                    auto optPath = SkPath::ReadFromMemory(region.pathData.data(),
+                                                                          region.pathData.size());
+                                    if (optPath.has_value() && optPath->isValid() &&
+                                        !optPath->isEmpty() && optPath->isFinite()) {
+                                        mBlurFilter->drawBlurRegion(canvas, optPath.value(),
+                                                                    region.blurRadius, 1.0f,
+                                                                    region.alpha, blurRect,
+                                                                    temporaryBlurredImage,
+                                                                    blurInput);
+                                    }
+                                } else {
+                                    mBlurFilter->drawBlurRegion(canvas, getBlurRRect(region),
+                                                                region.blurRadius, 1.0f,
+                                                                region.alpha, blurRect,
+                                                                temporaryBlurredImage, blurInput);
+                                }
                             };
 
                     // Reuse existing temporaryBlurredImage from background blur for any regions

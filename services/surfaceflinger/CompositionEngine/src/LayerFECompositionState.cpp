@@ -103,12 +103,13 @@ void LayerFECompositionState::dump(std::string& out) const {
             base::StringAppendF(&out,
                                 "{radius=%du, cornerRadii=[%f, %f, %f, %f, %f, %f, %f, %f], "
                                 "alpha=%f, rect=[%d, "
-                                "%d, %d, %d]",
+                                "%d, %d, %d], pathDataSize=%zu}",
                                 region.blurRadius, region.cornerRadiusTLX, region.cornerRadiusTLY,
                                 region.cornerRadiusTRX, region.cornerRadiusTRY,
                                 region.cornerRadiusBLX, region.cornerRadiusBLY,
                                 region.cornerRadiusBRX, region.cornerRadiusBRY, region.alpha,
-                                region.left, region.top, region.right, region.bottom);
+                                region.left, region.top, region.right, region.bottom,
+                                region.pathData.size());
         }
         out.append("\n      }\n      ");
     }

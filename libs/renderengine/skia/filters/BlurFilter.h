@@ -66,6 +66,10 @@ public:
                                 const float blurAlpha, const SkRect& blurRect,
                                 sk_sp<SkImage> blurredImage, sk_sp<SkImage> input);
 
+    void drawBlurRegion(SkCanvas* canvas, const SkPath& effectRegion, const uint32_t blurRadius,
+                        const float zoomScale, const float blurAlpha, const SkRect& blurRect,
+                        sk_sp<SkImage> blurredImage, sk_sp<SkImage> input);
+
     float getMaxCrossFadeRadius() const;
 
     virtual std::vector<std::shared_ptr<AutoBackendTexture::LocalRef>> allocateBuffers(
@@ -83,6 +87,10 @@ public:
     virtual bool supportsPipelining() const { return false; }
 
 private:
+    SkPaint setupBlurPaint(SkCanvas* canvas, const uint32_t blurRadius, const float zoomScale,
+                           const float blurAlpha, const SkRect& blurRect,
+                           sk_sp<SkImage> blurredImage, sk_sp<SkImage> input);
+
     // To avoid downscaling artifacts, we interpolate the blurred fbo with the full composited
     // image, up to this radius.
     const float mMaxCrossFadeRadius;
