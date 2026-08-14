@@ -23,6 +23,7 @@
 #include <algorithm>
 
 #include <android-base/logging.h>
+#include <android/gui/BnScreenCaptureListener.h>
 #include <android/gui/BnWindowInfosReportedListener.h>
 #include <android/gui/DisplayState.h>
 #include <android/gui/EdgeExtensionParameters.h>
@@ -878,6 +879,11 @@ void SurfaceComposerClient::Transaction::sanitize(int pid, int uid) {
         (permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER) == 0) {
         ALOGE("Only privileged callers are allowed to send input commands.");
         mState.mInputWindowCommands.clear();
+    }
+    if (!mState.mScreenCaptureRequests.empty() &&
+        (permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER) == 0) {
+        ALOGE("Only privileged callers are allowed to send screenshot requests.");
+        mState.mScreenCaptureRequests.clear();
     }
 }
 
@@ -2102,6 +2108,18 @@ SurfaceComposerClient::Transaction::addTransactionCommittedCallback(
         TransactionCompletedCallbackTakesContext callback, void* callbackContext) {
     return addTransactionCallback(std::move(callback), callbackContext,
                                   CallbackId::Type::ON_COMMIT);
+}
+
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::takeScreenshot(
+        const DisplayCaptureArgs& captureArgs, const sp<IScreenCaptureListener>& listener) {
+    mState.mScreenCaptureRequests.emplace_back(captureArgs, listener);
+    return *this;
+}
+
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::takeScreenshot(
+        const LayerCaptureArgs& captureArgs, const sp<IScreenCaptureListener>& listener) {
+    mState.mScreenCaptureRequests.emplace_back(captureArgs, listener);
+    return *this;
 }
 
 SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::notifyProducerDisconnect(

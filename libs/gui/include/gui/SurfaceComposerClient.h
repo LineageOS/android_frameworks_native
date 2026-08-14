@@ -716,6 +716,12 @@ public:
         Transaction& addTransactionCommittedCallback(
                 TransactionCompletedCallbackTakesContext callback, void* callbackContext);
 
+        Transaction& takeScreenshot(const DisplayCaptureArgs& captureArgs,
+                                    const sp<IScreenCaptureListener>& listener);
+
+        Transaction& takeScreenshot(const LayerCaptureArgs& captureArgs,
+                                    const sp<IScreenCaptureListener>& listener);
+
         /**
          * Set a callback to receive feedback about the presentation of a layer.
          * When the layer is presented according to the passed in Thresholds,

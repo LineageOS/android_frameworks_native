@@ -16,13 +16,17 @@
 
 #pragma once
 
+#include <android/gui/DisplayCaptureArgs.h>
 #include <android/gui/FrameTimelineInfo.h>
+#include <android/gui/IScreenCaptureListener.h>
+#include <android/gui/LayerCaptureArgs.h>
 #include <android/gui/TransactionBarrier.h>
 #include <binder/Parcelable.h>
 #include <gui/LayerState.h>
 #include <gui/OoprTransaction.h>
 #include <gui/PidUid.h>
 #include <unistd.h>
+#include <variant>
 
 namespace android {
 
@@ -37,6 +41,25 @@ struct TransactionListenerCallbacks {
     void clear();
     bool operator==(const TransactionListenerCallbacks& rhs) const = default;
     bool operator!=(const TransactionListenerCallbacks& rhs) const = default;
+};
+
+struct TransactionScreenCaptureRequest : public Parcelable {
+    TransactionScreenCaptureRequest() = default;
+    TransactionScreenCaptureRequest(
+            std::variant<gui::DisplayCaptureArgs, gui::LayerCaptureArgs> args,
+            sp<gui::IScreenCaptureListener> listener)
+          : args(std::move(args)), listener(std::move(listener)) {}
+
+    std::variant<gui::DisplayCaptureArgs, gui::LayerCaptureArgs> args;
+    sp<gui::IScreenCaptureListener> listener;
+
+    status_t writeToParcel(Parcel* parcel) const override;
+    status_t readFromParcel(const Parcel* parcel) override;
+
+    bool operator==(const TransactionScreenCaptureRequest& rhs) const {
+        return args == rhs.args && 
+            IInterface::asBinder(listener) == IInterface::asBinder(rhs.listener);
+    }
 };
 
 // Class to store all the transaction data and the parcelling logic
@@ -110,6 +133,8 @@ public:
     // This is a client-provided PID. It should only be used for FrameTimeline
     // because it can be spoofed by the client.
     gui::Pid mOriginPidForFrameTimeline = gui::Pid::INVALID;
+
+    std::vector<TransactionScreenCaptureRequest> mScreenCaptureRequests;
 
     // Keep track of the last MAX_BARRIERS_LENGTH transaction barriers.
     // Ordered most recently merged to least recently merged.
