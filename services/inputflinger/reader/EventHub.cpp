@@ -63,6 +63,7 @@
 #include <optional>
 #include <regex>
 #include <utility>
+#include <vector>
 
 #include "EventHub.h"
 
@@ -1135,7 +1136,24 @@ void EventHub::setTracer(std::shared_ptr<InputReaderTracer> tracer) {
 }
 
 void EventHub::onTraceIncrementalStateCleared() {
-    // TODO(b/394861376): Re-trace initial device states.
+    if (mTracer == nullptr) {
+        return;
+    }
+    std::unique_ptr<std::vector<input_trace::TracedEvdevDevice>> devices =
+            std::make_unique<std::vector<input_trace::TracedEvdevDevice>>();
+    { // acquire lock
+        std::scoped_lock _l(mLock);
+        devices->reserve(mDevices.size());
+        for (const auto& [id, device] : mDevices) {
+            // The virtual keyboard device isn't technically an evdev device (meaning it won't have
+            // a valid device number) and doesn't have anything interesting in its descriptor
+            // anyway, so skip it.
+            if (!device->isVirtual) {
+                devices->push_back(device->toTracedEvdevDevice());
+            }
+        }
+    }
+    mTracer->traceDevicesSnapshot(systemTime(SYSTEM_TIME_MONOTONIC), std::move(devices));
 }
 
 InputDeviceIdentifier EventHub::getDeviceIdentifier(RawDeviceId deviceId) const {

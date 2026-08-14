@@ -120,6 +120,16 @@ void ThreadedBackend<Backend>::traceEvdevDeviceRemoval(RawDeviceId deviceId,
 }
 
 template <typename Backend>
+void ThreadedBackend<Backend>::traceEvdevDevicesSnapshot(
+        std::unique_ptr<const std::vector<TracedEvdevDevice>> devices,
+        const TracedEventMetadata& metadata) {
+    std::scoped_lock lock(mLock);
+    mQueue.emplace_back(std::move(devices), metadata);
+    setIdleStatus(false);
+    mThreadWakeCondition.notify_all();
+}
+
+template <typename Backend>
 void ThreadedBackend<Backend>::registerIncrementalStateClearedCallback(
         void* owner, IncrementalStateClearedCallback callback) {
     mBackend.registerIncrementalStateClearedCallback(owner, std::move(callback));
@@ -155,7 +165,7 @@ void ThreadedBackend<Backend>::threadLoop() {
 
     // Trace the events into the backend without holding the lock to reduce the amount of
     // work performed in the critical section.
-    for (const auto& [entry, traceArgs] : entries) {
+    for (auto& [entry, traceArgs] : entries) {
         std::visit(Visitor{[&](const TracedMotionEvent& e) {
                                mBackend.traceMotionEvent(e, traceArgs);
                            },
@@ -169,6 +179,9 @@ void ThreadedBackend<Backend>::threadLoop() {
                            },
                            [&](RawDeviceId deviceId) {
                                mBackend.traceEvdevDeviceRemoval(deviceId, traceArgs);
+                           },
+                           [&](std::unique_ptr<const std::vector<TracedEvdevDevice>>& devices) {
+                               mBackend.traceEvdevDevicesSnapshot(std::move(devices), traceArgs);
                            }},
                    entry);
     }

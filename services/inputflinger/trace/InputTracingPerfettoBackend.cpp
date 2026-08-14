@@ -32,6 +32,7 @@
 
 #include <flat_map>
 #include <mutex>
+#include <vector>
 
 namespace android::input_trace::impl {
 
@@ -414,6 +415,29 @@ void PerfettoBackend::traceEvdevDeviceRemoval(RawDeviceId deviceId,
                         tracePacket.get())
                         ->set_evdev_event();
         ProtoConverter::toProtoEvdevDeviceRemovalEvent(deviceId, *evdevEvent);
+    });
+}
+
+void PerfettoBackend::traceEvdevDevicesSnapshot(
+        std::unique_ptr<const std::vector<TracedEvdevDevice>> devices,
+        const TracedEventMetadata& metadata) {
+    InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
+        auto dataSource = ctx.GetDataSourceLocked();
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
+            return;
+        }
+        dataSource->initializeUidMap();
+        if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
+            return;
+        }
+        auto tracePacket = ctx.NewTracePacket();
+        tracePacket->set_timestamp(metadata.processingTimestamp);
+        tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
+        com::android::internal::pbzero::EvdevEvent* evdevEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeTracePacket*>(
+                        tracePacket.get())
+                        ->set_evdev_event();
+        ProtoConverter::toProtoEvdevDevicesSnapshotEvent(*devices, *evdevEvent);
     });
 }
 

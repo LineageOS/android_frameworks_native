@@ -111,6 +111,8 @@ private:
                                   const TracedEventMetadata& metadata) override {}
     void traceEvdevDeviceRemoval(RawDeviceId deviceId,
                                  const TracedEventMetadata& metadata) override {}
+    void traceEvdevDevicesSnapshot(std::unique_ptr<const std::vector<TracedEvdevDevice>> devices,
+                                   const TracedEventMetadata& metadata) override {}
 
     void registerIncrementalStateClearedCallback(
             void* owner, IncrementalStateClearedCallback callback) override {}

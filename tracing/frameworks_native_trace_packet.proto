@@ -27,12 +27,16 @@ package com.android.internal;
 message EvdevEvent {
   // The device's unique ID number. This need not be the number of its
   // /dev/input/event node.
+  //
+  // This will only be set for events that concern a single device, not for
+  // snapshots.
   optional uint32 device_id = 1;
 
   oneof event {
     InputEvent input_event = 2;
     DeviceAddition add_event = 3;
     DeviceRemoval remove_event = 4;
+    DevicesSnapshot snapshot = 5;
   }
 
   // Proto version of Linux's struct input_event. The meaning of types and codes
@@ -69,6 +73,14 @@ message EvdevEvent {
   message DeviceRemoval {
     // Empty — we don't need to record any data other than the device ID for
     // this event type.
+  }
+
+  // Doesn't actually represent an event, but a snapshot of the evdev devices
+  // currently present.
+  //
+  // Next ID: 2
+  message DevicesSnapshot {
+    repeated EvdevDevice devices = 1;
   }
 }
 

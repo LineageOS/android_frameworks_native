@@ -25,6 +25,7 @@
 #include <flat_set>
 #include <functional>
 #include <map>
+#include <memory>
 #include <variant>
 #include <vector>
 
@@ -167,6 +168,11 @@ public:
     /** Trace an evdev device being removed from the system. */
     virtual void traceEvdevDeviceRemoval(RawDeviceId deviceId,
                                          const TracedEventMetadata& metadata) = 0;
+
+    /** Trace a snapshot of all evdev devices currently connected. */
+    virtual void traceEvdevDevicesSnapshot(
+            std::unique_ptr<const std::vector<TracedEvdevDevice>> devices,
+            const TracedEventMetadata& metadata) = 0;
 
     /** Callback type for when the backend's incremental state is cleared. */
     using IncrementalStateClearedCallback = std::function<void()>;

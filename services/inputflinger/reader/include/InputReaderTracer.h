@@ -25,6 +25,7 @@
 #include <flat_set>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include "InputTracingBackendInterface.h"
 #include "RawEvent.h"
@@ -43,6 +44,9 @@ public:
     void traceRawEvent(const RawEvent& event);
     void traceDeviceAddition(nsecs_t timestamp, const input_trace::TracedEvdevDevice& device);
     void traceDeviceRemoval(nsecs_t timestamp, RawDeviceId deviceId);
+    void traceDevicesSnapshot(
+            nsecs_t timestamp,
+            std::unique_ptr<const std::vector<input_trace::TracedEvdevDevice>> devices);
 
     void onWindowInfosChanged(const gui::WindowInfosUpdate& update);
 
@@ -76,6 +80,8 @@ public:
     void deregisterIncrementalStateClearedCallback(void* owner);
 
 private:
+    input_trace::TracedEventMetadata makeMetadata(nsecs_t timestamp);
+
     std::shared_ptr<input_trace::InputTracingBackendInterface> mBackend;
 
     std::mutex mLock;
