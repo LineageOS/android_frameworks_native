@@ -47,8 +47,9 @@ namespace renderengine {
 
 using VulkanInterfaceOptions = skia::VulkanInterface::VulkanInterfaceOptions;
 
-static skia::VulkanInterface sVulkanInterface;
-static skia::VulkanInterface sProtectedContentVulkanInterface;
+static skia::VulkanInstance  sVulkanInstance;
+static skia::VulkanInterface sVulkanInterface(&sVulkanInstance);
+static skia::VulkanInterface sProtectedContentVulkanInterface(&sVulkanInstance);
 
 static void teardownProtectedInterface() {
      sProtectedContentVulkanInterface.teardown();
@@ -85,7 +86,7 @@ SkiaVkRenderEngine::~SkiaVkRenderEngine() {
     }
 }
 
-void SkiaVkRenderEngine::setupVulkanInterface() {
+void SkiaVkRenderEngine::setupVulkanInstanceAndInterfaces() {
     // Some Vulkan commands required by init can fail during early stages of driver initialization
     // on some devices, so we're aggressive about ensuring successful initialization (we trust that
     // the caller knows the device meets our minimum Vulkan requirements). Does NOT use exponential
@@ -94,22 +95,45 @@ void SkiaVkRenderEngine::setupVulkanInterface() {
     const uint32_t kMaxInitRetries = 10;
     const chrono::milliseconds kInitRetryDelay = 25ms;
     mVulkanInitRetries = 0;
-    while (!sVulkanInterface.isInitialized() && mVulkanInitRetries < kMaxInitRetries) {
+
+    const auto logAndSleepRetry = [&]() {
+        mVulkanInitRetries++;
+        ALOGE("Vulkan RenderEngine initialization attempt %" PRIu32
+            " failed! Retrying in %lld ms.",
+            mVulkanInitRetries,
+            std::chrono::duration_cast<std::chrono::milliseconds>(kInitRetryDelay).count());
+        this_thread::sleep_for((kInitRetryDelay));
+    };
+
+    while ((!sVulkanInstance.isInitialized() || !sVulkanInterface.isInitialized())
+                && mVulkanInitRetries < kMaxInitRetries) {
+        if (!sVulkanInstance.isInitialized()) {
+            sVulkanInstance.init();
+            if (!sVulkanInstance.isInitialized()) {
+                logAndSleepRetry();
+                // VulkanInstance must be initialized before we attempt to
+                // initialize a VulkanInterface.
+                continue;
+            }
+        }
+
         sVulkanInterface.init(VulkanInterfaceOptions::None);
         if (!sVulkanInterface.isInitialized()) {
-            mVulkanInitRetries++;
-            ALOGE("Vulkan RenderEngine initialization attempt %" PRIu32
-                  " failed! Retrying in %lld ms.",
-                  mVulkanInitRetries,
-                  std::chrono::duration_cast<std::chrono::milliseconds>(kInitRetryDelay).count());
-            this_thread::sleep_for((kInitRetryDelay));
+            logAndSleepRetry();
         }
     }
-    // We will have to abort if non-protected VkDevice creation fails (then nothing works).
-    LOG_ALWAYS_FATAL_IF(!sVulkanInterface.isInitialized(),
-                        "Could not initialize Vulkan RenderEngine after %" PRIu32
+
+    // We will have to abort if VkInstance creation fails (then nothing works).
+    LOG_ALWAYS_FATAL_IF(!sVulkanInstance.isInitialized(),
+                        "Could not initialize Vulkan RenderEngine Instance after %" PRIu32
                         " attempts! Check for driver support or initialization issues.",
                         mVulkanInitRetries);
+    // We will have to abort if non-protected VkDevice creation fails (then nothing works).
+    LOG_ALWAYS_FATAL_IF(!sVulkanInterface.isInitialized(),
+                        "Could not initialize Vulkan RenderEngine Interface after %" PRIu32
+                        " attempts! Check for driver support or initialization issues.",
+                        mVulkanInitRetries);
+
     if (!sProtectedContentVulkanInterface.isInitialized()) {
         ftl::Flags<VulkanInterfaceOptions> options =
                 VulkanInterfaceOptions::ProtectedContentEnabled;
@@ -125,7 +149,7 @@ void SkiaVkRenderEngine::setupVulkanInterface() {
 }
 
 SkiaRenderEngine::Contexts SkiaVkRenderEngine::createContexts() {
-    setupVulkanInterface();
+    setupVulkanInstanceAndInterfaces();
     // More work would need to be done in order to have multiple RenderEngine instances. In
     // particular, they would not be able to share the same VulkanInterface(s).
     LOG_ALWAYS_FATAL_IF(!sVulkanInterface.takeOwnership(),
@@ -199,7 +223,7 @@ VkSemaphore SkiaVkRenderEngine::importSemaphoreOrSyncWait(VulkanInterface& inter
         return VK_NULL_HANDLE;
     }
 
-    if (interface.areSemaphoresEmulated()) {
+    if (sVulkanInstance.areSemaphoresEmulated()) {
         SFTRACE_NAME("Emulated importSemaphoreFromSyncFd");
         if (sync_wait(dupedFd, -1) < 0) {
             ALOGE("%s: sync_wait failed for fd %d: %s (%d)", __func__, dupedFd, strerror(errno),
@@ -216,7 +240,7 @@ VkSemaphore SkiaVkRenderEngine::importSemaphoreOrSyncWait(VulkanInterface& inter
 int SkiaVkRenderEngine::getContextPriority() {
     // EGL_CONTEXT_PRIORITY_REALTIME_NV
     constexpr int kRealtimePriority = 0x3357;
-    if (getVulkanInterface(isProtected()).isRealtimePriority()) {
+    if (sVulkanInstance.isRealtimePriority()) {
         return kRealtimePriority;
     } else {
         return 0;
@@ -236,12 +260,13 @@ void SkiaVkRenderEngine::appendBackendSpecificInfoToDump(
     StringAppendF(&result, "Vulkan protected device initialized: %d\n",
                   sProtectedContentVulkanInterface.isInitialized());
 
+    if (sVulkanInstance.isInitialized()) {
+        sVulkanInstance.appendVulkanInfoToDump(result);
+    }
     if (sVulkanInterface.isInitialized()) {
-        sVulkanInterface.appendVulkanInfoToDump(result);
         sVulkanInterface.appendMemoryReportToDump(result);
     }
     if (sProtectedContentVulkanInterface.isInitialized()) {
-        // appendVulkanInfoToDump on the protected VulkanInterface would currently be redundant.
         sProtectedContentVulkanInterface.appendMemoryReportToDump(result);
     }
 }
