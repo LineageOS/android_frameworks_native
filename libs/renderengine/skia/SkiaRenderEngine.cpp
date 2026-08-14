@@ -1255,7 +1255,7 @@ void SkiaRenderEngine::drawLayersInternal(
     float maxBlurArea = 0.0f;
 
     if (mBlurFilter && mBlurFilter->supportsPipelining()) {
-        if (!display.skipBlurTracking && FlagManager::getInstance().kawase2_off_critical_path()) {
+        if (!display.skipBlurTracking) {
             std::unordered_set<BlurSwapChainKey, BlurSwapChainKey::Hash> currentFrameBlurKeys;
             for (const auto& checkLayer : layers) {
                 if (checkLayer.backgroundBlurRadius > 0 || checkLayer.blurRegions.size() > 0) {
@@ -1313,8 +1313,7 @@ void SkiaRenderEngine::drawLayersInternal(
                 }
             }
             activePipelinedBlurCount = currentFrameBlurKeys.size();
-            const bool canPipeline = activePipelinedBlurCount >= 1 && !display.skipBlurTracking &&
-                    FlagManager::getInstance().kawase2_off_critical_path();
+            const bool canPipeline = activePipelinedBlurCount >= 1 && !display.skipBlurTracking;
             if (!canPipeline) {
                 // If we bypass pipelining (e.g., during multi-blur or screenshot),
                 // the display-wide lag buffers will not be updated and will become stale.
@@ -1477,7 +1476,7 @@ void SkiaRenderEngine::drawLayersInternal(
                 // only the lowest layer will have blurImage populated earlier
                 if (!blurInput) {
                     bool requiresCrossFadeWithBlurInput = false;
-                    if (!FlagManager::getInstance().kawase2_off_critical_path()) {
+                    if (!mBlurFilter->supportsPipelining()) {
                         if (layer.backgroundBlurRadius > 0 &&
                             layer.backgroundBlurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
                             requiresCrossFadeWithBlurInput = true;
@@ -1520,8 +1519,9 @@ void SkiaRenderEngine::drawLayersInternal(
                     LayerSwapChain* swapChainPtr = nullptr;
                     std::shared_ptr<LayerSwapChain> swapChainSp;
                     if (mBlurFilter->supportsPipelining()) {
-                        if (!display.skipBlurTracking &&
-                            FlagManager::getInstance().kawase2_off_critical_path()) {
+                        if (!display.skipBlurTracking) {
+                            // activePipelinedBlurCount >= 1 implies that the
+                            // kawase2_off_critical_path flag is true
                             if (activePipelinedBlurCount >= 1) {
                                 const BlurSwapChainKey preallocKey = {.displayId =
                                                                               display.namePlusId,
@@ -2126,8 +2126,7 @@ void SkiaRenderEngine::drawLayersInternal(
     // Because this work is queued after the main frame submission and we do not block the CPU
     // on its completion, the GPU can execute these intensive blur passes asynchronously
     // in the background, off the critical path of the next frame's CPU composition.
-    if (mBlurFilter && mBlurFilter->supportsPipelining() &&
-        FlagManager::getInstance().kawase2_off_critical_path()) {
+    if (mBlurFilter && mBlurFilter->supportsPipelining()) {
         std::vector<std::shared_ptr<LayerSwapChain>> chainsToPropagate;
         for (auto& [_, chainPtr] : mActiveBlurSwapChains) {
             if (chainPtr && chainPtr->mNeedsPropagation) {

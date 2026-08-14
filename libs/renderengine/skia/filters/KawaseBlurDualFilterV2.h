@@ -20,6 +20,7 @@
 #include <SkImage.h>
 #include <SkRuntimeEffect.h>
 #include <SkSurface.h>
+#include <common/FlagManager.h>
 #include <ui/Size.h>
 #include "../AutoBackendTexture.h"
 #include "../debug/SkiaCapture.h"
@@ -54,7 +55,9 @@ public:
 
     virtual bool swapChains(LayerSwapChain* swapChain = nullptr) override;
     virtual void firstFrame(LayerSwapChain* swapChain = nullptr) override;
-    bool supportsPipelining() const override { return true; }
+    bool supportsPipelining() const override {
+        return FlagManager::getInstance().kawase2_off_critical_path();
+    }
 
     struct FilterParams {
         int passes;
