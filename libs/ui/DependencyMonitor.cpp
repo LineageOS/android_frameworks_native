@@ -105,12 +105,13 @@ void DependencyMonitor::DependencyBlock::checkUnsafeAccess() const {
     const nsecs_t ingressTime = ingress.fence->getCachedSignalTime();
 
     ALOGV_IF(egressTime != Fence::SIGNAL_TIME_INVALID,
-             "%" PRId64 "/%s: Egress time: %" PRId64 " (%s)", token, id, egressTime,
+             "%" PRId64 "/%s: Egress time: %" PRId64 " (%s)", id, token, egressTime,
              egress.annotation.c_str());
     ALOGV_IF(Fence::isValidTimestamp(egressTime) && Fence::isValidTimestamp(ingressTime) &&
                      egressTime < ingressTime,
              "%" PRId64 "/%s: Detected egress before ingress!: %" PRId64 " (%s) < %" PRId64 " (%s)",
-             id, token, egressTime, egress.annotation, ingressTime, ingress.annotation.c_str());
+             id, token, egressTime, egress.annotation.c_str(), ingressTime,
+             ingress.annotation.c_str());
 
     for (auto& accessCompletion : accessCompletions) {
         const nsecs_t accessCompletionTime = accessCompletion.fence->getCachedSignalTime();
