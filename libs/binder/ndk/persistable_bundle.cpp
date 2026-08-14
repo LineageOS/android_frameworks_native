@@ -237,6 +237,7 @@ bool APersistableBundle_getPersistableBundle(const APersistableBundle* pBundle, 
         *outBundle = bundle;
         return true;
     }
+    APersistableBundle_delete(bundle);
     return false;
 }
 int32_t APersistableBundle_getBooleanKeys(const APersistableBundle* pBundle, char** outKeys,
