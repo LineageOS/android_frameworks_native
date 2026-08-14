@@ -1897,7 +1897,7 @@ void SurfaceFlinger::initiateDisplayModeChanges() {
                                                               constraints, outTimeline);
         } else {
             error = mDisplayModeController.initiateModeChange(std::move(displayModeRequestMap));
-            outTimeline.refreshRequired = false;
+            outTimeline.refreshRequired = initialDesiredMode.seamless;
             outTimeline.newVsyncAppliedTimeNanos = systemTime();
         }
 

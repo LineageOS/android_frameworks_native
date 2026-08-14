@@ -715,9 +715,6 @@ void SensorDevice::setUidStateForConnection(void* ident, SensorService::UidState
 }
 
 void SensorDevice::setFrozenStateForConnection(void* ident, bool frozen) {
-    if (!android::hardware::flags::suspend_sensor_event_delivery_on_frozen_pid()) {
-        return;
-    }
     Mutex::Autolock _l(mLock);
     setConnectionDisabledStatusLocked(ident, DisabledReason::DISABLED_REASON_PID_FROZEN, frozen);
 }

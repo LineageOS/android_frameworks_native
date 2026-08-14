@@ -32,6 +32,8 @@
 
 namespace android::compositionengine::impl::planner {
 
+using namespace ftl::flag_operators;
+
 namespace {
 
 using ::aidl::android::hardware::graphics::composer3::Composition;
@@ -168,7 +170,7 @@ void Planner::plan(
 
             bool isMoving = false;
             if (FlagManager::getInstance().layer_caching_geometry_changes() &&
-                differences.test(LayerStateField::VisibleRegion)) {
+                differences.any(LayerStateField::VisibleRegion | LayerStateField::SourceCrop)) {
                 isMoving = true;
             }
 

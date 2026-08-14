@@ -209,9 +209,15 @@ static void benchDrawLayers(RenderEngine& re, const std::vector<LayerSettings>& 
         }
     }
 
+    // Note: changing the names of these counter metrics may impact dashboards, etc.
     constexpr double kNsPerMicrosec = 1000.0;
-    benchState.counters["cpuDurationMean"] = (cpuDurationSum / kNsPerMicrosec) / iterations;
-    benchState.counters["gpuDurationMean"] = (gpuDurationSum / kNsPerMicrosec) / iterations;
+    const benchmark::Counter cpuDurationMean = (cpuDurationSum / kNsPerMicrosec) / iterations;
+    const benchmark::Counter gpuDurationMean = (gpuDurationSum / kNsPerMicrosec) / iterations;
+    benchState.counters["cpuDurationMean"] = cpuDurationMean;
+    benchState.counters["gpuDurationMean"] = gpuDurationMean;
+    // Although this summation is trivial, having librenderengine_bench calculate it simplifies
+    // downstream consumers like dashboards, etc.
+    benchState.counters["combinedDurationMean"] = cpuDurationMean + gpuDurationMean;
 
     if (renderenginebench::save()) {
         // Copy to a CPU-accessible buffer so we can encode it.
@@ -467,25 +473,33 @@ void BM_homescreen_edgeExtension(benchmark::State& benchState,
     benchDrawLayers(*re, layers, benchState, bmArgs);
 }
 
+// Ex: GraphiteVk__BM_my_benchmark_case__argVariant2
 std::string GenerateBenchmarkVariantName(const char* benchmarkName,
                                          const RenderEngineCreationArgs& reArgs,
                                          BenchmarkArgs bmArgs) {
-    std::stringstream ss;
-    ss << ftl::enum_string(reArgs.skiaBackend);
-    ss << ftl::enum_string(reArgs.graphicsApi);
+    std::string genBmName;
+    genBmName += ftl::enum_string(reArgs.skiaBackend);
+    genBmName += ftl::enum_string(reArgs.graphicsApi);
 
+    genBmName += "__" + std::string(benchmarkName);
+
+    std::vector<std::string> variantArgNames;
     if (reArgs.blurAlgorithm != RenderEngine::BlurAlgorithm::None) {
-        ss << "_";
-        ss << ftl::enum_string(reArgs.blurAlgorithm);
+        variantArgNames.push_back(ftl::enum_string(reArgs.blurAlgorithm));
     }
-
     if (bmArgs.useProtectedOutputSurface) {
-        ss << "_protDest";
+        variantArgNames.push_back("protDest");
     }
 
-    ss << "__" << benchmarkName;
+    if (!variantArgNames.empty()) {
+        genBmName += "__";
+        for (const std::string& name : variantArgNames) {
+            genBmName += name + "_";
+        }
+        genBmName.pop_back(); // Remove trailing underscore
+    }
 
-    return ss.str();
+    return genBmName;
 }
 
 template <class Lambda, class... Args>
