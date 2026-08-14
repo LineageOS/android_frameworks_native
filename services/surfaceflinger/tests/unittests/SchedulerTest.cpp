@@ -650,7 +650,7 @@ TEST_F(SchedulerTest, chooseDisplayModes) {
 
     mScheduler->setContentRequirements({kLayer, kLayer});
     GlobalSignals globalSignals = {.idle = true};
-    mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
+    mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
     using DisplayModeChoice = TestableScheduler::DisplayModeChoice;
 
@@ -662,7 +662,7 @@ TEST_F(SchedulerTest, chooseDisplayModes) {
     EXPECT_EQ(choice->get(), DisplayModeChoice({60_Hz, kDisplay1Mode60}, globalSignals));
 
     globalSignals = {.idle = false};
-    mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
+    mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
     modeChoices = mScheduler->chooseDisplayModes();
     ASSERT_EQ(1u, modeChoices.size());
@@ -673,7 +673,7 @@ TEST_F(SchedulerTest, chooseDisplayModes) {
 
     globalSignals = {.touch = true};
     mScheduler->replaceTouchTimer(10);
-    mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
+    mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
     modeChoices = mScheduler->chooseDisplayModes();
     ASSERT_EQ(1u, modeChoices.size());
@@ -755,28 +755,23 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
             FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined();
     {
         const GlobalSignals globalSignals = {.idle = true};
-        const GlobalSignals display2GlobalSignals = GlobalSignals{};
-        const FrameRateMode display2Mode = follower_arbitrary_refresh_rate
-                ? FrameRateMode{120_Hz, kDisplay2Mode120}
-                : FrameRateMode{60_Hz, kDisplay2Mode60};
         expectedChoices =
                 ftl::init::map<DisplayIdVariant,
                                DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
                                                   FrameRateMode{60_Hz, kDisplay1Mode60},
                                                   globalSignals)(DisplayIdVariant(kDisplayId2),
-                                                                 display2Mode,
-                                                                 display2GlobalSignals);
+                                                                 FrameRateMode{60_Hz,
+                                                                               kDisplay2Mode60},
+                                                                 globalSignals);
 
         mScheduler->setContentRequirements({kLayer, kLayer});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, display2GlobalSignals);
+        mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
         const auto actualChoices = mScheduler->chooseDisplayModes();
         EXPECT_EQ(expectedChoices, actualChoices);
     }
     {
         const GlobalSignals globalSignals = {.idle = false};
-        const GlobalSignals display2GlobalSignals = GlobalSignals{};
         expectedChoices =
                 ftl::init::map<DisplayIdVariant,
                                DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
@@ -784,10 +779,9 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
                                                   globalSignals)(DisplayIdVariant(kDisplayId2),
                                                                  FrameRateMode{120_Hz,
                                                                                kDisplay2Mode120},
-                                                                 display2GlobalSignals);
+                                                                 globalSignals);
 
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, display2GlobalSignals);
+        mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
         const auto actualChoices = mScheduler->chooseDisplayModes();
         EXPECT_EQ(expectedChoices, actualChoices);
@@ -798,7 +792,7 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
                 follower_arbitrary_refresh_rate ? globalSignals : GlobalSignals{};
 
         mScheduler->replaceTouchTimer(10);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
+        mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
         expectedChoices =
                 ftl::init::map<DisplayIdVariant,
@@ -823,7 +817,7 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
 
         const GlobalSignals globalSignals = {.touch = true};
         mScheduler->replaceTouchTimer(10);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId3, globalSignals);
+        mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
         expectedChoices = ftl::init::map<DisplayIdVariant, DisplayModeChoice>(
                 DisplayIdVariant(kDisplayId1), FrameRateMode{120_Hz, kDisplay1Mode120},
@@ -847,7 +841,7 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
         const GlobalSignals followerSignals =
                 follower_arbitrary_refresh_rate ? globalSignals : GlobalSignals{};
         mScheduler->replaceTouchTimer(10);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId3, globalSignals);
+        mScheduler->setTouchStateAndIdleTimerPolicy(globalSignals);
 
         const FrameRateMode display1Mode = follower_arbitrary_refresh_rate
                 ? FrameRateMode{120_Hz, kDisplay1Mode120}
@@ -863,94 +857,6 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplays) {
                                                                      FrameRateMode{60_Hz,
                                                                                    kDisplay3Mode60},
                                                                      globalSignals);
-
-        const auto actualChoices = mScheduler->chooseDisplayModes();
-        EXPECT_EQ(expectedChoices, actualChoices);
-    }
-}
-
-TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplaysArbitraryFollowersIdle) {
-    SET_FLAG_FOR_TEST(flags::follower_arbitrary_refresh_rate_selection, true);
-    SET_FLAG_FOR_TEST(flags::follower_arbitrary_refresh_rate_selection_platform, true);
-
-    mScheduler->registerDisplay(kDisplayId1, ui::DisplayConnectionType::Internal,
-                                std::make_shared<RefreshRateSelector>(kDisplay1Modes,
-                                                                      kDisplay1Mode60->getId()));
-    mScheduler->registerDisplay(kDisplayId2, ui::DisplayConnectionType::Internal,
-                                std::make_shared<RefreshRateSelector>(kDisplay2Modes,
-                                                                      kDisplay2Mode60->getId()));
-
-    mScheduler->setDisplayPowerMode(kDisplayId1, hal::PowerMode::ON);
-    mScheduler->setDisplayPowerMode(kDisplayId2, hal::PowerMode::ON);
-
-    using DisplayModeChoice = TestableScheduler::DisplayModeChoice;
-    TestableScheduler::DisplayModeChoiceMap expectedChoices;
-
-    {
-        const GlobalSignals globalSignals = {.idle = true};
-        expectedChoices =
-                ftl::init::map<DisplayIdVariant,
-                               DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
-                                                  FrameRateMode{60_Hz, kDisplay1Mode60},
-                                                  globalSignals)(DisplayIdVariant(kDisplayId2),
-                                                                 FrameRateMode{60_Hz,
-                                                                               kDisplay2Mode60},
-                                                                 globalSignals);
-
-        mScheduler->setContentRequirements({kLayer, kLayer});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, globalSignals);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, globalSignals);
-
-        const auto actualChoices = mScheduler->chooseDisplayModes();
-        EXPECT_EQ(expectedChoices, actualChoices);
-    }
-    {
-        expectedChoices = ftl::init::map<
-                DisplayIdVariant,
-                DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
-                                   FrameRateMode{60_Hz, kDisplay1Mode60},
-                                   GlobalSignals{.idle = true})(DisplayIdVariant(kDisplayId2),
-                                                                FrameRateMode{120_Hz,
-                                                                              kDisplay2Mode120},
-                                                                GlobalSignals{.idle = false});
-
-        mScheduler->setContentRequirements({kLayer, kLayer});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, {.idle = true});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, {.idle = false});
-
-        const auto actualChoices = mScheduler->chooseDisplayModes();
-        EXPECT_EQ(expectedChoices, actualChoices);
-    }
-    {
-        expectedChoices = ftl::init::map<
-                DisplayIdVariant,
-                DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
-                                   FrameRateMode{120_Hz, kDisplay1Mode120},
-                                   GlobalSignals{.idle = false})(DisplayIdVariant(kDisplayId2),
-                                                                 FrameRateMode{60_Hz,
-                                                                               kDisplay2Mode60},
-                                                                 GlobalSignals{.idle = true});
-
-        mScheduler->setContentRequirements({kLayer, kLayer});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, {.idle = false});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, {.idle = true});
-
-        const auto actualChoices = mScheduler->chooseDisplayModes();
-        EXPECT_EQ(expectedChoices, actualChoices);
-    }
-    {
-        expectedChoices = ftl::init::map<
-                DisplayIdVariant,
-                DisplayModeChoice>(DisplayIdVariant(kDisplayId1),
-                                   FrameRateMode{120_Hz, kDisplay1Mode120},
-                                   GlobalSignals{.idle = false})(DisplayIdVariant(kDisplayId2),
-                                                                 FrameRateMode{120_Hz,
-                                                                               kDisplay2Mode120},
-                                                                 GlobalSignals{.idle = false});
-
-        mScheduler->setContentRequirements({kLayer, kLayer});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, {.idle = false});
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, {.idle = false});
 
         const auto actualChoices = mScheduler->chooseDisplayModes();
         EXPECT_EQ(expectedChoices, actualChoices);
@@ -986,7 +892,7 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplaysArbitraryFollowersPowerM
 
         mScheduler->setContentRequirements({kLayer, kLayer});
         mScheduler->setPowerTimerPolicy(kDisplayId1, TestableScheduler::TimerState::Reset);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, {.idle = true});
+        mScheduler->setTouchStateAndIdleTimerPolicy({.idle = true});
 
         const auto actualChoices = mScheduler->chooseDisplayModes();
         EXPECT_EQ(expectedChoices, actualChoices);
@@ -1003,9 +909,8 @@ TEST_F(SchedulerTest, chooseDisplayModesMultipleDisplaysArbitraryFollowersPowerM
 
         mScheduler->setContentRequirements({kLayer, kLayer});
         mScheduler->setPowerTimerPolicy(kDisplayId1, TestableScheduler::TimerState::Expired);
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId1, {.idle = true});
+        mScheduler->setTouchStateAndIdleTimerPolicy({.idle = true});
 
-        mScheduler->setTouchStateAndIdleTimerPolicy(kDisplayId2, {.idle = false});
         mScheduler->setPowerTimerPolicy(kDisplayId2, TestableScheduler::TimerState::Reset);
 
         const auto actualChoices = mScheduler->chooseDisplayModes();

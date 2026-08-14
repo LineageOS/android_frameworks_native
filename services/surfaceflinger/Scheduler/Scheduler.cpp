@@ -152,11 +152,6 @@ void Scheduler::initializeIdleTimer(PhysicalDisplayId displayId) {
         return;
     }
 
-    {
-        std::scoped_lock lock(mPolicyLock);
-        mPolicy.idleTimers.try_emplace(displayId, TimerState::Reset);
-    }
-
     displayOpt->get().selectorPtr->setIdleTimerCallbacks(
             {.platform = {.onReset =
                                   [this, displayId] {
@@ -517,7 +512,6 @@ void Scheduler::unregisterDisplay(DisplayIdVariant displayId) {
         mPolicy.emittedModeOpt.erase(displayId);
 
         if (const auto* physicalId = std::get_if<PhysicalDisplayId>(&displayId)) {
-            mPolicy.idleTimers.erase(*physicalId);
             mPolicy.displayPowerTimers.erase(*physicalId);
             mPolicy.displayPowerModes.erase(*physicalId);
 
@@ -1429,7 +1423,7 @@ void Scheduler::kernelIdleTimerCallback(PhysicalDisplayId displayId, TimerState 
 void Scheduler::idleTimerCallback(PhysicalDisplayId displayId, TimerState state) {
     if (asPhysicalDisplayId(getPacesetterDisplayId()) != displayId) return;
 
-    applyPolicy(&Policy::idleTimers, state, displayId);
+    applyPolicy(&Policy::idleTimer, state, displayId);
     SFTRACE_INT("ExpiredIdleTimer", static_cast<int>(state));
 }
 
@@ -2048,13 +2042,8 @@ GlobalSignals Scheduler::makeGlobalSignals(DisplayIdVariant displayId) const {
 
     const bool powerOnImminent = powerOffAndReset && mDisplayPowerTimers.contains(*physicalIdOpt);
 
-    const bool displayIdle =
-            mPolicy.idleTimers.get(*physicalIdOpt)
-                    .transform([](const TimerState& state) { return state == TimerState::Expired; })
-                    .value_or(false);
-
     return {.touch = mTouchTimer && mPolicy.touch == TouchState::Active,
-            .idle = displayIdle,
+            .idle = mPolicy.idleTimer == TimerState::Expired,
             .powerOnImminent = powerOnImminent};
 }
 
