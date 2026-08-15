@@ -211,6 +211,7 @@ status_t layer_state_t::write(Parcel& output) const
         SAFE_PARCEL(output.writeInt32, region.top);
         SAFE_PARCEL(output.writeInt32, region.right);
         SAFE_PARCEL(output.writeInt32, region.bottom);
+        SAFE_PARCEL(output.writeByteVector, region.pathData);
     }
 
     SAFE_PARCEL(output.write, stretchEffect);
@@ -408,6 +409,7 @@ status_t layer_state_t::read(const Parcel& input)
         SAFE_PARCEL(input.readInt32, &region.top);
         SAFE_PARCEL(input.readInt32, &region.right);
         SAFE_PARCEL(input.readInt32, &region.bottom);
+        SAFE_PARCEL(input.readByteVector, &region.pathData);
         blurRegions.push_back(region);
     }
 
@@ -1098,6 +1100,21 @@ layer_state_t::LayerChangedSet layer_state_t::diff(const layer_state_t& other) c
 
 bool layer_state_t::hasBufferChanges() const {
     return what & layer_state_t::eBufferChanged;
+}
+
+std::optional<uint64_t> layer_state_t::getFrameNumber() const {
+    if (hasBufferChanges() && hasValidBuffer()) {
+        // BLASTBufferQueue always includes a frame number. For non-BBQ buffer transactions
+        // without an explicit frame number, return max uint64 so barrier checks are satisfied
+        // while still recording that a buffer update is present for backpressure logic.
+        return bufferData->flags.test(BufferData::BufferDataChange::frameNumberChanged)
+                ? bufferData->frameNumber
+                : std::numeric_limits<uint64_t>::max();
+    }
+    if (what & layer_state_t::eRenderCommandBufferFrameIdChanged) {
+        return renderCommandBufferFrameId;
+    }
+    return std::nullopt;
 }
 
 bool layer_state_t::hasValidBuffer() const {

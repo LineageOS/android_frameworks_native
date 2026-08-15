@@ -1391,7 +1391,7 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
     }
 
     if (forceUpdate ||
-        (requested.what &
+        (snapshot.clientChanges &
          (layer_state_t::eRenderCommandBufferChanged |
           layer_state_t::eRenderCommandBufferFrameIdChanged))) {
         snapshot.renderCommandBufferConsumer = requested.renderCommandBufferConsumer;

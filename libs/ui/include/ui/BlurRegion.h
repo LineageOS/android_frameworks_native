@@ -19,6 +19,7 @@
 #include <inttypes.h>
 #include <iosfwd>
 #include <iostream>
+#include <vector>
 
 #include <math/HashCombine.h>
 
@@ -39,6 +40,7 @@ struct BlurRegion {
     int top;
     int right;
     int bottom;
+    std::vector<uint8_t> pathData;
 
     inline bool operator==(const BlurRegion& other) const {
         return blurRadius == other.blurRadius && cornerRadiusTLX == other.cornerRadiusTLX &&
@@ -50,7 +52,7 @@ struct BlurRegion {
                 cornerRadiusBRX == other.cornerRadiusBRX &&
                 cornerRadiusBRY == other.cornerRadiusBRY && alpha == other.alpha &&
                 left == other.left && top == other.top && right == other.right &&
-                bottom == other.bottom;
+                bottom == other.bottom && pathData == other.pathData;
     }
 
     inline bool operator!=(const BlurRegion& other) const { return !(*this == other); }
@@ -81,6 +83,7 @@ static inline void PrintTo(const BlurRegion& blurRegion, ::std::ostream* os,
     *os << newline << ".top = " << blurRegion.top;
     *os << newline << ".right = " << blurRegion.right;
     *os << newline << ".bottom = " << blurRegion.bottom;
+    *os << newline << ".pathDataSize = " << blurRegion.pathData.size();
     *os << IndentedNewline(currentIndent) << "}";
 }
 
@@ -99,12 +102,14 @@ namespace std {
 template <>
 struct hash<android::BlurRegion> {
     size_t operator()(const android::BlurRegion& region) const {
+        std::string_view sv(reinterpret_cast<const char*>(region.pathData.data()),
+                            region.pathData.size());
         return android::hashCombine(region.blurRadius, region.cornerRadiusTLX,
                                     region.cornerRadiusTLY, region.cornerRadiusTRX,
                                     region.cornerRadiusTRY, region.cornerRadiusBLX,
                                     region.cornerRadiusBLY, region.cornerRadiusBRX,
                                     region.cornerRadiusBRY, region.alpha, region.left, region.top,
-                                    region.right, region.bottom);
+                                    region.right, region.bottom, std::hash<std::string_view>{}(sv));
     }
 };
 } // namespace std

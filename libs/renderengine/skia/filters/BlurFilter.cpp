@@ -77,13 +77,10 @@ float BlurFilter::getMaxCrossFadeRadius() const {
     return mMaxCrossFadeRadius;
 }
 
-void BlurFilter::drawBlurRegion(SkCanvas* canvas, const SkRRect& effectRegion,
-                                const uint32_t blurRadius, const float zoomScale,
-                                const float blurAlpha,
-                                const SkRect& blurRect, sk_sp<SkImage> blurredImage,
-                                sk_sp<SkImage> input) {
-    SFTRACE_CALL();
-
+SkPaint BlurFilter::setupBlurPaint(SkCanvas* canvas, const uint32_t blurRadius,
+                                   const float zoomScale, const float blurAlpha,
+                                   const SkRect& blurRect, sk_sp<SkImage> blurredImage,
+                                   sk_sp<SkImage> input) {
     SkPaint paint;
     paint.setAlphaf(blurAlpha);
 
@@ -122,6 +119,18 @@ void BlurFilter::drawBlurRegion(SkCanvas* canvas, const SkRRect& effectRegion,
         paint.setShader(blurShader);
     }
 
+    return paint;
+}
+
+void BlurFilter::drawBlurRegion(SkCanvas* canvas, const SkRRect& effectRegion,
+                                const uint32_t blurRadius, const float zoomScale,
+                                const float blurAlpha, const SkRect& blurRect,
+                                sk_sp<SkImage> blurredImage, sk_sp<SkImage> input) {
+    SFTRACE_CALL();
+
+    SkPaint paint =
+            setupBlurPaint(canvas, blurRadius, zoomScale, blurAlpha, blurRect, blurredImage, input);
+
     if (effectRegion.isRect()) {
         if (blurAlpha == 1.0f) {
             paint.setBlendMode(SkBlendMode::kSrc);
@@ -131,6 +140,19 @@ void BlurFilter::drawBlurRegion(SkCanvas* canvas, const SkRRect& effectRegion,
         paint.setAntiAlias(true);
         canvas->drawRRect(effectRegion, paint);
     }
+}
+
+void BlurFilter::drawBlurRegion(SkCanvas* canvas, const SkPath& effectRegion,
+                                const uint32_t blurRadius, const float zoomScale,
+                                const float blurAlpha, const SkRect& blurRect,
+                                sk_sp<SkImage> blurredImage, sk_sp<SkImage> input) {
+    SFTRACE_CALL();
+
+    SkPaint paint =
+            setupBlurPaint(canvas, blurRadius, zoomScale, blurAlpha, blurRect, blurredImage, input);
+
+    paint.setAntiAlias(true);
+    canvas->drawPath(effectRegion, paint);
 }
 
 } // namespace skia

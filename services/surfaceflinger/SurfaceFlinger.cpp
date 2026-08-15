@@ -3137,6 +3137,11 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
         frontend::LayerSnapshot* snapshot = mLayerSnapshotBuilder.getSnapshot(it->second->sequence);
         gui::GameMode gameMode = (snapshot) ? snapshot->gameMode : gui::GameMode::Unsupported;
         mLayersWithQueuedFrames.emplace(it->second, gameMode);
+        if (snapshot) {
+            invalidateLayerStackGeometry(snapshot->outputFilter.get());
+        } else {
+            invalidateLayerStackGeometry(LayerFilter{.layerStack = layer->layerStack});
+        }
     }
 
     updateLayerHistory(latchTime);
@@ -5767,6 +5772,24 @@ TransactionHandler::TransactionReadiness SurfaceFlinger::transactionReadyBufferC
                         mLayerLifecycleManager.getLayerFromId(resolvedState.layerId);
                 const auto& transaction = *flushState.transaction;
                 const auto& s = resolvedState.state;
+
+                // Non-buffer frame updates (e.g. OOPR) are exclusively used for UI rendering
+                // and always operate with auto timestamp. Always enforce backpressure.
+                if (!s.bufferData) {
+                    const bool hasPendingBuffer =
+                            flushState.bufferLayersReadyToPresent.contains(s.surface.get());
+                    if (layer && layer->backpressureEnabled() && hasPendingBuffer) {
+                        ALOGW_IF(!transaction.isAutoTimestamp,
+                                 "OOPR layer %s has explicit timestamp, but only auto timestamp is "
+                                 "supported",
+                                 layer->name.c_str());
+                        SFTRACE_FORMAT("OOPR_hasPendingFrame %s", layer->name.c_str());
+                        ready = TransactionReadiness::NotReady;
+                        return TraverseBuffersReturnValues::STOP_TRAVERSAL;
+                    }
+                    return TraverseBuffersReturnValues::CONTINUE_TRAVERSAL;
+                }
+
                 // check for barrier frames
                 if (s.bufferData->hasBarrier) {
                     // The current producerId is already a newer producer than the buffer that has a
@@ -6448,6 +6471,7 @@ uint32_t SurfaceFlinger::updateLayerCallbacksAndStats(
                                              desiredPresentTime, isAutoTimestamp, frameTimelineInfo,
                                              gameMode, systemContentPriority, latchedFenceState,
                                              callingPidForFrameTimeline);
+        mLayersWithQueuedFrames.emplace(layer, gameMode);
     }
     if (what & layer_state_t::eBufferChanged) {
         std::optional<ui::Transform::RotationFlags> transformHint = std::nullopt;

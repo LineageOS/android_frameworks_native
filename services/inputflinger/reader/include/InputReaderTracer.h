@@ -56,8 +56,6 @@ private:
     bool mSecureWindowVisible GUARDED_BY(mLock) = false;
     bool mImeConnectionActive GUARDED_BY(mLock) = false;
     std::flat_set<gui::Uid> mInputWindowUids GUARDED_BY(mLock);
-
-    void setSecureWindowVisible(bool visible);
 };
 
 } // namespace android

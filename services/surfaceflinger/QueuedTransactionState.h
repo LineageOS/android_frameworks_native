@@ -65,6 +65,13 @@ public:
     uint32_t touchCropId = UNASSIGNED_LAYER_ID;
     uint32_t stopLayerId = UNASSIGNED_LAYER_ID;
     std::vector<ResolvedTransparencyVerificationRequest> layerIdsToVerifyTransparency;
+
+    std::optional<uint64_t> getFrameNumber() const {
+        if (!state.surface) return std::nullopt;
+        if (state.hasBufferChanges() && !externalTexture) return std::nullopt;
+        return state.getFrameNumber();
+    }
+    bool hasFrameUpdate() const { return getFrameNumber().has_value(); }
 };
 
 struct QueuedTransactionState {
@@ -108,7 +115,7 @@ struct QueuedTransactionState {
     template <typename Visitor>
     void traverseStatesWithBuffers(Visitor&& visitor) const {
         for (const auto& state : states) {
-            if (state.state.hasBufferChanges() && state.externalTexture && state.state.surface) {
+            if (state.hasFrameUpdate()) {
                 visitor(state.state);
             }
         }
@@ -117,7 +124,7 @@ struct QueuedTransactionState {
     template <typename Visitor>
     void traverseStatesWithBuffersWhileTrue(Visitor&& visitor) NO_THREAD_SAFETY_ANALYSIS {
         for (auto state = states.begin(); state != states.end();) {
-            if (state->state.hasBufferChanges() && state->externalTexture && state->state.surface) {
+            if (state->hasFrameUpdate()) {
                 int result = visitor(*state);
                 if (result == STOP_TRAVERSAL) return;
                 if (result == DELETE_AND_CONTINUE_TRAVERSAL) {
