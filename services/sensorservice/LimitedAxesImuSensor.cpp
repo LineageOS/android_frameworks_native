@@ -60,6 +60,7 @@ LimitedAxesImuSensor::LimitedAxesImuSensor(sensor_t const* list, size_t count,
             .minDelay = mImu3dSensor.getMinDelay(),
     };
     mSensor = Sensor(&sensor);
+    mImu3dDataSize = SensorServiceUtil::eventSizeBySensorType(mImu3dSensor.getType());
 }
 
 bool LimitedAxesImuSensor::process(sensors_event_t* outEvent, const sensors_event_t& event) {
@@ -74,10 +75,9 @@ bool LimitedAxesImuSensor::process(sensors_event_t* outEvent, const sensors_even
 
         // Limited axes sensors append three float flags (all set to 1.0f in this implementation)
         // to the data payload to indicate which physical axes are supported and reported.
-        size_t imu3dDataSize = SensorServiceUtil::eventSizeBySensorType(mImu3dSensor.getType());
-        outEvent->data[0 + imu3dDataSize] = 1.0f; // X supported
-        outEvent->data[1 + imu3dDataSize] = 1.0f; // Y supported
-        outEvent->data[2 + imu3dDataSize] = 1.0f; // Z supported
+        outEvent->data[0 + mImu3dDataSize] = 1.0f; // X supported
+        outEvent->data[1 + mImu3dDataSize] = 1.0f; // Y supported
+        outEvent->data[2 + mImu3dDataSize] = 1.0f; // Z supported
 
         // Re-stamp the event with this virtual sensor's type and unique handle.
         outEvent->type = mSensor.getType();

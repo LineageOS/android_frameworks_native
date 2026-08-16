@@ -29,6 +29,7 @@ class SensorDevice;
 
 class LimitedAxesImuSensor : public BaseSensor {
     Sensor mImu3dSensor;
+    size_t mImu3dDataSize;
 
 public:
     LimitedAxesImuSensor(sensor_t const* list, size_t count, int32_t imuSensorType);
