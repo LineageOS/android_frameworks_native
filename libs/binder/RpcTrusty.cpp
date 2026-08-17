@@ -29,6 +29,9 @@ sp<RpcSession> RpcTrustyConnectWithSessionInitializer(
         const char* device, const char* port,
         std::function<void(sp<RpcSession>&)> sessionInitializer) {
     auto session = RpcSession::make(RpcTransportCtxFactoryTipcAndroid::make());
+    if (session == nullptr) {
+        return nullptr;
+    }
     // using the callback to initialize the session
     sessionInitializer(session);
     auto request = [=] {
@@ -48,6 +51,9 @@ sp<RpcSession> RpcTrustyConnectWithSessionInitializer(
 
 sp<IBinder> RpcTrustyConnect(const char* device, const char* port) {
     auto session = RpcTrustyConnectWithSessionInitializer(device, port, [](auto) {});
+    if (session == nullptr) {
+        return nullptr;
+    }
     return session->getRootObject();
 }
 
