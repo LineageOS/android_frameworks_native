@@ -1024,11 +1024,8 @@ void SurfaceComposerClient::Transaction::releaseBufferIfOverwriting(const layer_
 
 SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::addOoprTransaction(
         const gui::OoprTransaction& transaction) {
-    if (transaction.renderResourceToken != nullptr) {
-        mState.mOoprTransaction.renderResourceToken = transaction.renderResourceToken;
-    }
-    for (const auto& binding : transaction.bitmapBindings) {
-        mState.mOoprTransaction.bitmapBindings.push_back(binding);
+    if (!transaction.empty()) {
+        mState.mOoprTransactions.push_back(transaction);
     }
     return *this;
 }

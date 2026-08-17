@@ -630,6 +630,9 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
     }
 
     mIgnoreHdrCameraLayers = ignore_hdr_camera_layers(false);
+    if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
+        mOoprServer = sp<OoprServer>::make();
+    }
 }
 
 LatchUnsignaledConfig SurfaceFlinger::getLatchUnsignaledConfig() {
@@ -6006,7 +6009,11 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
                                              const sp<IBinder>& applyToken) {
     SFTRACE_CALL();
 
-    mOoprServer->handleOoprTransaction(transactionState.mOoprTransaction);
+    if (mOoprServer) {
+        for (const auto& ooprTx : transactionState.mOoprTransactions) {
+            mOoprServer->handleOoprTransaction(ooprTx);
+        }
+    }
 
     IPCThreadState* ipc = IPCThreadState::self();
     const int originPid = ipc->getCallingPid();

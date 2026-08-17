@@ -129,7 +129,7 @@ public:
     std::vector<ComposerState> mComposerStates = {};
     std::vector<DisplayState> mDisplayStates = {};
     std::vector<gui::TransactionBarrier> mBarriers = {};
-    gui::OoprTransaction mOoprTransaction = {};
+    std::vector<gui::OoprTransaction> mOoprTransactions = {};
     // This is a client-provided PID. It should only be used for FrameTimeline
     // because it can be spoofed by the client.
     gui::Pid mOriginPidForFrameTimeline = gui::Pid::INVALID;
