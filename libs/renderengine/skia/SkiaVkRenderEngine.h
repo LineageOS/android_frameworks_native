@@ -114,7 +114,7 @@ protected:
                                                  base::borrowed_fd fenceFd);
 
 private:
-    void setupVulkanInterface();
+    void setupVulkanInstanceAndInterfaces();
 
     uint32_t mVulkanInitRetries = 0;
 };

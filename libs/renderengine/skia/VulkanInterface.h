@@ -23,6 +23,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include "VulkanInstance.h"
 #include "VulkanMemoryTracker.h"
 
 #include <ftl/flags.h>
@@ -35,8 +36,8 @@ namespace skia {
 
 class VulkanInterface {
 public:
-    // Create an uninitialized interface. Initialize with `init`.
-    VulkanInterface() = default;
+    // Creates an uninitialized interface. Initialize with `init`.
+    explicit VulkanInterface(const VulkanInstance*);
     ~VulkanInterface() = default;
     VulkanInterface(const VulkanInterface&) = delete;
     VulkanInterface& operator=(const VulkanInterface&) = delete;
@@ -66,17 +67,13 @@ public:
     int exportSemaphoreSyncFd(VkSemaphore semaphore);
     void destroySemaphore(VkSemaphore semaphore);
 
-    bool areSemaphoresEmulated() const { return mSemaphoresEmulated; }
     bool isInitialized() const { return mInitialized; }
     bool isProtected() const { return mIsProtected; }
     bool isProtectedInTeardown() const { return mIsProtectedInTeardown; }
     bool isProtectedInterfaceRecoverable() const { return mIsProtectedInterfaceRecoverable; }
-    bool isRealtimePriority() const { return mIsRealtimePriority; }
-    bool isVirtualDevice() const;
 
-    uint32_t driverVersion() const { return mPhysicalDeviceProperties.driverVersion; }
+    uint32_t driverVersion() const { return mInstance->driverVersion(); }
 
-    void appendVulkanInfoToDump(std::string& result) const;
     void appendMemoryReportToDump(std::string& result) const;
     void traceMemoryStats() const;
 
@@ -100,35 +97,21 @@ private:
                                 const std::vector<VkDeviceFaultVendorInfoEXT>& vendorInfos,
                                 const std::vector<std::byte>& vendorBinaryData);
 
+    // mInstance is created with a static lifetime defined before this VulkanInterface so it must
+    // always be a valid non-null ptr.
+    const VulkanInstance* mInstance;
+
     // Note: keep all field defaults in sync with teardown()
     bool mInitialized = false;
     bool mIsOwned = false;
-    bool mSemaphoresEmulated = false;
-    VkInstance mInstance = VK_NULL_HANDLE;
-    VkPhysicalDevice mPhysicalDevice = VK_NULL_HANDLE;
+
     VkDevice mDevice = VK_NULL_HANDLE;
     VkQueue mQueue = VK_NULL_HANDLE;
-    int mQueueIndex = 0;
-    uint32_t mTargetApiVersion = 0;
-    skgpu::VulkanExtensions mVulkanExtensions;
-    skgpu::VulkanPreferredFeatures mVulkanFeatures;
-    VkPhysicalDeviceFeatures2 mPhysicalDeviceFeatures2 = {};
-    VkPhysicalDeviceProperties mPhysicalDeviceProperties = {};
-    VkPhysicalDeviceMemoryProperties mPhysicalDeviceMemoryProperties = {};
-    VkPhysicalDeviceProtectedMemoryFeatures mProtectedMemoryFeatures = {};
-    VkPhysicalDeviceFaultFeaturesEXT mDeviceFaultFeatures = {};
-    VkPhysicalDeviceDeviceMemoryReportFeaturesEXT mMemoryReportFeatures = {};
-    VkDeviceDeviceMemoryReportCreateInfoEXT mMemoryCallbackInfo = {};
-    skgpu::VulkanGetProc mGrGetProc = nullptr;
     bool mIsProtected = false;
     bool mIsProtectedInterfaceRecoverable = false;
     bool mIsProtectedInTeardown = false;
-    bool mIsRealtimePriority = false;
 
     VulkanFuncs mFuncs;
-
-    std::vector<std::string> mEnabledInstanceExtNames;
-    std::vector<std::string> mEnabledDeviceExtNames;
 
     sk_sp<skgpu::VulkanMemoryAllocator> mSkiaVma;
     std::unique_ptr<VulkanMemoryTracker> mMemoryTracker;
