@@ -208,7 +208,7 @@ struct TransparencyVerificationRequest : public Parcelable {
  * Used to communicate layer information between SurfaceFlinger and its clients.
  */
 struct layer_state_t {
-    using LayerChangedSet = BitSet<68>;
+    using LayerChangedSet = BitSet<69>;
 
     enum Permission {
         ACCESS_SURFACE_FLINGER = 0x1,
@@ -317,6 +317,7 @@ struct layer_state_t {
     static constexpr auto eBlurThrottlingTargetFpsChanged = LayerChangedSet{65};
     static constexpr auto eSurfaceControlsToVerifyTransparencyChanged = LayerChangedSet{66};
     static constexpr auto eFocusGroupChanged = LayerChangedSet{67};
+    static constexpr auto eParentTokenChanged = LayerChangedSet{68};
     // When adding a change flag, update LayerChangedSet to reflect new size requirement
 
     layer_state_t();
@@ -459,6 +460,7 @@ struct layer_state_t {
         inline bool operator!=(const matrix22_t& other) const { return !(*this == other); }
     };
     sp<IBinder> surface;
+    sp<IBinder> parentToken{nullptr};
     int32_t layerId;
     int32_t focusGroup = gui::UNSET_FOCUS_GROUP;
     LayerChangedSet what;

@@ -1727,6 +1727,19 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::reparent
     return *this;
 }
 
+SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::reparentOnBinderDeath(
+        const sp<SurfaceControl>& sc, sp<IBinder> token) {
+    layer_state_t* s = getLayerState(sc);
+    if (s == nullptr) {
+        mStatus = BAD_INDEX;
+        return *this;
+    }
+    s->what |= layer_state_t::eParentTokenChanged;
+    s->parentToken = token;
+    registerSurfaceControlForCallback(sc);
+    return *this;
+}
+
 SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::setColor(
         const sp<SurfaceControl>& sc, const half3& color) {
     layer_state_t* s = getLayerState(sc);
