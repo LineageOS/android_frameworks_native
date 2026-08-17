@@ -137,6 +137,7 @@ void RenderCommandBufferProducer::endRecording() {
                 offsetof(IpcRenderRegion, mCmds) + cmds.getFrameMemOffset(hi) + alignedWatermark;
         size_t length = cmds.kMemPerFrame - alignedWatermark;
 
+        ATRACE_FORMAT("OOPR_expensive_client_fallocate len=%zu", length);
         if (fallocate(mAshmemFdRenderRegion.get(), FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
                       absoluteOffset, length) != 0) {
             ALOGE("fallocate failed: errno=%d (%s) fd=%d offset=%zu len=%zu", errno,

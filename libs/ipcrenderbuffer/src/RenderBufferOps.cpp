@@ -97,6 +97,10 @@ sk_sp<SkSurface> OoprClientCache::setNodeSurface(OoprNodeHandle handle, int32_t 
     std::lock_guard<std::mutex> lock(mLock);
     OoprNodeProxy* node = findProxy(this, handle);
     if (!node) return nullptr;
+    if (node->mSurface && node->mSurface->width() == width &&
+        node->mSurface->height() == height) {
+        return node->mSurface;
+    }
 
     static uint32_t sDummyBuffer[1];
     SkImageInfo info = SkImageInfo::MakeN32Premul(width, height);
@@ -139,18 +143,21 @@ void OoprClientCache::createNode(OoprNodeHandle handle) {
 }
 
 void OoprClientCache::createBitmap(OoprBitmapHandle bitmap) {
+    OOPR_TRACE_CALL();
     std::lock_guard<std::mutex> lg(mLock);
     OoprBitmapProxy& bmpProxy = bitmaps[bitmap];
     bmpProxy.flags |= OoprBitmapProxy::eShouldCreate;
 }
 
 void OoprClientCache::destroyBitmap(OoprBitmapHandle bitmap) {
+    OOPR_TRACE_CALL();
     std::lock_guard<std::mutex> lg(mLock);
     OoprBitmapProxy& bmpProxy = bitmaps[bitmap];
     bmpProxy.flags |= OoprBitmapProxy::eShouldErase;
 }
 
 void OoprClientCache::setBitmapHeapBitmap(OoprBitmapHandle bitmap, const SkBitmap& skBitmap) {
+    OOPR_TRACE_CALL();
     std::lock_guard<std::mutex> lg(mLock);
     OoprBitmapProxy& bmpProxy = bitmaps[bitmap];
     uint32_t genId = skBitmap.getGenerationID();
@@ -164,6 +171,7 @@ void OoprClientCache::setBitmapHeapBitmap(OoprBitmapHandle bitmap, const SkBitma
 
 void OoprClientCache::setBitmapGraphicBuffer(OoprBitmapHandle bitmap,
                                              const sp<GraphicBuffer>& buffer) {
+    OOPR_TRACE_CALL();
     std::lock_guard<std::mutex> lg(mLock);
     OoprBitmapProxy& bmpProxy = bitmaps[bitmap];
     bmpProxy.mBuffer = buffer;
@@ -171,6 +179,7 @@ void OoprClientCache::setBitmapGraphicBuffer(OoprBitmapHandle bitmap,
 }
 
 void OoprClientCache::bindSkImage(sk_sp<SkImage> from, OoprBitmapHandle to) {
+    OOPR_TRACE_CALL();
     std::lock_guard<std::mutex> lg(mLock);
     OoprBitmapProxy& bmpProxy = bitmaps[to];
     if (bmpProxy.boundImage != 0) {
@@ -545,6 +554,7 @@ struct SaveLayerOp : IPCRenderBufferOp {
     bool hasPaint;
 
     void execute(const OoprExecuteContext& ctx) {
+        ATRACE_NAME("OOPR_expensive_server_SaveLayer");
         const SkRect* boundsPtr = hasBounds ? &bounds : nullptr;
         SkPaint p;
         const SkPaint* paintPtr =
@@ -1157,6 +1167,7 @@ struct UploadTypefaceOp : IPCRenderBufferOp {
     RSpan<uint8_t> data;
 
     void execute(const OoprExecuteContext& ctx) {
+        ATRACE_FORMAT("OOPR_expensive_server_UploadTypeface id=%u", fontId);
         if (data.data.get() && data.size > 0) {
             SkMemoryStream stream(data.data.get(), data.size);
             sk_sp<SkTypeface> tf = SkTypeface::MakeDeserialize(&stream, nullptr);
@@ -1175,6 +1186,8 @@ struct UploadTypefaceOp : IPCRenderBufferOp {
 };
 UploadTypefaceOp* createUploadTypefaceOp(RenderCommandBuffer& region, uint32_t fontId,
                                          const SkData* data) {
+    ATRACE_FORMAT("OOPR_expensive_client_UploadTypeface id=%u (%zu bytes)", fontId,
+                  data ? data->size() : 0);
     UploadTypefaceOp* op = region.alloc<UploadTypefaceOp>();
     OP_REQUIRE(op);
     region.getWritePtr()->mUpdateOps.pushBack(op);
@@ -1439,11 +1452,15 @@ EndRenderTargetOp* createEndRenderTargetOp(RenderCommandBuffer& region) {
 struct CreateNodeOp : IPCRenderBufferOp {
     OoprNodeHandle handle;
 
-    void execute(const OoprExecuteContext& ctx) { ctx.cache->nodes.try_emplace(handle); }
+    void execute(const OoprExecuteContext& ctx) {
+        ATRACE_NAME("OOPR_expensive_server_CreateNode");
+        ctx.cache->nodes.try_emplace(handle);
+    }
 
     std::string toString() const { return std::string("CreateNodeOp handle=") + to_string(handle); }
 };
 CreateNodeOp* createCreateNodeOp(RenderCommandBuffer& region, OoprNodeHandle handle) {
+    ATRACE_NAME("OOPR_expensive_client_CreateNode");
     CreateNodeOp* op = region.alloc<CreateNodeOp>();
     OP_REQUIRE(op);
     region.getWritePtr()->mUpdateOps.pushBack(op);
@@ -1458,6 +1475,20 @@ struct SetNodeSurfaceOp : IPCRenderBufferOp {
     int32_t height;
 
     void execute(const OoprExecuteContext& ctx) {
+        auto it = ctx.cache->nodes.find(handle);
+        if (it == ctx.cache->nodes.end()) {
+            ALOGE("Failed to find node corresponding to handle=%s for SetNodeSurfaceOp",
+                  to_string(handle).c_str());
+            return;
+        }
+
+        OoprNode& node = it->second;
+        if (node.surface && node.surface->width() == width &&
+            node.surface->height() == height) {
+            return;
+        }
+
+        ATRACE_FORMAT("OOPR_expensive_server_SetNodeSurface %dx%d", width, height);
         sk_sp<SkSurface> surface = ctx.cache->funcs.createHardwareSurface(width, height);
 
         if (!surface) {
@@ -1466,7 +1497,6 @@ struct SetNodeSurfaceOp : IPCRenderBufferOp {
             return;
         }
 
-        OoprNode& node = ctx.cache->nodes[handle];
         node.surface = surface;
     }
 
@@ -1477,6 +1507,7 @@ struct SetNodeSurfaceOp : IPCRenderBufferOp {
 };
 SetNodeSurfaceOp* createSetNodeSurfaceOp(RenderCommandBuffer& region, OoprNodeHandle handle,
                                          int32_t width, int32_t height) {
+    ATRACE_FORMAT("OOPR_expensive_client_SetNodeSurface %dx%d", width, height);
     SetNodeSurfaceOp* op = region.alloc<SetNodeSurfaceOp>();
     OP_REQUIRE(op);
     region.getWritePtr()->mUpdateOps.pushBack(op);
@@ -1494,6 +1525,7 @@ struct SetNodeSurfaceFilterOp : IPCRenderBufferOp {
     ShmemPaint paint;
 
     void execute(const OoprExecuteContext& ctx) {
+        ATRACE_NAME("OOPR_expensive_server_SetNodeSurfaceFilter");
         auto it = ctx.cache->nodes.find(handle);
         if (it == ctx.cache->nodes.end()) {
             ALOGE("Failed to find surface corresponding to handle=%s", to_string(handle).c_str());
@@ -1545,6 +1577,7 @@ SetNodeSurfaceFilterOp* createSetNodeSurfaceFilterOp(RenderCommandBuffer& region
                                                      const SkIRect& clipBounds,
                                                      const SkPaint& paint,
                                                      OoprClientCache* clientCache) {
+    ATRACE_NAME("OOPR_expensive_client_SetNodeSurfaceFilter");
     SetNodeSurfaceFilterOp* op = region.alloc<SetNodeSurfaceFilterOp>();
     OP_REQUIRE(op);
     region.getWritePtr()->mLayerOps.pushBack(op);
@@ -1559,7 +1592,10 @@ SetNodeSurfaceFilterOp* createSetNodeSurfaceFilterOp(RenderCommandBuffer& region
 struct DestroyNodeOp : IPCRenderBufferOp {
     OoprNodeHandle handle;
 
-    void execute(const OoprExecuteContext& ctx) { ctx.cache->nodes.erase(handle); }
+    void execute(const OoprExecuteContext& ctx) {
+        ATRACE_NAME("OOPR_expensive_server_DestroyNode");
+        ctx.cache->nodes.erase(handle);
+    }
 
     std::string toString() const {
         return std::string("DestroyNodeOp handle=") + to_string(handle);
@@ -1567,6 +1603,7 @@ struct DestroyNodeOp : IPCRenderBufferOp {
 };
 
 DestroyNodeOp* createDestroyNodeOp(RenderCommandBuffer& region, OoprNodeHandle handle) {
+    ATRACE_NAME("OOPR_expensive_client_DestroyNode");
     DestroyNodeOp* op = region.alloc<DestroyNodeOp>();
     OP_REQUIRE(op);
     region.getWritePtr()->mCleanupOps.pushBack(op);
@@ -1578,7 +1615,10 @@ DestroyNodeOp* createDestroyNodeOp(RenderCommandBuffer& region, OoprNodeHandle h
 struct CreateBitmapOp : IPCRenderBufferOp {
     OoprBitmapHandle bitmap;
 
-    void execute(const OoprExecuteContext& ctx) { ctx.cache->bitmaps[bitmap] = OoprBitmap(); }
+    void execute(const OoprExecuteContext& ctx) {
+        ATRACE_NAME("OOPR_expensive_server_CreateBitmap");
+        ctx.cache->bitmaps[bitmap] = OoprBitmap();
+    }
 
     std::string toString() const {
         return std::string("CreateBitmapOp bitmap=") + to_string(bitmap);
@@ -1586,6 +1626,7 @@ struct CreateBitmapOp : IPCRenderBufferOp {
 };
 
 CreateBitmapOp* createCreateBitmapOp(RenderCommandBuffer& region, OoprBitmapHandle bitmap) {
+    ATRACE_NAME("OOPR_expensive_client_CreateBitmap");
     CreateBitmapOp* op = region.alloc<CreateBitmapOp>();
     OP_REQUIRE(op);
     region.getWritePtr()->mUpdateOps.pushBack(op);
@@ -1604,7 +1645,7 @@ struct SetBitmapHeapBitmapOp : IPCRenderBufferOp {
     RSpan<uint8_t> pixels;
 
     void execute(const OoprExecuteContext& ctx) {
-        ATRACE_NAME("OOPR_execute_SetBitmapHeapBitmap");
+        ATRACE_FORMAT("OOPR_expensive_server_SetBitmapHeapBitmap %dx%d", width, height);
         SkImageInfo info = SkImageInfo::Make((int)width, (int)height, (SkColorType)colorType,
                                              (SkAlphaType)alphaType);
         if (pixels.data == nullptr) {
@@ -1632,7 +1673,9 @@ struct SetBitmapHeapBitmapOp : IPCRenderBufferOp {
 SetBitmapHeapBitmapOp* createSetBitmapHeapBitmapOp(RenderCommandBuffer& region,
                                                    OoprBitmapHandle bitmap,
                                                    const SkBitmap& skBitmap) {
-    ATRACE_NAME("OOPR_createSetBitmapHeapBitmap");
+    size_t pixelSize = skBitmap.computeByteSize();
+    ATRACE_FORMAT("OOPR_expensive_client_SetBitmapHeapBitmap %dx%d (%zu bytes)", skBitmap.width(),
+                  skBitmap.height(), pixelSize);
     SetBitmapHeapBitmapOp* op = region.alloc<SetBitmapHeapBitmapOp>();
     OP_REQUIRE(op);
     region.getWritePtr()->mUpdateOps.pushBack(op);
@@ -1643,7 +1686,6 @@ SetBitmapHeapBitmapOp* createSetBitmapHeapBitmapOp(RenderCommandBuffer& region,
     op->colorType = (int32_t)skBitmap.colorType();
     op->alphaType = (int32_t)skBitmap.alphaType();
     op->rowBytes = skBitmap.rowBytes();
-    size_t pixelSize = skBitmap.computeByteSize();
     OP_REQUIRE(SetRSpan(op->pixels, region, (const uint8_t*)skBitmap.getPixels(), pixelSize));
     return op;
 }
@@ -1652,6 +1694,7 @@ struct SetBitmapGraphicBufferOp : IPCRenderBufferOp {
     OoprBitmapHandle bitmap;
 
     void execute(const OoprExecuteContext& ctx) {
+        ATRACE_NAME("OOPR_expensive_server_SetBitmapGraphicBuffer");
         auto it = ctx.cache->mPendingBitmapBindings.find(bitmap);
         if (it != ctx.cache->mPendingBitmapBindings.end()) {
             OoprBitmap& serverBmp = ctx.cache->bitmaps[bitmap];
@@ -1673,6 +1716,7 @@ struct SetBitmapGraphicBufferOp : IPCRenderBufferOp {
 
 SetBitmapGraphicBufferOp* createSetBitmapGraphicBufferOp(RenderCommandBuffer& region,
                                                          OoprBitmapHandle bitmap) {
+    ATRACE_NAME("OOPR_expensive_client_SetBitmapGraphicBuffer");
     SetBitmapGraphicBufferOp* op = region.alloc<SetBitmapGraphicBufferOp>();
     OP_REQUIRE(op);
     region.getWritePtr()->mUpdateOps.pushBack(op);
@@ -1684,7 +1728,10 @@ SetBitmapGraphicBufferOp* createSetBitmapGraphicBufferOp(RenderCommandBuffer& re
 struct DestroyBitmapOp : IPCRenderBufferOp {
     OoprBitmapHandle bitmap;
 
-    void execute(const OoprExecuteContext& ctx) { ctx.cache->bitmaps.erase(bitmap); }
+    void execute(const OoprExecuteContext& ctx) {
+        ATRACE_NAME("OOPR_expensive_server_DestroyBitmap");
+        ctx.cache->bitmaps.erase(bitmap);
+    }
 
     std::string toString() const {
         return std::string("DestroyBitmapOp bitmap=") + to_string(bitmap);
@@ -1692,6 +1739,7 @@ struct DestroyBitmapOp : IPCRenderBufferOp {
 };
 
 DestroyBitmapOp* createDestroyBitmapOp(RenderCommandBuffer& region, OoprBitmapHandle bitmap) {
+    ATRACE_NAME("OOPR_expensive_client_DestroyBitmap");
     DestroyBitmapOp* op = region.alloc<DestroyBitmapOp>();
     OP_REQUIRE(op);
     region.getWritePtr()->mCleanupOps.pushBack(op);
@@ -1781,38 +1829,41 @@ bool renderCommandBufferToCanvas(OoprServerCache* cache,
               currentFrameId);
     }
 
-    {
-        ATRACE_FORMAT("OOPR_RenderCommandBufferFrame %" PRIu64, currentFrameId);
-        if constexpr (DUMP_OPS) {
-            ALOGI("Beginning Server Frame %" PRIu64 " ---------------------------------",
-                  currentFrameId);
-        }
+    if constexpr (DUMP_OPS) {
+        ALOGI("Beginning Server Frame %" PRIu64 " ---------------------------------",
+              currentFrameId);
+    }
 
-        const OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
+    const OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
 
-        if constexpr (DUMP_OPS) {
-            ALOGI("DrawingOps:");
+    if constexpr (DUMP_OPS) {
+        ALOGI("DrawingOps:");
+    }
+    OoprExecuteContext drawCtx = OoprExecuteContext::forCanvas(cache, canvas);
+    bool needsLayer = false;
+    if (canvas) {
+        if (alpha != 1.0f) {
+            needsLayer = true;
+            ATRACE_BEGIN("OOPR_isolateLayer_alpha");
+            canvas->saveLayerAlphaf(nullptr, alpha);
+        } else if (frame->mRequiresIsolation) {
+            needsLayer = true;
+            ATRACE_BEGIN("OOPR_isolateLayer");
+            canvas->saveLayer(nullptr, nullptr);
         }
-        OoprExecuteContext drawCtx = OoprExecuteContext::forCanvas(cache, canvas);
-        bool needsLayer = false;
-        if (canvas) {
-            if (alpha != 1.0f) {
-                needsLayer = true;
-                canvas->saveLayerAlphaf(nullptr, alpha);
-            } else if (frame->mRequiresIsolation) {
-                needsLayer = true;
-                canvas->saveLayer(nullptr, nullptr);
-            }
-        }
-        executeOps(&frame->mDrawingOps, drawCtx);
-        if (needsLayer) {
-            canvas->restore();
-        }
+    }
+    if (!needsLayer) {
+        ATRACE_BEGIN("OOPR_direct");
+    }
+    executeOps(&frame->mDrawingOps, drawCtx);
+    if (needsLayer) {
+        canvas->restore();
+    }
+    ATRACE_END();
 
-        if constexpr (DUMP_OPS) {
-            ALOGI("Ending Server Frame %" PRIu64 " ---------------------------------",
-                  currentFrameId);
-        }
+    if constexpr (DUMP_OPS) {
+        ALOGI("Ending Server Frame %" PRIu64 " ---------------------------------",
+              currentFrameId);
     }
 
     return true;
@@ -1839,8 +1890,14 @@ void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsume
 
         if (currentFrameId > consumer->getLastDrainedFrameId()) {
             ATRACE_FORMAT("OOPR_drainOps %" PRIu64, currentFrameId);
-            executeOps(&frame->mUpdateOps, updateCtx);
-            executeOps(&frame->mLayerOps, updateCtx);
+            {
+                ATRACE_FORMAT("OOPR_updateOps %" PRIu64, currentFrameId);
+                executeOps(&frame->mUpdateOps, updateCtx);
+            }
+            {
+                ATRACE_FORMAT("OOPR_layerOps %" PRIu64, currentFrameId);
+                executeOps(&frame->mLayerOps, updateCtx);
+            }
             consumer->setLastDrainedFrameId(currentFrameId);
         }
 
@@ -1947,6 +2004,7 @@ IPCRecordingCanvas::IPCRecordingCanvas(OoprClientCache& resourceCache)
 }
 
 bool IPCRecordingCanvas::startRecording(int width, int height) {
+    OOPR_TRACE_CALL();
     IPC_CANVAS_TRACE_CALL;
 
     if (DUMP_OPS) {
@@ -1963,6 +2021,7 @@ bool IPCRecordingCanvas::startRecording(int width, int height) {
 }
 
 void IPCRecordingCanvas::endRecording() {
+    OOPR_TRACE_CALL();
     IPC_CANVAS_TRACE_CALL;
 
     assert(mIsRecording);
@@ -2145,6 +2204,7 @@ void IPCRecordingCanvas::onDrawShadowRec(const SkPath& path, const SkDrawShadowR
     OOPR_CHECK_CALL(createDrawShadowRecOp(getCmdBuffer(), path, rec));
 }
 void IPCRecordingCanvas::beginRenderTarget(OoprNodeHandle handle) {
+    OOPR_TRACE_CALL();
     // All commands inside a render target should be inside mLayerOps
     OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
     frame->mRecordingList = &frame->mLayerOps;
@@ -2152,6 +2212,7 @@ void IPCRecordingCanvas::beginRenderTarget(OoprNodeHandle handle) {
     OOPR_CHECK_CALL(createBeginRenderTargetOp(getCmdBuffer(), handle));
 }
 void IPCRecordingCanvas::endRenderTarget() {
+    OOPR_TRACE_CALL();
     OOPR_CHECK_CALL(createEndRenderTargetOp(getCmdBuffer()));
 
     // We are done with the render target, anything outside the render target should to to
