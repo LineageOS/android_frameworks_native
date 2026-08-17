@@ -17,6 +17,7 @@
 #include <android-base/properties.h>
 #include <gtest/gtest.h>
 #include <log/log.h>
+#include "../skia/VulkanInstance.h"
 #include "../skia/VulkanInterface.h"
 
 namespace android::renderengine::skia {
@@ -24,7 +25,11 @@ namespace android::renderengine::skia {
 class VulkanInterfaceTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        mVulkanInterface = std::make_unique<VulkanInterface>();
+        mVulkanInstance = std::make_unique<VulkanInstance>();
+        mVulkanInstance->init();
+        EXPECT_TRUE(mVulkanInstance->isInitialized());
+
+        mVulkanInterface = std::make_unique<VulkanInterface>(mVulkanInstance.get());
         mVulkanInterface->init();
         EXPECT_TRUE(mVulkanInterface->isInitialized());
     }
@@ -33,14 +38,18 @@ protected:
         if (mVulkanInterface) {
             mVulkanInterface->teardown();
         }
+        if (mVulkanInstance) {
+            mVulkanInstance->teardown();
+        }
     }
 
+    std::unique_ptr<VulkanInstance> mVulkanInstance;
     std::unique_ptr<VulkanInterface> mVulkanInterface;
 };
 
 TEST_F(VulkanInterfaceTest, SemaphoresOnlyEmulatedOnVirtualDevice) {
-    if (mVulkanInterface->areSemaphoresEmulated()) {
-        EXPECT_TRUE(mVulkanInterface->isVirtualDevice());
+    if (mVulkanInstance->areSemaphoresEmulated()) {
+        EXPECT_TRUE(mVulkanInstance->isVirtualDevice());
     }
 }
 
@@ -62,7 +71,7 @@ TEST_F(VulkanInterfaceTest, CreateAndExportSemaphore) {
     vkQueueSubmit(backendContext.fQueue, 1, &submitInfo, VK_NULL_HANDLE);
 
     int syncFd = mVulkanInterface->exportSemaphoreSyncFd(sem);
-    if (mVulkanInterface->areSemaphoresEmulated()) {
+    if (mVulkanInstance->areSemaphoresEmulated()) {
         // In emulated mode, export returns -1 indicating an already-signaled CPU fence.
         EXPECT_EQ(syncFd, -1);
     } else {

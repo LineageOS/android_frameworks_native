@@ -278,6 +278,7 @@ cc_library {
     export_header_lib_headers: [
         "jni_headers",
         "libeigen",
+        "tensorflow_headers",
     ],
 
     generated_headers: [
@@ -325,6 +326,7 @@ cc_library {
     ],
 
     export_static_lib_headers: [
+        "libtflite_static",
         "libui-types",
     ],
 
