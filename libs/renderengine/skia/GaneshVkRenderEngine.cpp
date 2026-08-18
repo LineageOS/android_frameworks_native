@@ -37,7 +37,7 @@ std::unique_ptr<GaneshVkRenderEngine> GaneshVkRenderEngine::create(
     std::unique_ptr<GaneshVkRenderEngine> engine(new GaneshVkRenderEngine(args));
     engine->ensureContextsCreated();
 
-    if (getVulkanInterface(false).isInitialized()) {
+    if (getVulkanDevice(false).isInitialized()) {
         ALOGD("GaneshVkRenderEngine::%s: successfully initialized GaneshVkRenderEngine", __func__);
         return engine;
     } else {
@@ -55,19 +55,17 @@ static void unref_semaphore(void* semaphore) {
     info->unref();
 }
 
-std::unique_ptr<SkiaGpuContext> GaneshVkRenderEngine::createContext(
-        VulkanInterface& vulkanInterface) {
-    auto driverVersion = vulkanInterface.driverVersion();
+std::unique_ptr<SkiaGpuContext> GaneshVkRenderEngine::createContext(VulkanDevice& vulkanDevice) {
+    auto driverVersion = vulkanDevice.driverVersion();
     GrContextOptions::PersistentCache& cache =
             ganeshPersistentCache(&driverVersion, sizeof(driverVersion));
     return SkiaGpuContext::MakeVulkan_Ganesh(
-        vulkanInterface.createSkiaVulkanBackendContext(/*threadSafeVMA=*/false),
-        cache);
+        vulkanDevice.createSkiaVulkanBackendContext(/*threadSafeVMA=*/false), cache);
 }
 
 void GaneshVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
                                          const ftl::Flags<DrawingOptions> /*options*/) {
-    VkSemaphore waitSemaphore = importSemaphoreOrSyncWait(getVulkanInterface(context), fenceFd);
+    VkSemaphore waitSemaphore = importSemaphoreOrSyncWait(getVulkanDevice(context), fenceFd);
     if (waitSemaphore != VK_NULL_HANDLE) {
         GrBackendSemaphore beSemaphore = GrBackendSemaphores::MakeVk(waitSemaphore);
         constexpr bool kDeleteAfterWait = true;
@@ -79,25 +77,25 @@ base::expected<base::unique_fd, status_t> GaneshVkRenderEngine::flushAndSubmit(
         SkiaGpuContext* context, const std::string& outputName,
         const ftl::Flags<DrawingOptions> /*options*/) {
     sk_sp<GrDirectContext> grContext = context->grDirectContext();
-    VulkanInterface& vi = getVulkanInterface(isProtected());
+    VulkanDevice& vulkanDevice = getVulkanDevice(isProtected());
 
     // Ensures previously collected (non-zero) memory stats are present in traces.
     // Specifically called *before* other non-trivial submit work to establish a baseline, so that
     // subsequent incremental changes can be correlated against trace slices. Always trace stats for
     // both contexts (if supported), as unfreed remnants of e.g. past protected usage may still be
     // contributing to memory usage.
-    getVulkanInterface(/*protectedContext=*/false).traceMemoryStats();
+    getVulkanDevice(/*protectedContext=*/false).traceMemoryStats();
     if (supportsProtectedContent()) {
-        getVulkanInterface(/*protectedContext=*/true).traceMemoryStats();
+        getVulkanDevice(/*protectedContext=*/true).traceMemoryStats();
     }
 
-    VkSemaphore semaphore = vi.createExportableSemaphore();
+    VkSemaphore semaphore = vulkanDevice.createExportableSemaphore();
     GrBackendSemaphore backendSemaphore = GrBackendSemaphores::MakeVk(semaphore);
 
     GrFlushInfo flushInfo;
     DestroySemaphoreInfo* destroySemaphoreInfo = nullptr;
     if (semaphore != VK_NULL_HANDLE) {
-        destroySemaphoreInfo = new DestroySemaphoreInfo(vi, semaphore, outputName);
+        destroySemaphoreInfo = new DestroySemaphoreInfo(vulkanDevice, semaphore, outputName);
         flushInfo.fNumSemaphores = 1;
         flushInfo.fSignalSemaphores = &backendSemaphore;
         flushInfo.fFinishedProc = unref_semaphore;
@@ -116,7 +114,7 @@ base::expected<base::unique_fd, status_t> GaneshVkRenderEngine::flushAndSubmit(
     int drawFenceFd = -1;
     if (semaphore != VK_NULL_HANDLE) {
         if (GrSemaphoresSubmitted::kYes == submitted) {
-            drawFenceFd = vi.exportSemaphoreSyncFd(semaphore);
+            drawFenceFd = vulkanDevice.exportSemaphoreSyncFd(semaphore);
         }
         // Now that drawFenceFd has been created, we can delete our reference to this semaphore
         flushInfo.fFinishedProc(destroySemaphoreInfo);
