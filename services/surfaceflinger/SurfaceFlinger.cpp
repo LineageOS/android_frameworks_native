@@ -31,6 +31,7 @@
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
+#include <android-base/unique_fd.h>
 #include <android/configuration.h>
 #include <android/gui/IDisplayEventConnection.h>
 #include <android/gui/StaticDisplayInfo.h>
@@ -38,6 +39,7 @@
 #include <android/native_window.h>
 #include <android/os/IInputFlinger.h>
 #include <binder/IPCThreadState.h>
+#include <binder/IResultReceiver.h>
 #include <binder/IServiceManager.h>
 #include <binder/PermissionCache.h>
 #include <com_android_graphics_libgui_flags.h>
@@ -7901,10 +7903,76 @@ status_t SurfaceFlinger::CheckTransactCodeCredentials(uint32_t code) {
 #pragma clang diagnostic pop
 }
 
+status_t SurfaceFlinger::shellCommand(int /*in*/, int out, int errFd,
+                                      const std::vector<String16>& args) {
+    IPCThreadState* ipc = IPCThreadState::self();
+    const int uid = ipc->getCallingUid();
+    if (uid != AID_ROOT && uid != AID_SHELL) {
+        return PERMISSION_DENIED;
+    }
+
+    if (args.empty() || args[0] == String16("help")) {
+        dprintf(out, "SurfaceFlinger commands:\n");
+        dprintf(out, "  help             Print this help text.\n");
+        dprintf(out, "  inject-jank      Injects jank simulation for the compositor.\n");
+        dprintf(out,
+                "                   Usage: cmd SurfaceFlinger inject-jank --fraction <fraction>\n");
+        dprintf(out,
+                "                   Note: <fraction> is a multiplier of the frame duration to skip "
+                "(e.g. 1.5 equates to 1.5x frame period pause).\n");
+        return args.empty() ? BAD_VALUE : NO_ERROR;
+    }
+
+    if (args.size() >= 1 && args[0] == String16("inject-jank")) {
+        float fraction = 0.0f;
+        if (args.size() == 3 && args[1] == String16("--fraction")) {
+            fraction = atof(String8(args[2]).c_str());
+        }
+
+        if (fraction <= 0.f) {
+            dprintf(errFd, "Usage: cmd SurfaceFlinger inject-jank --fraction <fraction>\n");
+            return BAD_VALUE;
+        }
+
+        (void)mScheduler->scheduleDelayed(
+                [this, fraction]() FTL_FAKE_GUARD(kMainThreadContext) {
+                    mScheduler->injectPacesetterDelay(fraction);
+                    scheduleComposite(FrameHint::kActive);
+                },
+                0);
+        dprintf(out, "Jank injected.\n");
+        return NO_ERROR;
+    }
+
+    dprintf(errFd, "Unknown command '%s'\n", String8(args[0]).c_str());
+    return BAD_VALUE;
+}
+
 status_t SurfaceFlinger::onTransact(uint32_t code, const Parcel& data, Parcel* reply,
                                     uint32_t flags) {
     if (const status_t error = CheckTransactCodeCredentials(code); error != OK) {
         return error;
+    }
+
+    if (code == SHELL_COMMAND_TRANSACTION) {
+        android::base::unique_fd in(dup(data.readFileDescriptor()));
+        android::base::unique_fd out(dup(data.readFileDescriptor()));
+        android::base::unique_fd errFd(dup(data.readFileDescriptor()));
+
+        std::vector<String16> args;
+        data.readString16Vector(&args);
+
+        sp<IBinder> unusedCallback;
+        if (data.readNullableStrongBinder(&unusedCallback) != OK) return BAD_VALUE;
+
+        sp<IResultReceiver> resultReceiver;
+        if (data.readNullableStrongBinder(&resultReceiver) != OK) return BAD_VALUE;
+
+        status_t status = shellCommand(in.get(), out.get(), errFd.get(), args);
+
+        if (resultReceiver != nullptr) resultReceiver->send(status);
+
+        return OK;
     }
 
     status_t err = BnSurfaceComposer::onTransact(code, data, reply, flags);
