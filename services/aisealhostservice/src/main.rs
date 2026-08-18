@@ -206,7 +206,11 @@ fn try_main() -> Result<()> {
         debugLevel: if aiseal_config.debuggable { DebugLevel::FULL } else { DebugLevel::NONE },
         protectedVm: aiseal_config.protected_vm,
         memoryMib: aiseal_config.memory_mib,
-        cpuOptions: CpuOptions { cpuTopology: CpuTopology::CpuCount(1) },
+        // The default implementation of `CpuOptions` yields standard AIDL defaults
+        // (e.g., false, 0, None). Using this guarantees that unassigned or newly added
+        // fields receive safe, predictable defaults without causing unintended
+        // behavior in the service.
+        cpuOptions: CpuOptions { cpuTopology: CpuTopology::CpuCount(1), ..Default::default() },
         customConfig: custom_config,
         ramdump,
         ..Default::default()
