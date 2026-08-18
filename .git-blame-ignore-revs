@@ -1,0 +1,35 @@
+# This file contains a list of git SHAs of revisions to be ignored by git blame.
+# These revisions are considered "unimportant" in that they are unlikely to be
+# what you are interested in when blaming.
+#
+# Instructions:
+# - Only large (generally automated) reformatting or renaming CLs should be
+#   added to this list. Do not put things here just because you feel they are
+#   trivial or unimportant. If in doubt, do not put it on this list.
+# - Precede each revision with a comment containing the first line of its log.
+#   For bulk work over many commits, place all commits in a block with a single
+#   comment at the top describing the work done in those commits.
+# - Only put full 40-character hashes on this list (not short hashes or any
+#   other revision reference).
+# - Append to the bottom of the file (revisions should be in chronological order
+#   from oldest to newest).
+# - Because you must use a hash, you need to append to this list in a follow-up
+#   CL to the actual reformatting CL that you are trying to ignore.
+
+# Run clang-format on Layer/SurfaceFlinger files
+41fdfc920e2a479add53a1936c3ae76cdbea41db
+
+# surfaceflinger: run clang-format on RenderEngine
+b027f805c9a18893556353f44008683e20ebe049
+
+# Use clang-format with the correct settings for vr code
+5ff968add8bcbe627f3fcdac9991f1d6d403d80e
+
+# cheets: clang-format on InputReaderArc files
+a870febb75fba988ea3155cc58610f7b0503ce40
+
+# FTL: Configure clang-format
+e21dbed979755c48581ce2600bdc9ce4b3bdc9ba
+
+# Run clang-format on SensorDevice code
+d6b9e21ecfa03438daff759cf35c040b754a5b93
