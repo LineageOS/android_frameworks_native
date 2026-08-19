@@ -19,6 +19,7 @@
 #include <gui/OoprQueue.h>
 #include <gui/OoprTransaction.h>
 #include <ui/GraphicBuffer.h>
+#include <optional>
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
@@ -130,8 +131,6 @@ struct OoprRenderFuncs {
     X(DrawShadowRecOp)\
     X(DrawSkMeshOp)\
     X(DrawProxySurfaceControlOp)\
-    X(BeginRenderTargetOp)\
-    X(EndRenderTargetOp)\
     X(UploadTypefaceOp)\
     X(CreateNodeOp)\
     X(SetNodeSurfaceOp)\
@@ -149,24 +148,6 @@ enum OoprOpType {
 };
 
 // clang-format on
-
-// This handle has the same value on the client and server
-struct OoprNodeHandle {
-    uint64_t id = 0;
-
-    bool isValid() const { return id != 0; }
-
-    bool operator<(const OoprNodeHandle& other) const { return id < other.id; }
-    bool operator==(const OoprNodeHandle& other) const { return id == other.id; }
-};
-
-struct OoprBitmapHandle {
-    uint64_t id = 0;
-
-    bool isValid() const { return id != 0; }
-    bool operator<(const OoprBitmapHandle& other) const { return id < other.id; }
-    bool operator==(const OoprBitmapHandle& other) const { return id == other.id; }
-};
 
 std::string to_string(OoprBitmapHandle handle);
 
@@ -286,15 +267,22 @@ struct OoprClientCache {
     oopr_map<OoprNodeHandle, OoprNodeProxy> nodes GUARDED_BY(mLock);
 };
 
+struct OoprNodeFilter {
+    SkPaint paint;
+    SkIRect subset = SkIRect::MakeEmpty();
+    SkIRect clipBounds = SkIRect::MakeEmpty();
+    SkIRect outSubset = SkIRect::MakeEmpty();
+    SkIPoint outOffset = SkIPoint::Make(0, 0);
+};
+
 // Server side representation of an OOPR node.
 struct OoprNode {
     uint64_t graphicBufferId = 0;
     sk_sp<SkImage> images[kOoprNodeImageIndex_Count];
     sk_sp<SkSurface> surface;
 
-    // For filters
-    SkIRect filterSubset = SkIRect::MakeEmpty();
-    SkIPoint filterOffset = SkIPoint::Make(0, 0);
+    std::optional<OoprNodeFilter> filter;
+    bool filterDirty = false;
 };
 
 struct OoprBitmap {

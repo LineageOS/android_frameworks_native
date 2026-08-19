@@ -415,8 +415,10 @@ static NodeImageResolveResult resolveImageRef(OoprImageRef ref, OoprServerCache*
                     ALOGE("resolveImageRef failed: image at index %u is null for %s",
                           ref.nodeImage.index, to_string(ref.nodeImage.handle).c_str());
                 }
-                result.filterSubset = it->second.filterSubset;
-                result.filterOffset = it->second.filterOffset;
+                if (it->second.filter) {
+                    result.filterSubset = it->second.filter->outSubset;
+                    result.filterOffset = it->second.filter->outOffset;
+                }
             } else {
                 ALOGE("resolveImageRef failed: index %u out of bounds (max %u) for %s",
                       ref.nodeImage.index, kOoprNodeImageIndex_Count,
@@ -504,15 +506,30 @@ OOPR_OP_TYPES
 #undef X
 
 template <typename T>
-T* allocOp(RenderCommandBuffer& region) {
+T* allocOpHelper(RenderCommandBuffer& region, RList<IPCRenderBufferOp>* list) {
     T* op = region.alloc<T>();
     if (!op) {
         ALOGE("command buffer full: failed to allocate %zu bytes. ", sizeof(T));
         return nullptr;
     }
     setOpType(op);
-    region.getWritePtr()->mRecordingList->pushBack(op);
+    list->pushBack(op);
     return op;
+}
+
+template <typename T>
+T* allocOp(RenderCommandBuffer& region) {
+    return allocOpHelper<T>(region, region.getWritePtr()->mCanvasOpRecordingList.get());
+}
+
+template <typename T>
+T* allocSceneOp(RenderCommandBuffer& region) {
+    return allocOpHelper<T>(region, &region.getWritePtr()->mSceneOps);
+}
+
+template <typename T>
+T* allocCleanupOp(RenderCommandBuffer& region) {
+    return allocOpHelper<T>(region, &region.getWritePtr()->mCleanupOps);
 }
 
 #define OP_REQUIRE(expr)                                                                      \
@@ -1186,10 +1203,8 @@ UploadTypefaceOp* createUploadTypefaceOp(RenderCommandBuffer& region, uint32_t f
                                          const SkData* data) {
     ATRACE_FORMAT("OOPR_expensive_client_UploadTypeface id=%u (%zu bytes)", fontId,
                   data ? data->size() : 0);
-    UploadTypefaceOp* op = region.alloc<UploadTypefaceOp>();
+    UploadTypefaceOp* op = allocSceneOp<UploadTypefaceOp>(region);
     OP_REQUIRE(op);
-    region.getWritePtr()->mUpdateOps.pushBack(op);
-    setOpType(op);
     op->fontId = fontId;
     OP_REQUIRE(SetRSpan(op->data, region, (const uint8_t*)data->data(), data->size()));
     return op;
@@ -1422,31 +1437,6 @@ DrawProxySurfaceControlOp* createDrawProxySurfaceControlOp(RenderCommandBuffer& 
     return op;
 }
 
-struct BeginRenderTargetOp : IPCRenderBufferOp {
-    OoprNodeHandle handle;
-
-    void execute(const OoprExecuteContext&) {}
-
-    std::string toString() const { return "BeginRenderTargetOp handle=" + to_string(handle); }
-};
-BeginRenderTargetOp* createBeginRenderTargetOp(RenderCommandBuffer& region, OoprNodeHandle handle) {
-    BeginRenderTargetOp* op = allocOp<BeginRenderTargetOp>(region);
-    OP_REQUIRE(op);
-    op->handle = handle;
-    return op;
-}
-
-struct EndRenderTargetOp : IPCRenderBufferOp {
-    void execute(const OoprExecuteContext&) {}
-
-    std::string toString() const { return "EndRenderTargetOp"; }
-};
-EndRenderTargetOp* createEndRenderTargetOp(RenderCommandBuffer& region) {
-    EndRenderTargetOp* op = allocOp<EndRenderTargetOp>(region);
-    OP_REQUIRE(op);
-    return op;
-}
-
 struct CreateNodeOp : IPCRenderBufferOp {
     OoprNodeHandle handle;
 
@@ -1459,10 +1449,8 @@ struct CreateNodeOp : IPCRenderBufferOp {
 };
 CreateNodeOp* createCreateNodeOp(RenderCommandBuffer& region, OoprNodeHandle handle) {
     ATRACE_NAME("OOPR_expensive_client_CreateNode");
-    CreateNodeOp* op = region.alloc<CreateNodeOp>();
+    CreateNodeOp* op = allocSceneOp<CreateNodeOp>(region);
     OP_REQUIRE(op);
-    region.getWritePtr()->mUpdateOps.pushBack(op);
-    setOpType(op);
     op->handle = handle;
     return op;
 }
@@ -1486,7 +1474,6 @@ struct SetNodeSurfaceOp : IPCRenderBufferOp {
             return;
         }
 
-        ATRACE_FORMAT("OOPR_expensive_server_SetNodeSurface %dx%d", width, height);
         sk_sp<SkSurface> surface = ctx.cache->funcs.createHardwareSurface(width, height);
 
         if (!surface) {
@@ -1496,6 +1483,9 @@ struct SetNodeSurfaceOp : IPCRenderBufferOp {
         }
 
         node.surface = surface;
+        node.images[kOoprNodeImageIndex_Raw].reset();
+        node.images[kOoprNodeImageIndex_Filter].reset();
+        node.filterDirty = true;
     }
 
     std::string toString() const {
@@ -1506,14 +1496,63 @@ struct SetNodeSurfaceOp : IPCRenderBufferOp {
 SetNodeSurfaceOp* createSetNodeSurfaceOp(RenderCommandBuffer& region, OoprNodeHandle handle,
                                          int32_t width, int32_t height) {
     ATRACE_FORMAT("OOPR_expensive_client_SetNodeSurface %dx%d", width, height);
-    SetNodeSurfaceOp* op = region.alloc<SetNodeSurfaceOp>();
+    SetNodeSurfaceOp* op = allocSceneOp<SetNodeSurfaceOp>(region);
     OP_REQUIRE(op);
-    region.getWritePtr()->mUpdateOps.pushBack(op);
-    setOpType(op);
     op->handle = handle;
     op->width = width;
     op->height = height;
     return op;
+}
+
+static void updateNodeSnapshotIfRequired(OoprNode& node, OoprServerCache* cache) {
+    if (!node.filter || !node.surface) {
+        return;
+    }
+
+    if (!node.filterDirty && node.images[kOoprNodeImageIndex_Filter]) {
+        return;
+    }
+
+    auto& filter = *node.filter;
+    if (!filter.paint.getImageFilter()) {
+        return;
+    }
+
+    sk_sp<SkImage> snapshot = node.images[kOoprNodeImageIndex_Raw];
+    if (!snapshot) {
+        snapshot = node.surface->makeTemporaryImage();
+        node.images[kOoprNodeImageIndex_Raw] = snapshot;
+    }
+    if (!snapshot) {
+        return;
+    }
+
+    skgpu::graphite::Recorder* recorder = node.surface->recorder();
+    if (!recorder) {
+        ALOGE("updateNodeSnapshotIfRequired: node surface has no Graphite recorder");
+        return;
+    }
+
+    ATRACE_NAME("OOPR_MakeWithFilter");
+    sk_sp<SkImage> filtered =
+            SkImages::MakeWithFilter(recorder, snapshot, filter.paint.getImageFilter(),
+                                     filter.subset, filter.clipBounds,
+                                     &filter.outSubset, &filter.outOffset);
+    if (!filtered) {
+        ALOGE("updateNodeSnapshotIfRequired: failed to create filter image");
+        return;
+    }
+
+    // TODO(b/549741762): Make an exact 1:1 copy of the full filtered image texture to prevent
+    // scratch pool recycling in Graphite until MakeWithFilter returns non-budgeted images.
+    sk_sp<SkImage> copy = filtered->makeSubset(recorder, filtered->bounds(), {});
+    if (copy) {
+        node.images[kOoprNodeImageIndex_Filter] = std::move(copy);
+    } else {
+        ALOGE("updateNodeSnapshotIfRequired: failed to copy filter image");
+        node.images[kOoprNodeImageIndex_Filter] = std::move(filtered);
+    }
+    node.filterDirty = false;
 }
 
 struct SetNodeSurfaceFilterOp : IPCRenderBufferOp {
@@ -1523,47 +1562,33 @@ struct SetNodeSurfaceFilterOp : IPCRenderBufferOp {
     ShmemPaint paint;
 
     void execute(const OoprExecuteContext& ctx) {
-        ATRACE_NAME("OOPR_expensive_server_SetNodeSurfaceFilter");
         auto it = ctx.cache->nodes.find(handle);
         if (it == ctx.cache->nodes.end()) {
-            ALOGE("Failed to find surface corresponding to handle=%s", to_string(handle).c_str());
-            return;
-        }
-        OoprNode& node = it->second;
-        if (!node.surface) {
-            ALOGE("Node is missing surface, handle=%s", to_string(handle).c_str());
+            ALOGE("Failed to find node corresponding to handle=%s", to_string(handle).c_str());
             return;
         }
 
-        sk_sp<SkImage> snapshot = node.images[kOoprNodeImageIndex_Raw];
-        if (!snapshot) {
-            snapshot = node.surface->makeTemporaryImage();
-            node.images[kOoprNodeImageIndex_Raw] = snapshot;
-        }
-        if (!snapshot) {
+        OoprNode& node = it->second;
+        if (!node.surface) {
+            ALOGE("SetNodeSurfaceFilterOp: node %s has no surface", to_string(handle).c_str());
             return;
         }
 
         skgpu::graphite::Recorder* recorder = node.surface->recorder();
         if (!recorder) {
-            ALOGE("SetNodeSurfaceFilterOp: node surface has no Graphite recorder");
+            ALOGE("SetNodeSurfaceFilterOp: node %s surface has no Graphite recorder",
+                  to_string(handle).c_str());
             return;
         }
 
-        SkPaint p = fromShmemPaint(paint, ctx.cache, recorder);
-        if (!p.getImageFilter()) {
-            ALOGE("Node is missing image filter, handle=%s", to_string(handle).c_str());
-            return;
-        }
-
-        node.images[kOoprNodeImageIndex_Filter] =
-                SkImages::MakeWithFilter(recorder, snapshot, p.getImageFilter(), subset,
-                                         clipBounds, &node.filterSubset, &node.filterOffset);
-
-        if (!node.images[kOoprNodeImageIndex_Filter]) {
-            ALOGE("Failed to create filter image, handle=%s", to_string(handle).c_str());
-            return;
-        }
+        node.filter = OoprNodeFilter{
+                .paint = fromShmemPaint(paint, ctx.cache, recorder),
+                .subset = subset,
+                .clipBounds = clipBounds,
+                .outSubset = SkIRect::MakeEmpty(),
+                .outOffset = SkIPoint::Make(0, 0),
+        };
+        node.filterDirty = true;
     }
 
     std::string toString() const {
@@ -1575,11 +1600,8 @@ SetNodeSurfaceFilterOp* createSetNodeSurfaceFilterOp(RenderCommandBuffer& region
                                                      const SkIRect& clipBounds,
                                                      const SkPaint& paint,
                                                      OoprClientCache* clientCache) {
-    ATRACE_NAME("OOPR_expensive_client_SetNodeSurfaceFilter");
-    SetNodeSurfaceFilterOp* op = region.alloc<SetNodeSurfaceFilterOp>();
+    SetNodeSurfaceFilterOp* op = allocSceneOp<SetNodeSurfaceFilterOp>(region);
     OP_REQUIRE(op);
-    region.getWritePtr()->mLayerOps.pushBack(op);
-    setOpType(op);
     op->handle = handle;
     op->subset = subset;
     op->clipBounds = clipBounds;
@@ -1602,211 +1624,168 @@ struct DestroyNodeOp : IPCRenderBufferOp {
 
 DestroyNodeOp* createDestroyNodeOp(RenderCommandBuffer& region, OoprNodeHandle handle) {
     ATRACE_NAME("OOPR_expensive_client_DestroyNode");
-    DestroyNodeOp* op = region.alloc<DestroyNodeOp>();
+    DestroyNodeOp* op = allocCleanupOp<DestroyNodeOp>(region);
     OP_REQUIRE(op);
-    region.getWritePtr()->mCleanupOps.pushBack(op);
-    setOpType(op);
     op->handle = handle;
     return op;
 }
 
 struct CreateBitmapOp : IPCRenderBufferOp {
-    OoprBitmapHandle bitmap;
+    OoprBitmapHandle handle;
 
     void execute(const OoprExecuteContext& ctx) {
         ATRACE_NAME("OOPR_expensive_server_CreateBitmap");
-        if (ctx.cache->bitmaps.find(bitmap) != ctx.cache->bitmaps.end()) {
-            ALOGE("CreateBitmapOp: bitmap %s already exists in cache %p!",
-                  to_string(bitmap).c_str(), ctx.cache);
+        auto [it, inserted] = ctx.cache->bitmaps.insert({handle, OoprBitmap{}});
+        if (!inserted) {
+            ALOGE("Bitmap already exists handle=%s", to_string(handle).c_str());
         }
-        ctx.cache->bitmaps[bitmap] = OoprBitmap();
     }
 
     std::string toString() const {
-        return std::string("CreateBitmapOp bitmap=") + to_string(bitmap);
+        return std::string("CreateBitmapOp handle=") + to_string(handle);
     }
 };
 
-CreateBitmapOp* createCreateBitmapOp(RenderCommandBuffer& region, OoprBitmapHandle bitmap) {
+CreateBitmapOp* createCreateBitmapOp(RenderCommandBuffer& region, OoprBitmapHandle handle) {
     ATRACE_NAME("OOPR_expensive_client_CreateBitmap");
-    CreateBitmapOp* op = region.alloc<CreateBitmapOp>();
+    CreateBitmapOp* op = allocSceneOp<CreateBitmapOp>(region);
     OP_REQUIRE(op);
-    region.getWritePtr()->mUpdateOps.pushBack(op);
-    setOpType(op);
-    op->bitmap = bitmap;
+    op->handle = handle;
     return op;
 }
 
 struct SetBitmapHeapBitmapOp : IPCRenderBufferOp {
-    OoprBitmapHandle bitmap;
+    OoprBitmapHandle handle;
+    RSpan<uint8_t> pixels;
     int32_t width;
     int32_t height;
-    int32_t colorType;
-    int32_t alphaType;
-    uint32_t rowBytes;
-    RSpan<uint8_t> pixels;
+    uint32_t colorType;
+    uint32_t alphaType;
+    size_t rowBytes;
 
     void execute(const OoprExecuteContext& ctx) {
         ATRACE_FORMAT("OOPR_expensive_server_SetBitmapHeapBitmap %dx%d", width, height);
-        SkImageInfo info = SkImageInfo::Make((int)width, (int)height, (SkColorType)colorType,
-                                             (SkAlphaType)alphaType);
-        if (pixels.data == nullptr) {
-            ALOGE("Failed to get pixel data for SetBitmapHeapBitmapOp");
+        auto it = ctx.cache->bitmaps.find(handle);
+        if (it == ctx.cache->bitmaps.end()) {
+            ALOGE("Failed to find bitmap corresponding to handle=%s", to_string(handle).c_str());
             return;
         }
-        SkBitmap skBitmap;
-        if (!skBitmap.tryAllocPixels(info, rowBytes)) {
-            ALOGE("Failed to allocate pixels for SetBitmapHeapBitmapOp");
-            return;
-        }
-        memcpy(skBitmap.getPixels(), pixels.data.get(), pixels.size);
-        skBitmap.setImmutable();
 
-        OoprBitmap& serverBmp = ctx.cache->bitmaps[bitmap];
-        serverBmp.heapBitmap = skBitmap;
-        serverBmp.image = nullptr;
+        SkImageInfo info = SkImageInfo::Make(width, height, static_cast<SkColorType>(colorType),
+                                             static_cast<SkAlphaType>(alphaType));
+
+        SkBitmap bitmap;
+        if (!bitmap.tryAllocPixels(info, rowBytes)) {
+            ALOGE("Failed to allocate pixels for bitmap handle=%s", to_string(handle).c_str());
+            return;
+        }
+
+        size_t byteSize = bitmap.computeByteSize();
+        if (pixels.data.get() && byteSize > 0) {
+            memcpy(bitmap.getPixels(), pixels.data.get(), std::min<size_t>(byteSize, pixels.size));
+        }
+
+        it->second.heapBitmap = bitmap;
+        it->second.graphicBuffer.clear();
+        it->second.image.reset();
     }
 
     std::string toString() const {
-        return std::string("SetBitmapHeapBitmapOp bitmap=") + to_string(bitmap);
+        return std::string("SetBitmapHeapBitmapOp handle=") + to_string(handle);
     }
 };
 
 SetBitmapHeapBitmapOp* createSetBitmapHeapBitmapOp(RenderCommandBuffer& region,
-                                                   OoprBitmapHandle bitmap,
+                                                   OoprBitmapHandle handle,
                                                    const SkBitmap& skBitmap) {
-    size_t pixelSize = skBitmap.computeByteSize();
     ATRACE_FORMAT("OOPR_expensive_client_SetBitmapHeapBitmap %dx%d (%zu bytes)", skBitmap.width(),
-                  skBitmap.height(), pixelSize);
-    SetBitmapHeapBitmapOp* op = region.alloc<SetBitmapHeapBitmapOp>();
+                  skBitmap.height(), skBitmap.computeByteSize());
+    SetBitmapHeapBitmapOp* op = allocSceneOp<SetBitmapHeapBitmapOp>(region);
     OP_REQUIRE(op);
-    region.getWritePtr()->mUpdateOps.pushBack(op);
-    setOpType(op);
-    op->bitmap = bitmap;
+    op->handle = handle;
     op->width = skBitmap.width();
     op->height = skBitmap.height();
-    op->colorType = (int32_t)skBitmap.colorType();
-    op->alphaType = (int32_t)skBitmap.alphaType();
+    op->colorType = static_cast<uint32_t>(skBitmap.colorType());
+    op->alphaType = static_cast<uint32_t>(skBitmap.alphaType());
     op->rowBytes = skBitmap.rowBytes();
-    OP_REQUIRE(SetRSpan(op->pixels, region, (const uint8_t*)skBitmap.getPixels(), pixelSize));
+
+    size_t byteSize = skBitmap.computeByteSize();
+    if (byteSize > 0) {
+        OP_REQUIRE(SetRSpan(op->pixels, region, static_cast<const uint8_t*>(skBitmap.getPixels()),
+                            byteSize));
+    }
     return op;
 }
 
 struct SetBitmapGraphicBufferOp : IPCRenderBufferOp {
-    OoprBitmapHandle bitmap;
+    OoprBitmapHandle handle;
 
     void execute(const OoprExecuteContext& ctx) {
         ATRACE_NAME("OOPR_expensive_server_SetBitmapGraphicBuffer");
-        auto it = ctx.cache->mPendingBitmapBindings.find(bitmap);
-        if (it != ctx.cache->mPendingBitmapBindings.end()) {
-            OoprBitmap& serverBmp = ctx.cache->bitmaps[bitmap];
-            serverBmp.graphicBuffer = it->second;
-            serverBmp.image = nullptr;
-            ctx.cache->mPendingBitmapBindings.erase(it);
-        } else {
-                ALOGE("SetBitmapGraphicBufferOp::execute: handle %s not found in "
-                  "mPendingBitmapBindings "
-                  "(pending size=%zu)",
-                      to_string(bitmap).c_str(), ctx.cache->mPendingBitmapBindings.size());
+        auto it = ctx.cache->bitmaps.find(handle);
+        if (it == ctx.cache->bitmaps.end()) {
+            ALOGE("Failed to find bitmap corresponding to handle=%s", to_string(handle).c_str());
+            return;
         }
+
+        auto pendingBinding = ctx.cache->mPendingBitmapBindings.find(handle);
+        if (pendingBinding == ctx.cache->mPendingBitmapBindings.end()) {
+            ALOGE("Pending GraphicBuffer not found handle=%s", to_string(handle).c_str());
+            return;
+        }
+
+        it->second.graphicBuffer = pendingBinding->second;
+        ctx.cache->mPendingBitmapBindings.erase(pendingBinding);
+        it->second.heapBitmap.reset();
+        it->second.image.reset();
     }
 
     std::string toString() const {
-        return std::string("SetBitmapGraphicBufferOp bitmap=") + to_string(bitmap);
+        return std::string("SetBitmapGraphicBufferOp handle=") + to_string(handle);
     }
 };
 
 SetBitmapGraphicBufferOp* createSetBitmapGraphicBufferOp(RenderCommandBuffer& region,
-                                                         OoprBitmapHandle bitmap) {
+                                                         OoprBitmapHandle handle) {
     ATRACE_NAME("OOPR_expensive_client_SetBitmapGraphicBuffer");
-    SetBitmapGraphicBufferOp* op = region.alloc<SetBitmapGraphicBufferOp>();
+    SetBitmapGraphicBufferOp* op = allocSceneOp<SetBitmapGraphicBufferOp>(region);
     OP_REQUIRE(op);
-    region.getWritePtr()->mUpdateOps.pushBack(op);
-    setOpType(op);
-    op->bitmap = bitmap;
+    op->handle = handle;
     return op;
 }
 
 struct DestroyBitmapOp : IPCRenderBufferOp {
-    OoprBitmapHandle bitmap;
+    OoprBitmapHandle handle;
 
     void execute(const OoprExecuteContext& ctx) {
         ATRACE_NAME("OOPR_expensive_server_DestroyBitmap");
-        ctx.cache->bitmaps.erase(bitmap);
-        ctx.cache->mPendingBitmapBindings.erase(bitmap);
+        ctx.cache->bitmaps.erase(handle);
     }
 
     std::string toString() const {
-        return std::string("DestroyBitmapOp bitmap=") + to_string(bitmap);
+        return std::string("DestroyBitmapOp handle=") + to_string(handle);
     }
 };
 
-DestroyBitmapOp* createDestroyBitmapOp(RenderCommandBuffer& region, OoprBitmapHandle bitmap) {
+DestroyBitmapOp* createDestroyBitmapOp(RenderCommandBuffer& region, OoprBitmapHandle handle) {
     ATRACE_NAME("OOPR_expensive_client_DestroyBitmap");
-    DestroyBitmapOp* op = region.alloc<DestroyBitmapOp>();
+    DestroyBitmapOp* op = allocCleanupOp<DestroyBitmapOp>(region);
     OP_REQUIRE(op);
-    region.getWritePtr()->mCleanupOps.pushBack(op);
-    setOpType(op);
-    op->bitmap = bitmap;
+    op->handle = handle;
     return op;
 }
 
 void executeOps(const RList<IPCRenderBufferOp>* opList, const OoprExecuteContext& ctx) {
-    OoprNode* boundNode = nullptr;
-
     for (const IPCRenderBufferOp* childOp = opList->mHead; childOp; childOp = childOp->next) {
-        if constexpr (DUMP_OPS) {
-            ALOGI("Executing %s", opToString(childOp).c_str());
-        }
-
-        if (childOp->type == kOoprOpType_BeginRenderTargetOp) {
-            if (boundNode) {
-                ALOGE("Nesting BeginRenderTargetOp is not supported");
-                return;
-            }
-
-            BeginRenderTargetOp* co = (BeginRenderTargetOp*)childOp;
-            auto it = ctx.cache->nodes.find(co->handle);
-            if (it == ctx.cache->nodes.end()) {
-                ALOGE("BeginRenderTargetOp node is missing from cache!");
-                return;
-            }
-
-            if (!it->second.surface) {
-                ALOGE("Node surface is missing!");
-                return;
-            }
-
-            boundNode = &it->second;
-
-        } else if (childOp->type == kOoprOpType_EndRenderTargetOp) {
-            if (!boundNode) {
-                ALOGE("Encountered EndRenderTargetOp but no BeginRenderTargetOp was "
-                      "submitted");
-                return;
-            }
-
-            boundNode->images[kOoprNodeImageIndex_Raw] = boundNode->surface->makeTemporaryImage();
-            boundNode = nullptr;
-        } else {
-            OoprExecuteContext childCtx = boundNode
-                    ? OoprExecuteContext::forCanvas(ctx.cache, boundNode->surface->getCanvas())
-                    : ctx;
-
-            // Execute the op
-            switch (childOp->type) {
-#define X(ty)                              \
-    case kOoprOpType_##ty: {               \
-        ((ty*)childOp)->execute(childCtx); \
-        break;                             \
-    }
-                OOPR_OP_TYPES
+        switch (childOp->type) {
+#define X(ty)                    \
+    case kOoprOpType_##ty:       \
+        ((ty*)childOp)->execute(ctx); \
+        break;
+            OOPR_OP_TYPES
 #undef X
-                default: {
-                    ALOGE("Unexpected op in RenderCommandBuffer %d", childOp->type);
-                    break;
-                }
-            }
+            default:
+                ALOGE("Unexpected op in RenderCommandBuffer %d", (int)childOp->type);
         }
     }
 }
@@ -1872,6 +1851,25 @@ bool renderCommandBufferToCanvas(OoprServerCache* cache,
     return true;
 }
 
+static void executeOffscreenPass(const OoprOffscreenPass* pass, OoprServerCache* cache) {
+    auto it = cache->nodes.find(pass->handle);
+    if (it == cache->nodes.end()) {
+        ALOGE("Offscreen pass node %" PRIu64 " missing from cache!", pass->handle.id);
+        return;
+    }
+
+    OoprNode& node = it->second;
+    if (!node.surface) {
+        ALOGE("Offscreen pass node %" PRIu64 " has no surface!", pass->handle.id);
+        return;
+    }
+
+    OoprExecuteContext layerCtx = OoprExecuteContext::forCanvas(cache, node.surface->getCanvas());
+    executeOps(&pass->drawingOps, layerCtx);
+    node.images[kOoprNodeImageIndex_Raw] = node.surface->makeTemporaryImage();
+    node.filterDirty = true;
+}
+
 void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsumer* consumer,
                               uint64_t targetFrameId, OoprRenderFuncs funcs) {
     std::lock_guard<std::mutex> lock(cache->mLock);
@@ -1894,12 +1892,21 @@ void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsume
         if (currentFrameId > ipcRegion->mCmds.getLastDrainedFrameId()) {
             ATRACE_FORMAT("OOPR_drainOps %" PRIu64, currentFrameId);
             {
-                ATRACE_FORMAT("OOPR_updateOps %" PRIu64, currentFrameId);
-                executeOps(&frame->mUpdateOps, updateCtx);
+                ATRACE_NAME("OOPR_sceneOps");
+                executeOps(&frame->mSceneOps, updateCtx);
             }
             {
-                ATRACE_FORMAT("OOPR_layerOps %" PRIu64, currentFrameId);
-                executeOps(&frame->mLayerOps, updateCtx);
+                ATRACE_NAME("OOPR_offscreenPasses");
+                for (const auto* pass = frame->mOffscreenPasses.mHead.get(); pass;
+                     pass = pass->next.get()) {
+                    executeOffscreenPass(pass, cache);
+                }
+            }
+            {
+                ATRACE_NAME("OOPR_updateNodeSnapshots");
+                for (auto it = cache->nodes.begin(); it != cache->nodes.end(); ++it) {
+                    updateNodeSnapshotIfRequired(it->second, cache);
+                }
             }
             ipcRegion->mCmds.setLastDrainedFrameId(currentFrameId);
         }
@@ -1941,11 +1948,12 @@ std::string opTypeToString(uint32_t type) {
         return #ty;
         OOPR_OP_TYPES
 #undef X
-
         default:
             return "Unknown op type " + std::to_string(type);
     }
 }
+
+
 
 void dumpPaintToLog(const SkPaint& paint) {
     ALOGE("SkPaint Details:");
@@ -2065,7 +2073,7 @@ static bool isDestructiveBlendMode(SkBlendMode mode) {
 }
 
 static void checkBlendModeIsolation(OoprFrame* frame, SkBlendMode mode) {
-    if (isDestructiveBlendMode(mode) && frame->mRecordingList == &frame->mDrawingOps) {
+    if (isDestructiveBlendMode(mode) && frame->mCanvasOpRecordingList == &frame->mDrawingOps) {
         frame->mRequiresIsolation = true;
     }
 }
@@ -2208,20 +2216,21 @@ void IPCRecordingCanvas::onDrawShadowRec(const SkPath& path, const SkDrawShadowR
 }
 void IPCRecordingCanvas::beginRenderTarget(OoprNodeHandle handle) {
     OOPR_TRACE_CALL();
-    // All commands inside a render target should be inside mLayerOps
     OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
-    frame->mRecordingList = &frame->mLayerOps;
-
-    OOPR_CHECK_CALL(createBeginRenderTargetOp(getCmdBuffer(), handle));
+    OoprOffscreenPass* pass = getCmdBuffer().alloc<OoprOffscreenPass>();
+    if (!pass) {
+        ALOGE("beginRenderTarget: failed to allocate OoprOffscreenPass");
+        return;
+    }
+    *pass = {};
+    pass->handle = handle;
+    frame->mOffscreenPasses.pushBack(pass);
+    frame->mCanvasOpRecordingList = &pass->drawingOps;
 }
 void IPCRecordingCanvas::endRenderTarget() {
     OOPR_TRACE_CALL();
-    OOPR_CHECK_CALL(createEndRenderTargetOp(getCmdBuffer()));
-
-    // We are done with the render target, anything outside the render target should to to
-    // DrawingOps
     OoprFrame* frame = mRenderCommandBufferProducer->getRenderRegion()->mCmds.getWritePtr();
-    frame->mRecordingList = &frame->mDrawingOps;
+    frame->mCanvasOpRecordingList = &frame->mDrawingOps;
 }
 void IPCRecordingCanvas::createNode(OoprNodeHandle handle) {
     OOPR_CHECK_CALL(createCreateNodeOp(getCmdBuffer(), handle));
