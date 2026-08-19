@@ -120,7 +120,7 @@ status_t TransactionState::writeToParcel(Parcel* parcel) const {
 
     SAFE_PARCEL(parcel->writeParcelableVector, mBarriers);
     if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
-        SAFE_PARCEL(mOoprTransaction.writeToParcel, parcel);
+        SAFE_PARCEL(parcel->writeParcelableVector, mOoprTransactions);
     }
     SAFE_PARCEL(parcel->writeInt32, mOriginPidForFrameTimeline.val());
     SAFE_PARCEL(parcel->writeParcelableVector, mScreenCaptureRequests);
@@ -184,7 +184,7 @@ status_t TransactionState::readFromParcel(const Parcel* parcel) {
     mBarriers.clear();
     SAFE_PARCEL(parcel->readParcelableVector, &mBarriers);
     if (com_android_graphics_libgui_flags_out_of_process_rendering()) {
-        SAFE_PARCEL(mOoprTransaction.readFromParcel, parcel);
+        SAFE_PARCEL(parcel->readParcelableVector, &mOoprTransactions);
     }
     int32_t originPid;
     SAFE_PARCEL(parcel->readInt32, &originPid);
@@ -262,11 +262,8 @@ void TransactionState::merge(TransactionState&& other,
 
     mBarriers.insert(mBarriers.end(), std::make_move_iterator(other.mBarriers.begin()),
                      std::make_move_iterator(other.mBarriers.end()));
-    if (other.mOoprTransaction.renderResourceToken != nullptr) {
-        mOoprTransaction.renderResourceToken = other.mOoprTransaction.renderResourceToken;
-    }
-    for (auto& binding : other.mOoprTransaction.bitmapBindings) {
-        mOoprTransaction.bitmapBindings.push_back(std::move(binding));
+    for (auto& ooprTx : other.mOoprTransactions) {
+        mOoprTransactions.push_back(std::move(ooprTx));
     }
     if (mBarriers.size() > MAX_BARRIERS_LENGTH) {
         int numToRemove = mBarriers.size() - MAX_BARRIERS_LENGTH;
@@ -317,6 +314,7 @@ void TransactionState::clear() {
     mBarriers.clear();
     mOriginPidForFrameTimeline = gui::Pid::INVALID;
     mScreenCaptureRequests.clear();
+    mOoprTransactions.clear();
 }
 
 layer_state_t* TransactionState::getLayerState(const sp<SurfaceControl>& sc) {

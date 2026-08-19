@@ -1400,7 +1400,7 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
 
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eRenderResourceTokenChanged) {
         snapshot.renderResourceToken = requested.renderResourceToken;
-        if (snapshot.renderResourceToken) {
+        if (snapshot.renderResourceToken && args.ooprServer) {
             snapshot.ooprCache = args.ooprServer->getCache(snapshot.renderResourceToken);
         } else {
             snapshot.ooprCache = nullptr;

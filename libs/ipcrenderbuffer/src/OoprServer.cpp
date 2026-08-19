@@ -32,18 +32,20 @@ OoprServer::~OoprServer() = default;
 
 void OoprServer::handleOoprTransaction(const gui::OoprTransaction& transaction) {
     ATRACE_CALL();
-    if (!transaction.renderResourceToken || transaction.empty()) return;
-
+    if (!transaction.renderResourceToken) {
+        ALOGE("handleOoprTransaction: transaction has no renderResourceToken!");
+        return;
+    }
     std::shared_ptr<OoprServerCache> cache = getCache(transaction.renderResourceToken);
     if (!cache) return;
     std::lock_guard<std::mutex> lock(cache->mLock);
     for (const auto& binding : transaction.bitmapBindings) {
-        if (binding.buffer) {
-            ATRACE_FORMAT("OOPR_register_bitmap_binding %" PRIu64, binding.id);
-            cache->mPendingBitmapBindings[OoprBitmapHandle{binding.id}] = binding.buffer;
-        } else {
+        if (!binding.buffer) {
             ALOGE("handleOoprTransaction: binding id=%" PRIu64 " has null buffer!", binding.id);
+            continue;
         }
+        ATRACE_FORMAT("OOPR_register_bitmap_binding %" PRIu64, binding.id);
+        cache->mPendingBitmapBindings[OoprBitmapHandle{binding.id}] = binding.buffer;
     }
 }
 

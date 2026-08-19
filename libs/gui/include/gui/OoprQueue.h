@@ -125,10 +125,18 @@ struct OoprQueue {
 
     alignas(kCacheLineSize) std::atomic<uint64_t> mHi;
     alignas(kCacheLineSize) std::atomic<uint64_t> mLo;
+    alignas(kCacheLineSize) std::atomic<uint64_t> mLastDrainedFrameId;
     Frame mFrames[kQueueSize];
     alignas(kPageSize) uint8_t mMem[kQueueSize][kMemPerFrame];
 
     static constexpr size_t alignUp(size_t size, size_t n) { return ((size + n - 1) / n) * n; }
+
+    uint64_t getLastDrainedFrameId() const {
+        return mLastDrainedFrameId.load(std::memory_order_acquire);
+    }
+    void setLastDrainedFrameId(uint64_t frameId) {
+        mLastDrainedFrameId.store(frameId, std::memory_order_release);
+    }
 
     // Allocates memory in the current frame (mHi)
     template <typename T>
@@ -290,13 +298,18 @@ public:
 
     void getFrameSize(int& width, int& height);
 
-    uint64_t getLastDrainedFrameId() const { return mLastDrainedFrameId; }
-    void setLastDrainedFrameId(uint64_t frameId) { mLastDrainedFrameId = frameId; }
+    uint64_t getLastDrainedFrameId() const {
+        return mRenderRegion ? mRenderRegion->mCmds.getLastDrainedFrameId() : 0;
+    }
+    void setLastDrainedFrameId(uint64_t frameId) {
+        if (mRenderRegion) {
+            mRenderRegion->mCmds.setLastDrainedFrameId(frameId);
+        }
+    }
 
 private:
     base::unique_fd mAshmemFdRenderRegion;
     IpcRenderRegion* mRenderRegion = nullptr;
-    uint64_t mLastDrainedFrameId = 0;
 
     std::function<void(void*)> mContextFreeCallback;
     void* mContext = nullptr;
