@@ -1055,9 +1055,9 @@ TEST_F(IPCRecordingCanvasTest, TwoBitmapsSameGraphicBuffer) NO_THREAD_SAFETY_ANA
     mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, oprTransaction);
     mIPCRecordingCanvas.endRecording();
 
-    // Verify both bitmap bindings are sent in the transaction with renderResourceToken
-    ASSERT_EQ(oprTransaction.renderResourceToken, token);
+    // Verify both bitmap bindings are sent in the transaction with their token
     ASSERT_EQ(oprTransaction.bitmapBindings.size(), 2u);
+    ASSERT_EQ(oprTransaction.renderResourceToken, token);
     ASSERT_EQ(oprTransaction.bitmapBindings[0].id, bmp1.id);
     ASSERT_EQ(oprTransaction.bitmapBindings[0].buffer, sharedBuffer);
     ASSERT_EQ(oprTransaction.bitmapBindings[1].id, bmp2.id);
@@ -1082,6 +1082,66 @@ TEST_F(IPCRecordingCanvasTest, TwoBitmapsSameGraphicBuffer) NO_THREAD_SAFETY_ANA
     ASSERT_NE(bitIt2, serverCache->bitmaps.end());
     ASSERT_NE(bitIt2->second.graphicBuffer.get(), nullptr);
     ASSERT_EQ(bitIt2->second.graphicBuffer->getId(), sharedBuffer->getId());
+}
+
+TEST_F(IPCRecordingCanvasTest, MergedTransactionRoutesBitmapBindingsToDifferentTokens)
+        NO_THREAD_SAFETY_ANALYSIS {
+    sp<GraphicBuffer> buffer1 =
+            sp<GraphicBuffer>::make(50u, 50u, PIXEL_FORMAT_RGBA_8888, 1u,
+                                    (uint64_t)(GraphicBuffer::USAGE_HW_TEXTURE |
+                                               GraphicBuffer::USAGE_SW_READ_OFTEN),
+                                    std::string("Buffer1"));
+    sp<GraphicBuffer> buffer2 =
+            sp<GraphicBuffer>::make(60u, 60u, PIXEL_FORMAT_RGBA_8888, 1u,
+                                    (uint64_t)(GraphicBuffer::USAGE_HW_TEXTURE |
+                                               GraphicBuffer::USAGE_SW_READ_OFTEN),
+                                    std::string("Buffer2"));
+
+    struct TestCacheBinder : public BBinder {
+        status_t linkToDeath(const sp<DeathRecipient>&, void*, uint32_t) override {
+            return OK;
+        }
+    };
+    sp<IBinder> token1 = sp<TestCacheBinder>::make();
+    sp<IBinder> token2 = sp<TestCacheBinder>::make();
+
+    sp<OoprServer> ooprServer = sp<OoprServer>::make();
+    std::shared_ptr<OoprServerCache> cache1 = ooprServer->getCache(token1);
+    std::shared_ptr<OoprServerCache> cache2 = ooprServer->getCache(token2);
+    ASSERT_NE(cache1, nullptr);
+    ASSERT_NE(cache2, nullptr);
+    ASSERT_NE(cache1, cache2);
+
+    // Create transactions with bindings belonging to different tokens
+    std::vector<gui::OoprTransaction> ooprTransactions;
+    gui::OoprTransaction ooprTx1;
+    ooprTx1.renderResourceToken = token1;
+    ooprTx1.bitmapBindings.push_back(
+            gui::OoprTransaction::HardwareBitmapBinding{.id = 101, .buffer = buffer1});
+    ooprTransactions.push_back(ooprTx1);
+
+    gui::OoprTransaction ooprTx2;
+    ooprTx2.renderResourceToken = token2;
+    ooprTx2.bitmapBindings.push_back(
+            gui::OoprTransaction::HardwareBitmapBinding{.id = 202, .buffer = buffer2});
+    ooprTransactions.push_back(ooprTx2);
+
+    for (const auto& ooprTx : ooprTransactions) {
+        ooprServer->handleOoprTransaction(ooprTx);
+    }
+
+    // Verify binding 101 was routed to cache1 and 202 was routed to cache2
+    EXPECT_EQ(cache1->mPendingBitmapBindings.size(), 1u);
+    EXPECT_NE(cache1->mPendingBitmapBindings.find(OoprBitmapHandle{.id = 101}),
+              cache1->mPendingBitmapBindings.end());
+    EXPECT_EQ(cache1->mPendingBitmapBindings.find(OoprBitmapHandle{.id = 202}),
+              cache1->mPendingBitmapBindings.end());
+
+    EXPECT_EQ(cache2->mPendingBitmapBindings.size(), 1u);
+    EXPECT_NE(cache2->mPendingBitmapBindings.find(OoprBitmapHandle{.id = 202}),
+              cache2->mPendingBitmapBindings.end());
+    EXPECT_EQ(cache2->mPendingBitmapBindings.find(OoprBitmapHandle{.id = 101}),
+              cache2->mPendingBitmapBindings.end());
 }
 
 TEST_F(IPCRecordingCanvasTest, GetCacheRejectsDeadBinder) {

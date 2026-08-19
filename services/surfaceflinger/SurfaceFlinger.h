@@ -1744,9 +1744,9 @@ private:
 
     // The OOPR server is used to manage OOPR resources that are transferred from
     // OOPR client processes to SurfaceFlinger. It is populated via the
-    // registerGraphicBuffers AIDL calls, and is
+    // OOPR transactions and
     // used to resolve resources during layer snapshotting.
-    sp<OoprServer> mOoprServer = sp<OoprServer>::make();
+    sp<OoprServer> mOoprServer;
     std::future<void> mPendingDrainFuture GUARDED_BY(kMainThreadContext);
 
     sp<ShaderRegistry> mShaderRegistry = sp<ShaderRegistry>::make();

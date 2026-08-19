@@ -70,7 +70,7 @@ std::unique_ptr<GraphiteVkRenderEngine> GraphiteVkRenderEngine::create(
     std::unique_ptr<GraphiteVkRenderEngine> engine(new GraphiteVkRenderEngine(args));
     engine->ensureContextsCreated();
 
-    if (getVulkanInterface(false).isInitialized()) {
+    if (getVulkanDevice(false).isInitialized()) {
         ALOGD("GraphiteVkRenderEngine::%s: successfully initialized GraphiteVkRenderEngine",
               __func__);
         return engine;
@@ -175,21 +175,20 @@ static void unref_semaphore_with_stats(void* semaphore, skgpu::CallbackResult re
     unref_semaphore(semaphore, result);
 }
 
-std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(
-        VulkanInterface& vulkanInterface) {
-    uint32_t driverVersion = vulkanInterface.driverVersion();
+std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(VulkanDevice& vulkanDevice) {
+    uint32_t driverVersion = vulkanDevice.driverVersion();
     graphite::PersistentPipelineStorage* persistentStorage =
             graphitePersistentPipelineStorage(&driverVersion, sizeof(driverVersion),
-                                              vulkanInterface.isProtected());
+                                              vulkanDevice.isProtected());
     PipelineCallbackHandler* pipelineCallbackHandler =
-            graphiteSerializedPipelineKeyCache(driverVersion, vulkanInterface.isProtected());
+            graphiteSerializedPipelineKeyCache(driverVersion, vulkanDevice.isProtected());
     // In theory, the same PipelineCallbackHandler could be passed to different
     // Contexts. The hash values used by the CallbackHandler are specific to a
     // given Context so we must clear out any left over from a prior usage.
     pipelineCallbackHandler->reset();
 
     std::unique_ptr<SkiaGpuContext> context =
-            SkiaGpuContext::MakeVulkan_Graphite(vulkanInterface.createSkiaVulkanBackendContext(
+            SkiaGpuContext::MakeVulkan_Graphite(vulkanDevice.createSkiaVulkanBackendContext(
                                                         /*threadSafeVma=*/true),
                                                 persistentStorage,
                                                 SkSpan(mRuntimeEffectManager.mKnownEffects.data(),
@@ -215,7 +214,7 @@ void GraphiteVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrow
         return;
     }
 
-    VkSemaphore waitSemaphore = importSemaphoreOrSyncWait(getVulkanInterface(context), fenceFd);
+    VkSemaphore waitSemaphore = importSemaphoreOrSyncWait(getVulkanDevice(context), fenceFd);
     if (waitSemaphore != VK_NULL_HANDLE) {
         auto beSemaphore = graphite::BackendSemaphores::MakeVulkan(waitSemaphore);
         mStagedWaitSemaphores.push_back(beSemaphore);
@@ -248,9 +247,9 @@ base::expected<base::unique_fd, status_t> GraphiteVkRenderEngine::flushAndSubmit
     // contributing to memory usage.
     mUnprotectedPipelineCallbackHandler->traceAllUsageStats();
     mProtectedPipelineCallbackHandler->traceAllUsageStats();
-    getVulkanInterface(/*protectedContext=*/false).traceMemoryStats();
+    getVulkanDevice(/*protectedContext=*/false).traceMemoryStats();
     if (supportsProtectedContent()) {
-        getVulkanInterface(/*protectedContext=*/true).traceMemoryStats();
+        getVulkanDevice(/*protectedContext=*/true).traceMemoryStats();
     }
 
     // Minimal Recording setup. Required even if there are no incoming semaphores to wait on, and if
@@ -258,10 +257,10 @@ base::expected<base::unique_fd, status_t> GraphiteVkRenderEngine::flushAndSubmit
     graphite::InsertRecordingInfo insertInfo;
     insertInfo.fRecording = recording.get();
 
-    VulkanInterface& vulkanInterface = getVulkanInterface(isProtected());
+    VulkanDevice& vulkanDevice = getVulkanDevice(isProtected());
     // This "signal" semaphore is called after rendering, but it is cleaned up in the same mechanism
     // as "wait" semaphores from waitFenceImpl.
-    VkSemaphore vkSignalSemaphore = vulkanInterface.createExportableSemaphore();
+    VkSemaphore vkSignalSemaphore = vulkanDevice.createExportableSemaphore();
     auto backendSignalSemaphore = graphite::BackendSemaphores::MakeVulkan(vkSignalSemaphore);
 
     // Collect all Vk semaphores that DestroySemaphoreInfo needs to own and delete after GPU work.
@@ -277,7 +276,7 @@ base::expected<base::unique_fd, status_t> GraphiteVkRenderEngine::flushAndSubmit
     DestroySemaphoreInfo* destroySemaphoreInfo = nullptr;
     if (vkSemaphoresToCleanUp.size() > 0) {
         destroySemaphoreInfo =
-                new DestroySemaphoreInfo(vulkanInterface, std::move(vkSemaphoresToCleanUp),
+                new DestroySemaphoreInfo(vulkanDevice, std::move(vkSemaphoresToCleanUp),
                                          outputName);
 
         insertInfo.fNumWaitSemaphores = mStagedWaitSemaphores.size();
@@ -319,7 +318,7 @@ base::expected<base::unique_fd, status_t> GraphiteVkRenderEngine::flushAndSubmit
     mStagedWaitSemaphores.clear();
 
     if (vkSignalSemaphore != VK_NULL_HANDLE) {
-        drawFenceFd->reset(vulkanInterface.exportSemaphoreSyncFd(vkSignalSemaphore));
+        drawFenceFd->reset(vulkanDevice.exportSemaphoreSyncFd(vkSignalSemaphore));
     }
     // Now that drawFenceFd has been created, we can delete RE's reference to this semaphore, as
     // another reference is still held until fFinishedProc is called after completion of GPU work.

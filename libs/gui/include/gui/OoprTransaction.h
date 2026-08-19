@@ -41,7 +41,7 @@ struct OoprTransaction : public Parcelable {
     sp<IBinder> renderResourceToken;
     std::vector<HardwareBitmapBinding> bitmapBindings;
 
-    bool empty() const { return bitmapBindings.empty() && renderResourceToken == nullptr; }
+    bool empty() const { return bitmapBindings.empty(); }
 
     status_t writeToParcel(Parcel* parcel) const override;
     status_t readFromParcel(const Parcel* parcel) override;

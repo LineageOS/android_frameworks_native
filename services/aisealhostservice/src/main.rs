@@ -16,6 +16,7 @@
 
 mod config;
 mod instance_data;
+mod memory;
 mod package_manager;
 mod payload;
 mod vsock_selinux;
@@ -401,6 +402,7 @@ struct AiSealHostService {
     pm: PackageManager,
     instance: Arc<VmInstance>,
     service_to_owner: HashMap<String, ExportedServiceWithOwner>,
+    memory_manager: memory::MemoryManager,
 }
 
 // TODO: implement dump
@@ -414,8 +416,13 @@ impl AiSealHostService {
         config: AiSealConfig,
     ) -> Strong<dyn IAiSealHostService> {
         let service_to_owner = config.aiseal_payload_config.get_service_to_owner_map();
+        let memory_manager = memory::MemoryManager::new(
+            instance.clone() as Arc<dyn memory::VmMemory>,
+            config.memory_mib,
+        );
+
         BnAiSealHostService::new_binder(
-            AiSealHostService { pm, instance, service_to_owner },
+            AiSealHostService { pm, instance, service_to_owner, memory_manager },
             BinderFeatures { set_requesting_sid: true, ..BinderFeatures::default() },
         )
     }
@@ -462,6 +469,16 @@ impl IAiSealHostService for AiSealHostService {
         info!("vsock_new_context: {vsock_new_context}");
         connect_with_cid_port_context(self.instance.cid() as u32, port, &vsock_new_context)
             .or_binder_exception(ExceptionCode::SECURITY)
+    }
+
+    fn donateMemoryBuffer(&self, key: &str, buffer: &ParcelFileDescriptor) -> binder::Result<()> {
+        check_manage_permission()?;
+        self.memory_manager.donate_memory_buffer(key, &memory::RealDmaBufDescriptor(buffer))
+    }
+
+    fn relinquishMemoryBuffer(&self, key: &str) -> binder::Result<()> {
+        check_manage_permission()?;
+        self.memory_manager.relinquish_memory_buffer(key)
     }
 
     fn isMemoryDonationSupported(&self) -> binder::Result<bool> {

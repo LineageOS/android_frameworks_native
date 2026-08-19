@@ -54,6 +54,7 @@
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <android/ipcrenderbuffer/RenderBufferOps.h>
+#include <com_android_graphics_libgui_flags.h>
 #include <common/FlagManager.h>
 #include <common/Panopticon.h>
 #include <common/ThreadStateCrashLogger.h>
@@ -293,8 +294,16 @@ static inline int getSkiaCacheLimit(ui::Size size, PixelFormat format) {
     // to the screen resolution. Looking at the worst case memory needed by blur (~1.5x),
     // shadows (~1x), and general data structures (e.g. vertex buffers) we selected this as a
     // conservative default based on that analysis.
-    const float surfaceSizeCacheMultiplier =
-            3.5f * bytesPerPixel(format);
+
+    float surfaceSizeCacheMultiplier = 3.5f;
+    if (com::android::graphics::libgui::flags::out_of_process_rendering()) {
+        // When Out-of-Process Rendering (OOPR) is enabled, client processes (e.g. Launcher,
+        // SystemUI) record and execute offscreen render nodes, saveLayer passes, and image
+        // filter blurs in this RenderEngine context. We increase the multiplier to provide
+        // headroom for intermediate scratch textures and avoid thrashing the cache.
+        surfaceSizeCacheMultiplier = 16.9f;
+    }
+    surfaceSizeCacheMultiplier *= bytesPerPixel(format);
     return size.width * size.height * surfaceSizeCacheMultiplier;
 }
 

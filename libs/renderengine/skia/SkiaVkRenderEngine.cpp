@@ -45,22 +45,22 @@
 namespace android {
 namespace renderengine {
 
-using VulkanInterfaceOptions = skia::VulkanInterface::VulkanInterfaceOptions;
+using VulkanDeviceOptions = skia::VulkanDevice::VulkanDeviceOptions;
 
-static skia::VulkanInstance  sVulkanInstance;
-static skia::VulkanInterface sVulkanInterface(&sVulkanInstance);
-static skia::VulkanInterface sProtectedContentVulkanInterface(&sVulkanInstance);
+static skia::VulkanInstance sVulkanInstance;
+static skia::VulkanDevice   sVulkanDevice(&sVulkanInstance);
+static skia::VulkanDevice   sProtectedContentVulkanDevice(&sVulkanInstance);
 
-static void teardownProtectedInterface() {
-     sProtectedContentVulkanInterface.teardown();
+static void teardownProtectedDevice() {
+     sProtectedContentVulkanDevice.teardown();
 }
 
-static void recoverProtectedInterface() {
-    if (!sProtectedContentVulkanInterface.isInitialized()) {
-        sProtectedContentVulkanInterface.init({
-             VulkanInterfaceOptions::ProtectedContentEnabled,
-             VulkanInterfaceOptions::ProtectedInterfaceRecoverable});
-        LOG_ALWAYS_FATAL_IF(!sProtectedContentVulkanInterface.isInitialized(),
+static void recoverProtectedDevice() {
+    if (!sProtectedContentVulkanDevice.isInitialized()) {
+        sProtectedContentVulkanDevice.init({
+             VulkanDeviceOptions::ProtectedContentEnabled,
+             VulkanDeviceOptions::ProtectedDeviceRecoverable});
+        LOG_ALWAYS_FATAL_IF(!sProtectedContentVulkanDevice.isInitialized(),
                             "Could not recover protected content Vulkan RenderEngine.");
     }
 }
@@ -75,18 +75,18 @@ SkiaVkRenderEngine::SkiaVkRenderEngine(const RenderEngineCreationArgs& args)
 
 SkiaVkRenderEngine::~SkiaVkRenderEngine() {
     finishRenderingAndAbandonContexts();
-    // Teardown of VulkanInterfaces must occur after Skia contexts have been abandoned
-    if (sVulkanInterface.isInitialized()) {
-        sVulkanInterface.teardown();
-        ALOGD("Tearing down the unprotected VulkanInterface.");
+    // Teardown of VulkanDevices must occur after Skia contexts have been abandoned
+    if (sVulkanDevice.isInitialized()) {
+        sVulkanDevice.teardown();
+        ALOGD("Tearing down the unprotected VulkanDevice.");
     }
-    if (sProtectedContentVulkanInterface.isInitialized()) {
-        sProtectedContentVulkanInterface.teardown();
-        ALOGD("Tearing down the protected VulkanInterface.");
+    if (sProtectedContentVulkanDevice.isInitialized()) {
+        sProtectedContentVulkanDevice.teardown();
+        ALOGD("Tearing down the protected VulkanDevice.");
     }
 }
 
-void SkiaVkRenderEngine::setupVulkanInstanceAndInterfaces() {
+void SkiaVkRenderEngine::setupVulkanInstanceAndDevices() {
     // Some Vulkan commands required by init can fail during early stages of driver initialization
     // on some devices, so we're aggressive about ensuring successful initialization (we trust that
     // the caller knows the device meets our minimum Vulkan requirements). Does NOT use exponential
@@ -105,20 +105,20 @@ void SkiaVkRenderEngine::setupVulkanInstanceAndInterfaces() {
         this_thread::sleep_for((kInitRetryDelay));
     };
 
-    while ((!sVulkanInstance.isInitialized() || !sVulkanInterface.isInitialized())
+    while ((!sVulkanInstance.isInitialized() || !sVulkanDevice.isInitialized())
                 && mVulkanInitRetries < kMaxInitRetries) {
         if (!sVulkanInstance.isInitialized()) {
             sVulkanInstance.init();
             if (!sVulkanInstance.isInitialized()) {
                 logAndSleepRetry();
                 // VulkanInstance must be initialized before we attempt to
-                // initialize a VulkanInterface.
+                // initialize a VulkanDevice.
                 continue;
             }
         }
 
-        sVulkanInterface.init(VulkanInterfaceOptions::None);
-        if (!sVulkanInterface.isInitialized()) {
+        sVulkanDevice.init(VulkanDeviceOptions::None);
+        if (!sVulkanDevice.isInitialized()) {
             logAndSleepRetry();
         }
     }
@@ -129,53 +129,52 @@ void SkiaVkRenderEngine::setupVulkanInstanceAndInterfaces() {
                         " attempts! Check for driver support or initialization issues.",
                         mVulkanInitRetries);
     // We will have to abort if non-protected VkDevice creation fails (then nothing works).
-    LOG_ALWAYS_FATAL_IF(!sVulkanInterface.isInitialized(),
-                        "Could not initialize Vulkan RenderEngine Interface after %" PRIu32
+    LOG_ALWAYS_FATAL_IF(!sVulkanDevice.isInitialized(),
+                        "Could not initialize Vulkan RenderEngine Device after %" PRIu32
                         " attempts! Check for driver support or initialization issues.",
                         mVulkanInitRetries);
 
-    if (!sProtectedContentVulkanInterface.isInitialized()) {
-        ftl::Flags<VulkanInterfaceOptions> options =
-                VulkanInterfaceOptions::ProtectedContentEnabled;
+    if (!sProtectedContentVulkanDevice.isInitialized()) {
+        ftl::Flags<VulkanDeviceOptions> options =
+                VulkanDeviceOptions::ProtectedContentEnabled;
         if (mSupportsProtectedContextRecovery) {
-            options |= VulkanInterfaceOptions::ProtectedInterfaceRecoverable;
+            options |= VulkanDeviceOptions::ProtectedDeviceRecoverable;
         }
 
-        sProtectedContentVulkanInterface.init(options);
-        if (!sProtectedContentVulkanInterface.isInitialized()) {
+        sProtectedContentVulkanDevice.init(options);
+        if (!sProtectedContentVulkanDevice.isInitialized()) {
             ALOGE("Could not initialize protected content Vulkan RenderEngine.");
         }
     }
 }
 
 SkiaRenderEngine::Contexts SkiaVkRenderEngine::createContexts() {
-    setupVulkanInstanceAndInterfaces();
+    setupVulkanInstanceAndDevices();
     // More work would need to be done in order to have multiple RenderEngine instances. In
-    // particular, they would not be able to share the same VulkanInterface(s).
-    LOG_ALWAYS_FATAL_IF(!sVulkanInterface.takeOwnership(),
+    // particular, they would not be able to share the same VulkanDevice(s).
+    LOG_ALWAYS_FATAL_IF(!sVulkanDevice.takeOwnership(),
                         "SkiaVkRenderEngine couldn't take ownership of existing unprotected "
-                        "VulkanInterface! Only one SkiaVkRenderEngine instance may exist at a "
-                        "time.");
-    if (sProtectedContentVulkanInterface.isInitialized()) {
-        // takeOwnership fails on an uninitialized VulkanInterface, but protected content support is
+                        "VulkanDevice! Only one SkiaVkRenderEngine instance may exist at a time.");
+    if (sProtectedContentVulkanDevice.isInitialized()) {
+        // takeOwnership fails on an uninitialized VulkanDevice, but protected content support is
         // optional.
-        LOG_ALWAYS_FATAL_IF(!sProtectedContentVulkanInterface.takeOwnership(),
+        LOG_ALWAYS_FATAL_IF(!sProtectedContentVulkanDevice.takeOwnership(),
                             "SkiaVkRenderEngine couldn't take ownership of existing protected "
-                            "VulkanInterface! Only one SkiaVkRenderEngine instance may exist at a "
+                            "VulkanDevice! Only one SkiaVkRenderEngine instance may exist at a "
                             "time.");
     }
 
     SkiaRenderEngine::Contexts contexts;
-    contexts.first = createContext(sVulkanInterface);
+    contexts.first = createContext(sVulkanDevice);
     if (supportsProtectedContentImpl()) {
-        contexts.second = createContext(sProtectedContentVulkanInterface);
+        contexts.second = createContext(sProtectedContentVulkanDevice);
     }
 
     return contexts;
 }
 
 bool SkiaVkRenderEngine::supportsProtectedContentImpl() const {
-    return sProtectedContentVulkanInterface.isInitialized();
+    return sProtectedContentVulkanDevice.isInitialized();
 }
 
 bool SkiaVkRenderEngine::useProtectedContextImpl(GrProtected) {
@@ -183,34 +182,34 @@ bool SkiaVkRenderEngine::useProtectedContextImpl(GrProtected) {
 }
 
 bool SkiaVkRenderEngine::isProtectedContextInTeardownImpl() const {
-    return sProtectedContentVulkanInterface.isProtectedInTeardown();
+    return sProtectedContentVulkanDevice.isProtectedInTeardown();
 }
 
 void SkiaVkRenderEngine::teardownProtectedContext() {
     abandonProtectedContext();
-    teardownProtectedInterface();
+    teardownProtectedDevice();
     mProtectedContextLostTime = systemTime();
 }
 
 void SkiaVkRenderEngine::recoverProtectedContext() {
     std::unique_ptr<SkiaGpuContext> protectedContext;
 
-    recoverProtectedInterface();
-    protectedContext = createContext(sProtectedContentVulkanInterface);
+    recoverProtectedDevice();
+    protectedContext = createContext(sProtectedContentVulkanDevice);
     LOG_ALWAYS_FATAL_IF(!protectedContext,
                         "Could not recover protected content Vulkan context.");
     setRecoveredProtectedContext(std::move(protectedContext));
     mProtectedContextLostTime = 0;
 }
 
-VulkanInterface& SkiaVkRenderEngine::getVulkanInterface(bool protectedContext) {
+VulkanDevice& SkiaVkRenderEngine::getVulkanDevice(bool protectedContext) {
     if (protectedContext) {
-        return sProtectedContentVulkanInterface;
+        return sProtectedContentVulkanDevice;
     }
-    return sVulkanInterface;
+    return sVulkanDevice;
 }
 
-VkSemaphore SkiaVkRenderEngine::importSemaphoreOrSyncWait(VulkanInterface& interface,
+VkSemaphore SkiaVkRenderEngine::importSemaphoreOrSyncWait(VulkanDevice& device,
                                                           base::borrowed_fd fenceFd) {
     if (fenceFd.get() < 0) {
         return VK_NULL_HANDLE;
@@ -233,7 +232,7 @@ VkSemaphore SkiaVkRenderEngine::importSemaphoreOrSyncWait(VulkanInterface& inter
         return VK_NULL_HANDLE;
     } else {
         // importSemaphoreFromSyncFd(...) takes ownership of dupedFd
-        return interface.importSemaphoreFromSyncFd(dupedFd);
+        return device.importSemaphoreFromSyncFd(dupedFd);
     }
 }
 
@@ -250,7 +249,7 @@ int SkiaVkRenderEngine::getContextPriority() {
 void SkiaVkRenderEngine::appendBackendSpecificInfoToDump(
         std::string& result, const ftl::Flags<DumpOptions> /*options*/) {
     // Subclasses will prepend a backend-specific name / section header
-    StringAppendF(&result, "Vulkan device initialized: %d\n", sVulkanInterface.isInitialized());
+    StringAppendF(&result, "Vulkan device initialized: %d\n", sVulkanDevice.isInitialized());
     if (mVulkanInitRetries > 0) {
         StringAppendF(&result,
                       " - WARNING: Vulkan initialization had to be retried %" PRIu32
@@ -258,16 +257,16 @@ void SkiaVkRenderEngine::appendBackendSpecificInfoToDump(
                       mVulkanInitRetries, mVulkanInitRetries > 1 ? "s" : "");
     }
     StringAppendF(&result, "Vulkan protected device initialized: %d\n",
-                  sProtectedContentVulkanInterface.isInitialized());
+                  sProtectedContentVulkanDevice.isInitialized());
 
     if (sVulkanInstance.isInitialized()) {
         sVulkanInstance.appendVulkanInfoToDump(result);
     }
-    if (sVulkanInterface.isInitialized()) {
-        sVulkanInterface.appendMemoryReportToDump(result);
+    if (sVulkanDevice.isInitialized()) {
+        sVulkanDevice.appendMemoryReportToDump(result);
     }
-    if (sProtectedContentVulkanInterface.isInitialized()) {
-        sProtectedContentVulkanInterface.appendMemoryReportToDump(result);
+    if (sProtectedContentVulkanDevice.isInitialized()) {
+        sProtectedContentVulkanDevice.appendMemoryReportToDump(result);
     }
 }
 

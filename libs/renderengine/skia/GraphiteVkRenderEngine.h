@@ -33,7 +33,7 @@ public:
     std::future<void> primeCache(PrimeCacheConfig config) override;
 
 protected:
-    std::unique_ptr<SkiaGpuContext> createContext(VulkanInterface& vulkanInterface) override;
+    std::unique_ptr<SkiaGpuContext> createContext(VulkanDevice& vulkanDevice) override;
     // The value of DrawingOptions::canDropGpuWork MUST match the value of canDropGpuWork given to
     // the next flushAndSubmit(...) call, otherwise access violations or an intentional crash may
     // occur.

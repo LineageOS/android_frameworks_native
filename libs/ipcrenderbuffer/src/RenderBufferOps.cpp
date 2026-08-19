@@ -199,10 +199,7 @@ void OoprClientCache::flushToCanvasAndBuildTransaction(IPCRecordingCanvas* canva
                                                        gui::OoprTransaction& outTransaction) {
     std::lock_guard<std::mutex> lg(mLock);
 
-    if (mToken != nullptr) {
-        outTransaction.renderResourceToken = mToken;
-    }
-
+    outTransaction.renderResourceToken = mToken;
     for (auto&& [handle, bmpProxy] : bitmaps) {
         if (bmpProxy.flags & OoprBitmapProxy::eShouldCreate) {
             canvas->createBitmap(handle);
@@ -399,14 +396,15 @@ static NodeImageResolveResult resolveImageRef(OoprImageRef ref, OoprServerCache*
                     }
                 } else {
                     ALOGE("resolveImageRef failed: %s has neither graphicBuffer nor valid "
-                          "heapBitmap",
-                          to_string(ref.bitmap).c_str());
+                          "heapBitmap in cache %p (cache bitmaps size=%zu)",
+                          to_string(ref.bitmap).c_str(), cache, cache->bitmaps.size());
                 }
             }
             result.image = it->second.image;
         } else {
-            ALOGE("resolveImageRef failed: %s not found in server cache",
-                  to_string(ref.bitmap).c_str());
+            ALOGE("resolveImageRef failed: %s not found in server cache %p "
+                  "(cache bitmaps size=%zu)",
+                  to_string(ref.bitmap).c_str(), cache, cache->bitmaps.size());
         }
     } else if (ref.kind == OoprImageRefKind::NodeImage) {
         auto it = cache->nodes.find(ref.nodeImage.handle);
@@ -1617,6 +1615,10 @@ struct CreateBitmapOp : IPCRenderBufferOp {
 
     void execute(const OoprExecuteContext& ctx) {
         ATRACE_NAME("OOPR_expensive_server_CreateBitmap");
+        if (ctx.cache->bitmaps.find(bitmap) != ctx.cache->bitmaps.end()) {
+            ALOGE("CreateBitmapOp: bitmap %s already exists in cache %p!",
+                  to_string(bitmap).c_str(), ctx.cache);
+        }
         ctx.cache->bitmaps[bitmap] = OoprBitmap();
     }
 
@@ -1702,10 +1704,10 @@ struct SetBitmapGraphicBufferOp : IPCRenderBufferOp {
             serverBmp.image = nullptr;
             ctx.cache->mPendingBitmapBindings.erase(it);
         } else {
-            ALOGE("SetBitmapGraphicBufferOp::execute: handle %s not found in "
+                ALOGE("SetBitmapGraphicBufferOp::execute: handle %s not found in "
                   "mPendingBitmapBindings "
                   "(pending size=%zu)",
-                  to_string(bitmap).c_str(), ctx.cache->mPendingBitmapBindings.size());
+                      to_string(bitmap).c_str(), ctx.cache->mPendingBitmapBindings.size());
         }
     }
 
@@ -1731,6 +1733,7 @@ struct DestroyBitmapOp : IPCRenderBufferOp {
     void execute(const OoprExecuteContext& ctx) {
         ATRACE_NAME("OOPR_expensive_server_DestroyBitmap");
         ctx.cache->bitmaps.erase(bitmap);
+        ctx.cache->mPendingBitmapBindings.erase(bitmap);
     }
 
     std::string toString() const {
@@ -1888,7 +1891,7 @@ void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsume
 
         const OoprFrame* frame = ipcRegion->mCmds.getReadPtr();
 
-        if (currentFrameId > consumer->getLastDrainedFrameId()) {
+        if (currentFrameId > ipcRegion->mCmds.getLastDrainedFrameId()) {
             ATRACE_FORMAT("OOPR_drainOps %" PRIu64, currentFrameId);
             {
                 ATRACE_FORMAT("OOPR_updateOps %" PRIu64, currentFrameId);
@@ -1898,7 +1901,7 @@ void drainRenderCommandBuffer(OoprServerCache* cache, RenderCommandBufferConsume
                 ATRACE_FORMAT("OOPR_layerOps %" PRIu64, currentFrameId);
                 executeOps(&frame->mLayerOps, updateCtx);
             }
-            consumer->setLastDrainedFrameId(currentFrameId);
+            ipcRegion->mCmds.setLastDrainedFrameId(currentFrameId);
         }
 
         if (currentFrameId < targetFrameId) {

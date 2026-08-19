@@ -34,25 +34,25 @@ namespace android {
 namespace renderengine {
 namespace skia {
 
-class VulkanInterface {
+class VulkanDevice {
 public:
-    // Creates an uninitialized interface. Initialize with `init`.
-    explicit VulkanInterface(const VulkanInstance*);
-    ~VulkanInterface() = default;
-    VulkanInterface(const VulkanInterface&) = delete;
-    VulkanInterface& operator=(const VulkanInterface&) = delete;
-    VulkanInterface& operator=(VulkanInterface&&) = delete;
+    // Creates an uninitialized device. Initialize with `init`.
+    explicit VulkanDevice(const VulkanInstance*);
+    ~VulkanDevice() = default;
+    VulkanDevice(const VulkanDevice&) = delete;
+    VulkanDevice& operator=(const VulkanDevice&) = delete;
+    VulkanDevice& operator=(VulkanDevice&&) = delete;
 
-    enum class VulkanInterfaceOptions : uint32_t {
+    enum class VulkanDeviceOptions : uint32_t {
         None = 0,
         ProtectedContentEnabled = 1 << 1,
-        ProtectedInterfaceRecoverable = 1 << 2,
+        ProtectedDeviceRecoverable = 1 << 2,
 
-        ftl_last = ProtectedInterfaceRecoverable
+        ftl_last = ProtectedDeviceRecoverable
     };
 
-    void init(ftl::Flags<VulkanInterfaceOptions> options = VulkanInterfaceOptions::None);
-    // Returns true and marks this VulkanInterface as "owned" if it is initialized but unused by any
+    void init(ftl::Flags<VulkanDeviceOptions> options = VulkanDeviceOptions::None);
+    // Returns true and marks this VulkanDevice as "owned" if it is initialized but unused by any
     // RenderEngine instances. Returns false if already owned, indicating that it must not be used
     // by a new RE instance.
     bool takeOwnership();
@@ -70,7 +70,7 @@ public:
     bool isInitialized() const { return mInitialized; }
     bool isProtected() const { return mIsProtected; }
     bool isProtectedInTeardown() const { return mIsProtectedInTeardown; }
-    bool isProtectedInterfaceRecoverable() const { return mIsProtectedInterfaceRecoverable; }
+    bool isProtectedDeviceRecoverable() const { return mIsProtectedDeviceRecoverable; }
 
     uint32_t driverVersion() const { return mInstance->driverVersion(); }
 
@@ -89,7 +89,6 @@ private:
         PFN_vkQueueWaitIdle vkQueueWaitIdle = nullptr;
         PFN_vkDeviceWaitIdle vkDeviceWaitIdle = nullptr;
         PFN_vkDestroyDevice vkDestroyDevice = nullptr;
-        PFN_vkDestroyInstance vkDestroyInstance = nullptr;
     };
 
     static void onVkDeviceFault(void* callbackContext, const std::string& description,
@@ -97,7 +96,7 @@ private:
                                 const std::vector<VkDeviceFaultVendorInfoEXT>& vendorInfos,
                                 const std::vector<std::byte>& vendorBinaryData);
 
-    // mInstance is created with a static lifetime defined before this VulkanInterface so it must
+    // mInstance is created with a static lifetime defined before this VulkanDevice so it must
     // always be a valid non-null ptr.
     const VulkanInstance* mInstance;
 
@@ -108,7 +107,7 @@ private:
     VkDevice mDevice = VK_NULL_HANDLE;
     VkQueue mQueue = VK_NULL_HANDLE;
     bool mIsProtected = false;
-    bool mIsProtectedInterfaceRecoverable = false;
+    bool mIsProtectedDeviceRecoverable = false;
     bool mIsProtectedInTeardown = false;
 
     VulkanFuncs mFuncs;
