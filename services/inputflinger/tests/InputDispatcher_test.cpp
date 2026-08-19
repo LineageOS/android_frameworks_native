@@ -46,6 +46,7 @@
 
 #include <chrono>
 #include <cinttypes>
+#include <cmath>
 #include <compare>
 #include <future>
 #include <thread>
@@ -806,6 +807,21 @@ TEST_F(InputDispatcherDeathTest, DoNotPilferFlagRequiresTrustedOverlay) {
     ASSERT_DEATH(mDispatcher->onWindowInfosChanged(
                          {{*window->getInfo(), *window->getInfo()}, {}, 0, 0}),
                  "Incorrect WindowInfosUpdate provided");
+}
+
+/**
+ * InputDispatcher aborts when an invalid maximum obscuring opacity for touch is provided.
+ */
+TEST_F(InputDispatcherDeathTest, InvalidMaximumObscuringOpacityForTouch_AbortsDispatcher) {
+    testing::GTEST_FLAG(death_test_style) = "threadsafe";
+    ScopedSilentDeath _silentDeath;
+
+    ASSERT_DEATH(mDispatcher->setMaximumObscuringOpacityForTouch(std::nanf("")),
+                 "Maximum obscuring opacity for touch should be >= 0 and <= 1");
+    ASSERT_DEATH(mDispatcher->setMaximumObscuringOpacityForTouch(-0.1f),
+                 "Maximum obscuring opacity for touch should be >= 0 and <= 1");
+    ASSERT_DEATH(mDispatcher->setMaximumObscuringOpacityForTouch(1.1f),
+                 "Maximum obscuring opacity for touch should be >= 0 and <= 1");
 }
 
 TEST_F(InputDispatcherTest, WhenDisplayNotSpecified_InjectMotionToDefaultDisplay) {
