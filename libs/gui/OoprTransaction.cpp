@@ -14,9 +14,13 @@
  * limitations under the License.
  */
 
+#define LOG_TAG "OoprTransaction"
+
 #include <binder/Parcel.h>
 #include <com_android_graphics_libgui_flags.h>
+#include <gui/LayerState.h>
 #include <gui/OoprTransaction.h>
+#include <log/log.h>
 #include <private/gui/ParcelUtils.h>
 
 namespace android::gui {
@@ -69,6 +73,18 @@ status_t OoprTransaction::readFromParcel(const Parcel* parcel) {
         SAFE_PARCEL(bitmapBindings[static_cast<size_t>(i)].readFromParcel, parcel);
     }
     return NO_ERROR;
+}
+
+void OoprTransaction::sanitize(uint32_t permissions) {
+    if (empty()) {
+        return;
+    }
+    if (!(permissions & layer_state_t::Permission::ACCESS_OUT_OF_PROCESS_RENDERING)) {
+        ALOGW("Stripping out-of-process rendering (OOPR) transaction from a caller without the "
+              "ACCESS_OUT_OF_PROCESS_RENDERING permission");
+        renderResourceToken = nullptr;
+        bitmapBindings.clear();
+    }
 }
 
 } // namespace android::gui

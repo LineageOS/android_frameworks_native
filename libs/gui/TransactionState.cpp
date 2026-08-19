@@ -298,6 +298,28 @@ void TransactionState::mergeFrameTimelineInfo(const FrameTimelineInfo& other) {
     }
 }
 
+void TransactionState::sanitize(uint32_t permissions) {
+    for (auto& composerState : mComposerStates) {
+        composerState.state.sanitize(permissions);
+    }
+    for (DisplayState& display : mDisplayStates) {
+        display.sanitize(permissions);
+    }
+    for (auto& ooprTransaction : mOoprTransactions) {
+        ooprTransaction.sanitize(permissions);
+    }
+    if (!mInputWindowCommands.empty() &&
+        (permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER) == 0) {
+        ALOGE("Only privileged callers are allowed to send input commands.");
+        mInputWindowCommands.clear();
+    }
+    if (!mScreenCaptureRequests.empty() &&
+        (permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER) == 0) {
+        ALOGE("Only privileged callers are allowed to send screenshot requests.");
+        mScreenCaptureRequests.clear();
+    }
+}
+
 void TransactionState::clear() {
     mId = 0;
     mFlags = 0;

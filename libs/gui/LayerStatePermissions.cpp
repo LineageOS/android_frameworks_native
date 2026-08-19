@@ -35,6 +35,8 @@ std::vector<std::pair<String16, int>> LayerStatePermissions::mPermissionMap = {
          layer_state_t::Permission::INTERNAL_SYSTEM_WINDOW},
         {String16("android.permission.READ_FRAME_BUFFER"),
          layer_state_t::Permission::READ_FRAME_BUFFER},
+        {String16("android.permission.ACCESS_OUT_OF_PROCESS_RENDERING"),
+         layer_state_t::Permission::ACCESS_OUT_OF_PROCESS_RENDERING},
 };
 
 static bool callingThreadHasPermission(const String16& permission __attribute__((unused)),

@@ -81,6 +81,7 @@ cc_test {
         "MultiTextureConsumer_test.cpp",
         "RegionSampling_test.cpp",
         "OoprQueue_test.cpp",
+        "OoprTransaction_test.cpp",
         "StreamSplitter_test.cpp",
         "Surface_test.cpp",
         "Surface2HGraphicBufferProducer_test.cpp",

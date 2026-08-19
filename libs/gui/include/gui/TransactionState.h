@@ -96,6 +96,7 @@ public:
     // copied from FrameTimelineInfo::merge()
     void mergeFrameTimelineInfo(const FrameTimelineInfo& other);
 
+    void sanitize(uint32_t permissions);
     void clear();
     bool operator==(const TransactionState& rhs) const = default;
     bool operator!=(const TransactionState& rhs) const = default;

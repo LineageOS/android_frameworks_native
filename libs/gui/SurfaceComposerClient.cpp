@@ -870,21 +870,8 @@ SurfaceComposerClient::Transaction::Transaction(const Transaction& other)
 }
 
 void SurfaceComposerClient::Transaction::sanitize(int pid, int uid) {
-    // TODO(b/356936695) move to TransactionState.
     uint32_t permissions = LayerStatePermissions::getTransactionPermissions(pid, uid);
-    for (auto& composerState : mState.mComposerStates) {
-        composerState.state.sanitize(permissions);
-    }
-    if (!mState.mInputWindowCommands.empty() &&
-        (permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER) == 0) {
-        ALOGE("Only privileged callers are allowed to send input commands.");
-        mState.mInputWindowCommands.clear();
-    }
-    if (!mState.mScreenCaptureRequests.empty() &&
-        (permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER) == 0) {
-        ALOGE("Only privileged callers are allowed to send screenshot requests.");
-        mState.mScreenCaptureRequests.clear();
-    }
+    mState.sanitize(permissions);
 }
 
 std::unique_ptr<SurfaceComposerClient::Transaction>
