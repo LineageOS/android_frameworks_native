@@ -449,12 +449,13 @@ SkPaint fromShmemPaint(const ShmemPaint& paint, OoprServerCache* cache,
     DeserialContext deserialCtx{cache, recorder};
     SkDeserialProcs procs;
     procs.fImageCtx = &deserialCtx;
-    procs.fImageProc = [](const void* data, size_t length, void* ctx) -> sk_sp<SkImage> {
-        if (length != sizeof(OoprImageRef)) {
+    procs.fImageDataProc =
+            [](sk_sp<SkData> data, std::optional<SkAlphaType>, void* ctx) -> sk_sp<SkImage> {
+        if (!data || data->size() != sizeof(OoprImageRef)) {
             return nullptr;
         }
         OoprImageRef nodeImage;
-        memcpy(&nodeImage, data, sizeof(nodeImage));
+        memcpy(&nodeImage, data->data(), sizeof(nodeImage));
         auto* dCtx = static_cast<DeserialContext*>(ctx);
 
         // TODO: do we need to compose a shader to apply the image filter offset?
