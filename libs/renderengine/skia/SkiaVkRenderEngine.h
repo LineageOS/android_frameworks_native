@@ -18,7 +18,7 @@
 #define SF_SKIAVKRENDERENGINE_H_
 
 #include "SkiaRenderEngine.h"
-#include "VulkanInterface.h"
+#include "VulkanDevice.h"
 #include "compat/SkiaGpuContext.h"
 
 #include <android-base/unique_fd.h>
@@ -43,14 +43,14 @@ public:
         DestroySemaphoreInfo& operator=(const DestroySemaphoreInfo&) = delete;
         DestroySemaphoreInfo& operator=(DestroySemaphoreInfo&&) = delete;
 
-        DestroySemaphoreInfo(VulkanInterface& vulkanInterface, std::vector<VkSemaphore> semaphores,
+        DestroySemaphoreInfo(VulkanDevice& vulkanDevice, std::vector<VkSemaphore> semaphores,
                              const std::string& outputName)
-              : mVulkanInterface(vulkanInterface),
+              : mVulkanDevice(vulkanDevice),
                 mSemaphores(std::move(semaphores)),
                 mOutputName(outputName) {}
-        DestroySemaphoreInfo(VulkanInterface& vulkanInterface, VkSemaphore semaphore,
+        DestroySemaphoreInfo(VulkanDevice& vulkanDevice, VkSemaphore semaphore,
                              const std::string& outputName)
-              : DestroySemaphoreInfo(vulkanInterface, std::vector<VkSemaphore>(1, semaphore),
+              : DestroySemaphoreInfo(vulkanDevice, std::vector<VkSemaphore>(1, semaphore),
                                      outputName) {}
 
         const std::string& getOutputName() const { return mOutputName; }
@@ -59,7 +59,7 @@ public:
             --mRefs;
             if (!mRefs) {
                 for (VkSemaphore semaphore : mSemaphores) {
-                    mVulkanInterface.destroySemaphore(semaphore);
+                    mVulkanDevice.destroySemaphore(semaphore);
                 }
                 delete this;
             }
@@ -68,7 +68,7 @@ public:
     private:
         ~DestroySemaphoreInfo() = default;
 
-        VulkanInterface& mVulkanInterface;
+        VulkanDevice& mVulkanDevice;
         std::vector<VkSemaphore> mSemaphores;
         std::string mOutputName;
         // We need to make sure we don't delete the VkSemaphore until it is done being used by both
@@ -81,7 +81,7 @@ public:
     };
 
 protected:
-    virtual std::unique_ptr<SkiaGpuContext> createContext(VulkanInterface& vulkanInterface) = 0;
+    virtual std::unique_ptr<SkiaGpuContext> createContext(VulkanDevice& vulkanDevice) = 0;
     // Redeclare parent functions that Ganesh vs. Graphite subclasses must implement.
     virtual void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
                                const ftl::Flags<DrawingOptions> options) override = 0;
@@ -103,18 +103,17 @@ protected:
                                                  ftl::Flags<DumpOptions> /*options*/) override;
 
     // TODO: b/300533018 - refactor this to be non-static
-    static VulkanInterface& getVulkanInterface(bool protectedContext);
-    static VulkanInterface& getVulkanInterface(const SkiaGpuContext* context) {
-        return getVulkanInterface(context->supportsProtectedContent());
+    static VulkanDevice& getVulkanDevice(bool protectedContext);
+    static VulkanDevice& getVulkanDevice(const SkiaGpuContext* context) {
+        return getVulkanDevice(context->supportsProtectedContent());
     }
 
     // Attempts to to import a fence fd into a VkSemaphore. Synchronously waits if semaphores are
     // emulated. Returns VK_NULL_HANDLE on failure or if fell back to sync wait.
-    static VkSemaphore importSemaphoreOrSyncWait(VulkanInterface& interface,
-                                                 base::borrowed_fd fenceFd);
+    static VkSemaphore importSemaphoreOrSyncWait(VulkanDevice& device, base::borrowed_fd fenceFd);
 
 private:
-    void setupVulkanInstanceAndInterfaces();
+    void setupVulkanInstanceAndDevices();
 
     uint32_t mVulkanInitRetries = 0;
 };

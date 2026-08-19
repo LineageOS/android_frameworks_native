@@ -18,25 +18,25 @@
 #include <gtest/gtest.h>
 #include <log/log.h>
 #include "../skia/VulkanInstance.h"
-#include "../skia/VulkanInterface.h"
+#include "../skia/VulkanDevice.h"
 
 namespace android::renderengine::skia {
 
-class VulkanInterfaceTest : public ::testing::Test {
+class VulkanDeviceTest : public ::testing::Test {
 protected:
     void SetUp() override {
         mVulkanInstance = std::make_unique<VulkanInstance>();
         mVulkanInstance->init();
         EXPECT_TRUE(mVulkanInstance->isInitialized());
 
-        mVulkanInterface = std::make_unique<VulkanInterface>(mVulkanInstance.get());
-        mVulkanInterface->init();
-        EXPECT_TRUE(mVulkanInterface->isInitialized());
+        mVulkanDevice = std::make_unique<VulkanDevice>(mVulkanInstance.get());
+        mVulkanDevice->init();
+        EXPECT_TRUE(mVulkanDevice->isInitialized());
     }
 
     void TearDown() override {
-        if (mVulkanInterface) {
-            mVulkanInterface->teardown();
+        if (mVulkanDevice) {
+            mVulkanDevice->teardown();
         }
         if (mVulkanInstance) {
             mVulkanInstance->teardown();
@@ -44,25 +44,25 @@ protected:
     }
 
     std::unique_ptr<VulkanInstance> mVulkanInstance;
-    std::unique_ptr<VulkanInterface> mVulkanInterface;
+    std::unique_ptr<VulkanDevice> mVulkanDevice;
 };
 
-TEST_F(VulkanInterfaceTest, SemaphoresOnlyEmulatedOnVirtualDevice) {
+TEST_F(VulkanDeviceTest, SemaphoresOnlyEmulatedOnVirtualDevice) {
     if (mVulkanInstance->areSemaphoresEmulated()) {
         EXPECT_TRUE(mVulkanInstance->isVirtualDevice());
     }
 }
 
-TEST_F(VulkanInterfaceTest, CreateAndExportSemaphore) {
-    VkSemaphore sem = mVulkanInterface->createExportableSemaphore();
+TEST_F(VulkanDeviceTest, CreateAndExportSemaphore) {
+    VkSemaphore sem = mVulkanDevice->createExportableSemaphore();
     EXPECT_NE(sem, VK_NULL_HANDLE);
 
     // Per Vulkan spec for VkSemaphoreGetFdInfoKHR: "If handleType refers to a handle type with copy
     // payload transference semantics, semaphore must be signaled, or have an associated semaphore
     // signal operation pending execution." Therefore we need to do some hacky shenanigans to test
     // this properly. :) This is only "safe" because nothing else is interacting with this
-    // particular VulkanInterface and the objects it owns.
-    auto backendContext = mVulkanInterface->createSkiaVulkanBackendContext(/*threadSafeVMA=*/false);
+    // particular VulkanDevice and the objects it owns.
+    auto backendContext = mVulkanDevice->createSkiaVulkanBackendContext(/*threadSafeVMA=*/false);
     VkSubmitInfo submitInfo{
             .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .signalSemaphoreCount = 1,
@@ -70,7 +70,7 @@ TEST_F(VulkanInterfaceTest, CreateAndExportSemaphore) {
     };
     vkQueueSubmit(backendContext.fQueue, 1, &submitInfo, VK_NULL_HANDLE);
 
-    int syncFd = mVulkanInterface->exportSemaphoreSyncFd(sem);
+    int syncFd = mVulkanDevice->exportSemaphoreSyncFd(sem);
     if (mVulkanInstance->areSemaphoresEmulated()) {
         // In emulated mode, export returns -1 indicating an already-signaled CPU fence.
         EXPECT_EQ(syncFd, -1);
@@ -83,7 +83,7 @@ TEST_F(VulkanInterfaceTest, CreateAndExportSemaphore) {
     }
     vkQueueWaitIdle(backendContext.fQueue);
 
-    mVulkanInterface->destroySemaphore(sem);
+    mVulkanDevice->destroySemaphore(sem);
 }
 
 } // namespace android::renderengine::skia

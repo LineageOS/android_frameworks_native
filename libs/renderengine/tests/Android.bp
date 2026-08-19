@@ -42,7 +42,7 @@ cc_test {
         "SerializedPipelineKeyCacheTest.cpp",
         "SharedSkiaDiskCacheTest.cpp",
         "SkiaRenderEngineBlurTest.cpp",
-        "VulkanInterfaceTest.cpp",
+        "VulkanDeviceTest.cpp",
         "VulkanMemoryTrackerTest.cpp",
     ],
     static_libs: [

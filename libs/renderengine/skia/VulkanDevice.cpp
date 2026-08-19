@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "VulkanInterface.h"
+#include "VulkanDevice.h"
 
 #include <include/android/vk/AndroidVulkanMemoryAllocator.h>
 #include <include/gpu/GpuTypes.h>
@@ -44,9 +44,9 @@ namespace skia {
 
 using base::StringAppendF;
 
-VulkanInterface::VulkanInterface(const VulkanInstance* instance) : mInstance(instance) {}
+VulkanDevice::VulkanDevice(const VulkanInstance* instance) : mInstance(instance) {}
 
-VulkanBackendContext VulkanInterface::createSkiaVulkanBackendContext(bool threadSafeVMA) {
+VulkanBackendContext VulkanDevice::createSkiaVulkanBackendContext(bool threadSafeVMA) {
     VulkanBackendContext backendContext;
     backendContext.fInstance = mInstance->vkInstance();
     backendContext.fPhysicalDevice = mInstance->vkPhysicalDevice();
@@ -58,7 +58,7 @@ VulkanBackendContext VulkanInterface::createSkiaVulkanBackendContext(bool thread
     backendContext.fDeviceFeatures2 = &mInstance->physicalDeviceFeatures();
     backendContext.fGetProc = VulkanInstance::GetProc();
     backendContext.fProtectedContext = mIsProtected ? Protected::kYes : Protected::kNo;
-    backendContext.fDeviceLostContext = this; // VulkanInterface is long-lived
+    backendContext.fDeviceLostContext = this; // VulkanDevice is long-lived
     backendContext.fDeviceLostProc = onVkDeviceFault;
 
     if (!mSkiaVma) {
@@ -70,7 +70,7 @@ VulkanBackendContext VulkanInterface::createSkiaVulkanBackendContext(bool thread
     return backendContext;
 };
 
-VkSemaphore VulkanInterface::createSemaphore(const void* pNext, const char* label) {
+VkSemaphore VulkanDevice::createSemaphore(const void* pNext, const char* label) {
     VkSemaphoreCreateInfo semaphoreInfo{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
             .pNext = pNext,
@@ -88,7 +88,7 @@ VkSemaphore VulkanInterface::createSemaphore(const void* pNext, const char* labe
     return semaphore;
 }
 
-VkSemaphore VulkanInterface::createExportableSemaphore() {
+VkSemaphore VulkanDevice::createExportableSemaphore() {
     if (mInstance->areSemaphoresEmulated()) {
         SFTRACE_NAME("Emulated createExportableSemaphore");
         return createSemaphore(nullptr, "EmulatedExportedSemaphore");
@@ -103,7 +103,7 @@ VkSemaphore VulkanInterface::createExportableSemaphore() {
 }
 
 // syncFd cannot be <= 0
-VkSemaphore VulkanInterface::importSemaphoreFromSyncFd(int syncFd) {
+VkSemaphore VulkanDevice::importSemaphoreFromSyncFd(int syncFd) {
     VkSemaphore semaphore = createSemaphore(nullptr, "ImportedSemaphore");
     if (semaphore == VK_NULL_HANDLE) {
         close(syncFd);
@@ -130,7 +130,7 @@ VkSemaphore VulkanInterface::importSemaphoreFromSyncFd(int syncFd) {
     return semaphore;
 }
 
-int VulkanInterface::exportSemaphoreSyncFd(VkSemaphore semaphore) {
+int VulkanDevice::exportSemaphoreSyncFd(VkSemaphore semaphore) {
     if (mInstance->areSemaphoresEmulated()) {
         SFTRACE_NAME("Emulated exportSemaphoreSyncFd");
         mFuncs.vkQueueWaitIdle(mQueue);
@@ -152,24 +152,24 @@ int VulkanInterface::exportSemaphoreSyncFd(VkSemaphore semaphore) {
     return res;
 }
 
-void VulkanInterface::destroySemaphore(VkSemaphore semaphore) {
+void VulkanDevice::destroySemaphore(VkSemaphore semaphore) {
     mMemoryTracker->unsetVkObjectLabel(semaphore);
     mFuncs.vkDestroySemaphore(mDevice, semaphore, nullptr);
 }
 
-void VulkanInterface::onVkDeviceFault(void* callbackContext, const std::string& description,
-                                      const std::vector<VkDeviceFaultAddressInfoEXT>& addressInfos,
-                                      const std::vector<VkDeviceFaultVendorInfoEXT>& vendorInfos,
-                                      const std::vector<std::byte>& vendorBinaryData) {
-    VulkanInterface* interface = static_cast<VulkanInterface*>(callbackContext);
+void VulkanDevice::onVkDeviceFault(void* callbackContext, const std::string& description,
+                                   const std::vector<VkDeviceFaultAddressInfoEXT>& addressInfos,
+                                   const std::vector<VkDeviceFaultVendorInfoEXT>& vendorInfos,
+                                   const std::vector<std::byte>& vendorBinaryData) {
+    VulkanDevice* device = static_cast<VulkanDevice*>(callbackContext);
     // TODO(b/404524722): Check vendorFaultCode to differentiate the fault is due to a protected
     // context teardown.
-    if (interface->mIsProtected && interface->isProtectedInterfaceRecoverable()) {
-        interface->setProtectedInTeardown();
+    if (device->mIsProtected && device->isProtectedDeviceRecoverable()) {
+        device->setProtectedInTeardown();
         ALOGI("Attempting to recovery from device fault");
         return;
     }
-    const std::string protectedStr = interface->mIsProtected ? "protected" : "non-protected";
+    const std::string protectedStr = device->mIsProtected ? "protected" : "non-protected";
     // The final crash string should contain as much differentiating info as possible, up to 1024
     // bytes. As this final message is constructed, the same information is also dumped to the logs
     // but in a more verbose format. Building the crash string is unsightly, so the clearer logging
@@ -246,22 +246,22 @@ void VulkanInterface::onVkDeviceFault(void* callbackContext, const std::string& 
     PFN_vk##F vk##F = (PFN_vk##F)vkGetDeviceProcAddr(device, "vk" #F); \
     CHECK_NONNULL(vk##F)
 
-void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
+void VulkanDevice::init(const ftl::Flags<VulkanDeviceOptions> options) {
     if (isInitialized()) {
-        ALOGW("Called init on already initialized VulkanInterface");
+        ALOGW("Called init on already initialized VulkanDevice");
         return;
     }
 
     if (!mInstance->isInitialized()) {
-        BAIL("Cannot initialize VulkanInterface if VulkanInstance is not initialized");
+        BAIL("Cannot initialize VulkanDevice if VulkanInstance is not initialized");
     }
 
     const nsecs_t timeBefore = systemTime();
 
     const bool protectedContent =
-        options.test(VulkanInterfaceOptions::ProtectedContentEnabled);
-    const bool protectedInterfaceRecoverable =
-        options.test(VulkanInterfaceOptions::ProtectedInterfaceRecoverable);
+        options.test(VulkanDeviceOptions::ProtectedContentEnabled);
+    const bool protectedDeviceRecoverable =
+        options.test(VulkanDeviceOptions::ProtectedDeviceRecoverable);
 
     VkInstance instance = mInstance->vkInstance();
     VK_GET_INST_PROC(instance, CreateDevice);
@@ -377,7 +377,7 @@ void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
     mDevice = device;
     mQueue = graphicsQueue;
     mIsProtected = protectedContent;
-    mIsProtectedInterfaceRecoverable = protectedInterfaceRecoverable;
+    mIsProtectedDeviceRecoverable = protectedDeviceRecoverable;
     mIsProtectedInTeardown = false;
 
     // Assign debug names to underlying GPU memory objects.
@@ -388,10 +388,10 @@ void VulkanInterface::init(const ftl::Flags<VulkanInterfaceOptions> options) {
 
     const nsecs_t timeAfter = systemTime();
     const float initTimeMs = static_cast<float>(timeAfter - timeBefore) / 1.0E6;
-    ALOGD("VulkanInterface::init(): Success init Vulkan interface in %f ms", initTimeMs);
+    ALOGD("VulkanDevice::init(): Success init Vulkan device in %f ms", initTimeMs);
 }
 
-bool VulkanInterface::takeOwnership() {
+bool VulkanDevice::takeOwnership() {
     if (!isInitialized() || mIsOwned) {
         return false;
     }
@@ -399,7 +399,7 @@ bool VulkanInterface::takeOwnership() {
     return true;
 }
 
-void VulkanInterface::teardown() {
+void VulkanDevice::teardown() {
     // Release VMA resources before destroying any Vulkan objects.
     mSkiaVma.reset();
 
@@ -422,18 +422,18 @@ void VulkanInterface::teardown() {
     mMemoryTracker.reset();
 }
 
-void VulkanInterface::setProtectedInTeardown() {
+void VulkanDevice::setProtectedInTeardown() {
      mIsProtectedInTeardown = true;
      mInitialized = false;
 }
 
-void VulkanInterface::appendMemoryReportToDump(std::string& result) const {
+void VulkanDevice::appendMemoryReportToDump(std::string& result) const {
     if (isInitialized()) {
         mMemoryTracker->appendMemoryReportToDump(result, mSkiaVma.get());
     }
 }
 
-void VulkanInterface::traceMemoryStats() const {
+void VulkanDevice::traceMemoryStats() const {
     if (isInitialized()) {
         mMemoryTracker->traceTotalBytesPerHeap(mSkiaVma.get());
     }
