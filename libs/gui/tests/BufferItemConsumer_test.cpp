@@ -290,8 +290,12 @@ TEST_F(BufferItemConsumerTest, DetachBufferWithBuffer) {
 }
 
 TEST_F(BufferItemConsumerTest, UnlimitedSlots_AcquireReleaseAll) {
-    ASSERT_EQ(OK, mProducer->extendSlotCount(256));
-    mBuffers.resize(256);
+    // When bigger_imagereader is enabled, BufferItemConsumer is already initialized
+    // with MAX_EXTENDED_BUFFER_SLOTS (1024 > 256), so calling extendSlotCount(256) will fail.
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        ASSERT_EQ(OK, mProducer->extendSlotCount(256));
+    }
+    mBuffers.resize(BufferQueueDefs::MAX_EXTENDED_BUFFER_SLOTS);
 
     ASSERT_EQ(OK, mProducer->setMaxDequeuedBufferCount(100));
 
@@ -313,8 +317,12 @@ TEST_F(BufferItemConsumerTest, UnlimitedSlots_AcquireReleaseAll) {
 }
 
 TEST_F(BufferItemConsumerTest, UnlimitedSlots_AcquireDetachAll) {
-    ASSERT_EQ(OK, mProducer->extendSlotCount(256));
-    mBuffers.resize(256);
+    // When bigger_imagereader is enabled, BufferItemConsumer is already initialized
+    // with MAX_EXTENDED_BUFFER_SLOTS (1024 > 256), so calling extendSlotCount(256) will fail.
+    if (!com::android::graphics::libgui::flags::bigger_imagereader()) {
+        ASSERT_EQ(OK, mProducer->extendSlotCount(256));
+    }
+    mBuffers.resize(BufferQueueDefs::MAX_EXTENDED_BUFFER_SLOTS);
 
     ASSERT_EQ(OK, mProducer->setMaxDequeuedBufferCount(100));
 
