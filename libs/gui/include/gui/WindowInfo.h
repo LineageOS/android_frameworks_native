@@ -270,6 +270,9 @@ struct WindowInfo : public Parcelable {
     // computing TrustedPresentation Thresholds.
     bool canOccludePresentation = false;
 
+    // The region of the window that has been verified as transparent.
+    Region verifiedTransparentRegion;
+
     void setInputConfig(ftl::Flags<InputConfig> config, bool value);
 
     void addTouchableRegion(const Rect& region);
