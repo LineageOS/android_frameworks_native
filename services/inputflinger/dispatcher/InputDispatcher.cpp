@@ -41,6 +41,7 @@
 #include <chrono>
 #include <cinttypes>
 #include <climits>
+#include <cmath>
 #include <cstddef>
 #include <ctime>
 #include <expected>
@@ -8029,7 +8030,7 @@ std::string InputDispatcher::ConnectionManager::dump(nsecs_t currentTime) const 
 }
 
 void InputDispatcher::DispatcherWindowInfo::setMaximumObscuringOpacityForTouch(float opacity) {
-    if (opacity < 0 || opacity > 1) {
+    if (std::isnan(opacity) || opacity < 0 || opacity > 1) {
         LOG_ALWAYS_FATAL("Maximum obscuring opacity for touch should be >= 0 and <= 1");
     }
     mMaximumObscuringOpacityForTouch = opacity;
