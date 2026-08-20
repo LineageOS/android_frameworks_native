@@ -498,6 +498,16 @@ public:
         return mFlinger->setPhysicalDisplayPowerMode(display, mode);
     }
 
+    auto setPhysicalDisplayPowerModeAsync(const sp<DisplayDevice>& display,
+                                          hal::PowerMode mode) NO_THREAD_SAFETY_ANALYSIS {
+        return mFlinger->setPhysicalDisplayPowerModeAsync(display, mode);
+    }
+
+    auto makePowerModeAsyncFinalizer(PhysicalDisplayId displayId,
+                                     hal::PowerMode mode) NO_THREAD_SAFETY_ANALYSIS {
+        return mFlinger->makePowerModeAsyncFinalizer(displayId, mode);
+    }
+
     // Invoked on the main thread
     void setPowerMode(const sp<IBinder>& displayToken, int mode) NO_THREAD_SAFETY_ANALYSIS {
         mFlinger->setPowerMode(displayToken, mode);
