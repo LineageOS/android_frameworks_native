@@ -134,6 +134,13 @@ void PowerAdvisor::setExpensiveRenderingExpected(DisplayId displayId, bool expec
     } else {
         mExpensiveDisplays.erase(displayId);
     }
+    updateExpensiveRendering();
+}
+
+void PowerAdvisor::updateExpensiveRendering() {
+    if (!mHasExpensiveRendering) {
+        return;
+    }
 
     const bool expectsExpensiveRendering = !mExpensiveDisplays.empty();
     if (mNotifiedExpensiveRendering != expectsExpensiveRendering) {
@@ -553,6 +560,11 @@ void PowerAdvisor::setDisplays(std::span<const DisplayId> displayIds) {
     std::erase_if(mDisplayTimingData, [&](const auto& item) {
         return std::find(mDisplayIds.begin(), mDisplayIds.end(), item.first) == mDisplayIds.end();
     });
+
+    std::erase_if(mExpensiveDisplays, [&](DisplayId id) {
+        return std::find(mDisplayIds.begin(), mDisplayIds.end(), id) == mDisplayIds.end();
+    });
+    updateExpensiveRendering();
 }
 
 void PowerAdvisor::setTotalFrameTargetWorkDuration(Duration targetDuration) {
