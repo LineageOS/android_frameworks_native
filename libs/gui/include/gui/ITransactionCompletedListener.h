@@ -27,6 +27,7 @@
 #include <utils/Timers.h>
 
 #include <cstdint>
+#include <span>
 #include <unordered_set>
 #include <variant>
 
@@ -193,6 +194,9 @@ public:
                       const std::unordered_set<CallbackId, CallbackIdHash>& callbacks)
           : transactionCompletedListener(listener),
             callbackIds(callbacks.begin(), callbacks.end()) {}
+
+    ListenerCallbacks(const sp<IBinder>& listener, std::span<const CallbackId> ids)
+          : transactionCompletedListener(listener), callbackIds(ids.begin(), ids.end()) {}
 
     ListenerCallbacks(const sp<IBinder>& listener, const std::vector<CallbackId>& ids)
           : transactionCompletedListener(listener), callbackIds(ids) {}

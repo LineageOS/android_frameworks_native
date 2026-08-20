@@ -39,15 +39,14 @@ namespace test {
 
 using Transaction = SurfaceComposerClient::Transaction;
 using CallbackInfo = SurfaceComposerClient::CallbackInfo;
-using TCLHash = SurfaceComposerClient::TCLHash;
 using android::hardware::graphics::common::V1_1::BufferUsage;
 
 class TransactionHelper : public Transaction {
 public:
     size_t getNumListeners() { return mListenerCallbacks.size(); }
 
-    std::unordered_map<sp<ITransactionCompletedListener>, CallbackInfo, TCLHash>
-    getListenerCallbacks() {
+    const ftl::SmallMap<sp<ITransactionCompletedListener>, CallbackInfo, 2>&
+    getListenerCallbacks() const {
         return mListenerCallbacks;
     }
 };
