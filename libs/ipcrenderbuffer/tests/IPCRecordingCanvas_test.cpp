@@ -991,26 +991,48 @@ TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) NO_THREAD_SAFETY_ANALYSIS {
 
     OoprNodeHandle nodeHandle{.id = 456};
 
+    SkPaint paint;
+    sk_sp<SkImageFilter> filter = SkImageFilters::Blur(3.0f, 3.0f, nullptr);
+    paint.setImageFilter(filter);
+
+    SkIRect subset = SkIRect::MakeXYWH(10, 10, 80, 80);
+    SkIRect clipBounds = SkIRect::MakeWH(width, height);
+
+    SkPaint rectPaint;
+    rectPaint.setColor(SK_ColorRED);
+
+    // 1. Direct Skia Reference:
+    sk_sp<SkSurface> directNodeSurface = createTestSurface(width, height);
+    directNodeSurface->getCanvas()->clear(SK_ColorGREEN);
+    directNodeSurface->getCanvas()->drawRect(SkRect::MakeXYWH(20, 20, 40, 40), rectPaint);
+    sk_sp<SkImage> directRaw = directNodeSurface->makeTemporaryImage();
+
+    SkIRect expectedOutSubset;
+    SkIPoint expectedOutOffset;
+    sk_sp<SkImage> expectedFiltered =
+            SkImages::MakeWithFilter(directNodeSurface->recorder(), directRaw, filter.get(), subset,
+                                     clipBounds, &expectedOutSubset, &expectedOutOffset);
+    ASSERT_NE(expectedFiltered, nullptr);
+    mDirectCanvas.canvas->clear(SK_ColorBLACK);
+    mDirectCanvas.canvas->drawImage(expectedFiltered, 0, 0);
+
+    // 2. OOPR Execution:
     mClientCache.createNode(nodeHandle);
-
-    mIPCRecordingCanvas.startRecording(width, height);
-
-    // Register and populate surface via recording
+    mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
     mIPCRecordingCanvas.createNode(nodeHandle);
     mIPCRecordingCanvas.setNodeSurface(nodeHandle, width, height);
     mIPCRecordingCanvas.beginRenderTarget(nodeHandle);
-    mIPCRecordingCanvas.drawColor(SK_ColorGREEN);
+    mIPCRecordingCanvas.clear(SK_ColorGREEN);
+    mIPCRecordingCanvas.drawRect(SkRect::MakeXYWH(20, 20, 40, 40), rectPaint);
     mIPCRecordingCanvas.endRenderTarget();
-
-    SkPaint paint;
-    sk_sp<SkImageFilter> filter = SkImageFilters::Blur(5.0f, 5.0f, nullptr);
-    paint.setImageFilter(filter);
-
-    SkIRect subset = SkIRect::MakeWH(50, 50);
-    SkIRect clipBounds = SkIRect::MakeWH(100, 100);
-
     mIPCRecordingCanvas.setNodeSurfaceFilter(nodeHandle, subset, clipBounds, paint);
 
+    // Bind the filtered image and draw it on the canvas
+    mClientCache.bindSkImage(expectedFiltered, {nodeHandle, kOoprNodeImageIndex_Filter});
+    gui::OoprTransaction oprTransaction;
+    mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, oprTransaction);
+    mIPCRecordingCanvas.clear(SK_ColorBLACK);
+    mIPCRecordingCanvas.drawImage(expectedFiltered.get(), 0, 0);
     mIPCRecordingCanvas.endRecording();
 
     uint64_t frameId =
@@ -1020,8 +1042,15 @@ TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) NO_THREAD_SAFETY_ANALYSIS {
     renderCommandBufferToCanvas(&mServerCache, &mRenderCommandBufferConsumer,
                                 mIPCCanvasBackend.canvas, frameId, mServerCache.funcs);
 
-    // The surface should now have an image updated with the filtered snapshot
-    ASSERT_NE(mServerCache.nodes[nodeHandle].images[kOoprNodeImageIndex_Filter].get(), nullptr);
+    // 3. Verify server state:
+    auto& serverNode = mServerCache.nodes[nodeHandle];
+    ASSERT_TRUE(serverNode.filter.has_value());
+    ASSERT_NE(serverNode.images[kOoprNodeImageIndex_Raw].get(), nullptr);
+    ASSERT_NE(serverNode.images[kOoprNodeImageIndex_Filter].get(), nullptr);
+
+    // 4. Pixel-by-pixel surface comparison:
+    compareSurfaces(mDirectCanvas.surface, mIPCCanvasBackend.surface, "SetNodeSurfaceFilter",
+                    mServerCache.funcs);
 }
 
 TEST_F(IPCRecordingCanvasTest, TwoBitmapsSameGraphicBuffer) NO_THREAD_SAFETY_ANALYSIS {
@@ -1232,12 +1261,14 @@ TEST_F(IPCRecordingCanvasTest, OffscreenLayerClearDoesNotSetIsolationFlag) {
     auto frame = producer->getRenderRegion()->mCmds.getReadPtr();
     EXPECT_FALSE(frame->mRequiresIsolation);
 
-    // Verify mLayerOps has the clear draw rect op
+    // Verify mOffscreenPasses has the clear draw rect op
     bool foundLayerDrawRect = false;
-    for (const auto* op = frame->mLayerOps.mHead.get(); op; op = op->next.get()) {
-        if (op->type == kOoprOpType_DrawRectOp) {
-            foundLayerDrawRect = true;
-            break;
+    for (const auto* pass = frame->mOffscreenPasses.mHead.get(); pass; pass = pass->next.get()) {
+        for (const auto* op = pass->drawingOps.mHead.get(); op; op = op->next.get()) {
+            if (op->type == kOoprOpType_DrawRectOp) {
+                foundLayerDrawRect = true;
+                break;
+            }
         }
     }
     EXPECT_TRUE(foundLayerDrawRect);
