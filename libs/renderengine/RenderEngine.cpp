@@ -21,6 +21,7 @@
 #include "skia/GaneshVkRenderEngine.h"
 #include "skia/GraphiteVkRenderEngine.h"
 #include "skia/SkiaGLRenderEngine.h"
+#include "skia/SkiaRELogHandler.h"
 #include "threaded/RenderEngineThreaded.h"
 #include "ui/GraphicTypes.h"
 
@@ -35,6 +36,8 @@ namespace renderengine {
 // TODO: b/341728634 - Don't compile Ganesh unless requested once Graphite is the stable default.
 std::unique_ptr<RenderEngine> RenderEngine::create(const RenderEngineCreationArgs& args) {
     threaded::CreateInstanceFactory createInstanceFactory;
+
+    skia::SkiaRELogHandler::init();
 
     ALOGD("%sRenderEngine with Skia%s Backend (%s)",
           args.threaded == Threaded::Yes ? "Threaded " : "",

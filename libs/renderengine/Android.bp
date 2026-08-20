@@ -82,6 +82,7 @@ filegroup {
     name: "librenderengine_skia_sources",
     srcs: [
         "skia/AutoBackendTexture.cpp",
+        "skia/SkiaRELogHandler.cpp",
         "skia/Cache.cpp",
         "skia/GaneshVkRenderEngine.cpp",
         "skia/GraphiteVkRenderEngine.cpp",

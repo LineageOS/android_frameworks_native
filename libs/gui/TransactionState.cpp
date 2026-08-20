@@ -208,6 +208,7 @@ void TransactionState::merge(TransactionState&& other,
            mMergedTransactionIds.size() > 0) {
         mMergedTransactionIds.pop_back();
     }
+    mMergedTransactionIds.reserve(MAX_MERGE_HISTORY_LENGTH + 1);
     if (other.mMergedTransactionIds.size() == MAX_MERGE_HISTORY_LENGTH) {
         mMergedTransactionIds.insert(mMergedTransactionIds.begin(),
                                      other.mMergedTransactionIds.begin(),
@@ -218,18 +219,21 @@ void TransactionState::merge(TransactionState&& other,
                                      other.mMergedTransactionIds.end());
     }
 
-    for (auto& cacheId : other.mUncacheBuffers) {
-        mUncacheBuffers.emplace_back(std::move(cacheId));
-    }
+    mUncacheBuffers.reserve(mUncacheBuffers.size() + other.mUncacheBuffers.size());
+    mUncacheBuffers.insert(mUncacheBuffers.end(),
+                           std::make_move_iterator(other.mUncacheBuffers.begin()),
+                           std::make_move_iterator(other.mUncacheBuffers.end()));
 
     mergeFrameTimelineInfo(other.mFrameTimelineInfo);
 
     mInputWindowCommands.merge(other.mInputWindowCommands);
 
-    for (gui::EarlyWakeupInfo& op : other.mEarlyWakeupInfos) {
-        mEarlyWakeupInfos.emplace_back(std::move(op));
-    }
+    mEarlyWakeupInfos.reserve(mEarlyWakeupInfos.size() + other.mEarlyWakeupInfos.size());
+    mEarlyWakeupInfos.insert(mEarlyWakeupInfos.end(),
+                             std::make_move_iterator(other.mEarlyWakeupInfos.begin()),
+                             std::make_move_iterator(other.mEarlyWakeupInfos.end()));
 
+    mComposerStates.reserve(mComposerStates.size() + other.mComposerStates.size());
     for (auto& otherState : other.mComposerStates) {
         if (auto it = std::find_if(mComposerStates.begin(), mComposerStates.end(),
                                    [&otherState](const auto& composerState) {
@@ -246,6 +250,7 @@ void TransactionState::merge(TransactionState&& other,
         }
     }
 
+    mDisplayStates.reserve(mDisplayStates.size() + other.mDisplayStates.size());
     for (auto& state : other.mDisplayStates) {
         if (auto it = std::find_if(mDisplayStates.begin(), mDisplayStates.end(),
                                    [&state](const auto& displayState) {
@@ -260,11 +265,13 @@ void TransactionState::merge(TransactionState&& other,
 
     mMergedTransactionIds.insert(mMergedTransactionIds.begin(), other.mId);
 
+    mBarriers.reserve(mBarriers.size() + other.mBarriers.size());
     mBarriers.insert(mBarriers.end(), std::make_move_iterator(other.mBarriers.begin()),
                      std::make_move_iterator(other.mBarriers.end()));
-    for (auto& ooprTx : other.mOoprTransactions) {
-        mOoprTransactions.push_back(std::move(ooprTx));
-    }
+    mOoprTransactions.reserve(mOoprTransactions.size() + other.mOoprTransactions.size());
+    mOoprTransactions.insert(mOoprTransactions.end(),
+                             std::make_move_iterator(other.mOoprTransactions.begin()),
+                             std::make_move_iterator(other.mOoprTransactions.end()));
     if (mBarriers.size() > MAX_BARRIERS_LENGTH) {
         int numToRemove = mBarriers.size() - MAX_BARRIERS_LENGTH;
         std::string droppedBarriers =
@@ -273,11 +280,13 @@ void TransactionState::merge(TransactionState&& other,
                                    const gui::TransactionBarrier& barrier) -> std::string {
                                     s += barrier.toString() + ",";
                                     return s;
-                                });
+                                    });
         ALOGE("Dropping %d transaction barriers: %s", numToRemove, droppedBarriers.c_str());
         mBarriers.erase(mBarriers.begin(), mBarriers.begin() + numToRemove);
     }
 
+    mScreenCaptureRequests.reserve(mScreenCaptureRequests.size() +
+                                   other.mScreenCaptureRequests.size());
     mScreenCaptureRequests.insert(mScreenCaptureRequests.end(),
                                   std::make_move_iterator(other.mScreenCaptureRequests.begin()),
                                   std::make_move_iterator(other.mScreenCaptureRequests.end()));

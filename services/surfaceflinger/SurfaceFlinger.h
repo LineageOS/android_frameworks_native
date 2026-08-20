@@ -765,6 +765,8 @@ private:
             EXCLUDES(mStateLock, mModeTransitionMutex) REQUIRES(kMainThreadContext);
     [[nodiscard]] ftl::FinalizerStd makePowerModeAsyncFinalizer(PhysicalDisplayId displayId,
                                                                 hal::PowerMode mode);
+    void finalizePhysicalDisplayPowerMode(const sp<DisplayDevice>& display, hal::PowerMode mode,
+                                          const char* caller) REQUIRES(kMainThreadContext);
     void setVirtualDisplayPowerMode(const sp<DisplayDevice>& display, hal::PowerMode mode)
             REQUIRES(kMainThreadContext);
 
