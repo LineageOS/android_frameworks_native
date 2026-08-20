@@ -219,7 +219,8 @@ std::list<NotifyArgs> UncapturedGestureConverter::handleButtonsChange(nsecs_t wh
         // the event lose the TWO_FINGER_SWIPE classification) but there isn't an UP because the
         // button's still down. It's unclear how one should even handle button changes during most
         // gestures, and they're probably accidental anyway. So, instead, just ignore them.
-        LOG(INFO) << "Ignoring button change because a gesture is ongoing.";
+        LOG(INFO) << "Ignoring button change because a " << ftl::enum_string(mCurrentClassification)
+                  << " gesture is ongoing.";
         return out;
     }
 
