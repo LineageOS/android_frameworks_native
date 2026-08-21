@@ -215,6 +215,7 @@ struct layer_state_t {
         ROTATE_SURFACE_FLINGER = 0x2,
         INTERNAL_SYSTEM_WINDOW = 0x4,
         READ_FRAME_BUFFER = 0x8,
+        ACCESS_OUT_OF_PROCESS_RENDERING = 0x10,
     };
 
     // LINT.IfChange

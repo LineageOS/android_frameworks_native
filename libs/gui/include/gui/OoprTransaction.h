@@ -41,7 +41,11 @@ struct OoprTransaction : public Parcelable {
     sp<IBinder> renderResourceToken;
     std::vector<HardwareBitmapBinding> bitmapBindings;
 
-    bool empty() const { return bitmapBindings.empty(); }
+    bool empty() const { return renderResourceToken == nullptr && bitmapBindings.empty(); }
+
+    // Clears the transaction unless the caller (described by the transaction
+    // permission bitmask) holds the ACCESS_OUT_OF_PROCESS_RENDERING permission.
+    void sanitize(uint32_t permissions);
 
     status_t writeToParcel(Parcel* parcel) const override;
     status_t readFromParcel(const Parcel* parcel) override;

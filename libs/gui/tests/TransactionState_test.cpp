@@ -425,4 +425,74 @@ TEST(TransactionStateTest, SelfMerge) {
     EXPECT_EQ(state.mMergedTransactionIds, expected);
 }
 
+TEST(TransactionStateTest, SanitizeWithoutPermissions) {
+    TransactionState state;
+
+    ComposerState composerState;
+    composerState.state.what = layer_state_t::eCompositionFilterFlagChanged;
+    composerState.state.compositionFilterFlag = 0x1;
+    state.mComposerStates.push_back(composerState);
+
+    DisplayState displayState;
+    displayState.what = DisplayState::eLayerStackChanged;
+    displayState.layerStack = ui::LayerStack::fromValue(1u);
+    state.mDisplayStates.push_back(displayState);
+
+    gui::OoprTransaction ooprTx;
+    ooprTx.renderResourceToken = sp<BBinder>::make();
+    state.mOoprTransactions.push_back(ooprTx);
+
+    gui::FocusRequest focusRequest;
+    focusRequest.token = sp<BBinder>::make();
+    state.mInputWindowCommands.addFocusRequest(focusRequest);
+
+    TransactionScreenCaptureRequest captureReq;
+    state.mScreenCaptureRequests.push_back(captureReq);
+
+    state.sanitize(/*permissions=*/0);
+
+    EXPECT_FALSE(state.mComposerStates[0].state.what &
+                 layer_state_t::eCompositionFilterFlagChanged);
+    EXPECT_FALSE(state.mDisplayStates[0].what & DisplayState::eLayerStackChanged);
+    EXPECT_TRUE(state.mOoprTransactions[0].empty());
+    EXPECT_TRUE(state.mInputWindowCommands.empty());
+    EXPECT_TRUE(state.mScreenCaptureRequests.empty());
+}
+
+TEST(TransactionStateTest, SanitizeWithPermissions) {
+    TransactionState state;
+
+    ComposerState composerState;
+    composerState.state.what = layer_state_t::eCompositionFilterFlagChanged;
+    composerState.state.compositionFilterFlag = 0x1;
+    state.mComposerStates.push_back(composerState);
+
+    DisplayState displayState;
+    displayState.what = DisplayState::eLayerStackChanged;
+    displayState.layerStack = ui::LayerStack::fromValue(1u);
+    state.mDisplayStates.push_back(displayState);
+
+    gui::OoprTransaction ooprTx;
+    sp<IBinder> token = sp<BBinder>::make();
+    ooprTx.renderResourceToken = token;
+    state.mOoprTransactions.push_back(ooprTx);
+
+    gui::FocusRequest focusRequest;
+    focusRequest.token = sp<BBinder>::make();
+    state.mInputWindowCommands.addFocusRequest(focusRequest);
+
+    TransactionScreenCaptureRequest captureReq;
+    state.mScreenCaptureRequests.push_back(captureReq);
+
+    state.sanitize(layer_state_t::Permission::ACCESS_SURFACE_FLINGER |
+                   layer_state_t::Permission::ACCESS_OUT_OF_PROCESS_RENDERING);
+
+    EXPECT_TRUE(state.mComposerStates[0].state.what & layer_state_t::eCompositionFilterFlagChanged);
+    EXPECT_TRUE(state.mDisplayStates[0].what & DisplayState::eLayerStackChanged);
+    EXPECT_FALSE(state.mOoprTransactions[0].empty());
+    EXPECT_EQ(token, state.mOoprTransactions[0].renderResourceToken);
+    EXPECT_FALSE(state.mInputWindowCommands.empty());
+    EXPECT_FALSE(state.mScreenCaptureRequests.empty());
+}
+
 } // namespace android
