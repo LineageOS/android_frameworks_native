@@ -102,7 +102,7 @@ bool RenderCommandBufferProducer::startRecording(int width, int height) {
     OoprFrame* frame = mRenderRegion->mCmds.getWritePtr();
     *frame = {};
     frame->mRequiresIsolation = false;
-    frame->mRecordingList = &frame->mDrawingOps;
+    frame->mCanvasOpRecordingList = &frame->mDrawingOps;
     frame->mWidth = width;
     frame->mHeight = height;
 

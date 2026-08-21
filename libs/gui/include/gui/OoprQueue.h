@@ -230,17 +230,40 @@ struct OoprQueue {
     uint64_t getHi() const { return mHi.load(std::memory_order_acquire); }
 };
 
+struct OoprNodeHandle {
+    uint64_t id = 0;
+
+    bool isValid() const { return id != 0; }
+
+    bool operator<(const OoprNodeHandle& other) const { return id < other.id; }
+    bool operator==(const OoprNodeHandle& other) const { return id == other.id; }
+};
+
+struct OoprBitmapHandle {
+    uint64_t id = 0;
+
+    bool isValid() const { return id != 0; }
+    bool operator<(const OoprBitmapHandle& other) const { return id < other.id; }
+    bool operator==(const OoprBitmapHandle& other) const { return id == other.id; }
+};
+
 struct IPCRenderBufferOp {
     RPointer<IPCRenderBufferOp> next;
     uint32_t type;
 };
 
+struct OoprOffscreenPass {
+    RPointer<OoprOffscreenPass> next;
+    OoprNodeHandle handle;
+    RList<IPCRenderBufferOp> drawingOps;
+};
+
 struct OoprFrame {
     // For creating and updating resources, has side effects
-    RList<IPCRenderBufferOp> mUpdateOps;
+    RList<IPCRenderBufferOp> mSceneOps;
 
-    // For RenderNode layer rendering, has side effects
-    RList<IPCRenderBufferOp> mLayerOps;
+    // For RenderNode offscreen layer rendering passes
+    RList<OoprOffscreenPass> mOffscreenPasses;
 
     // For rendering to main render target, no side effects
     RList<IPCRenderBufferOp> mDrawingOps;
@@ -251,8 +274,8 @@ struct OoprFrame {
     // For freeing resources, has side effects
     RList<IPCRenderBufferOp> mCleanupOps;
 
-    // used when recording
-    RPointer<RList<IPCRenderBufferOp>> mRecordingList;
+    // used when recording canvas ops
+    RPointer<RList<IPCRenderBufferOp>> mCanvasOpRecordingList;
 
     // These are somewhat awkward, and used to achieve compatibility with the buffer based geometry
     // calculations. Effectively this is the size that the buffer would have been in the normal

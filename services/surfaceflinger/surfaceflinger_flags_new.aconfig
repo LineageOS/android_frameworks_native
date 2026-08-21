@@ -555,6 +555,14 @@ flag {
 } # rounded_corner_opaque_optimization
 
 flag {
+  name: "screen_capture_tm_drm_oneshot_capture"
+  namespace: "core_graphics"
+  description: "Enable DRM and/or tunneled layer screen capture for oneshot capture"
+  bug: "502685194"
+} # screen_capture_tm_drm_oneshot_capture
+
+
+flag {
   name: "set_client_drawn_corner_radii"
   namespace: "window_surfaces"
   description: "Add support for API to set distinct radii for each corner"

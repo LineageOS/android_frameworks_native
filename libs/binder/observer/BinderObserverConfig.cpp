@@ -70,10 +70,10 @@ BinderObserverConfig::ShardingConfig BinderObserverConfig::Environment::getSyste
 
     return kUseDroidfoodConfig
             ? ShardingConfig{.processMod = 1,
-                             .spamMod = 10,
-                             .callMod = 10,
+                             .spamMod = 20,
+                             .callMod = 20,
                              .cpuSamplingMod = kBinderObserverV2Enabled ? 10 : 0}
-            : ShardingConfig{.processMod = 10,
+            : ShardingConfig{.processMod = 20,
                              .spamMod = 100,
                              .callMod = 100,
                              .cpuSamplingMod = kBinderObserverV2Enabled ? 100 : 0};
@@ -83,12 +83,12 @@ BinderObserverConfig::ShardingConfig
 BinderObserverConfig::Environment::getOtherProcessesSharding() {
     return kUseDroidfoodConfig
             ? ShardingConfig{.processMod = 5,
-                             .spamMod = 2,
-                             .callMod = 2,
+                             .spamMod = 4,
+                             .callMod = 4,
                              .cpuSamplingMod = kBinderObserverV2Enabled ? 10 : 0}
             : ShardingConfig{.processMod = 50,
-                             .spamMod = 20,
-                             .callMod = 20,
+                             .spamMod = 40,
+                             .callMod = 40,
                              .cpuSamplingMod = kBinderObserverV2Enabled ? 100 : 0};
 }
 

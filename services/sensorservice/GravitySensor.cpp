@@ -55,14 +55,17 @@ bool GravitySensor::process(sensors_event_t* outEvent,
         const sensors_event_t& event)
 {
     if (event.type == mAccelerometer.getType() && event.sensor == mAccelerometer.getHandle()) {
-        vec3_t g;
         if (!mSensorFusion.hasEstimate(FUSION_NOMAG))
             return false;
-        const mat33_t R(mSensorFusion.getRotationMatrix(FUSION_NOMAG));
+        const vec4_t q(mSensorFusion.getAttitude(FUSION_NOMAG));
+        const float x = q.x, y = q.y, z = q.z, w = q.w;
         // FIXME: we need to estimate the length of gravity because
         // the accelerometer may have a small scaling error. This
         // translates to an offset in the linear-acceleration sensor.
-        g = R[2] * GRAVITY_EARTH;
+        vec3_t g;
+        g.x = 2.f * (x * z - y * w) * GRAVITY_EARTH;
+        g.y = 2.f * (y * z + x * w) * GRAVITY_EARTH;
+        g.z = (1.f - 2.f * (x * x + y * y)) * GRAVITY_EARTH;
 
         *outEvent = event;
         outEvent->data[0] = g.x;

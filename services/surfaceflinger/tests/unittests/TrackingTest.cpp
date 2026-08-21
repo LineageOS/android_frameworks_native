@@ -97,4 +97,93 @@ TEST(TrackingTest, TrackedWindowInfoVerifiedTransparentRegion) {
             windowInfo.get().verifiedTransparentRegion.hasSameRects(Region(Rect(0, 0, 100, 100))));
 }
 
+TEST(TrackingTest, TrackedLayerFilterMarksDirtyOnChange) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+    bool hasDirty = false;
+    std::bitset<64> mask;
+    LayerFilter filter1;
+    filter1.layerStack = ui::LayerStack::fromValue(1);
+    TrackedLayerFilter<TrackedField::kLayerStack> trackedFilter(filter1);
+
+    {
+        DirtyScope scope(mask, hasDirty);
+        LayerFilter filter2;
+        filter2.layerStack = ui::LayerStack::fromValue(2);
+        trackedFilter = filter2; // should mark dirty
+    }
+    EXPECT_TRUE(mask.test(static_cast<size_t>(TrackedField::kLayerStack)));
+
+    mask.reset();
+    hasDirty = false;
+
+    {
+        DirtyScope scope(mask, hasDirty);
+        LayerFilter filter3;
+        filter3.layerStack = ui::LayerStack::fromValue(2);
+        trackedFilter = filter3; // same layerStack, should NOT mark dirty
+    }
+    EXPECT_FALSE(mask.test(static_cast<size_t>(TrackedField::kLayerStack)));
+}
+
+TEST(TrackingTest, TrackedTransformMarksDirtyOnChange) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+    bool hasDirty = false;
+    std::bitset<64> mask;
+    ui::Transform t;
+    t.set(10.0f, 20.0f);
+    TrackedTransform<TrackedField::kPosition, TrackedField::kTransform> trackedTransform(t);
+
+    {
+        DirtyScope scope(mask, hasDirty);
+        ui::Transform t2;
+        t2.set(30.0f, 40.0f);
+        trackedTransform = t2; // position changed
+    }
+    EXPECT_TRUE(mask.test(static_cast<size_t>(TrackedField::kPosition)));
+    EXPECT_FALSE(mask.test(static_cast<size_t>(TrackedField::kTransform)));
+
+    mask.reset();
+    hasDirty = false;
+
+    {
+        DirtyScope scope(mask, hasDirty);
+        ui::Transform t3;
+        t3.set(30.0f, 40.0f);
+        trackedTransform = t3; // same transform, should NOT mark dirty
+    }
+    EXPECT_FALSE(mask.test(static_cast<size_t>(TrackedField::kPosition)));
+    EXPECT_FALSE(mask.test(static_cast<size_t>(TrackedField::kTransform)));
+}
+
+TEST(TrackingTest, TrackedWindowInfoMarksDirtyOnChange) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+    bool hasDirty = false;
+    std::bitset<64> mask;
+    gui::WindowInfo info1;
+    info1.id = 1;
+    info1.frame = Rect(0, 0, 100, 100);
+    TrackedWindowInfo<TrackedField::kInputWindowInfo> trackedInfo(info1);
+
+    {
+        DirtyScope scope(mask, hasDirty);
+        gui::WindowInfo info2;
+        info2.id = 1;
+        info2.frame = Rect(0, 0, 200, 200);
+        trackedInfo = info2; // frame changed
+    }
+    EXPECT_TRUE(mask.test(static_cast<size_t>(TrackedField::kInputWindowInfo)));
+
+    mask.reset();
+    hasDirty = false;
+
+    {
+        DirtyScope scope(mask, hasDirty);
+        gui::WindowInfo info3;
+        info3.id = 1;
+        info3.frame = Rect(0, 0, 200, 200);
+        trackedInfo = info3; // same info, should NOT mark dirty
+    }
+    EXPECT_FALSE(mask.test(static_cast<size_t>(TrackedField::kInputWindowInfo)));
+}
+
 } // namespace android
