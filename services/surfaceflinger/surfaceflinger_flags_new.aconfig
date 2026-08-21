@@ -375,6 +375,16 @@ flag {
 } # layer_caching_allow_excluded_protected_layers
 
 flag {
+  name: "layer_caching_defer_low_priority"
+  namespace: "window_surfaces"
+  description: "Defer layer caching for low priority layer updates"
+  bug: "526705215"
+  metadata {
+    purpose: PURPOSE_FEATURE
+  }
+} # layer_caching_defer_low_priority
+
+flag {
   name: "layer_caching_desktop_rollout"
   namespace: "core_graphics"
   description: "R/W flag to enable layer caching for Desktop devices, IF the debug.sf.layer_caching_desktop_rollout_optin sysprop is set to true."
@@ -390,16 +400,6 @@ flag {
     purpose: PURPOSE_BUGFIX
   }
 } # layer_caching_geometry_changes
-
-flag {
-  name: "layer_caching_low_priority_deferral"
-  namespace: "core_graphics"
-  description: "Defer layer caching for low priority layer updates"
-  bug: "526705215"
-  metadata {
-    purpose: PURPOSE_FEATURE
-  }
-} # layer_caching_low_priority_deferral
 
 flag {
   name: "layer_caching_new_layer_exclusion"
