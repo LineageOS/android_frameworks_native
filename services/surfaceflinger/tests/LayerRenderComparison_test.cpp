@@ -230,7 +230,7 @@ public:
             clientCache->createNode(handle);
             sk_sp<SkSurface> surface = clientCache->setNodeSurface(handle, width, height);
             outImage = surface->makeImageSnapshot();
-            clientCache->bindSkImage(outImage, {handle, kOoprNodeImageIndex_Raw});
+            clientCache->bindSkImage(outImage, handle);
         }
 
         return handle;
