@@ -48,6 +48,7 @@ public:
 
     bool isInitialized() const { return mInitialized; }
     uint32_t queueFamilyIndex() const { return mQueueFamilyIndex; }
+    const VkQueueFamilyProperties& queueFamilyProperties() const { return mQueueFamilyProperties; }
     VkQueueGlobalPriorityKHR queuePriority() const { return mQueuePriority; }
     bool isRealtimePriority() const { return mIsRealtimePriority; }
     bool isVirtualDevice() const;
@@ -99,6 +100,7 @@ private:
     bool mSemaphoresEmulated = false;
     uint32_t mTargetApiVersion = 0;
     uint32_t mQueueFamilyIndex = static_cast<uint32_t>(-1);
+    VkQueueFamilyProperties mQueueFamilyProperties = {};
     VkQueueGlobalPriorityKHR mQueuePriority = VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR;
 };
 

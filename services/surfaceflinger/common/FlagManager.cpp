@@ -168,6 +168,7 @@ void FlagManager::dump(std::string& result) const {
     DUMP_ACONFIG_FLAG(re_powered_off_displays_inform_cache_budgets);
     DUMP_ACONFIG_FLAG(renderengine_gpu_stats_desktop_rollout);
     DUMP_ACONFIG_FLAG(renderengine_track_vulkan_gpu_memory);
+    DUMP_ACONFIG_FLAG(renderengine_vulkan_single_device_with_multi_queue);
     DUMP_ACONFIG_FLAG(rounded_corner_opaque_optimization);
     DUMP_ACONFIG_FLAG(set_power_mode_async);
     DUMP_ACONFIG_FLAG(use_last_vsync_predict);
@@ -368,6 +369,7 @@ FLAG_MANAGER_ACONFIG_FLAG(re_powered_off_displays_inform_cache_budgets, "");
 FLAG_MANAGER_ACONFIG_FLAG(readback_screenshot, "")
 FLAG_MANAGER_ACONFIG_FLAG(renderengine_gpu_stats_desktop_rollout, "");
 FLAG_MANAGER_ACONFIG_FLAG(renderengine_track_vulkan_gpu_memory, "");
+FLAG_MANAGER_ACONFIG_FLAG(renderengine_vulkan_single_device_with_multi_queue, "");
 FLAG_MANAGER_ACONFIG_FLAG(rounded_corner_opaque_optimization,
                           "debug.sf.rounded_corner_opaque_optimization");
 FLAG_MANAGER_ACONFIG_FLAG(set_power_mode_async, "");

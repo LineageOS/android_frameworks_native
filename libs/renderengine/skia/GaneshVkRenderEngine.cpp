@@ -37,7 +37,7 @@ std::unique_ptr<GaneshVkRenderEngine> GaneshVkRenderEngine::create(
     std::unique_ptr<GaneshVkRenderEngine> engine(new GaneshVkRenderEngine(args));
     engine->ensureContextsCreated();
 
-    if (getVulkanDevice(false).isInitialized()) {
+    if (engine->getVulkanDevice(false).isInitialized()) {
         ALOGD("GaneshVkRenderEngine::%s: successfully initialized GaneshVkRenderEngine", __func__);
         return engine;
     } else {
@@ -55,12 +55,13 @@ static void unref_semaphore(void* semaphore) {
     info->unref();
 }
 
-std::unique_ptr<SkiaGpuContext> GaneshVkRenderEngine::createContext(VulkanDevice& vulkanDevice) {
+std::unique_ptr<SkiaGpuContext> GaneshVkRenderEngine::createContext(
+        VulkanDevice& vulkanDevice, bool makeProtected) {
     auto driverVersion = vulkanDevice.driverVersion();
     GrContextOptions::PersistentCache& cache =
             ganeshPersistentCache(&driverVersion, sizeof(driverVersion));
     return SkiaGpuContext::MakeVulkan_Ganesh(
-        vulkanDevice.createSkiaVulkanBackendContext(/*threadSafeVMA=*/false), cache);
+        vulkanDevice.createSkiaVulkanBackendContext(/*threadSafeVMA=*/false, makeProtected), cache);
 }
 
 void GaneshVkRenderEngine::waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
