@@ -30,12 +30,13 @@
 #include <algorithm>
 #include <cmath>
 
-using android::base::unique_fd;
-
-namespace {
-
 using android::base::Error;
 using android::base::Result;
+using android::base::unique_fd;
+
+namespace android {
+
+namespace {
 
 static constexpr size_t MAX_TRACKING_IDS = 65536;
 static constexpr int GAMEPAD_AXIS_MAX_VALUE = 32767;
@@ -296,9 +297,16 @@ Result<void> setupGamepadAxes(const unique_fd& fd, bool registerTriggerAxes) {
     return {};
 }
 
-} // namespace
-
-namespace android {
+enum class DeviceType {
+    KEYBOARD,
+    MOUSE,
+    TOUCHSCREEN,
+    DPAD,
+    STYLUS,
+    ROTARY_ENCODER,
+    GAMEPAD,
+    TOUCHPAD,
+};
 
 /** Creates a new uinput device and assigns a file descriptor. */
 unique_fd openUinput(const char* readableName, int32_t vendorId, int32_t productId,
@@ -512,6 +520,66 @@ unique_fd openUinput(const char* readableName, int32_t vendorId, int32_t product
     }
 
     return fd;
+}
+
+} // namespace
+
+android::base::unique_fd openUinputDpad(const char* readableName, int32_t vendorId,
+                                        int32_t productId, const char* phys) {
+    return openUinput(readableName, vendorId, productId, phys, DeviceType::DPAD,
+                      /*screenSize=*/std::nullopt, /*registerTriggerAxes=*/false,
+                      /*densityDpi=*/std::nullopt);
+}
+
+android::base::unique_fd openUinputKeyboard(const char* readableName, int32_t vendorId,
+                                            int32_t productId, const char* phys) {
+    return openUinput(readableName, vendorId, productId, phys, DeviceType::KEYBOARD,
+                      /*screenSize=*/std::nullopt, /*registerTriggerAxes=*/false,
+                      /*densityDpi=*/std::nullopt);
+}
+
+android::base::unique_fd openUinputGamepad(const char* readableName, int32_t vendorId,
+                                           int32_t productId, const char* phys,
+                                           bool registerTriggerAxes) {
+    return openUinput(readableName, vendorId, productId, phys, DeviceType::GAMEPAD,
+                      /*screenSize=*/std::nullopt, registerTriggerAxes,
+                      /*densityDpi=*/std::nullopt);
+}
+
+android::base::unique_fd openUinputMouse(const char* readableName, int32_t vendorId,
+                                         int32_t productId, const char* phys) {
+    return openUinput(readableName, vendorId, productId, phys, DeviceType::MOUSE,
+                      /*screenSize=*/std::nullopt, /*registerTriggerAxes=*/false,
+                      /*densityDpi=*/std::nullopt);
+}
+
+android::base::unique_fd openUinputTouchscreen(const char* readableName, int32_t vendorId,
+                                               int32_t productId, const char* phys,
+                                               const ui::Size& screenSize) {
+    return openUinput(readableName, vendorId, productId, phys, DeviceType::TOUCHSCREEN, screenSize,
+                      /*registerTriggerAxes=*/false, /*densityDpi=*/std::nullopt);
+}
+
+android::base::unique_fd openUinputTouchpad(const char* readableName, int32_t vendorId,
+                                            int32_t productId, const char* phys,
+                                            const ui::Size& screenSize,
+                                            std::optional<PhysicalDensity> densityDpi) {
+    return openUinput(readableName, vendorId, productId, phys, DeviceType::TOUCHPAD, screenSize,
+                      /*registerTriggerAxes=*/false, densityDpi);
+}
+
+android::base::unique_fd openUinputStylus(const char* readableName, int32_t vendorId,
+                                          int32_t productId, const char* phys,
+                                          const ui::Size& screenSize) {
+    return openUinput(readableName, vendorId, productId, phys, DeviceType::STYLUS, screenSize,
+                      /*registerTriggerAxes=*/false, /*densityDpi=*/std::nullopt);
+}
+
+android::base::unique_fd openUinputRotaryEncoder(const char* readableName, int32_t vendorId,
+                                                 int32_t productId, const char* phys) {
+    return openUinput(readableName, vendorId, productId, phys, DeviceType::ROTARY_ENCODER,
+                      /*screenSize=*/std::nullopt, /*registerTriggerAxes=*/false,
+                      /*densityDpi=*/std::nullopt);
 }
 
 VirtualInputDevice::VirtualInputDevice(unique_fd fd) : mFd(std::move(fd)) {}

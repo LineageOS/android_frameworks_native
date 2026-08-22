@@ -26,26 +26,39 @@
 
 namespace android {
 
-enum class DeviceType {
-    KEYBOARD,
-    MOUSE,
-    TOUCHSCREEN,
-    DPAD,
-    STYLUS,
-    ROTARY_ENCODER,
-    GAMEPAD,
-    TOUCHPAD,
-};
-
 struct PhysicalDensity {
     int32_t dpiX;
     int32_t dpiY;
 };
 
-android::base::unique_fd openUinput(const char* readableName, int32_t vendorId, int32_t productId,
-                                    const char* phys, DeviceType deviceType,
-                                    std::optional<ui::Size> screenSize, bool registerTriggerAxes,
-                                    std::optional<PhysicalDensity> densityDpi);
+android::base::unique_fd openUinputDpad(const char* readableName, int32_t vendorId,
+                                        int32_t productId, const char* phys);
+
+android::base::unique_fd openUinputKeyboard(const char* readableName, int32_t vendorId,
+                                            int32_t productId, const char* phys);
+
+android::base::unique_fd openUinputGamepad(const char* readableName, int32_t vendorId,
+                                           int32_t productId, const char* phys,
+                                           bool registerTriggerAxes);
+
+android::base::unique_fd openUinputMouse(const char* readableName, int32_t vendorId,
+                                         int32_t productId, const char* phys);
+
+android::base::unique_fd openUinputTouchscreen(const char* readableName, int32_t vendorId,
+                                               int32_t productId, const char* phys,
+                                               const ui::Size& screenSize);
+
+android::base::unique_fd openUinputTouchpad(const char* readableName, int32_t vendorId,
+                                            int32_t productId, const char* phys,
+                                            const ui::Size& screenSize,
+                                            std::optional<PhysicalDensity> densityDpi);
+
+android::base::unique_fd openUinputStylus(const char* readableName, int32_t vendorId,
+                                          int32_t productId, const char* phys,
+                                          const ui::Size& screenSize);
+
+android::base::unique_fd openUinputRotaryEncoder(const char* readableName, int32_t vendorId,
+                                                 int32_t productId, const char* phys);
 
 enum class UinputAction {
     RELEASE = 0,
