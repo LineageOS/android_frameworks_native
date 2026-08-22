@@ -866,6 +866,7 @@ TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOn_throttlesBoostByTimestamp) {
 TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOff_throttlesBoost) {
     SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer,
                       false);
+    recreatePowerAdvisorWithMock(80ms, []() {});
     mPowerAdvisor->onBootFinished();
     startPowerHintSession();
 
