@@ -1613,7 +1613,7 @@ Error AidlComposer::getHdrConversionCapabilities(
             mAidlComposerClient->getHdrConversionCapabilities(hdrConversionCapabilities);
     const auto error = handleStatus(status, __func__);
     if (error != Error::NONE) {
-        hdrConversionCapabilities = {};
+        hdrConversionCapabilities->clear();
         return error;
     }
     return Error::NONE;

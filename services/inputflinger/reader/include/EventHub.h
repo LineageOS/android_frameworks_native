@@ -656,6 +656,8 @@ private:
     struct Device {
         int fd; // may be -1 if device is closed
         const RawDeviceId id;
+        // The path to this device's evdev node (e.g. /dev/input/event1). Will not be a valid path
+        // if isVirtual is true.
         const std::string path;
         const InputDeviceIdentifier identifier;
 
@@ -732,7 +734,7 @@ private:
         bool currentFrameDropped;
         void trackInputEvent(const struct input_event& event);
 
-        input_trace::TracedEvdevDevice toTracedEvdevDevice(const std::string& devicePath) const;
+        input_trace::TracedEvdevDevice toTracedEvdevDevice() const;
     };
 
     /**

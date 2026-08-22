@@ -3753,6 +3753,15 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
     }
     if (optionalOffloadedRefreshArgs) {
         offloadedCompositionFuture->wait();
+        for (auto& [layer, layerFE] : offloadedLayers) {
+            CompositionResult compositionResult{layerFE->stealCompositionResult()};
+            if (compositionResult.lastClientCompositionFence) {
+                layer->setWasClientComposed(compositionResult.lastClientCompositionFence);
+            }
+            if (com_android_graphics_libgui_flags_apply_picture_profiles()) {
+                mActivePictureTracker.onLayerComposed(*layer, *layerFE, compositionResult);
+            }
+        }
         moveSnapshotsFromCompositionArgs(offloadedLayers);
     }
     mTimeStats->recordFrameDuration(pacesetterTarget.frameBeginTime().ns(), systemTime());
@@ -6009,21 +6018,22 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
                                              const sp<IBinder>& applyToken) {
     SFTRACE_CALL();
 
+    IPCThreadState* ipc = IPCThreadState::self();
+    const int originPid = ipc->getCallingPid();
+    const int originUid = ipc->getCallingUid();
+    uint32_t permissions = LayerStatePermissions::getTransactionPermissions(originPid, originUid);
+    transactionState.sanitize(permissions);
+
     if (mOoprServer) {
         for (const auto& ooprTx : transactionState.mOoprTransactions) {
             mOoprServer->handleOoprTransaction(ooprTx);
         }
     }
 
-    IPCThreadState* ipc = IPCThreadState::self();
-    const int originPid = ipc->getCallingPid();
-    const int originUid = ipc->getCallingUid();
-    uint32_t permissions = LayerStatePermissions::getTransactionPermissions(originPid, originUid);
     ftl::Flags<adpf::Workload> queuedWorkload;
     bool hasFrameRateChanges = false;
     auto& states = transactionState.mComposerStates;
     for (auto& composerState : states) {
-        composerState.state.sanitize(permissions);
         if (composerState.state.what & layer_state_t::COMPOSITION_EFFECTS) {
             queuedWorkload |= adpf::Workload::EFFECTS;
         }
@@ -6035,16 +6045,7 @@ status_t SurfaceFlinger::setTransactionState(TransactionState&& transactionState
         }
     }
 
-    for (DisplayState& display : transactionState.mDisplayStates) {
-        display.sanitize(permissions);
-    }
-
     auto inputWindowCommands = transactionState.mInputWindowCommands;
-    if (!inputWindowCommands.empty() &&
-        (permissions & layer_state_t::Permission::ACCESS_SURFACE_FLINGER) == 0) {
-        ALOGE("Only privileged callers are allowed to send input commands.");
-        inputWindowCommands.clear();
-    }
 
     uint32_t flags = transactionState.mFlags;
 

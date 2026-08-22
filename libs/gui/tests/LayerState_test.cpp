@@ -19,6 +19,8 @@
 #include <gui/SurfaceComposerClient.h>
 #include <gui/SurfaceControl.h>
 
+#include <com_android_graphics_libgui_flags.h>
+
 namespace android {
 
 TEST(LayerStateTest, transparencyVerificationComparator) {
@@ -81,6 +83,81 @@ TEST(LayerStateTest, SanitizeCompositionFilterFlag) {
     state.sanitize(layer_state_t::Permission::ACCESS_SURFACE_FLINGER);
     EXPECT_TRUE(state.what & layer_state_t::eCompositionFilterFlagChanged);
     EXPECT_EQ(0x1u, state.compositionFilterFlag);
+}
+
+TEST(LayerStateTest, SanitizeOoprFieldsWithoutPermission) {
+    if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
+        GTEST_SKIP() << "out_of_process_rendering flag is disabled";
+    }
+
+    layer_state_t state;
+    state.what = layer_state_t::eRenderCommandBufferChanged |
+            layer_state_t::eRenderCommandBufferFrameIdChanged |
+            layer_state_t::eRenderResourceTokenChanged;
+    state.renderCommandBufferFrameId = 42u;
+    state.renderCommandBufferFrameIdQueueTime = 12345;
+    state.renderResourceToken = sp<BBinder>::make();
+
+    // Denied with 0 permissions
+    state.sanitize(0 /* permissions */);
+    EXPECT_FALSE(state.what & layer_state_t::eRenderCommandBufferChanged);
+    EXPECT_FALSE(state.what & layer_state_t::eRenderCommandBufferFrameIdChanged);
+    EXPECT_FALSE(state.what & layer_state_t::eRenderResourceTokenChanged);
+    EXPECT_EQ(nullptr, state.renderCommandBufferProducer);
+    EXPECT_EQ(nullptr, state.renderCommandBufferConsumer);
+    EXPECT_EQ(0u, state.renderCommandBufferFrameId);
+    EXPECT_EQ(0, state.renderCommandBufferFrameIdQueueTime);
+    EXPECT_EQ(nullptr, state.renderResourceToken);
+}
+
+TEST(LayerStateTest, SanitizeOoprFieldsWithUnrelatedPermission) {
+    if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
+        GTEST_SKIP() << "out_of_process_rendering flag is disabled";
+    }
+
+    layer_state_t state;
+    state.what = layer_state_t::eRenderCommandBufferChanged |
+            layer_state_t::eRenderCommandBufferFrameIdChanged |
+            layer_state_t::eRenderResourceTokenChanged;
+    state.renderCommandBufferFrameId = 42u;
+    state.renderCommandBufferFrameIdQueueTime = 12345;
+    state.renderResourceToken = sp<BBinder>::make();
+
+    // Denied even with other SurfaceFlinger permissions
+    state.sanitize(layer_state_t::Permission::ACCESS_SURFACE_FLINGER |
+                   layer_state_t::Permission::ROTATE_SURFACE_FLINGER |
+                   layer_state_t::Permission::READ_FRAME_BUFFER);
+    EXPECT_FALSE(state.what & layer_state_t::eRenderCommandBufferChanged);
+    EXPECT_FALSE(state.what & layer_state_t::eRenderCommandBufferFrameIdChanged);
+    EXPECT_FALSE(state.what & layer_state_t::eRenderResourceTokenChanged);
+    EXPECT_EQ(nullptr, state.renderCommandBufferProducer);
+    EXPECT_EQ(nullptr, state.renderCommandBufferConsumer);
+    EXPECT_EQ(0u, state.renderCommandBufferFrameId);
+    EXPECT_EQ(0, state.renderCommandBufferFrameIdQueueTime);
+    EXPECT_EQ(nullptr, state.renderResourceToken);
+}
+
+TEST(LayerStateTest, SanitizeOoprFieldsWithPermission) {
+    if (!com_android_graphics_libgui_flags_out_of_process_rendering()) {
+        GTEST_SKIP() << "out_of_process_rendering flag is disabled";
+    }
+
+    layer_state_t state;
+    sp<IBinder> token = sp<BBinder>::make();
+    state.what = layer_state_t::eRenderCommandBufferChanged |
+            layer_state_t::eRenderCommandBufferFrameIdChanged |
+            layer_state_t::eRenderResourceTokenChanged;
+    state.renderCommandBufferFrameId = 42u;
+    state.renderCommandBufferFrameIdQueueTime = 12345;
+    state.renderResourceToken = token;
+
+    state.sanitize(layer_state_t::Permission::ACCESS_OUT_OF_PROCESS_RENDERING);
+    EXPECT_TRUE(state.what & layer_state_t::eRenderCommandBufferChanged);
+    EXPECT_TRUE(state.what & layer_state_t::eRenderCommandBufferFrameIdChanged);
+    EXPECT_TRUE(state.what & layer_state_t::eRenderResourceTokenChanged);
+    EXPECT_EQ(42u, state.renderCommandBufferFrameId);
+    EXPECT_EQ(12345, state.renderCommandBufferFrameIdQueueTime);
+    EXPECT_EQ(token, state.renderResourceToken);
 }
 
 } // namespace android

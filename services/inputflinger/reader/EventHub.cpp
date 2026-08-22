@@ -895,12 +895,10 @@ void EventHub::Device::trackInputEvent(const struct input_event& event) {
     }
 }
 
-input_trace::TracedEvdevDevice EventHub::Device::toTracedEvdevDevice(
-        const std::string& devicePath) const {
+input_trace::TracedEvdevDevice EventHub::Device::toTracedEvdevDevice() const {
     uint32_t nodeNumber = std::numeric_limits<uint32_t>::max();
-    if (!base::ParseUint(devicePath.substr(devicePath.find_last_not_of("0123456789") + 1),
-                         &nodeNumber)) {
-        LOG(WARNING) << "Couldn't parse evdev node number from device path '" << devicePath
+    if (!base::ParseUint(path.substr(path.find_last_not_of("0123456789") + 1), &nodeNumber)) {
+        LOG(WARNING) << "Couldn't parse evdev node number from device path '" << path
                      << "'; reporting " << nodeNumber << " instead";
     }
     BitArray<EV_MAX + 1> evBitmask;
@@ -2873,7 +2871,7 @@ void EventHub::openDeviceLocked(const std::string& devicePath) {
 
     if (mTracer) {
         mTracer->traceDeviceAddition(systemTime(SYSTEM_TIME_MONOTONIC),
-                                     device->toTracedEvdevDevice(devicePath));
+                                     device->toTracedEvdevDevice());
     }
 
     addDeviceLocked(std::move(device));
