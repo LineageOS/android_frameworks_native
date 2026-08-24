@@ -77,7 +77,9 @@ Scheduler::~Scheduler() {
     mTouchTimer.reset();
 
     // Stop idle timer and clear callbacks, as the RefreshRateSelector may outlive the Scheduler.
-    demotePacesetterDisplay({.toggleIdleTimer = true});
+    demotePacesetterDisplay(
+            {.toggleIdleTimer = !FlagManager::getInstance()
+                                         .follower_arbitrary_refresh_rate_selection_combined()});
 
     if (FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined()) {
         std::scoped_lock lock(mDisplayLock);
@@ -140,6 +142,47 @@ void Scheduler::startPowerTimer(PhysicalDisplayId displayId) {
     }
 }
 
+void Scheduler::initializeIdleTimer(PhysicalDisplayId displayId) {
+    if (!FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined()) {
+        return;
+    }
+
+    const auto& displayOpt = FTL_FAKE_GUARD(mDisplayLock, mDisplays.get(displayId));
+    if (!displayOpt.has_value()) {
+        return;
+    }
+
+    displayOpt->get().selectorPtr->setIdleTimerCallbacks(
+            {.platform = {.onReset =
+                                  [this, displayId] {
+                                      idleTimerCallback(displayId, TimerState::Reset);
+                                  },
+                          .onExpired =
+                                  [this, displayId] {
+                                      idleTimerCallback(displayId, TimerState::Expired);
+                                  }},
+             .kernel = {.onReset =
+                                [this, displayId] {
+                                    kernelIdleTimerCallback(displayId, TimerState::Reset);
+                                },
+                        .onExpired =
+                                [this, displayId] {
+                                    kernelIdleTimerCallback(displayId, TimerState::Expired);
+                                }},
+             .vrr = {.onReset =
+                             [this, displayId] {
+                                 if (asPhysicalDisplayId(getPacesetterDisplayId()) != displayId)
+                                     return;
+                                 mSchedulerCallback.vrrDisplayIdle(displayId, false);
+                             },
+                     .onExpired =
+                             [this, displayId] {
+                                 if (asPhysicalDisplayId(getPacesetterDisplayId()) != displayId)
+                                     return;
+                                 mSchedulerCallback.vrrDisplayIdle(displayId, true);
+                             }}});
+}
+
 bool Scheduler::designatePacesetterDisplay() {
     DisplayIdVariant pacesetterId = selectPacesetterDisplay();
 
@@ -148,7 +191,9 @@ bool Scheduler::designatePacesetterDisplay() {
         return false;
     }
 
-    const PromotionParams kPromotionParams = {.toggleIdleTimer = true};
+    const PromotionParams kPromotionParams = {
+            .toggleIdleTimer = !FlagManager::getInstance()
+                                        .follower_arbitrary_refresh_rate_selection_combined()};
 
     demotePacesetterDisplay(kPromotionParams);
     promotePacesetterDisplay(kPromotionParams, pacesetterId);
@@ -353,11 +398,11 @@ void Scheduler::registerDisplayInternal(DisplayIdVariant displayId,
 
     // Start the idle timer for the first registered (i.e. primary) display.
     const PromotionParams promotionParams = {
-            .toggleIdleTimer =
-                    FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined()
-                    ? true
-                    : isPrimary};
+            .toggleIdleTimer = isPrimary &&
+                    !FlagManager::getInstance()
+                             .follower_arbitrary_refresh_rate_selection_combined()};
 
+    RefreshRateSelector& selector = *selectorPtr;
     const bool isNew = [&]() REQUIRES(kMainThreadContext) {
         std::scoped_lock lock(mDisplayLock);
         return mDisplays
@@ -392,6 +437,9 @@ void Scheduler::registerDisplayInternal(DisplayIdVariant displayId,
     if (const auto physicalIdOpt = asPhysicalDisplayId(displayId)) {
         if (isNew) {
             if (FlagManager::getInstance().follower_arbitrary_refresh_rate_selection_combined()) {
+                initializeIdleTimer(*physicalIdOpt);
+                selector.startIdleTimer();
+
                 startPowerTimer(*physicalIdOpt);
             }
 
@@ -419,7 +467,9 @@ void Scheduler::unregisterDisplay(DisplayIdVariant displayId) {
         return mPacesetterDisplayId == displayId;
     }();
 
-    const PromotionParams kPromotionParams = {.toggleIdleTimer = true};
+    const PromotionParams kPromotionParams = {
+            .toggleIdleTimer = !FlagManager::getInstance()
+                                        .follower_arbitrary_refresh_rate_selection_combined()};
     if (shouldUpdatePacesetter) {
         demotePacesetterDisplay(kPromotionParams);
     }
@@ -462,7 +512,6 @@ void Scheduler::unregisterDisplay(DisplayIdVariant displayId) {
         mPolicy.emittedModeOpt.erase(displayId);
 
         if (const auto* physicalId = std::get_if<PhysicalDisplayId>(&displayId)) {
-            mPolicy.idleTimers.erase(*physicalId);
             mPolicy.displayPowerTimers.erase(*physicalId);
             mPolicy.displayPowerModes.erase(*physicalId);
 
@@ -1328,8 +1377,9 @@ auto Scheduler::getVsyncScheduleLocked(std::optional<DisplayIdVariant> idOpt) co
 }
 
 void Scheduler::kernelIdleTimerCallback(PhysicalDisplayId displayId, TimerState state) {
-    SFTRACE_INT("ExpiredKernelIdleTimer", static_cast<int>(state));
+    if (asPhysicalDisplayId(getPacesetterDisplayId()) != displayId) return;
 
+    SFTRACE_INT("ExpiredKernelIdleTimer", static_cast<int>(state));
     Fps refreshRate;
     {
         std::scoped_lock lock(mDisplayLock);
@@ -1371,7 +1421,9 @@ void Scheduler::kernelIdleTimerCallback(PhysicalDisplayId displayId, TimerState 
 }
 
 void Scheduler::idleTimerCallback(PhysicalDisplayId displayId, TimerState state) {
-    applyPolicy(&Policy::idleTimers, state, displayId);
+    if (asPhysicalDisplayId(getPacesetterDisplayId()) != displayId) return;
+
+    applyPolicy(&Policy::idleTimer, state, displayId);
     SFTRACE_INT("ExpiredIdleTimer", static_cast<int>(state));
 }
 
@@ -1990,13 +2042,8 @@ GlobalSignals Scheduler::makeGlobalSignals(DisplayIdVariant displayId) const {
 
     const bool powerOnImminent = powerOffAndReset && mDisplayPowerTimers.contains(*physicalIdOpt);
 
-    const bool displayIdle =
-            mPolicy.idleTimers.get(*physicalIdOpt)
-                    .transform([](const TimerState& state) { return state == TimerState::Expired; })
-                    .value_or(false);
-
     return {.touch = mTouchTimer && mPolicy.touch == TouchState::Active,
-            .idle = displayIdle,
+            .idle = mPolicy.idleTimer == TimerState::Expired,
             .powerOnImminent = powerOnImminent};
 }
 

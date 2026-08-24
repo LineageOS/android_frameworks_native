@@ -177,12 +177,10 @@ public:
         return mPolicy.touch == Scheduler::TouchState::Active;
     }
 
-    void setTouchStateAndIdleTimerPolicy(PhysicalDisplayId displayId, GlobalSignals globalSignals) {
+    void setTouchStateAndIdleTimerPolicy(GlobalSignals globalSignals) {
         std::lock_guard<std::mutex> lock(mPolicyLock);
         mPolicy.touch = globalSignals.touch ? TouchState::Active : TouchState::Inactive;
-        mPolicy.idleTimers.emplace_or_replace(displayId,
-                                              globalSignals.idle ? TimerState::Expired
-                                                                 : TimerState::Reset);
+        mPolicy.idleTimer = globalSignals.idle ? TimerState::Expired : TimerState::Reset;
     }
 
     void setPowerTimerPolicy(PhysicalDisplayId displayId, TimerState state) {
