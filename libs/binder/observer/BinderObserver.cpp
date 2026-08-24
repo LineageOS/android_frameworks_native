@@ -174,7 +174,7 @@ void BinderObserver::flushStats(int64_t nowSec) {
     }
     // flush
     mLastFlushTimeSec = nowSec;
-    mBinderStatsCollector.consumeData(mPusher.getAddCallDataToBufferLockedFunction());
+    mBinderStatsCollector.consumeDataLocked(mPusher.getAddCallDataToBufferLockedFunction());
     mPusher.pushLocked(nowSec);
 }
 
