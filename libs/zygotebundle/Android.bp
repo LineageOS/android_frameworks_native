@@ -105,8 +105,6 @@ EARLY_PROCESSES = [
     // are excluded because of boot-time regression when they use the bundle.
     "audioserver",
     "cameraserver",
-    // TODO(b/545863214) mediaserver uses "prefer32", which is not supported yet
-    // "mediaserver",
     "netd",
     "statsd",
     "surfaceflinger",
@@ -138,12 +136,18 @@ cc_library_bundle {
         "ltp_execveat03",
         "ltp_fork14",
         "ltp_pids_task1",
-    ] + LLNDK_LIBRARIES,
+    ] + LLNDK_LIBRARIES + select(soong_config_variable("ANDROID", "TARGET_DYNAMIC_64_32_MEDIASERVER"), {
+        "true": ["mediaserver"],
+        default: [],
+    }),
 
     multilib: {
         first: {
             // Early processes run before APEX activation on primary platform architecture
             exclude_root_modules: EARLY_PROCESSES,
+        },
+        prefer32: {
+            exclude_root_modules: ["mediaserver"],
         },
     },
 
