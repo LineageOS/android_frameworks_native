@@ -78,7 +78,7 @@ cc_defaults {
         // Have clang emit complete debug_info.
         "-fstandalone-debug",
 
-        "-DLOG_NDEBUG=0",
+        //"-DLOG_NDEBUG=0",
     ],
 
     cppflags: [
