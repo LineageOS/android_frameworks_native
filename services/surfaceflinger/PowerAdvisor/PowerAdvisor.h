@@ -196,6 +196,7 @@ private:
     friend class PowerAdvisorTest;
 
     void sendDisplayUpdateImminentBoostAndCpuReset();
+    void updateExpensiveRendering();
 
     std::unique_ptr<power::PowerHalController> mPowerHal;
     std::atomic_bool mBootFinished = false;
