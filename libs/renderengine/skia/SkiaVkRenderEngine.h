@@ -81,7 +81,8 @@ public:
     };
 
 protected:
-    virtual std::unique_ptr<SkiaGpuContext> createContext(VulkanDevice& vulkanDevice) = 0;
+    virtual std::unique_ptr<SkiaGpuContext> createContext(VulkanDevice& vulkanDevice,
+                                                          bool makeProtected) = 0;
     // Redeclare parent functions that Ganesh vs. Graphite subclasses must implement.
     virtual void waitFenceImpl(SkiaGpuContext* context, base::borrowed_fd fenceFd,
                                const ftl::Flags<DrawingOptions> options) override = 0;
@@ -102,9 +103,8 @@ protected:
     virtual void appendBackendSpecificInfoToDump(std::string& result,
                                                  ftl::Flags<DumpOptions> /*options*/) override;
 
-    // TODO: b/300533018 - refactor this to be non-static
-    static VulkanDevice& getVulkanDevice(bool protectedContext);
-    static VulkanDevice& getVulkanDevice(const SkiaGpuContext* context) {
+    VulkanDevice& getVulkanDevice(bool protectedContext) const;
+    VulkanDevice& getVulkanDevice(const SkiaGpuContext* context) const {
         return getVulkanDevice(context->supportsProtectedContent());
     }
 

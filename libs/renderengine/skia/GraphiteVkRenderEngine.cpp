@@ -70,7 +70,7 @@ std::unique_ptr<GraphiteVkRenderEngine> GraphiteVkRenderEngine::create(
     std::unique_ptr<GraphiteVkRenderEngine> engine(new GraphiteVkRenderEngine(args));
     engine->ensureContextsCreated();
 
-    if (getVulkanDevice(false).isInitialized()) {
+    if (engine->getVulkanDevice(false).isInitialized()) {
         ALOGD("GraphiteVkRenderEngine::%s: successfully initialized GraphiteVkRenderEngine",
               __func__);
         return engine;
@@ -175,7 +175,8 @@ static void unref_semaphore_with_stats(void* semaphore, skgpu::CallbackResult re
     unref_semaphore(semaphore, result);
 }
 
-std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(VulkanDevice& vulkanDevice) {
+std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(VulkanDevice& vulkanDevice,
+                                                                      bool makeProtected) {
     uint32_t driverVersion = vulkanDevice.driverVersion();
     graphite::PersistentPipelineStorage* persistentStorage =
             graphitePersistentPipelineStorage(&driverVersion, sizeof(driverVersion),
@@ -189,7 +190,7 @@ std::unique_ptr<SkiaGpuContext> GraphiteVkRenderEngine::createContext(VulkanDevi
 
     std::unique_ptr<SkiaGpuContext> context =
             SkiaGpuContext::MakeVulkan_Graphite(vulkanDevice.createSkiaVulkanBackendContext(
-                                                        /*threadSafeVma=*/true),
+                                                        /*threadSafeVma=*/true, makeProtected),
                                                 persistentStorage,
                                                 SkSpan(mRuntimeEffectManager.mKnownEffects.data(),
                                                        mRuntimeEffectManager.mKnownEffects.size()),

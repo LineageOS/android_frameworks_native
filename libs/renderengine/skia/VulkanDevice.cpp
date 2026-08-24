@@ -46,18 +46,23 @@ using base::StringAppendF;
 
 VulkanDevice::VulkanDevice(const VulkanInstance* instance) : mInstance(instance) {}
 
-VulkanBackendContext VulkanDevice::createSkiaVulkanBackendContext(bool threadSafeVMA) {
+VulkanBackendContext VulkanDevice::createSkiaVulkanBackendContext(bool threadSafeVMA,
+                                                                  bool makeProtected) {
+    LOG_ALWAYS_FATAL_IF(makeProtected && !isProtected(),
+                        "Cannot create protected backend context if VulkanDevice is not protected, "
+                        "this should have been checked before calling "
+                        "VulkanDevice::createSkiaVulkanBackendContext");
     VulkanBackendContext backendContext;
     backendContext.fInstance = mInstance->vkInstance();
     backendContext.fPhysicalDevice = mInstance->vkPhysicalDevice();
     backendContext.fDevice = mDevice;
-    backendContext.fQueue = mQueue;
+    backendContext.fQueue = makeProtected ? mProtectedQueue : mQueue;
     backendContext.fGraphicsQueueIndex = mInstance->queueFamilyIndex();
     backendContext.fMaxAPIVersion = mInstance->targetApiVersion();
     backendContext.fVkExtensions = &mInstance->vulkanExtensions();
     backendContext.fDeviceFeatures2 = &mInstance->physicalDeviceFeatures();
     backendContext.fGetProc = VulkanInstance::GetProc();
-    backendContext.fProtectedContext = mIsProtected ? Protected::kYes : Protected::kNo;
+    backendContext.fProtectedContext = makeProtected ? Protected::kYes : Protected::kNo;
     backendContext.fDeviceLostContext = this; // VulkanDevice is long-lived
     backendContext.fDeviceLostProc = onVkDeviceFault;
 
@@ -164,12 +169,12 @@ void VulkanDevice::onVkDeviceFault(void* callbackContext, const std::string& des
     VulkanDevice* device = static_cast<VulkanDevice*>(callbackContext);
     // TODO(b/404524722): Check vendorFaultCode to differentiate the fault is due to a protected
     // context teardown.
-    if (device->mIsProtected && device->isProtectedDeviceRecoverable()) {
+    if (device->isProtected() && device->isProtectedDeviceRecoverable()) {
         device->setProtectedInTeardown();
         ALOGI("Attempting to recovery from device fault");
         return;
     }
-    const std::string protectedStr = device->mIsProtected ? "protected" : "non-protected";
+    const std::string protectedStr = device->isProtected() ? "protected" : "non-protected";
     // The final crash string should contain as much differentiating info as possible, up to 1024
     // bytes. As this final message is constructed, the same information is also dumped to the logs
     // but in a more verbose format. Building the crash string is unsightly, so the clearer logging
@@ -246,7 +251,7 @@ void VulkanDevice::onVkDeviceFault(void* callbackContext, const std::string& des
     PFN_vk##F vk##F = (PFN_vk##F)vkGetDeviceProcAddr(device, "vk" #F); \
     CHECK_NONNULL(vk##F)
 
-void VulkanDevice::init(const ftl::Flags<VulkanDeviceOptions> options) {
+void VulkanDevice::init(const VulkanDeviceQueueOption option) {
     if (isInitialized()) {
         ALOGW("Called init on already initialized VulkanDevice");
         return;
@@ -258,10 +263,20 @@ void VulkanDevice::init(const ftl::Flags<VulkanDeviceOptions> options) {
 
     const nsecs_t timeBefore = systemTime();
 
-    const bool protectedContent =
-        options.test(VulkanDeviceOptions::ProtectedContentEnabled);
+    const bool protectedSingleQueue =
+        option == VulkanDeviceQueueOption::ProtectedSingleQueue
+            || option == VulkanDeviceQueueOption::ProtectedSingleQueueWithDeviceRecovery;
     const bool protectedDeviceRecoverable =
-        options.test(VulkanDeviceOptions::ProtectedDeviceRecoverable);
+        option == VulkanDeviceQueueOption::ProtectedSingleQueueWithDeviceRecovery;
+
+    // Only create the protected queue with the multi queue option if the device does support
+    // protected memory and multiple queues within a queue family, else we fall back to only
+    // a non-protected queue.
+    bool protectedMultiQueue = option == VulkanDeviceQueueOption::ProtectedMultiQueue
+                                    && mInstance->supportsProtectedMemory()
+                                    && mInstance->queueFamilyProperties().queueCount >= 2;
+
+    const bool isProtected = protectedSingleQueue || protectedMultiQueue;
 
     VkInstance instance = mInstance->vkInstance();
     VK_GET_INST_PROC(instance, CreateDevice);
@@ -275,7 +290,7 @@ void VulkanDevice::init(const ftl::Flags<VulkanDeviceOptions> options) {
             && mInstance->physicalDeviceMemoryReportFeatures().deviceMemoryReport) {
         mMemoryTracker = std::make_unique<VulkanMemoryTracker>(
                             /*isLabelTrackingEnabled=*/true,
-                            protectedContent,
+                            isProtected,
                             &mInstance->physicalDeviceMemoryProperties());
         deviceMemoryReportCreateInfo = {
                 .sType = VK_STRUCTURE_TYPE_DEVICE_DEVICE_MEMORY_REPORT_CREATE_INFO_EXT,
@@ -290,11 +305,11 @@ void VulkanDevice::init(const ftl::Flags<VulkanDeviceOptions> options) {
         // !deviceMemoryReport then label tracking is unnecessary.
         mMemoryTracker = std::make_unique<VulkanMemoryTracker>(
                             /*isLabelTrackingEnabled=*/false,
-                            protectedContent,
+                            isProtected,
                             &mInstance->physicalDeviceMemoryProperties());
     }
 
-    if (protectedContent && !mInstance->supportsProtectedMemory()) {
+    if (isProtected && !mInstance->supportsProtectedMemory()) {
         BAIL("Protected memory not supported");
     }
 
@@ -312,16 +327,23 @@ void VulkanDevice::init(const ftl::Flags<VulkanDeviceOptions> options) {
         queueNextPtr = &queuePriorityCreateInfo;
     }
 
-    VkDeviceQueueCreateFlags deviceQueueCreateFlags =
-            (VkDeviceQueueCreateFlags)(protectedContent ? VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT : 0);
-
-    const VkDeviceQueueCreateInfo queueInfo = {
+    const VkDeviceQueueCreateInfo queueInfo[2] = {
+        {
             VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
             queueNextPtr,
-            deviceQueueCreateFlags,
+            0,
             mInstance->queueFamilyIndex(),
             1,
             queuePriorities,
+        },
+        {
+            VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+            queueNextPtr,
+            VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT,
+            mInstance->queueFamilyIndex(),
+            1,
+            queuePriorities,
+        },
     };
 
     std::vector<const char*> enabledDeviceExtensions;
@@ -330,29 +352,78 @@ void VulkanDevice::init(const ftl::Flags<VulkanDeviceOptions> options) {
         enabledDeviceExtensions.push_back(extName.c_str());
     }
     const VkDeviceCreateInfo deviceInfo = {
-            VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-            deviceInfoPtrNext,
-            0,
-            1,
-            &queueInfo,
-            0,
-            nullptr,
-            static_cast<uint32_t>(enabledDeviceExtensions.size()),
-            enabledDeviceExtensions.data(),
-            nullptr,
+            .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+            .pNext = deviceInfoPtrNext,
+            .flags = 0,
+            .queueCreateInfoCount = static_cast<uint32_t>(protectedMultiQueue ? 2 : 1),
+            .pQueueCreateInfos = protectedMultiQueue ? queueInfo
+                                                     : protectedSingleQueue ? &queueInfo[1]
+                                                                            : &queueInfo[0],
+            .enabledLayerCount = 0,
+            .ppEnabledLayerNames = nullptr,
+            .enabledExtensionCount = static_cast<uint32_t>(enabledDeviceExtensions.size()),
+            .ppEnabledExtensionNames = enabledDeviceExtensions.data(),
+            .pEnabledFeatures = nullptr,
     };
 
-    ALOGD("Trying to create Vk device with protectedContent=%d", protectedContent);
+    ALOGD("Trying to create Vk device with isProtected=%d, protectedMultiQueue=%d, "
+          "protectedDeviceRecoverable=%d",
+          isProtected, protectedMultiQueue, protectedDeviceRecoverable);
     VkDevice device;
     VK_CHECK(vkCreateDevice(mInstance->vkPhysicalDevice(), &deviceInfo, nullptr, &device));
-    ALOGD("Trying to create Vk device with protectedContent=%d (success)", protectedContent);
+    ALOGD("Trying to create Vk device with isProtected=%d, protectedMultiQueue=%d, "
+          "protectedDeviceRecoverable=%d (success)",
+          isProtected, protectedMultiQueue, protectedDeviceRecoverable);
 
-    VkQueue graphicsQueue;
     VK_GET_DEV_PROC(device, GetDeviceQueue2);
-    const VkDeviceQueueInfo2 deviceQueueInfo2 = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2, nullptr,
-                                                 deviceQueueCreateFlags,
-                                                 mInstance->queueFamilyIndex(), 0};
-    vkGetDeviceQueue2(device, &deviceQueueInfo2, &graphicsQueue);
+    if (protectedMultiQueue) {
+        const VkDeviceQueueInfo2 deviceQueueInfo2 = {
+                .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2,
+                .pNext = nullptr,
+                .flags = 0,
+                .queueFamilyIndex = mInstance->queueFamilyIndex(),
+                .queueIndex = 0
+        };
+        vkGetDeviceQueue2(device, &deviceQueueInfo2, &mQueue);
+
+        // Depending on driver implementation, the protected queue may be at either index 1 or 0,
+        // normally the protected queue will be found at index 0 since the protected queue flag
+        // places the protected queue in a different list of queues. However it is still allowed for
+        // drivers to place the protected queue in the same queue list as the unprotected queue.
+        // Because of this we check both locations for the protected queue.
+        // See https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#VkDeviceQueueInfo2.
+        const VkDeviceQueueInfo2 deviceQueueInfo2Protected = {
+                .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2,
+                .pNext = nullptr,
+                .flags = VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT,
+                .queueFamilyIndex = mInstance->queueFamilyIndex(),
+                .queueIndex = 1
+        };
+        vkGetDeviceQueue2(device, &deviceQueueInfo2Protected, &mProtectedQueue);
+        // We use NULL instead of VK_NULL_HANDLE for correctness since according to the vulkan spec,
+        // NULL is what will be returned if the protected queue is not found.
+        if (mProtectedQueue == NULL) {
+            const VkDeviceQueueInfo2 deviceQueueInfo2Protected = {
+                    .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2,
+                    .pNext = nullptr,
+                    .flags = VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT,
+                    .queueFamilyIndex = mInstance->queueFamilyIndex(),
+                    .queueIndex = 0
+            };
+            vkGetDeviceQueue2(device, &deviceQueueInfo2Protected, &mProtectedQueue);
+        }
+    } else {
+        const VkDeviceQueueInfo2 deviceQueueInfo2 = {
+                .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2,
+                .pNext = nullptr,
+                .flags = static_cast<VkDeviceQueueCreateFlags>(
+                            protectedSingleQueue ? VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT : 0),
+                .queueFamilyIndex = mInstance->queueFamilyIndex(),
+                .queueIndex = 0
+        };
+        vkGetDeviceQueue2(device, &deviceQueueInfo2, protectedSingleQueue ? &mProtectedQueue
+                                                                          : &mQueue);
+    }
 
     VK_GET_DEV_PROC(device, DeviceWaitIdle);
     VK_GET_DEV_PROC(device, DestroyDevice);
@@ -375,8 +446,7 @@ void VulkanDevice::init(const ftl::Flags<VulkanDeviceOptions> options) {
 
     mInitialized = true;
     mDevice = device;
-    mQueue = graphicsQueue;
-    mIsProtected = protectedContent;
+    // mQueue and mProtectedQueue fetched above with vkGetDeviceQueue2.
     mIsProtectedDeviceRecoverable = protectedDeviceRecoverable;
     mIsProtectedInTeardown = false;
 
@@ -414,7 +484,7 @@ void VulkanDevice::teardown() {
     mInitialized = false;
     mIsOwned = false;
     mQueue = VK_NULL_HANDLE;          // Implicitly destroyed by destroying mDevice.
-    mIsProtected = false;
+    mProtectedQueue = VK_NULL_HANDLE; // Implicitly destroyed by destroying mDevice.
 
     mFuncs = VulkanFuncs();
 
