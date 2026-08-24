@@ -84,8 +84,8 @@ public:
     bool improve_color_correction_non_desktop() const;
     bool isolate_display_refresh() const;
     bool late_vsync_dispatch_immediate_wakeup() const;
+    bool layer_caching_defer_low_priority() const;
     bool layer_caching_desktop_rollout() const;
-    bool layer_caching_low_priority_deferral() const;
     bool lower_blur_fps() const;
     bool migrate_display_events_to_binder() const;
     bool mirror_uid_filtering() const;

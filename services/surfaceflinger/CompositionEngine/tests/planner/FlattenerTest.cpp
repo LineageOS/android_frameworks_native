@@ -1665,7 +1665,7 @@ TEST_F(FlattenerTest, flattenLayers_solidColorBeforeSingleOoprLayer_trimsSolidCo
 
 TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_defersDecompositionAndReusesBuffer) {
     SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
-                              layer_caching_low_priority_deferral,
+                              layer_caching_defer_low_priority,
                       true);
 
     auto& layerState1 = mTestLayers[0]->layerState;
@@ -1740,7 +1740,7 @@ TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_defersDecompositionA
 
 TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_exceedingMax_decomposes) {
     SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
-                              layer_caching_low_priority_deferral,
+                              layer_caching_defer_low_priority,
                       true);
 
     auto& layerState1 = mTestLayers[0]->layerState;
@@ -1795,7 +1795,7 @@ TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_exceedingMax_decompo
 
 TEST_F(FlattenerTest, flattenLayers_highPriorityBufferUpdate_decomposesImmediately) {
     SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
-                              layer_caching_low_priority_deferral,
+                              layer_caching_defer_low_priority,
                       true);
 
     auto& layerState1 = mTestLayers[0]->layerState;
@@ -1834,7 +1834,7 @@ TEST_F(FlattenerTest, flattenLayers_highPriorityBufferUpdate_decomposesImmediate
 
 TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_withGeometryChange_decomposes) {
     SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
-                              layer_caching_low_priority_deferral,
+                              layer_caching_defer_low_priority,
                       true);
 
     auto& layerState1 = mTestLayers[0]->layerState;
@@ -1877,7 +1877,7 @@ TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_withGeometryChange_d
 
 TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_flagDisabled_decomposesImmediately) {
     SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
-                              layer_caching_low_priority_deferral,
+                              layer_caching_defer_low_priority,
                       false);
 
     auto& layerState1 = mTestLayers[0]->layerState;
@@ -1917,7 +1917,7 @@ TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_flagDisabled_decompo
 
 TEST_F(FlattenerTest, flattenLayers_lowPriorityBufferUpdate_movingLayer_decomposesImmediately) {
     SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::
-                              layer_caching_low_priority_deferral,
+                              layer_caching_defer_low_priority,
                       true);
 
     auto& layerState1 = mTestLayers[0]->layerState;

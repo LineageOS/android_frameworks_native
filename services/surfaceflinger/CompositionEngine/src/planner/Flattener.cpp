@@ -351,7 +351,7 @@ bool Flattener::mergeWithCachedSets(const std::vector<const LayerState*>& layers
         // A buffer update can be deferred if it only contains low-priority layer
         // updates, layers are not moving, and max deferral attempts have not been exceeded.
         const bool deferLowPriorityUpdate = hasBufferUpdate &&
-                FlagManager::getInstance().layer_caching_low_priority_deferral() &&
+                FlagManager::getInstance().layer_caching_defer_low_priority() &&
                 currentLayerIter->canDeferLowPriorityUpdate(
                         mTunables.mMaxLowPriorityDeferralAttempts);
 
