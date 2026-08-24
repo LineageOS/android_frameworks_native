@@ -1218,6 +1218,14 @@ binder::Status InstalldNativeService::clearAppData(const std::optional<std::stri
     CHECK_ARGUMENT_PACKAGE_NAME(packageName);
     LOCK_PACKAGE_USER();
 
+    return clearAppDataLocked(uuid, packageName, userId, flags, ceDataInode, pccCeDataInode);
+}
+
+binder::Status InstalldNativeService::clearAppDataLocked(const std::optional<std::string>& uuid,
+                                                         const std::string& packageName,
+                                                         int32_t userId, int32_t flags,
+                                                         int64_t ceDataInode,
+                                                         int64_t pccCeDataInode) {
     const char* uuid_ = uuid ? uuid->c_str() : nullptr;
     const char* pkgname = packageName.c_str();
 
@@ -1757,8 +1765,9 @@ binder::Status InstalldNativeService::snapshotAppData(const std::optional<std::s
 
     // ce_data_inode is not needed when FLAG_CLEAR_CACHE_ONLY is set.
     binder::Status clear_cache_result =
-            clearAppData(volumeUuid, packageName, userId, storageFlags | FLAG_CLEAR_CACHE_ONLY,
-                         /* ceDataInode=*/0, /*pccCeDataInode=*/0);
+            clearAppDataLocked(volumeUuid, packageName, userId,
+                               storageFlags | FLAG_CLEAR_CACHE_ONLY,
+                               /* ceDataInode=*/0, /*pccCeDataInode=*/0);
     if (!clear_cache_result.isOk()) {
         // It should be fine to continue snapshot if we for some reason failed
         // to clear cache.
@@ -1767,8 +1776,9 @@ binder::Status InstalldNativeService::snapshotAppData(const std::optional<std::s
 
     // ce_data_inode is not needed when FLAG_CLEAR_CODE_CACHE_ONLY is set.
     binder::Status clear_code_cache_result =
-            clearAppData(volumeUuid, packageName, userId, storageFlags | FLAG_CLEAR_CODE_CACHE_ONLY,
-                         /* ceDataInode=*/0, /*pccCeDataInode=*/0);
+            clearAppDataLocked(volumeUuid, packageName, userId,
+                               storageFlags | FLAG_CLEAR_CODE_CACHE_ONLY,
+                               /* ceDataInode=*/0, /*pccCeDataInode=*/0);
     if (!clear_code_cache_result.isOk()) {
         // It should be fine to continue snapshot if we for some reason failed
         // to clear code_cache.
@@ -1884,8 +1894,8 @@ binder::Status InstalldNativeService::restoreAppDataSnapshot(
     // It's fine to pass 0 as ceDataInode here, because restoreAppDataSnapshot
     // can only be called when user unlocks the phone, meaning that CE user data
     // is decrypted.
-    binder::Status res = clearAppData(volumeUuid, packageName, userId, storageFlags,
-                                      0 /* ceDataInode */, 0 /* pccCeDataInode */);
+    binder::Status res = clearAppDataLocked(volumeUuid, packageName, userId, storageFlags,
+                                            0 /* ceDataInode */, 0 /* pccCeDataInode */);
     if (!res.isOk()) {
         return res;
     }
@@ -1943,15 +1953,15 @@ binder::Status InstalldNativeService::restoreAppDataSnapshot(
     }
 
     // Finally, restore the SELinux label on the app data.
-    res = restoreconAppData(volumeUuid, packageName, userId, storageFlags, appId, seInfo);
+    res = restoreconAppDataLocked(volumeUuid, packageName, userId, storageFlags, appId, seInfo);
 
     if (!res.isOk()) {
         return res;
     }
 
     if (pccId > 0) {
-        auto pccRes =
-                restoreconAppData(volumeUuid, pccPackageName, userId, storageFlags, pccId, seInfo);
+        auto pccRes = restoreconAppDataLocked(volumeUuid, pccPackageName, userId, storageFlags,
+                                              pccId, seInfo);
         if (!pccRes.isOk()) {
             return pccRes;
         }
