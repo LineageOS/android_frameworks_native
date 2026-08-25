@@ -193,6 +193,8 @@ public:
         ftl_last = CanDropGpuWork
     };
 
+    // Slow GPU API interactions may occur immediately to minimize initialization delay, or be
+    // deferred to a background thread (e.g. GL + threaded).
     static std::unique_ptr<RenderEngine> create(const RenderEngineCreationArgs& args);
 
     virtual ~RenderEngine() = 0;

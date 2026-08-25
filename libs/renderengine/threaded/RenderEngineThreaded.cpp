@@ -38,16 +38,24 @@ namespace android {
 namespace renderengine {
 namespace threaded {
 
-std::unique_ptr<RenderEngineThreaded> RenderEngineThreaded::create(CreateInstanceFactory factory) {
-    return std::make_unique<RenderEngineThreaded>(std::move(factory));
+std::unique_ptr<RenderEngineThreaded> RenderEngineThreaded::create(
+        CreateInstanceFactory factory, bool mayCreateInstanceOffRenderingThread) {
+    return std::make_unique<RenderEngineThreaded>(std::move(factory),
+                                                  mayCreateInstanceOffRenderingThread);
 }
 
-RenderEngineThreaded::RenderEngineThreaded(CreateInstanceFactory factory)
+RenderEngineThreaded::RenderEngineThreaded(CreateInstanceFactory factory,
+                                           bool mayCreateInstanceOffRenderingThread)
       : RenderEngine(Threaded::Yes) {
     SFTRACE_CALL();
 
     std::lock_guard lockThread(mThreadMutex);
-    mThread = std::thread(&RenderEngineThreaded::threadMain, this, factory);
+    // Greedy creation before threadMain (when allowed) seems to reduce boot time in SF.
+    if (mayCreateInstanceOffRenderingThread) {
+        mRenderEngine = factory();
+    }
+    mThread = std::thread(&RenderEngineThreaded::threadMain, this,
+                          mRenderEngine ? nullptr : std::move(factory));
 }
 
 RenderEngineThreaded::~RenderEngineThreaded() {
@@ -81,6 +89,7 @@ status_t RenderEngineThreaded::setSchedFifo(bool enabled) {
 
 // NO_THREAD_SAFETY_ANALYSIS is because std::unique_lock presently lacks thread safety annotations.
 void RenderEngineThreaded::threadMain(CreateInstanceFactory factory) NO_THREAD_SAFETY_ANALYSIS {
+    pthread_setname_np(pthread_self(), mThreadName);
     SFTRACE_CALL();
 
     if (!SetTaskProfiles(0, {"SFRenderEnginePolicy"})) {
@@ -91,9 +100,14 @@ void RenderEngineThreaded::threadMain(CreateInstanceFactory factory) NO_THREAD_S
         ALOGW("Couldn't set SCHED_FIFO");
     }
 
-    mRenderEngine = factory();
-
-    pthread_setname_np(pthread_self(), mThreadName);
+    // Underlying instance may have already been created prior to this rendering thread.
+    if (!mRenderEngine) {
+        // Assume this is slow. Must not hold mThreadMutex to avoid blocking future tasks from being
+        // queued, and must not hold mInitializedMutex to avoid deadlocking with
+        // waitUntilInitialized(). It's safe to hold neither lock, since no other interactions with
+        // mRenderEngine can occur yet.
+        mRenderEngine = factory();
+    }
 
     {
         std::scoped_lock lock(mInitializedMutex);
@@ -134,7 +148,8 @@ void RenderEngineThreaded::threadMain(CreateInstanceFactory factory) NO_THREAD_S
         (*task)(*mRenderEngine);
     }
 
-    // we must release the RenderEngine on the thread that created it
+    // Some RenderEngine backends (GL) require creation, drawing, and teardown to all occur on the
+    // same thread. Explicitly resetting here satisfies all backends' lifecycle requirements.
     mRenderEngine.reset();
 }
 
