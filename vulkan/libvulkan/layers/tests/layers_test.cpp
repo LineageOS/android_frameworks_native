@@ -535,7 +535,7 @@ TEST_F(VulkanLayersTest, DiscoverSystemLibraries) {
     const std::string oem_dir = "/product/lib/vulkan";
 #endif
 
-    // Mock file existence
+    // Mock file existence, with the 2nd PSL not existing
     EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_plat1.so"))
         .WillRepeatedly(Return(true));
     EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_plat2.so"))
@@ -1300,6 +1300,137 @@ TEST_F(VulkanLayersTest, SystemLayersOrdering) {
     EXPECT_EQ(sys_list[0]->GetName(), "VK_LAYER_s1");  // Order 10
     EXPECT_EQ(sys_list[1]->GetName(), "VK_LAYER_p1");  // Order 20
     EXPECT_EQ(sys_list[2]->GetName(), "VK_LAYER_o1");  // Order 30
+}
+
+// Test that debug override properties are used when IsOSDebuggable is true
+TEST_F(VulkanLayersTest, SystemLayersOverride_DebuggableMatches) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    // Mock properties: ro. and debug. are both set for platform.
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform.0"))
+        .WillRepeatedly(Return("libVkLayer_plat_ro.so:VK_LAYER_plat_ro:10"));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layers.platform.0"))
+        .WillRepeatedly(Return("libVkLayer_plat_dbg.so:VK_LAYER_plat_dbg:5"));
+
+#if defined(__LP64__)
+    const std::string plat_dir = "/system/lib64/vulkan";
+#else
+    const std::string plat_dir = "/system/lib/vulkan";
+#endif
+
+    // We expect only the debug one to be checked for existence
+    EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_plat_dbg.so"))
+        .WillOnce(Return(true));
+    EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_plat_ro.so"))
+        .Times(0);  // Should NOT be checked
+
+    auto* mock_dbg =
+        env_.PreConfigureLibrary(plat_dir + "/libVkLayer_plat_dbg.so");
+    ON_CALL(*mock_dbg, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_plat_dbg", 1, 1, "Debug Plat Layer"),
+         {},
+         {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    auto sys_list = identified_layers_.GetSystemLayers();
+    ASSERT_EQ(sys_list.size(), 1u);
+    EXPECT_EQ(sys_list[0]->GetName(), "VK_LAYER_plat_dbg");
+}
+
+// Test that debug override properties are ignored when IsOSDebuggable is false
+TEST_F(VulkanLayersTest, SystemLayersOverride_NotDebuggableIgnoresDebug) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    // Mock properties: ro. and debug. are both set for platform.
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform.0"))
+        .WillRepeatedly(Return("libVkLayer_plat_ro.so:VK_LAYER_plat_ro:10"));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layers.platform.0"))
+        .WillRepeatedly(Return("libVkLayer_plat_dbg.so:VK_LAYER_plat_dbg:5"));
+
+#if defined(__LP64__)
+    const std::string plat_dir = "/system/lib64/vulkan";
+#else
+    const std::string plat_dir = "/system/lib/vulkan";
+#endif
+
+    // We expect only the ro one to be checked for existence
+    EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_plat_ro.so"))
+        .WillOnce(Return(true));
+    EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_plat_dbg.so"))
+        .Times(0);  // Should NOT be checked
+
+    auto* mock_ro =
+        env_.PreConfigureLibrary(plat_dir + "/libVkLayer_plat_ro.so");
+    ON_CALL(*mock_ro, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_plat_ro", 1, 1, "RO Plat Layer"), {}, {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    auto sys_list = identified_layers_.GetSystemLayers();
+    ASSERT_EQ(sys_list.size(), 1u);
+    EXPECT_EQ(sys_list[0]->GetName(), "VK_LAYER_plat_ro");
+}
+
+// Test that set-level override applies: if at least one debug property is set
+// for a set, the entire ro set is ignored, even if some debug properties in
+// that set are empty.
+TEST_F(VulkanLayersTest, SystemLayersOverride_SetLevelOverride) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, IsOSDebuggable()).WillRepeatedly(Return(true));
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    // Platform set:
+    // ro.platform.0 = ro0
+    // ro.platform.1 = ro1
+    // debug.platform.0 = dbg0
+    // debug.platform.1 = (empty)
+    // Result: only dbg0 should be loaded. ro1 should NOT be loaded even
+    // though debug.platform.1 is empty.
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform.0"))
+        .WillRepeatedly(Return("libVkLayer_ro0.so:VK_LAYER_ro0:10"));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform.1"))
+        .WillRepeatedly(Return("libVkLayer_ro1.so:VK_LAYER_ro1:20"));
+    EXPECT_CALL(env_, GetProperty("debug.vulkan.layers.platform.0"))
+        .WillRepeatedly(Return("libVkLayer_dbg0.so:VK_LAYER_dbg0:5"));
+
+#if defined(__LP64__)
+    const std::string plat_dir = "/system/lib64/vulkan";
+#else
+    const std::string plat_dir = "/system/lib/vulkan";
+#endif
+
+    EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_dbg0.so"))
+        .WillOnce(Return(true));
+    EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_ro0.so")).Times(0);
+    EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_ro1.so")).Times(0);
+
+    auto* mock_dbg0 =
+        env_.PreConfigureLibrary(plat_dir + "/libVkLayer_dbg0.so");
+    ON_CALL(*mock_dbg0, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_dbg0", 1, 1, "Debug 0"), {}, {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    auto sys_list = identified_layers_.GetSystemLayers();
+    ASSERT_EQ(sys_list.size(), 1u);
+    EXPECT_EQ(sys_list[0]->GetName(), "VK_LAYER_dbg0");
 }
 
 }  // namespace layers

@@ -108,6 +108,13 @@ void DiscoveredLayerLibraries::DiscoverLibrariesInPathList(
 }
 
 void DiscoveredLayerLibraries::DiscoverSystemLibraries() {
+    // Lambda function that does the discovery for a set of PSL, SSL, or OSL.
+    // For each set, there can be a maximum of 10 properties, each of which
+    // specifies a library-layer-order combination.  Each library might have
+    // more than one layer specified.  The property specifies the order in which
+    // these SLs should be opened and chained.  In most cases, all PSLs will
+    // come before SSLs, which will come before OSLs.  However, the order allows
+    // these sets of SLs to be intermingled.
     auto parse_set = [&](const std::string& prop_prefix,
                          const std::string& directory) {
         for (int priority = 0; priority <= 9; priority++) {
@@ -148,9 +155,41 @@ void DiscoveredLayerLibraries::DiscoverSystemLibraries() {
         }
     };
 
-    parse_set("ro.vulkan.layers.platform", kSystemPlatformLayerLibraryDir);
-    parse_set("ro.vulkan.layers.soc", kSystemSoCLayerLibraryDir);
-    parse_set("ro.vulkan.layers.oem", kSystemOEMLayerLibraryDir);
+    bool isOSDebuggable = env_.IsOSDebuggable();
+
+    // Labmda function to determine whether the official or override SL
+    // properties should be used for a given set of properties.  The override SL
+    // properties are only available if Android is debuggable (i.e. "userdebug"
+    // or "eng" build), and can be used for: 1) testing the layer mechanism; 2)
+    // developing and testing SLs.
+    auto parse_set_with_override = [&](const std::string& set_name,
+                                       const std::string& directory) {
+        std::string ro_prefix = "ro.vulkan.layers." + set_name;
+        std::string debug_prefix = "debug.vulkan.layers." + set_name;
+
+        bool use_debug = false;
+        if (isOSDebuggable) {
+            // Check if any debug property is set for this set
+            for (int priority = 0; priority <= 9; priority++) {
+                std::string prop_key =
+                    debug_prefix + "." + std::to_string(priority);
+                if (!env_.GetProperty(prop_key).empty()) {
+                    use_debug = true;
+                    break;
+                }
+            }
+        }
+
+        if (use_debug) {
+            parse_set(debug_prefix, directory);
+        } else {
+            parse_set(ro_prefix, directory);
+        }
+    };
+
+    parse_set_with_override("platform", kSystemPlatformLayerLibraryDir);
+    parse_set_with_override("soc", kSystemSoCLayerLibraryDir);
+    parse_set_with_override("oem", kSystemOEMLayerLibraryDir);
 }
 
 void DiscoveredLayerLibraries::AddLibraryIfValid(
