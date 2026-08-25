@@ -1316,50 +1316,6 @@ TEST(NdkBinder_DeathTest, SetNullCodeMap) {
     EXPECT_DEATH(AIBinder_Class_setTransactionCodeToFunctionNameMap(nullptr, nullptr, 0), "");
 }
 
-TEST(NdkBinder, SetSchemaMapSuccess) {
-    const char* codeToFunction[] = {"function-1", "function-2", "function-3"};
-    const char* codeToSchema[] = {":I", ":Z", ":P{II}"};
-    const char* interfaceName = "interface_descriptor_schema";
-    AIBinder_Class* clazz =
-            AIBinder_Class_define(interfaceName, EmptyOnCreate, EmptyOnDestroy, EmptyOnTransact);
-    AIBinder_Class_setTransactionCodeToFunctionNameMap(clazz, codeToFunction, 3);
-    AIBinder_Class_setTransactionCodeToFunctionSchemaMap(clazz, codeToSchema, 3);
-
-    AIBinder* binder = AIBinder_new(clazz, nullptr);
-    EXPECT_NE(nullptr, binder);
-    AIBinder_decStrong(binder);
-}
-
-TEST(NdkBinder, DefineClassWithSchemasCppWrapper) {
-    const char* codeToFunction[] = {"foo", "bar"};
-    const char* codeToSchema[] = {":I", ":Z"};
-    const char* interfaceName = "interface_descriptor_cpp_wrapper";
-    AIBinder_Class* clazz = ndk::ICInterface::defineClass(interfaceName, EmptyOnTransact,
-                                                          codeToFunction, codeToSchema, 2);
-    EXPECT_NE(nullptr, clazz);
-}
-
-TEST(NdkBinder_DeathTest, SetSchemaMapCountMismatch) {
-    const char* codeToFunction[] = {"function-1", "function-2", "function-3"};
-    const char* codeToSchema[] = {":I", ":Z"};
-    const char* interfaceName = "interface_descriptor_schema_mismatch";
-    AIBinder_Class* clazz =
-            AIBinder_Class_define(interfaceName, EmptyOnCreate, EmptyOnDestroy, EmptyOnTransact);
-    AIBinder_Class_setTransactionCodeToFunctionNameMap(clazz, codeToFunction, 3);
-    EXPECT_DEATH(AIBinder_Class_setTransactionCodeToFunctionSchemaMap(clazz, codeToSchema, 2), "");
-}
-
-TEST(NdkBinder_DeathTest, SetNullSchemaMap) {
-    const char* codeToSchema[] = {":I", ":Z", ":P{II}"};
-    const char* interfaceName = "interface_descriptor_null_schema";
-    AIBinder_Class* clazz =
-            AIBinder_Class_define(interfaceName, EmptyOnCreate, EmptyOnDestroy, EmptyOnTransact);
-    EXPECT_DEATH(AIBinder_Class_setTransactionCodeToFunctionSchemaMap(nullptr, codeToSchema, 3),
-                 "");
-    EXPECT_DEATH(AIBinder_Class_setTransactionCodeToFunctionSchemaMap(clazz, nullptr, 3), "");
-    EXPECT_DEATH(AIBinder_Class_setTransactionCodeToFunctionSchemaMap(nullptr, nullptr, 0), "");
-}
-
 int main(int argc, char* argv[]) {
     ::testing::InitGoogleTest(&argc, argv);
 

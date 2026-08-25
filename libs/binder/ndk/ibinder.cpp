@@ -230,8 +230,7 @@ bool AIBinder::associateClass(const AIBinder_Class* clazz) {
 ABBinder::ABBinder(const AIBinder_Class* clazz, void* userData)
     : AIBinder(clazz), BBinder(), mUserData(userData) {
     LOG_ALWAYS_FATAL_IF(clazz == nullptr, "clazz == nullptr");
-    if (clazz->mTransactionCodeData.names != nullptr ||
-        clazz->mTransactionCodeData.schemas != nullptr) {
+    if (clazz->mTransactionCodeData.names != nullptr) {
         BBinder::setTransactionCodeMap(&clazz->mTransactionCodeData);
     }
 }
@@ -1125,15 +1124,4 @@ binder_status_t AIBinder_setMinRpcThreads(AIBinder* binder, uint16_t min) {
     if (binder == nullptr) return STATUS_UNEXPECTED_NULL;
     binder->getBinder()->setMinRpcThreads(min);
     return STATUS_OK;
-}
-
-void AIBinder_Class_setTransactionCodeToFunctionSchemaMap(AIBinder_Class* clazz,
-                                                          const char* const* schemas,
-                                                          size_t count) {
-    LOG_ALWAYS_FATAL_IF(clazz == nullptr || schemas == nullptr,
-                        "Valid clazz and schemas are needed to set code to schema mapping.");
-    LOG_ALWAYS_FATAL_IF(count != clazz->mTransactionCodeData.count,
-                        "Schema count (%zu) does not match method count (%zu)", count,
-                        static_cast<size_t>(clazz->mTransactionCodeData.count));
-    clazz->mTransactionCodeData.schemas = schemas;
 }
