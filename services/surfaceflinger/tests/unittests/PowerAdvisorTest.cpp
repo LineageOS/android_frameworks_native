@@ -55,14 +55,15 @@ public:
     void setTimingTestingMode(bool testinMode);
     void allowReportActualToAcquireMutex();
     bool sessionExists();
+    bool sessionManagerExists();
     ftl::Flags<Workload> getCommittedWorkload() const;
     ftl::Flags<Workload> getQueuedWorkload() const;
     int64_t toNanos(Duration d);
 
     void recreatePowerAdvisorWithMock(std::chrono::milliseconds timeout,
                                       std::function<void()> disableExpensiveFn) {
-        mPowerAdvisor =
-                std::make_unique<impl::PowerAdvisor>(std::move(disableExpensiveFn), timeout);
+        mPowerAdvisor = std::make_unique<impl::PowerAdvisor>(
+                std::move(disableExpensiveFn), [](int32_t) { return -1; }, timeout);
         mPowerAdvisor->mPowerHal = std::make_unique<NiceMock<MockPowerHalController>>();
         mMockPowerHalController =
                 reinterpret_cast<MockPowerHalController*>(mPowerAdvisor->mPowerHal.get());
@@ -115,6 +116,8 @@ protected:
     uint32_t mWriteFlagBitmask = 2;
     uint32_t mReadFlagBitmask = 1;
     int64_t mSessionId = 123;
+    hal::SupportInfo mSupportInfo;
+    std::unique_ptr<TestFlagSetter> mTimelineApiFlagSetter;
 };
 
 bool PowerAdvisorTest::sessionExists() {
@@ -122,18 +125,55 @@ bool PowerAdvisorTest::sessionExists() {
     return mPowerAdvisor->mHintSession != nullptr;
 }
 
+bool PowerAdvisorTest::sessionManagerExists() {
+    auto impl = static_cast<impl::PowerAdvisor*>(mPowerAdvisor.get());
+    if (impl->mSessionManagerInitThread.joinable()) {
+        impl->mSessionManagerInitThread.join();
+    }
+    std::lock_guard<std::mutex> lock(impl->mSessionManagerMutex);
+    return impl->mSessionManager != nullptr;
+}
+
 int64_t PowerAdvisorTest::toNanos(Duration d) {
     return std::chrono::nanoseconds(d).count();
 }
 
+constexpr int64_t kAllFlagsEnabled = static_cast<int64_t>(0xffffffffffffffff);
+
 void PowerAdvisorTest::SetUp() {
-    mPowerAdvisor = std::make_unique<impl::PowerAdvisor>([]() {}, 80ms);
+    mTimelineApiFlagSetter =
+            std::make_unique<TestFlagSetter>(static_cast<bool (*)()>(
+                                                     com::android::graphics::surfaceflinger::flags::
+                                                             adpf_timeline_api),
+                                             static_cast<void (*)(bool)>(
+                                                     com::android::graphics::surfaceflinger::flags::
+                                                             adpf_timeline_api),
+                                             false);
+    mPowerAdvisor = std::make_unique<impl::PowerAdvisor>([]() {}, [](int32_t) { return -1; }, 80ms);
     mPowerAdvisor->mPowerHal = std::make_unique<NiceMock<MockPowerHalController>>();
     mMockPowerHalController =
             reinterpret_cast<MockPowerHalController*>(mPowerAdvisor->mPowerHal.get());
     ON_CALL(*mMockPowerHalController, getHintSessionPreferredRate)
             .WillByDefault(Return(
                     ByMove(HalResult<int64_t>::fromStatus(ndk::ScopedAStatus::ok(), 16000))));
+    mSupportInfo = {
+            .usesSessions = true,
+            .boosts = kAllFlagsEnabled,
+            .modes = kAllFlagsEnabled,
+            .sessionHints = kAllFlagsEnabled,
+            .sessionModes = kAllFlagsEnabled,
+            .compositionData =
+                    {
+                            .isSupported = true,
+                            .disableGpuFences = false,
+                            .maxBatchSize = 1,
+                            .alwaysBatch = false,
+                    },
+    };
+    ON_CALL(*mMockPowerHalController, getSupportInfo)
+            .WillByDefault(
+                    Return(ByMove(HalResult<hal::SupportInfo>::fromStatus(ndk::ScopedAStatus::ok(),
+                                                                          mSupportInfo))));
     ON_CALL(*mMockPowerHalController, getSessionChannel)
             .WillByDefault(Return(ByMove(
                     HalResult<ChannelConfig>::fromStatus(ndk::ScopedAStatus::fromExceptionCode(
@@ -948,7 +988,7 @@ TEST_F(PowerAdvisorTest, setDisplaysRemovesInactiveDisplaysFromExpensiveRenderin
 
 TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOn) {
     SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, true);
-    mPowerAdvisor = std::make_unique<impl::PowerAdvisor>([]() {}, 80ms);
+    mPowerAdvisor = std::make_unique<impl::PowerAdvisor>([]() {}, [](int32_t) { return -1; }, 80ms);
     mPowerAdvisor->init();
     EXPECT_FALSE(hasScreenUpdateTimer());
 }
@@ -994,6 +1034,12 @@ TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOff_TimeoutFires) {
               callbackFuture.wait_for(1s));
 
     testing::Mock::VerifyAndClearExpectations(mMockPowerHalController);
+}
+
+TEST_F(PowerAdvisorTest, testSessionManagerCreation) {
+    SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::adpf_timeline_api, true);
+    mPowerAdvisor->onBootFinished();
+    ASSERT_TRUE(sessionManagerExists());
 }
 
 } // namespace

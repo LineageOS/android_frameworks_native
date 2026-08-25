@@ -1483,8 +1483,8 @@ adpf::hal::FrameProducer SurfaceFrame::makePowerTimelineProducer() const {
 
     if (mIsBuffer) {
         // Evaluate the fence state once
-        const bool hasValidGpuFence =
-                mAcquireFenceTime.has_value() && *mAcquireFenceTime != Fence::SIGNAL_TIME_INVALID;
+        const bool hasValidGpuFence = mAcquireFenceTime.has_value() && *mAcquireFenceTime > 0 &&
+                *mAcquireFenceTime != Fence::SIGNAL_TIME_INVALID;
 
         const bool isFenceSignaled =
                 hasValidGpuFence && *mAcquireFenceTime != Fence::SIGNAL_TIME_PENDING;
