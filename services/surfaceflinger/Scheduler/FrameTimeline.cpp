@@ -22,6 +22,7 @@
 #include <android/tracing/frameworks_native_trace_packet.pbzero.h>
 #include <common/FlagManager.h>
 #include <common/trace.h>
+#include <ftl/fake_guard.h>
 #include <utils/Log.h>
 
 #include <chrono>
@@ -30,6 +31,7 @@
 #include <unordered_set>
 
 #include "Jank/JankTracker.h"
+#include "PowerAdvisor/SessionManager.h"
 
 namespace android::scheduler {
 
@@ -529,6 +531,7 @@ void SurfaceFrame::setAcquireFenceTime(nsecs_t acquireFenceTime) {
         mActuals.endTime = mActualQueueTime;
     } else {
         mActuals.endTime = std::max(acquireFenceTime, mActualQueueTime);
+        mAcquireFenceTime = acquireFenceTime;
     }
 }
 
@@ -1474,6 +1477,34 @@ void SurfaceFrame::trace(int64_t displayFrameToken, bool useBootTimeClock,
     traceActuals(displayFrameToken, useBootTimeClock, filterFramesBeforeTraceStarts);
 }
 
+adpf::hal::FrameProducer SurfaceFrame::makePowerTimelineProducer() const {
+    std::lock_guard<std::mutex> lock(mMutex);
+    std::optional<adpf::hal::LatchedFrameData> latchedData = std::nullopt;
+
+    if (mIsBuffer) {
+        // Evaluate the fence state once
+        const bool hasValidGpuFence =
+                mAcquireFenceTime.has_value() && *mAcquireFenceTime != Fence::SIGNAL_TIME_INVALID;
+
+        const bool isFenceSignaled =
+                hasValidGpuFence && *mAcquireFenceTime != Fence::SIGNAL_TIME_PENDING;
+
+        latchedData = adpf::hal::LatchedFrameData{
+                .frameStartTimestampNanos = mActuals.startTime,
+                .intendedPresentTimestampNanos = mPredictions.presentTime,
+                .bufferSubmissionTimestampNanos = mActualQueueTime,
+                .gpuSignalTimestampNanos = isFenceSignaled ? *mAcquireFenceTime : -1,
+                .usedGpu = hasValidGpuFence,
+        };
+    }
+
+    return adpf::hal::FrameProducer{
+            .uid = static_cast<int32_t>(mOwnerUid),
+            .fps = (mRenderRate ? *mRenderRate : mDisplayFrameRenderRate).getValue(),
+            .currentlyLatchedFrame = std::move(latchedData),
+    };
+}
+
 namespace impl {
 
 int64_t TokenManager::generateTokenForPredictions(TimelineItem&& predictions) {
@@ -1525,6 +1556,21 @@ FrameTimeline::FrameTimeline(std::shared_ptr<TimeStats> timeStats, gui::Pid surf
         mNoMoreResync(noMoreResync) {
     mCurrentDisplayFrame =
             std::make_shared<DisplayFrame>(mTimeStats, thresholds, &mTraceCookieCounter);
+}
+
+void FrameTimeline::populatePowerTimeline(adpf::CompositionDataWrapper& powerTimeline) {
+    ftl::FakeGuard guard(kMainThreadContext);
+    std::scoped_lock lock(mMutex);
+    for (const auto& surfaceFrame : mCurrentDisplayFrame->getSurfaceFrames()) {
+        int32_t layerId = surfaceFrame->getLayerId();
+        if (powerTimeline.isLayerRelevant(layerId)) {
+            powerTimeline.insertFrameProducer(surfaceFrame->makePowerTimelineProducer(), layerId);
+            if (surfaceFrame->getPredictions().endTime < surfaceFrame->getActuals().endTime) {
+                // There's a good chance of frame jank, so send an update
+                powerTimeline.setIsForcedUpdate(true);
+            }
+        }
+    }
 }
 
 void FrameTimeline::onBootFinished() {

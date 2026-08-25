@@ -38,6 +38,8 @@ public:
                 (override));
     MOCK_METHOD(float, computeFps, (const std::unordered_set<int32_t>&), (override));
     MOCK_METHOD(void, setHasReliablePresentFences, (bool), (override));
+    MOCK_METHOD(void, populatePowerTimeline, (adpf::CompositionDataWrapper & powerTimeline),
+                (override));
 };
 
 } // namespace android::mock

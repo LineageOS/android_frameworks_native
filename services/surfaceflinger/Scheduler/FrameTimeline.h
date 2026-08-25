@@ -44,6 +44,7 @@
 
 #include "../QueuedTransactionState.h"
 #include "../TimeStats/TimeStats.h"
+#include "PowerAdvisor/CompositionDataWrapper.h"
 
 namespace android::scheduler {
 
@@ -274,6 +275,7 @@ public:
     // Getter functions used only by FrameTimelineTests and SurfaceFrame internally
     TimelineItem getActuals() const;
     gui::Pid getOwnerPid() const { return mOwnerPid; };
+    uid_t getOwnerUid() const { return mOwnerUid; };
     int32_t getLayerId() const { return mLayerId; };
     PredictionState getPredictionState() const;
     PresentState getPresentState() const;
@@ -349,6 +351,8 @@ public:
     // Used for finding the previously presented frame in case of render thread animations.
     // 10 was chosen to cover up to 80ms on UI thread delay on 120hz.
     static constexpr int32_t kMaxPreviousFrames = 10;
+
+    adpf::hal::FrameProducer makePowerTimelineProducer() const;
 
 private:
     // Friend class for testing
@@ -446,6 +450,8 @@ private:
     bool mIsBuffer;
     // GameMode from the layer. Used in metrics.
     GameMode mGameMode = GameMode::Unsupported;
+    // Acquire fence time
+    std::optional<nsecs_t> mAcquireFenceTime;
     int32_t mSystemContentPriority = gui::ISystemContentPriorityConstants::Unset;
     const LatchedFenceState mLatchedFenceState;
 
@@ -502,6 +508,9 @@ public:
     // Tells FrameTimeline that a frame was committed but not composited. This is used to flush
     // all the associated surface frames.
     virtual void onCommitNotComposited() = 0;
+
+    // Passes detailed timing data to adpf to regulate graphics pipeline performance per app layer
+    virtual void populatePowerTimeline(adpf::CompositionDataWrapper& powerTimeline) = 0;
 
     // Args:
     // -jank : Dumps only the Display Frames that are either janky themselves
@@ -716,6 +725,9 @@ public:
                      FrameTimelineDisplayState displayState = {}) override;
     void setSfPresent(nsecs_t sfPresentTime, const std::shared_ptr<FenceTime>& presentFence,
                       const std::shared_ptr<FenceTime>& gpuFence = FenceTime::NO_FENCE) override;
+
+    void populatePowerTimeline(adpf::CompositionDataWrapper& powerTimeline) override;
+
     void onCommitNotComposited() override;
     void parseArgs(const Vector<String16>& args, std::string& result) override;
     void setMaxDisplayFrames(uint32_t size) override;
