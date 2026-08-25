@@ -24,6 +24,7 @@
 #include <android/gui/IWindowInfosReportedListener.h>
 #include <binder/IBinder.h>
 #include <ftl/small_map.h>
+#include <ftl/small_set.h>
 #include <ftl/small_vector.h>
 #include <gui/SpHash.h>
 #include <utils/Mutex.h>
@@ -70,7 +71,7 @@ private:
     void eraseListenerAndAckMessages(const wp<IBinder>&);
 
     struct UnackedState {
-        ftl::SmallVector<int64_t, kStaticCapacity> unackedListenerIds;
+        ftl::SmallSet<int64_t, kStaticCapacity> unackedListenerIds;
         WindowInfosReportedListenerSet reportedListeners;
     };
     ftl::SmallMap<int64_t /* vsyncId */, UnackedState, 5> mUnackedState;

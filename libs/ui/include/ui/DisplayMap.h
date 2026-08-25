@@ -17,6 +17,7 @@
 #pragma once
 
 #include <ftl/small_map.h>
+#include <ftl/small_set.h>
 #include <ftl/small_vector.h>
 #include <ftl/unit.h>
 
@@ -27,12 +28,14 @@ namespace android::ui {
 constexpr size_t kDisplayCapacity = 5;
 template <typename Key, typename Value>
 using DisplayMap = ftl::SmallMap<Key, Value, kDisplayCapacity>;
+template <typename Key>
+using DisplaySet = ftl::SmallSet<Key, kDisplayCapacity>;
 
 constexpr size_t kPhysicalDisplayCapacity = 3;
 template <typename Key, typename Value>
 using PhysicalDisplayMap = ftl::SmallMap<Key, Value, kPhysicalDisplayCapacity>;
 template <typename Key>
-using PhysicalDisplaySet = ftl::SmallMap<Key, ftl::Unit, kPhysicalDisplayCapacity>;
+using PhysicalDisplaySet = ftl::SmallSet<Key, kPhysicalDisplayCapacity>;
 
 template <typename T>
 using DisplayVector = ftl::SmallVector<T, kDisplayCapacity>;

@@ -97,9 +97,9 @@ public:
     void addCallback(sp<ITransactionCompletedListener> listener, CallbackId id,
                      sp<SurfaceControl> sc) {
         auto [it, _] = mListenerCallbacks.try_emplace(listener);
-        it->second.callbackIds.push_back(id);
+        it->second.callbackIds.insert(id);
         if (sc != nullptr) {
-            it->second.surfaceControls.push_back(sc);
+            it->second.surfaceControls.insert(sc);
         }
     }
 };

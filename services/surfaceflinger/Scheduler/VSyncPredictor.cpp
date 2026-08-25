@@ -33,6 +33,7 @@
 #include <cutils/compiler.h>
 #include <cutils/properties.h>
 #include <ftl/concat.h>
+#include <ftl/small_set.h>
 #include <utils/Log.h>
 
 #include "RefreshRateSelector.h"
@@ -984,15 +985,15 @@ void VSyncPredictor::VsyncTimeline::freeze(Model model, TimePoint lastVsync,
 int64_t VSyncPredictor::VsyncTimeline::getFreezeSequencePhase(
         Model model, nsecs_t vsync, const std::unordered_map<uid_t, Fps>& overrides) {
     static constexpr uint32_t kCapacity = 10;
-    ftl::SmallMap<Fps, ftl::Unit, kCapacity, FpsApproxEqual> overridesSet;
+    ftl::SmallSet<Fps, kCapacity, FpsApproxEqual> overridesSet;
     for (auto [_, frameRate] : overrides) {
-        overridesSet.emplace_or_replace(frameRate);
+        overridesSet.insert(frameRate);
     }
 
     const auto idealPeriodFps = Fps::fromPeriodNsecs(mIdealPeriod.ns());
 
     int64_t divisor = 1;
-    for (auto [fps, _] : overridesSet) {
+    for (Fps fps : overridesSet) {
         auto frameRateDivisor = RefreshRateSelector::getFrameRateDivisor(idealPeriodFps, fps);
         if (frameRateDivisor <= 0) continue;
         divisor = std::lcm(divisor, frameRateDivisor);

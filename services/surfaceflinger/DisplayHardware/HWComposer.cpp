@@ -228,7 +228,7 @@ bool HWComposer::allocateVirtualDisplay(HalVirtualDisplayId displayId, ui::Size 
 void HWComposer::allocatePhysicalDisplay(hal::HWDisplayId hwcDisplayId, PhysicalDisplayId displayId,
                                          uint8_t port, std::optional<ui::Size> physicalSize) {
     // TODO: b/413414541 - turn this back to LOG_ALWAYS_FATAL_IF once the issue is resolved.
-    ALOGE_IF(!mActivePorts.try_emplace(port).second,
+    ALOGE_IF(!mActivePorts.insert(port).second,
              "Attaching display %" PRIu64 " to an already active port %" PRIu8 ".", hwcDisplayId,
              port);
 

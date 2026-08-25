@@ -3454,7 +3454,7 @@ std::optional<compositionengine::CompositionRefreshArgs> SurfaceFlinger::addOutp
     }
 
     // Tracks layer stacks of displays that are added to CompositionEngine output.
-    ui::DisplayMap<ui::LayerStack, ftl::Unit> outputLayerStacks;
+    ui::DisplaySet<ui::LayerStack> outputLayerStacks;
     auto isUniqueOutputLayerStack = [&outputLayerStacks](DisplayId id, ui::LayerStack layerStack) {
         if (layerStack != ui::UNASSIGNED_LAYER_STACK && outputLayerStacks.contains(layerStack)) {
             ALOGD("Existing layer stack ID %d output to another display %" PRIu64
@@ -3463,7 +3463,7 @@ std::optional<compositionengine::CompositionRefreshArgs> SurfaceFlinger::addOutp
             return false;
         }
 
-        outputLayerStacks.try_emplace(layerStack);
+        outputLayerStacks.insert(layerStack);
         return true;
     };
 
@@ -10239,9 +10239,9 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
 
 std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::addLayerSnapshotsToCompositionArgs(
         compositionengine::CompositionRefreshArgs& refreshArgs, bool cursorOnly) {
-    ui::DisplayVector<ui::LayerStack> expectedLayerStacks;
+    ui::DisplaySet<ui::LayerStack> expectedLayerStacks;
     for (auto& output : refreshArgs.outputs) {
-        expectedLayerStacks.push_back(output->getState().layerFilter.layerStack);
+        expectedLayerStacks.insert(output->getState().layerFilter.layerStack);
     }
 
     std::vector<std::pair<Layer*, LayerFE*>> layers;
@@ -10261,9 +10261,7 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::addLayerSnapshotsToComp
                     return;
                 }
 
-                if (std::find(expectedLayerStacks.begin(), expectedLayerStacks.end(),
-                              snapshot->outputFilter.get().layerStack) ==
-                    expectedLayerStacks.end()) {
+                if (!expectedLayerStacks.contains(snapshot->outputFilter.get().layerStack)) {
                     return;
                 }
 
@@ -11721,8 +11719,8 @@ void SurfaceFlinger::updateHdrInfos(
     }
 
     static constexpr auto kLayerCapacity = 20;
-    ftl::SmallMap<int32_t, ftl::Unit, kLayerCapacity> hdrLayersWithSdrDisplays;
-    ftl::SmallMap<int32_t, ftl::Unit, kLayerCapacity> hdrLayersWithHdrDisplays;
+    ftl::SmallSet<int32_t, kLayerCapacity> hdrLayersWithSdrDisplays;
+    ftl::SmallSet<int32_t, kLayerCapacity> hdrLayersWithHdrDisplays;
 
     mLayerSnapshotBuilder.forEachVisibleSnapshot(
             [&](std::unique_ptr<frontend::LayerSnapshot>& snapshot) FTL_FAKE_GUARD(
@@ -11754,11 +11752,9 @@ void SurfaceFlinger::updateHdrInfos(
                                             displayState.sdrWhitePointNits == -1;
 
                                     if (displayIsSdr) {
-                                        hdrLayersWithSdrDisplays.emplace_or_replace(
-                                                snapshot->sequence.get());
+                                        hdrLayersWithSdrDisplays.insert(snapshot->sequence.get());
                                     } else {
-                                        hdrLayersWithHdrDisplays.emplace_or_replace(
-                                                snapshot->sequence.get());
+                                        hdrLayersWithHdrDisplays.insert(snapshot->sequence.get());
                                     }
                                 }
                             }
