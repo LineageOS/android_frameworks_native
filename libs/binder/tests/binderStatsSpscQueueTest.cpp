@@ -238,7 +238,7 @@ TEST_F(BinderStatsCollectorTest, RegisterMultipleQueuesAndConsume) {
     EXPECT_EQ(queue2->length(), 0);
     EXPECT_FALSE(queue1->tryPop().has_value());
     EXPECT_FALSE(queue2->tryPop().has_value());
-    std::vector<BinderCallData> expected = {data1, data2, data3};
+    std::vector<BinderCallData> expected = {data1, data3, data2};
     EXPECT_EQ(consumedData, expected);
 }
 
@@ -254,6 +254,7 @@ TEST_F(BinderStatsCollectorTest, ConsumeStreamsMultiQueueInChronologicalOrder) {
     collector.registerQueue(queue2);
     collector.registerQueue(queue3);
 
+    // Items within the same second bucket (second 0) are drained per-queue
     BinderCallData d1{.endTimeNanos = 100LL};
     BinderCallData d2{.endTimeNanos = 200LL};
     BinderCallData d3{.endTimeNanos = 300LL};
@@ -273,7 +274,38 @@ TEST_F(BinderStatsCollectorTest, ConsumeStreamsMultiQueueInChronologicalOrder) {
     collector.consumeDataLocked(fn);
 
     ASSERT_EQ(consumedData.size(), 6u);
-    std::vector<BinderCallData> expected = {d1, d2, d3, d4, d5, d6};
+    std::vector<BinderCallData> expected = {d1, d4, d2, d5, d3, d6};
+    EXPECT_EQ(consumedData, expected);
+}
+
+TEST_F(BinderStatsCollectorTest, ConsumeMultiSecondBatchingChronologicalOrder) {
+    auto queue1 = std::make_shared<BinderStatsSpscQueue>();
+    auto queue2 = std::make_shared<BinderStatsSpscQueue>();
+    ASSERT_NE(queue1, nullptr);
+    ASSERT_NE(queue2, nullptr);
+
+    collector.registerQueue(queue1);
+    collector.registerQueue(queue2);
+
+    // Second 1 items
+    BinderCallData s1_q1{.endTimeNanos = 1'100'000'000LL};
+    BinderCallData s1_q2{.endTimeNanos = 1'200'000'000LL};
+    // Second 2 items
+    BinderCallData s2_q1{.endTimeNanos = 2'100'000'000LL};
+    BinderCallData s2_q2{.endTimeNanos = 2'200'000'000LL};
+
+    ASSERT_TRUE(queue1->push(s1_q1));
+    ASSERT_TRUE(queue1->push(s2_q1));
+    ASSERT_TRUE(queue2->push(s1_q2));
+    ASSERT_TRUE(queue2->push(s2_q2));
+
+    std::vector<BinderCallData> consumedData;
+    auto fn = [&](BinderCallData&& data) { consumedData.emplace_back(std::move(data)); };
+    collector.consumeDataLocked(fn);
+
+    ASSERT_EQ(consumedData.size(), 4u);
+    // All second 1 items must be consumed before any second 2 items
+    std::vector<BinderCallData> expected = {s1_q1, s1_q2, s2_q1, s2_q2};
     EXPECT_EQ(consumedData, expected);
 }
 
