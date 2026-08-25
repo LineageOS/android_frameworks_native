@@ -710,7 +710,7 @@ private:
         // Policy for choosing the display mode.
         LayerHistory::Summary contentRequirementsBuggy;
         ContentRequirements contentRequirementsWithFix;
-        ui::PhysicalDisplayMap<PhysicalDisplayId, TimerState> idleTimers;
+        TimerState idleTimer;
         TouchState touch = TouchState::Inactive;
         ui::PhysicalDisplayMap<PhysicalDisplayId, TimerState> displayPowerTimers;
         ui::PhysicalDisplayMap<PhysicalDisplayId, hal::PowerMode> displayPowerModes;

@@ -392,6 +392,7 @@ void VulkanInstance::init() {
     // mSemaphoresEmulated is set above when querying external semaphore support.
     mTargetApiVersion = std::min(physicalDeviceApiVersion, appInfo.apiVersion);
     mQueueFamilyIndex = static_cast<uint32_t>(queueFamilyIndex);
+    mQueueFamilyProperties = queueFamilyProps[queueFamilyIndex].queueFamilyProperties;
     // mQueuePriority is set above when finding the highest queue priority supported.
 
     const nsecs_t timeAfter = systemTime();
@@ -425,6 +426,7 @@ void VulkanInstance::teardown() {
     mSemaphoresEmulated = false;
     mTargetApiVersion = 0;
     mQueueFamilyIndex = -1;
+    mQueueFamilyProperties = {};
     mQueuePriority = VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR;
 }
 

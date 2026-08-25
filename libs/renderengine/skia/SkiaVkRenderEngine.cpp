@@ -39,13 +39,14 @@
 #include <string>
 #include <thread>
 
+#include <common/FlagManager.h>
 #include <vulkan/vulkan.h>
 #include "log/log_main.h"
 
 namespace android {
 namespace renderengine {
 
-using VulkanDeviceOptions = skia::VulkanDevice::VulkanDeviceOptions;
+using VulkanDeviceQueueOption = skia::VulkanDevice::VulkanDeviceQueueOption;
 
 static skia::VulkanInstance sVulkanInstance;
 static skia::VulkanDevice   sVulkanDevice(&sVulkanInstance);
@@ -57,9 +58,8 @@ static void teardownProtectedDevice() {
 
 static void recoverProtectedDevice() {
     if (!sProtectedContentVulkanDevice.isInitialized()) {
-        sProtectedContentVulkanDevice.init({
-             VulkanDeviceOptions::ProtectedContentEnabled,
-             VulkanDeviceOptions::ProtectedDeviceRecoverable});
+        sProtectedContentVulkanDevice.init(
+                VulkanDeviceQueueOption::ProtectedSingleQueueWithDeviceRecovery);
         LOG_ALWAYS_FATAL_IF(!sProtectedContentVulkanDevice.isInitialized(),
                             "Could not recover protected content Vulkan RenderEngine.");
     }
@@ -105,6 +105,10 @@ void SkiaVkRenderEngine::setupVulkanInstanceAndDevices() {
         this_thread::sleep_for((kInitRetryDelay));
     };
 
+    const bool useSingleDeviceWithMultiQueue
+            = FlagManager::getInstance().renderengine_vulkan_single_device_with_multi_queue()
+                    && !mSupportsProtectedContextRecovery;
+
     while ((!sVulkanInstance.isInitialized() || !sVulkanDevice.isInitialized())
                 && mVulkanInitRetries < kMaxInitRetries) {
         if (!sVulkanInstance.isInitialized()) {
@@ -117,7 +121,10 @@ void SkiaVkRenderEngine::setupVulkanInstanceAndDevices() {
             }
         }
 
-        sVulkanDevice.init(VulkanDeviceOptions::None);
+        sVulkanDevice.init(
+                useSingleDeviceWithMultiQueue
+                        ? VulkanDeviceQueueOption::ProtectedMultiQueue
+                        : VulkanDeviceQueueOption::UnprotectedSingleQueue);
         if (!sVulkanDevice.isInitialized()) {
             logAndSleepRetry();
         }
@@ -134,14 +141,15 @@ void SkiaVkRenderEngine::setupVulkanInstanceAndDevices() {
                         " attempts! Check for driver support or initialization issues.",
                         mVulkanInitRetries);
 
-    if (!sProtectedContentVulkanDevice.isInitialized()) {
-        ftl::Flags<VulkanDeviceOptions> options =
-                VulkanDeviceOptions::ProtectedContentEnabled;
-        if (mSupportsProtectedContextRecovery) {
-            options |= VulkanDeviceOptions::ProtectedDeviceRecoverable;
-        }
-
-        sProtectedContentVulkanDevice.init(options);
+    // Even with `useSingleDeviceWithMultiQueue` enabled, if we failed to create multiple queues
+    // due to a limit of one queue per queue family, use the separate device approach.
+    if (!sProtectedContentVulkanDevice.isInitialized()
+            && sVulkanInstance.supportsProtectedMemory()
+            && (!useSingleDeviceWithMultiQueue || !sVulkanDevice.isProtected())) {
+        sProtectedContentVulkanDevice.init(
+                mSupportsProtectedContextRecovery
+                    ? VulkanDeviceQueueOption::ProtectedSingleQueueWithDeviceRecovery
+                    : VulkanDeviceQueueOption::ProtectedSingleQueue);
         if (!sProtectedContentVulkanDevice.isInitialized()) {
             ALOGE("Could not initialize protected content Vulkan RenderEngine.");
         }
@@ -165,16 +173,17 @@ SkiaRenderEngine::Contexts SkiaVkRenderEngine::createContexts() {
     }
 
     SkiaRenderEngine::Contexts contexts;
-    contexts.first = createContext(sVulkanDevice);
+    contexts.first = createContext(sVulkanDevice, /*makeProtected=*/false);
     if (supportsProtectedContentImpl()) {
-        contexts.second = createContext(sProtectedContentVulkanDevice);
+        contexts.second = createContext(this->getVulkanDevice(/*protectedContext=*/true),
+                                         /*makeProtected=*/true);
     }
 
     return contexts;
 }
 
 bool SkiaVkRenderEngine::supportsProtectedContentImpl() const {
-    return sProtectedContentVulkanDevice.isInitialized();
+    return this->getVulkanDevice(/*protectedContext=*/true).isProtected();
 }
 
 bool SkiaVkRenderEngine::useProtectedContextImpl(GrProtected) {
@@ -195,15 +204,15 @@ void SkiaVkRenderEngine::recoverProtectedContext() {
     std::unique_ptr<SkiaGpuContext> protectedContext;
 
     recoverProtectedDevice();
-    protectedContext = createContext(sProtectedContentVulkanDevice);
+    protectedContext = createContext(sProtectedContentVulkanDevice, /*makeProtected=*/true);
     LOG_ALWAYS_FATAL_IF(!protectedContext,
                         "Could not recover protected content Vulkan context.");
     setRecoveredProtectedContext(std::move(protectedContext));
     mProtectedContextLostTime = 0;
 }
 
-VulkanDevice& SkiaVkRenderEngine::getVulkanDevice(bool protectedContext) {
-    if (protectedContext) {
+VulkanDevice& SkiaVkRenderEngine::getVulkanDevice(bool protectedContext) const {
+    if (protectedContext && sProtectedContentVulkanDevice.isInitialized()) {
         return sProtectedContentVulkanDevice;
     }
     return sVulkanDevice;

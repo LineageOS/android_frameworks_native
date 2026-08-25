@@ -927,6 +927,25 @@ TEST_F(PowerAdvisorTest, setDisplaysRemovesInactiveDisplays) {
     EXPECT_FALSE(displayTimingDataContains(display2));
 }
 
+TEST_F(PowerAdvisorTest, setDisplaysRemovesInactiveDisplaysFromExpensiveRendering) {
+    DisplayId display1 = PhysicalDisplayId::fromPort(42u);
+    DisplayId display2 = PhysicalDisplayId::fromPort(43u);
+
+    ftl::SmallVector<DisplayId, 2> displays = {display1, display2};
+    mPowerAdvisor->setDisplays(displays);
+
+    EXPECT_CALL(*mMockPowerHalController, setMode(hal::Mode::EXPENSIVE_RENDERING, true))
+            .WillOnce(Return(HalResult<void>::ok()));
+    mPowerAdvisor->setExpensiveRenderingExpected(display2, true);
+    EXPECT_TRUE(mPowerAdvisor->isUsingExpensiveRendering());
+
+    displays.pop_back();
+    EXPECT_CALL(*mMockPowerHalController, setMode(hal::Mode::EXPENSIVE_RENDERING, false))
+            .WillOnce(Return(HalResult<void>::ok()));
+    mPowerAdvisor->setDisplays(displays);
+    EXPECT_FALSE(mPowerAdvisor->isUsingExpensiveRendering());
+}
+
 TEST_F(PowerAdvisorTest, mainThreadIdleTimerFlagOn) {
     SET_FLAG_FOR_TEST(com::android::graphics::surfaceflinger::flags::main_thread_idle_timer, true);
     mPowerAdvisor = std::make_unique<impl::PowerAdvisor>([]() {}, 80ms);

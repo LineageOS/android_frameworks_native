@@ -172,5 +172,9 @@ cc_library_bundle {
 
         // TODO(b/545009439) support "rust" binaries so that "keystore2" can exclude this
         "libsqlite",
+
+        // TODO(b/551866657) app-compat issues
+        "libandroid_runtime",
+        "libandroidfw",
     ] + JNI_LIBRARIES + PUBLIC_LIBRARIES,
 }

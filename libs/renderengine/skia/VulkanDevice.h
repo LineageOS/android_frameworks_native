@@ -43,15 +43,21 @@ public:
     VulkanDevice& operator=(const VulkanDevice&) = delete;
     VulkanDevice& operator=(VulkanDevice&&) = delete;
 
-    enum class VulkanDeviceOptions : uint32_t {
-        None = 0,
-        ProtectedContentEnabled = 1 << 1,
-        ProtectedDeviceRecoverable = 1 << 2,
-
-        ftl_last = ProtectedDeviceRecoverable
+    enum class VulkanDeviceQueueOption {
+        // Creates a VulkanDevice with only an unprotected queue.
+        UnprotectedSingleQueue,
+        // Creates a VulkanDevice with only a protected queue.
+        ProtectedSingleQueue,
+        // Creates a VulkanDevice with only a protected queue and also enables recovery of the
+        // protected device if a VK_ERROR_DEVICE_LOST is encountered.
+        ProtectedSingleQueueWithDeviceRecovery,
+        // Creates a VulkanDevice with both an unprotected and protected queue, falls back to only
+        // an unprotected queue if protected memory is unsupported or the graphics queue family
+        // only supports a single queue.
+        ProtectedMultiQueue,
     };
 
-    void init(ftl::Flags<VulkanDeviceOptions> options = VulkanDeviceOptions::None);
+    void init(VulkanDeviceQueueOption option);
     // Returns true and marks this VulkanDevice as "owned" if it is initialized but unused by any
     // RenderEngine instances. Returns false if already owned, indicating that it must not be used
     // by a new RE instance.
@@ -59,7 +65,7 @@ public:
     void teardown();
     void setProtectedInTeardown();
 
-    VulkanBackendContext createSkiaVulkanBackendContext(bool threadSafeVMA);
+    VulkanBackendContext createSkiaVulkanBackendContext(bool threadSafeVMA, bool makeProtected);
     VkSemaphore createExportableSemaphore();
     // Takes ownership of syncFd, closes it on failure. If ownership transfer is not desired,
     // duplicate and release it first. syncFd MUST be > 0
@@ -68,7 +74,7 @@ public:
     void destroySemaphore(VkSemaphore semaphore);
 
     bool isInitialized() const { return mInitialized; }
-    bool isProtected() const { return mIsProtected; }
+    bool isProtected() const { return mProtectedQueue != VK_NULL_HANDLE; }
     bool isProtectedInTeardown() const { return mIsProtectedInTeardown; }
     bool isProtectedDeviceRecoverable() const { return mIsProtectedDeviceRecoverable; }
 
@@ -106,7 +112,7 @@ private:
 
     VkDevice mDevice = VK_NULL_HANDLE;
     VkQueue mQueue = VK_NULL_HANDLE;
-    bool mIsProtected = false;
+    VkQueue mProtectedQueue = VK_NULL_HANDLE;
     bool mIsProtectedDeviceRecoverable = false;
     bool mIsProtectedInTeardown = false;
 

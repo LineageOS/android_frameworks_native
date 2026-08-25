@@ -548,6 +548,13 @@ flag {
 } # renderengine_track_vulkan_gpu_memory
 
 flag {
+    name: "renderengine_vulkan_single_device_with_multi_queue"
+    namespace: "core_graphics"
+    description: "Consolidate unprotected and protected queues under one VkDevice."
+    bug: "538126285"
+} # renderengine_vulkan_single_device_with_multi_queue
+
+flag {
   name: "rounded_corner_opaque_optimization"
   namespace: "window_surfaces"
   description: "Accurately calculate opaque region for rounded corner layers to enable skip-layer optimization."

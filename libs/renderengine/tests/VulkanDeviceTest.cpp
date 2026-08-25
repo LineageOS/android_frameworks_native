@@ -30,7 +30,7 @@ protected:
         EXPECT_TRUE(mVulkanInstance->isInitialized());
 
         mVulkanDevice = std::make_unique<VulkanDevice>(mVulkanInstance.get());
-        mVulkanDevice->init();
+        mVulkanDevice->init(VulkanDevice::VulkanDeviceQueueOption::UnprotectedSingleQueue);
         EXPECT_TRUE(mVulkanDevice->isInitialized());
     }
 
@@ -62,7 +62,8 @@ TEST_F(VulkanDeviceTest, CreateAndExportSemaphore) {
     // signal operation pending execution." Therefore we need to do some hacky shenanigans to test
     // this properly. :) This is only "safe" because nothing else is interacting with this
     // particular VulkanDevice and the objects it owns.
-    auto backendContext = mVulkanDevice->createSkiaVulkanBackendContext(/*threadSafeVMA=*/false);
+    auto backendContext = mVulkanDevice->createSkiaVulkanBackendContext(/*threadSafeVMA=*/false,
+                                                                        /*makeProtected=*/false);
     VkSubmitInfo submitInfo{
             .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .signalSemaphoreCount = 1,
