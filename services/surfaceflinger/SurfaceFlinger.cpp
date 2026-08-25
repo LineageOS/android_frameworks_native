@@ -2964,13 +2964,28 @@ void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
 
 namespace {
 std::future<void> drainOOPRBuffers(renderengine::RenderEngine& renderEngine,
-                                   frontend::LayerSnapshotBuilder& snapshotBuilder) {
+                                   const std::vector<QueuedTransactionState>& transactions,
+                                   const frontend::LayerLifecycleManager& layerLifecycleManager,
+                                   OoprServer* ooprServer) {
+    SFTRACE_CALL();
     std::vector<OoprLayer> ooprLayers;
-    for (const auto& snapshot : snapshotBuilder.getSnapshots()) {
-        if (snapshot && snapshot->renderCommandBufferFrameId > 0 &&
-            snapshot->renderCommandBufferConsumer) {
-            ooprLayers.push_back({snapshot->ooprCache, snapshot->renderCommandBufferConsumer,
-                                  snapshot->renderCommandBufferFrameId});
+    for (const auto& transaction : transactions) {
+        for (const auto& resolvedComposerState : transaction.states) {
+            if (resolvedComposerState.state.what &
+                (layer_state_t::eRenderCommandBufferChanged |
+                 layer_state_t::eRenderCommandBufferFrameIdChanged)) {
+                const auto* layer =
+                        layerLifecycleManager.getLayerFromId(resolvedComposerState.layerId);
+                if (layer && layer->renderCommandBufferFrameId > 0 &&
+                    layer->renderCommandBufferConsumer) {
+                    std::shared_ptr<OoprServerCache> ooprCache = nullptr;
+                    if (ooprServer && layer->renderResourceToken) {
+                        ooprCache = ooprServer->getCache(layer->renderResourceToken);
+                    }
+                    ooprLayers.push_back({ooprCache, layer->renderCommandBufferConsumer,
+                                          layer->renderCommandBufferFrameId});
+                }
+            }
         }
     }
     if (!ooprLayers.empty()) {
@@ -3037,6 +3052,8 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
                                                           mFrontEndDisplayInfosChanged);
         }
         mLayerLifecycleManager.applyTransactions(update.transactions);
+        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), update.transactions,
+                                               mLayerLifecycleManager, mOoprServer.get());
         mLayerLifecycleManager.onHandlesDestroyed(update.destroyedHandles);
         for (auto& legacyLayer : update.legacyLayers) {
             mLegacyLayers[legacyLayer->sequence] = legacyLayer;
@@ -3096,7 +3113,6 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
     {
         SFTRACE_NAME("LayerSnapshotBuilder:update");
         mLayerSnapshotBuilder.update(args);
-        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
     }
 
     if (mLayerLifecycleManager.getGlobalChanges().any(Changes::Geometry | Changes::Input |
@@ -10456,12 +10472,10 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
             }
         }
         mLayerSnapshotBuilder.update(builderArgs);
-        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
         layers = snapshotLambda(args);
 
         // Reset LayerSnapshotBuilder args after snapshots are obtained
         mLayerSnapshotBuilder.update(defaultArgs);
-        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
 
     } else {
         layers = snapshotLambda(args);

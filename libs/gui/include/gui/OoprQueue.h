@@ -116,7 +116,7 @@ struct OoprQueue {
     static constexpr size_t kPageSize = 16384;
 
     static constexpr size_t kQueueSize = 4;
-    static constexpr size_t kMemPerFrame = 1024 * 1024 * 64;
+    static constexpr size_t kMemPerFrame = 1024 * 1024 * 256;
 
     struct Frame {
         FrameDataType data;
@@ -355,6 +355,8 @@ public:
 
     // Returns the frameId for the last frame that called endRecording
     uint64_t getProducerFrameId() { return mRenderRegion->mCmds.getHi(); }
+
+    uint64_t getLastDrainedFrameId() const { return mRenderRegion->mCmds.getLastDrainedFrameId(); }
 
 private:
     base::unique_fd mAshmemFdRenderRegion;
