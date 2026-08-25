@@ -514,24 +514,34 @@ TEST_F(VulkanLayersTest, DiscoverSystemLibraries) {
 
     // Mock properties
     EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
-    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform"))
-        .WillRepeatedly(Return("libVkLayer_plat1.so:libVkLayer_plat2.so"));
-    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.oem"))
-        .WillRepeatedly(Return("libVkLayer_oem.so"));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform.0"))
+        .WillRepeatedly(Return("libVkLayer_plat1.so:VK_LAYER_plat1_l1:10"));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform.1"))
+        .WillRepeatedly(Return("libVkLayer_plat1.so:VK_LAYER_plat1_l2:12"));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform.2"))
+        .WillRepeatedly(Return("libVkLayer_plat2.so:VK_LAYER_plat2:20"));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.soc.0"))
+        .WillRepeatedly(Return("libVkLayer_soc.so:VK_LAYER_soc:15"));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.oem.0"))
+        .WillRepeatedly(Return("libVkLayer_oem.so:VK_LAYER_oem:30"));
 
 #if defined(__LP64__)
     const std::string plat_dir = "/system/lib64/vulkan";
+    const std::string soc_dir = "/system_ext/lib64/vulkan";
     const std::string oem_dir = "/product/lib64/vulkan";
 #else
     const std::string plat_dir = "/system/lib/vulkan";
+    const std::string soc_dir = "/system_ext/lib/vulkan";
     const std::string oem_dir = "/product/lib/vulkan";
 #endif
 
-    // Mock file existence: plat1 and OEM exist, plat2 is missing
+    // Mock file existence
     EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_plat1.so"))
-        .WillOnce(Return(true));
+        .WillRepeatedly(Return(true));
     EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_plat2.so"))
         .WillOnce(Return(false));
+    EXPECT_CALL(env_, FileExists(soc_dir + "/libVkLayer_soc.so"))
+        .WillOnce(Return(true));
     EXPECT_CALL(env_, FileExists(oem_dir + "/libVkLayer_oem.so"))
         .WillOnce(Return(true));
 
@@ -539,17 +549,46 @@ TEST_F(VulkanLayersTest, DiscoverSystemLibraries) {
     libraries.DiscoverLibraries();
 
     const auto& system = libraries.GetSystemLibraries();
-    ASSERT_EQ(system.size(), 2u);
+    ASSERT_EQ(system.size(), 3u);  // plat1, soc, oem
 
     // Platform first
     EXPECT_EQ(system[0]->GetFilename(), "libVkLayer_plat1.so");
     EXPECT_EQ(system[0]->GetPath(), plat_dir + "/libVkLayer_plat1.so");
     EXPECT_EQ(system[0]->GetType(), LayerType::System);
+    {
+        const auto& layers = system[0]->GetLayerNames();
+        ASSERT_EQ(layers.size(), 2u);
+        auto it = layers.begin();
+        EXPECT_EQ(it->first, 10);
+        EXPECT_EQ(it->second, "VK_LAYER_plat1_l1");
+        it++;
+        EXPECT_EQ(it->first, 12);
+        EXPECT_EQ(it->second, "VK_LAYER_plat1_l2");
+    }
 
-    // OEM second
-    EXPECT_EQ(system[1]->GetFilename(), "libVkLayer_oem.so");
-    EXPECT_EQ(system[1]->GetPath(), oem_dir + "/libVkLayer_oem.so");
+    // SoC second
+    EXPECT_EQ(system[1]->GetFilename(), "libVkLayer_soc.so");
+    EXPECT_EQ(system[1]->GetPath(), soc_dir + "/libVkLayer_soc.so");
     EXPECT_EQ(system[1]->GetType(), LayerType::System);
+    {
+        const auto& layers = system[1]->GetLayerNames();
+        ASSERT_EQ(layers.size(), 1u);
+        auto it = layers.begin();
+        EXPECT_EQ(it->first, 15);
+        EXPECT_EQ(it->second, "VK_LAYER_soc");
+    }
+
+    // OEM third
+    EXPECT_EQ(system[2]->GetFilename(), "libVkLayer_oem.so");
+    EXPECT_EQ(system[2]->GetPath(), oem_dir + "/libVkLayer_oem.so");
+    EXPECT_EQ(system[2]->GetType(), LayerType::System);
+    {
+        const auto& layers = system[2]->GetLayerNames();
+        ASSERT_EQ(layers.size(), 1u);
+        auto it = layers.begin();
+        EXPECT_EQ(it->first, 30);
+        EXPECT_EQ(it->second, "VK_LAYER_oem");
+    }
 
     EXPECT_TRUE(libraries.GetExplicitLibraries().empty());
     EXPECT_TRUE(libraries.GetImplicitLibraries().empty());
@@ -565,8 +604,8 @@ TEST_F(VulkanLayersTest, IdentifyLayers) {
     EXPECT_CALL(env_, ListDirectory("/path/to"))
         .WillOnce(Return(std::vector<std::string>{"libVkLayer_1.so"}));
 
-    ON_CALL(env_, GetProperty("ro.vulkan.layers.platform"))
-        .WillByDefault(Return("libVkLayer_sys1.so"));
+    ON_CALL(env_, GetProperty("ro.vulkan.layers.platform.0"))
+        .WillByDefault(Return("libVkLayer_sys1.so:VK_LAYER_sys:10"));
 #if defined(__LP64__)
     const std::string sys_dir = "/system/lib64/vulkan";
 #else
@@ -574,8 +613,6 @@ TEST_F(VulkanLayersTest, IdentifyLayers) {
 #endif
     EXPECT_CALL(env_, FileExists(sys_dir + "/libVkLayer_sys1.so"))
         .WillOnce(Return(true));
-    ON_CALL(env_, GetProperty("ro.vulkan.layers.oem"))
-        .WillByDefault(Return(""));
 
     auto* mock_lib1 = env_.PreConfigureLibrary("/path/to/libVkLayer_1.so");
     ON_CALL(*mock_lib1, GetSymbol("vkGetInstanceProcAddr"))
@@ -634,8 +671,8 @@ TEST_F(VulkanLayersTest, FilterDuplicateLayers) {
     EXPECT_CALL(env_, ListDirectory("/apex/com.android.graphics/lib64"))
         .WillOnce(Return(std::vector<std::string>{"invalid2.so"}));
 
-    ON_CALL(env_, GetProperty("ro.vulkan.layers.platform"))
-        .WillByDefault(Return("libVkLayer_dup.so"));
+    ON_CALL(env_, GetProperty("ro.vulkan.layers.platform.0"))
+        .WillByDefault(Return("libVkLayer_dup.so:VK_LAYER_dup:10"));
 #if defined(__LP64__)
     const std::string sys_dir = "/system/lib64/vulkan";
 #else
@@ -643,8 +680,6 @@ TEST_F(VulkanLayersTest, FilterDuplicateLayers) {
 #endif
     EXPECT_CALL(env_, FileExists(sys_dir + "/libVkLayer_dup.so"))
         .WillOnce(Return(true));
-    ON_CALL(env_, GetProperty("ro.vulkan.layers.oem"))
-        .WillByDefault(Return(""));
 
     auto* mock_imp =
         env_.PreConfigureLibrary("/data/local/debug/vulkan/libVkLayer_dup.so");
@@ -1095,8 +1130,8 @@ TEST_F(VulkanLayersTest, OrderParity) {
         .WillByDefault(Return(std::vector<std::string>{"libVkLayer_exp1.so",
                                                        "libVkLayer_exp2.so"}));
 
-    ON_CALL(env_, GetProperty("ro.vulkan.layers.platform"))
-        .WillByDefault(Return("libVkLayer_sys.so"));
+    ON_CALL(env_, GetProperty("ro.vulkan.layers.platform.0"))
+        .WillByDefault(Return("libVkLayer_sys.so:VK_LAYER_sys:10"));
 #if defined(__LP64__)
     const std::string sys_dir = "/system/lib64/vulkan";
 #else
@@ -1104,8 +1139,6 @@ TEST_F(VulkanLayersTest, OrderParity) {
 #endif
     EXPECT_CALL(env_, FileExists(sys_dir + "/libVkLayer_sys.so"))
         .WillOnce(Return(true));
-    ON_CALL(env_, GetProperty("ro.vulkan.layers.oem"))
-        .WillByDefault(Return(""));
 
     ON_CALL(env_, GetDebugLayers()).WillByDefault(Return("VK_LAYER_exp1"));
 
@@ -1207,6 +1240,66 @@ TEST_F(VulkanLayersTest, LoadGraphicsMainlineLibraryInCorrectNamespace) {
     const auto* layer = identified_layers_.FindLayer("VK_LAYER_graphics");
     ASSERT_NE(layer, nullptr);
     EXPECT_EQ(layer->GetName(), "VK_LAYER_graphics");
+}
+
+// Test global ordering of system layers based on the 'order' field in
+// properties
+TEST_F(VulkanLayersTest, SystemLayersOrdering) {
+    EXPECT_CALL(env_, IsDebuggable()).WillRepeatedly(Return(false));
+    EXPECT_CALL(env_, GetExplicitLayerPaths()).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetImplicitLayerPaths()).WillRepeatedly(Return(""));
+
+    // Mock properties: SoC (10) < Platform (20) < OEM (30)
+    EXPECT_CALL(env_, GetProperty(_)).WillRepeatedly(Return(""));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.platform.0"))
+        .WillRepeatedly(Return("libVkLayer_p1.so:VK_LAYER_p1:20"));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.soc.0"))
+        .WillRepeatedly(Return("libVkLayer_s1.so:VK_LAYER_s1:10"));
+    EXPECT_CALL(env_, GetProperty("ro.vulkan.layers.oem.0"))
+        .WillRepeatedly(Return("libVkLayer_o1.so:VK_LAYER_o1:30"));
+
+#if defined(__LP64__)
+    const std::string plat_dir = "/system/lib64/vulkan";
+    const std::string soc_dir = "/system_ext/lib64/vulkan";
+    const std::string oem_dir = "/product/lib64/vulkan";
+#else
+    const std::string plat_dir = "/system/lib/vulkan";
+    const std::string soc_dir = "/system_ext/lib/vulkan";
+    const std::string oem_dir = "/product/lib/vulkan";
+#endif
+
+    EXPECT_CALL(env_, FileExists(plat_dir + "/libVkLayer_p1.so"))
+        .WillOnce(Return(true));
+    EXPECT_CALL(env_, FileExists(soc_dir + "/libVkLayer_s1.so"))
+        .WillOnce(Return(true));
+    EXPECT_CALL(env_, FileExists(oem_dir + "/libVkLayer_o1.so"))
+        .WillOnce(Return(true));
+
+    auto* mock_s1 = env_.PreConfigureLibrary(soc_dir + "/libVkLayer_s1.so");
+    ON_CALL(*mock_s1, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[0])));
+    Lib0::layers.push_back(
+        {CreateLayerProps("VK_LAYER_s1", 1, 1, "SoC Layer"), {}, {}});
+
+    auto* mock_p1 = env_.PreConfigureLibrary(plat_dir + "/libVkLayer_p1.so");
+    ON_CALL(*mock_p1, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[1])));
+    Lib1::layers.push_back(
+        {CreateLayerProps("VK_LAYER_p1", 1, 1, "Platform Layer"), {}, {}});
+
+    auto* mock_o1 = env_.PreConfigureLibrary(oem_dir + "/libVkLayer_o1.so");
+    ON_CALL(*mock_o1, GetSymbol("vkGetInstanceProcAddr"))
+        .WillByDefault(Return(reinterpret_cast<void*>(g_mock_gpas[2])));
+    Lib2::layers.push_back(
+        {CreateLayerProps("VK_LAYER_o1", 1, 1, "OEM Layer"), {}, {}});
+
+    identified_layers_.DoOneTimeSetup(env_);
+
+    auto sys_list = identified_layers_.GetSystemLayers();
+    ASSERT_EQ(sys_list.size(), 3u);
+    EXPECT_EQ(sys_list[0]->GetName(), "VK_LAYER_s1");  // Order 10
+    EXPECT_EQ(sys_list[1]->GetName(), "VK_LAYER_p1");  // Order 20
+    EXPECT_EQ(sys_list[2]->GetName(), "VK_LAYER_o1");  // Order 30
 }
 
 }  // namespace layers
