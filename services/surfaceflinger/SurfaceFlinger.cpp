@@ -3168,22 +3168,6 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
         }
     });
 
-    if (mLayerTracing.isProtoVmTracingActive() && mLayerSnapshotBuilder.hasDirtySnapshots()) {
-        SFTRACE_NAME("LayersPatchSerialization");
-        protozero::HeapBuffered<com::android::internal::pbzero::LayersPatchProto> patchMsg;
-        patchMsg->set_vsync_id(ftl::to_underlying(vsyncId));
-        patchMsg->set_elapsed_realtime_nanos(frameTimeNs);
-        patchMsg->set_where(mVisibleRegionsDirty ? "visibleRegionsDirty" : "bufferLatched");
-
-        mLayerSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get(), mLayerLifecycleManager,
-                                                    mLayerTracing.getProtoVmTracingFlags());
-        const auto serializedData = patchMsg.SerializeAsArray();
-        if (!serializedData.empty()) {
-            mLayerTracing.writePatchBytesToPerfetto(serializedData.data(), serializedData.size(),
-                                                    frameTimeNs);
-        }
-    }
-
     for (const std::unique_ptr<frontend::RequestedLayerState>& destroyedLayer :
          mLayerLifecycleManager.getDestroyedLayers()) {
         mLegacyLayers.erase(destroyedLayer->id);
@@ -3403,8 +3387,24 @@ bool SurfaceFlinger::commit(DisplayIdVariant pacesetterId,
     if (!mustComposite) {
         updateInputFlinger(vsyncId, pacesetterFrameTargetPtr->frameBeginTime());
     }
-    doActiveLayersTracingIfNeeded(false, mVisibleRegionsDirty,
-                                  pacesetterFrameTargetPtr->frameBeginTime(), vsyncId);
+    const auto frameTimeNs = pacesetterFrameTargetPtr->frameBeginTime();
+    doActiveLayersTracingIfNeeded(false, mVisibleRegionsDirty, frameTimeNs, vsyncId);
+
+    if (mLayerTracing.isProtoVmTracingActive() && mLayerSnapshotBuilder.hasDirtySnapshots()) {
+        SFTRACE_NAME("LayersPatchSerialization");
+        protozero::HeapBuffered<com::android::internal::pbzero::LayersPatchProto> patchMsg;
+        patchMsg->set_vsync_id(ftl::to_underlying(vsyncId));
+        patchMsg->set_elapsed_realtime_nanos(frameTimeNs.ns());
+        patchMsg->set_where(mVisibleRegionsDirty ? "visibleRegionsDirty" : "bufferLatched");
+
+        mLayerSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get(), mLayerLifecycleManager,
+                                                    mLayerTracing.getProtoVmTracingFlags());
+        const auto serializedData = patchMsg.SerializeAsArray();
+        if (!serializedData.empty()) {
+            mLayerTracing.writePatchBytesToPerfetto(serializedData.data(), serializedData.size(),
+                                                    frameTimeNs.ns());
+        }
+    }
 
     mLastCommittedVsyncId = vsyncId;
 

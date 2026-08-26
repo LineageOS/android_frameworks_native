@@ -3238,13 +3238,64 @@ TEST_F(LayerSnapshotTest, ProtoVM_OffscreenLayersAreUpdatedAndParented) {
         }
     }
     ASSERT_NE(parsedLayer, nullptr);
-    // Parent ID resolution is implemented in follow-up CL so expect 0 here.
-    EXPECT_EQ(parsedLayer->parent(), 0);
+    EXPECT_EQ(parsedLayer->parent(), static_cast<int32_t>(OFFSCREEN_ROOT_LAYER_ID));
     mSnapshotBuilder.clearTracingState();
     setColor(14, half3(0.5_hf, 0.5_hf, 0.5_hf));
     update(mSnapshotBuilder);
     mLifecycleManager.commitChanges();
     EXPECT_TRUE(getSnapshot(14)->dirtyMask.test(static_cast<size_t>(TrackedField::kColor)));
+}
+
+TEST_F(LayerSnapshotTest, ProtoVM_UnreachableLayersUpdateParent) {
+    SET_FLAG_FOR_TEST(flags::enable_always_on_layer_tracing, true);
+    mIsProtoVmTracingActive = true;
+    update(mSnapshotBuilder);
+    mLifecycleManager.commitChanges();
+
+    {
+        protozero::HeapBuffered<com::android::internal::pbzero::LayersPatchProto> patchMsg;
+        mSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get(), mLifecycleManager);
+        std::vector<uint8_t> serializedData = patchMsg.SerializeAsArray();
+        com::android::internal::LayersPatchProto parsedPatch;
+        ASSERT_TRUE(parsedPatch.ParseFromArray(serializedData.data(),
+                                               static_cast<int>(serializedData.size())));
+
+        const com::android::internal::LayerProto* parsedLayer = nullptr;
+        for (int i = 0; i < parsedPatch.layers_size(); ++i) {
+            SCOPED_TRACE(i);
+            if (parsedPatch.layers(i).id() == 111) {
+                parsedLayer = &parsedPatch.layers(i);
+                break;
+            }
+        }
+        ASSERT_NE(parsedLayer, nullptr);
+        EXPECT_EQ(parsedLayer->parent(), 11);
+    }
+
+    reparentLayer(11, UNASSIGNED_LAYER_ID);
+    destroyLayerHandle(11);
+    update(mSnapshotBuilder);
+    mLifecycleManager.commitChanges();
+
+    {
+        protozero::HeapBuffered<com::android::internal::pbzero::LayersPatchProto> patchMsg;
+        mSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get(), mLifecycleManager);
+        std::vector<uint8_t> serializedData = patchMsg.SerializeAsArray();
+        com::android::internal::LayersPatchProto parsedPatch;
+        ASSERT_TRUE(parsedPatch.ParseFromArray(serializedData.data(),
+                                               static_cast<int>(serializedData.size())));
+
+        const com::android::internal::LayerProto* parsedLayer = nullptr;
+        for (int i = 0; i < parsedPatch.layers_size(); ++i) {
+            SCOPED_TRACE(i);
+            if (parsedPatch.layers(i).id() == 111) {
+                parsedLayer = &parsedPatch.layers(i);
+                break;
+            }
+        }
+        ASSERT_NE(parsedLayer, nullptr);
+        EXPECT_EQ(parsedLayer->parent(), static_cast<int32_t>(OFFSCREEN_ROOT_LAYER_ID));
+    }
 }
 
 } // namespace android::surfaceflinger::frontend

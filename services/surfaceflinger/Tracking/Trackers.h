@@ -349,7 +349,9 @@ private:
     }
     bool isTransformChanged(const ui::Transform& other) const {
         return mTransform.dsdx() != other.dsdx() || mTransform.dtdx() != other.dtdx() ||
-                mTransform.dtdy() != other.dtdy() || mTransform.dsdy() != other.dsdy();
+                mTransform.dtdy() != other.dtdy() || mTransform.dsdy() != other.dsdy() ||
+                mTransform.getType() != other.getType() ||
+                mTransform.getOrientation() != other.getOrientation();
     }
 
     ui::Transform mTransform{};

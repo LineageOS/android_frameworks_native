@@ -582,6 +582,73 @@ void updateShadows(LayerSnapshot& snapshot, const RequestedLayerState&,
     }
 }
 
+using PathToSnapshotMap = std::unordered_map<LayerHierarchy::TraversalPath, LayerSnapshot*,
+                                             LayerHierarchy::TraversalPathHash>;
+
+uint32_t resolveCloneParent(const LayerHierarchy::TraversalPath& path, uint32_t targetParentId,
+                            const PathToSnapshotMap& pathToSnapshot) {
+    if (targetParentId == UNASSIGNED_LAYER_ID) {
+        return UNASSIGNED_LAYER_ID;
+    }
+    LayerHierarchy::TraversalPath parentPath = path;
+    parentPath.id = targetParentId;
+    auto it = pathToSnapshot.find(parentPath);
+    return it != pathToSnapshot.end() ? it->second->uniqueSequence : UNASSIGNED_LAYER_ID;
+}
+
+int32_t getParentId(const LayerSnapshot& snapshot, const LayerLifecycleManager& manager,
+                    const PathToSnapshotMap& pathToSnapshot) {
+    if (snapshot.path == LayerHierarchy::TraversalPath::ROOT ||
+        snapshot.uniqueSequence == OFFSCREEN_ROOT_LAYER_ID) {
+        return static_cast<int32_t>(UNASSIGNED_LAYER_ID);
+    }
+
+    const RequestedLayerState* layer = manager.getLayerFromId(snapshot.path.id);
+    if (layer == nullptr) {
+        return static_cast<int32_t>(UNASSIGNED_LAYER_ID);
+    }
+
+    if (snapshot.path.isClone()) {
+        const uint32_t cloneParentId =
+                resolveCloneParent(snapshot.path, layer->parentId, pathToSnapshot);
+        if (cloneParentId == UNASSIGNED_LAYER_ID) {
+            return layer->canBeRoot ? static_cast<int32_t>(UNASSIGNED_LAYER_ID)
+                                    : static_cast<int32_t>(OFFSCREEN_ROOT_LAYER_ID);
+        }
+        return static_cast<int32_t>(cloneParentId);
+    }
+
+    if (layer->parentId == UNASSIGNED_LAYER_ID) {
+        return layer->canBeRoot ? static_cast<int32_t>(UNASSIGNED_LAYER_ID)
+                                : static_cast<int32_t>(OFFSCREEN_ROOT_LAYER_ID);
+    }
+
+    return static_cast<int32_t>(layer->parentId);
+}
+
+int32_t getRelativeParentId(const LayerSnapshot& snapshot, const LayerLifecycleManager& manager,
+                            const PathToSnapshotMap& pathToSnapshot) {
+    if (snapshot.path == LayerHierarchy::TraversalPath::ROOT ||
+        snapshot.uniqueSequence == OFFSCREEN_ROOT_LAYER_ID) {
+        return static_cast<int32_t>(UNASSIGNED_LAYER_ID);
+    }
+
+    const RequestedLayerState* layer = manager.getLayerFromId(snapshot.path.id);
+    if (layer == nullptr) {
+        return static_cast<int32_t>(UNASSIGNED_LAYER_ID);
+    }
+
+    if (snapshot.path.isClone()) {
+        const uint32_t cloneParentId =
+                resolveCloneParent(snapshot.path, layer->relativeParentId, pathToSnapshot);
+        return static_cast<int32_t>(cloneParentId);
+    }
+
+    return layer->relativeParentId == UNASSIGNED_LAYER_ID
+            ? static_cast<int32_t>(UNASSIGNED_LAYER_ID)
+            : static_cast<int32_t>(layer->relativeParentId);
+}
+
 } // namespace
 
 LayerSnapshot LayerSnapshotBuilder::getRootSnapshot() {
@@ -861,11 +928,36 @@ void LayerSnapshotBuilder::updateSnapshots(const Args& args) {
         std::iter_swap(it, mSnapshots.end() - 1);
         mSnapshots.erase(mSnapshots.end() - 1);
     }
+
+    if (!args.isProtoVmTracingActive) {
+        return;
+    }
+
+    for (const RequestedLayerState* requested : args.layerLifecycleManager.getChangedLayers()) {
+        const bool parentChanged = requested->changes.test(RequestedLayerState::Changes::Parent);
+        const bool relParentChanged =
+                requested->changes.test(RequestedLayerState::Changes::RelativeParent);
+
+        if (parentChanged || relParentChanged) {
+            const auto [first, last] = mIdToSnapshots.equal_range(requested->id);
+            for (auto it = first; it != last; ++it) {
+                DirtyScope scope(it->second->dirtyMask, mHasDirtySnapshots);
+                if (parentChanged) {
+                    mark(TrackedField::kParent);
+                }
+                if (relParentChanged) {
+                    mark(TrackedField::kZOrderRelativeOf);
+                    mark(TrackedField::kIsRelativeOf);
+                }
+            }
+        }
+    }
 }
 
 void LayerSnapshotBuilder::update(const Args& args) {
     mHasDirtySnapshots = false;
     for (auto& snapshot : mSnapshots) {
+        DirtyScope scope(snapshot->dirtyMask, mHasDirtySnapshots);
         clearChanges(*snapshot);
     }
 
@@ -1135,6 +1227,7 @@ void LayerSnapshotBuilder::updateSnapshot(LayerSnapshot& snapshot, const Args& a
     if (hierarchyChanged && args.isProtoVmTracingActive) {
         mark(TrackedField::kParent);
         mark(TrackedField::kZOrderRelativeOf);
+        mark(TrackedField::kIsRelativeOf);
     }
 
     if (forceUpdate || snapshot.clientChanges & layer_state_t::eLayerStackChanged) {
@@ -2049,7 +2142,11 @@ void LayerSnapshotBuilder::writeSnapshotsToPatch(
         if (snapshot->dirtyMask.any()) {
             const RequestedLayerState* requested = manager.getLayerFromId(snapshot->path.id);
             if (requested != nullptr) {
-                writeSnapshotToPatch(msg, *snapshot, *requested, 0, 0, traceFlags);
+                const int32_t parentId = getParentId(*snapshot, manager, mPathToSnapshot);
+                const int32_t relativeParentId =
+                        getRelativeParentId(*snapshot, manager, mPathToSnapshot);
+                writeSnapshotToPatch(msg, *snapshot, *requested, parentId, relativeParentId,
+                                     traceFlags);
             }
             snapshot->dirtyMask.reset();
         }

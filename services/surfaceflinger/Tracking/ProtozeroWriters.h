@@ -42,6 +42,11 @@ inline void writeTransformProto(com::android::internal::pbzero::TransformProto* 
         sub->set_dtdx(transform.dtdy());
         sub->set_dsdy(transform.dtdx());
         sub->set_dtdy(transform.dsdy());
+    } else {
+        sub->set_dsdx(0.0f);
+        sub->set_dtdx(0.0f);
+        sub->set_dsdy(0.0f);
+        sub->set_dtdy(0.0f);
     }
 }
 
@@ -61,6 +66,9 @@ inline void writeRectProto(ProtoType* sub, const RectType& rect) {
 
 inline void writeRegionProto(com::android::internal::pbzero::RegionProto* sub,
                              const Region& region) {
+    if (region.isEmpty()) {
+        return;
+    }
     for (const auto& rect : region) {
         auto* rectMsg = sub->add_rect();
         writeRectProto(rectMsg, rect);
@@ -211,11 +219,13 @@ inline void writeSnapshotToPatch(com::android::internal::pbzero::LayersPatchProt
                 com::android::internal::pbzero::LayerProto::kEffectiveRadiiFieldNumber);
         writeCornerRadiiProto(crMsg, snapshot.roundedCorner.effectiveRadii.get());
     }
-    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kColorTransform)) &&
-        requested.hasColorTransform) {
-        auto* ctMsg = msg->BeginNestedMessage<com::android::internal::pbzero::ColorTransformProto>(
-                com::android::internal::pbzero::LayerProto::kColorTransformFieldNumber);
-        writeColorTransformProto(ctMsg, snapshot.colorTransform.get());
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kColorTransform))) {
+        if (requested.hasColorTransform) {
+            auto* ctMsg =
+                    msg->BeginNestedMessage<com::android::internal::pbzero::ColorTransformProto>(
+                            com::android::internal::pbzero::LayerProto::kColorTransformFieldNumber);
+            writeColorTransformProto(ctMsg, snapshot.colorTransform.get());
+        }
     }
     if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kPosition))) {
         auto* posMsg = msg->BeginNestedMessage<com::android::internal::pbzero::PositionProto>(
@@ -238,10 +248,12 @@ inline void writeSnapshotToPatch(com::android::internal::pbzero::LayersPatchProt
         writeRegionProto(damageMsg, snapshot.surfaceDamage.get());
     }
     if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kInputWindowInfo)) &&
-        (traceFlags & LayerTracing::TRACE_INPUT) && snapshot.hasInputInfo()) {
+        (traceFlags & LayerTracing::TRACE_INPUT)) {
         auto* sub = msg->BeginNestedMessage<com::android::internal::pbzero::InputWindowInfoProto>(
                 com::android::internal::pbzero::LayerProto::kInputWindowInfoFieldNumber);
-        writeInputWindowProto(sub, snapshot.inputInfo.get());
+        if (snapshot.hasInputInfo()) {
+            writeInputWindowProto(sub, snapshot.inputInfo.get());
+        }
     }
 
     // Write requested fields
@@ -301,20 +313,27 @@ inline void writeSnapshotToPatch(com::android::internal::pbzero::LayersPatchProt
                 com::android::internal::pbzero::LayerProto::kTransparentRegionFieldNumber);
         writeRegionProto(regionMsg, requested.getTransparentRegion());
     }
-    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kBuffer)) &&
-        requested.externalTexture) {
-        msg->set_pixel_format(decodePixelFormat(requested.externalTexture->getPixelFormat()));
-        msg->set_curr_frame(requested.bufferData ? requested.bufferData->frameNumber : 0);
+    if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kBuffer))) {
+        if (requested.externalTexture) {
+            msg->set_pixel_format(decodePixelFormat(requested.externalTexture->getPixelFormat()));
+            msg->set_curr_frame(requested.bufferData ? requested.bufferData->frameNumber : 0);
 
-        auto* activeBufferMsg =
-                msg->BeginNestedMessage<com::android::internal::pbzero::ActiveBufferProto>(
-                        com::android::internal::pbzero::LayerProto::kActiveBufferFieldNumber);
-        writeActiveBufferProto(activeBufferMsg, *requested.externalTexture);
+            auto* activeBufferMsg =
+                    msg->BeginNestedMessage<com::android::internal::pbzero::ActiveBufferProto>(
+                            com::android::internal::pbzero::LayerProto::kActiveBufferFieldNumber);
+            writeActiveBufferProto(activeBufferMsg, *requested.externalTexture);
 
-        auto* transformMsg =
-                msg->BeginNestedMessage<com::android::internal::pbzero::TransformProto>(
-                        com::android::internal::pbzero::LayerProto::kBufferTransformFieldNumber);
-        writeTransformProto(transformMsg, ui::Transform(requested.bufferTransform));
+            auto* transformMsg = msg->BeginNestedMessage<
+                    com::android::internal::pbzero::TransformProto>(
+                    com::android::internal::pbzero::LayerProto::kBufferTransformFieldNumber);
+            writeTransformProto(transformMsg, ui::Transform(requested.bufferTransform));
+        } else {
+            msg->set_pixel_format("");
+            msg->BeginNestedMessage<com::android::internal::pbzero::ActiveBufferProto>(
+                    com::android::internal::pbzero::LayerProto::kActiveBufferFieldNumber);
+            msg->BeginNestedMessage<com::android::internal::pbzero::TransformProto>(
+                    com::android::internal::pbzero::LayerProto::kBufferTransformFieldNumber);
+        }
     }
     if (snapshot.dirtyMask.test(static_cast<size_t>(TrackedField::kSystemContentPriority))) {
         msg->set_system_content_priority(requested.systemContentPriority);
