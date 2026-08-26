@@ -675,10 +675,6 @@ sp<IBinder> SurfaceFlinger::createVirtualDisplay(
     const int pid = IPCThreadState::self()->getCallingPid();
     const uid_t uid = IPCThreadState::self()->getCallingUid();
     const bool isPrivileged = uid == AID_ROOT || uid == AID_GRAPHICS || uid == AID_SYSTEM;
-    const bool hasCapturePermission =
-            PermissionCache::checkPermission(sReadFramebuffer, pid, uid) ||
-            PermissionCache::checkPermission(sCaptureVideoOutput, pid, uid) ||
-            PermissionCache::checkPermission(sCaptureSecureVideoOutput, pid, uid);
 
     if (FlagManager::getInstance().virtual_display_content_filtering()) {
         // SurfaceComposerAIDL checks for some permissions, but adding an additional check here.
@@ -696,6 +692,10 @@ sp<IBinder> SurfaceFlinger::createVirtualDisplay(
                 ownerUid = uid;
             }
 
+            const bool hasCapturePermission =
+                    PermissionCache::checkPermission(sReadFramebuffer, pid, uid) ||
+                    PermissionCache::checkPermission(sCaptureVideoOutput, pid, uid) ||
+                    PermissionCache::checkPermission(sCaptureSecureVideoOutput, pid, uid);
             if (!hasCapturePermission &&
                 contentAccessPolicy == gui::ISurfaceComposer::ContentAccessPolicy::AllUids) {
                 ALOGE("Only privileged processes can create a virtual display that includes "
