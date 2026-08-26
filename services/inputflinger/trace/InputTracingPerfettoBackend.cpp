@@ -26,8 +26,13 @@
 #include <android/tracing/winscope/frameworks_native_winscope.pbzero.h>
 #include <binder/IServiceManager.h>
 #include <input/Input.h>
+#include <perfetto/tracing/data_source.h>
 #include <private/android_filesystem_config.h>
 #include <utils/String16.h>
+
+#include <flat_map>
+#include <mutex>
+#include <vector>
 
 namespace android::input_trace::impl {
 
@@ -104,6 +109,17 @@ void PerfettoBackend::InputEventDataSource::OnStop(const InputEventDataSource::S
     LOG(INFO) << "Stopping perfetto trace for: " << INPUT_EVENT_TRACE_DATA_SOURCE_NAME
               << ", instanceId: " << mInstanceId;
     InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) { ctx.Flush(); });
+}
+
+void PerfettoBackend::InputEventDataSource::WillClearIncrementalState(
+        const ClearIncrementalStateArgs&) {
+    std::scoped_lock lock(sCallbacksLock);
+    LOG(INFO) << "Incremental state cleared for: " << INPUT_EVENT_TRACE_DATA_SOURCE_NAME
+              << ", instanceId: " << mInstanceId << ". Calling "
+              << sIncrementalStateClearedCallbacks.size() << " callbacks.";
+    for (const auto& [owner, callback] : sIncrementalStateClearedCallbacks) {
+        callback();
+    }
 }
 
 void PerfettoBackend::InputEventDataSource::initializeUidMap() {
@@ -203,6 +219,11 @@ std::once_flag PerfettoBackend::sDataSourceRegistrationFlag{};
 
 std::atomic<int32_t> PerfettoBackend::sNextInstanceId{1};
 
+std::mutex PerfettoBackend::sCallbacksLock{};
+
+std::flat_map<void*, InputTracingBackendInterface::IncrementalStateClearedCallback>
+        PerfettoBackend::sIncrementalStateClearedCallbacks{};
+
 PerfettoBackend::PerfettoBackend() {
     // Use a once-flag to ensure that the data source is only registered once per boot, since
     // we never unregister the InputEventDataSource.
@@ -219,6 +240,17 @@ PerfettoBackend::PerfettoBackend() {
         LOG(INFO) << "InputTracer initialized for data source: "
                   << INPUT_EVENT_TRACE_DATA_SOURCE_NAME;
     });
+}
+
+void PerfettoBackend::registerIncrementalStateClearedCallback(
+        void* owner, IncrementalStateClearedCallback callback) {
+    std::scoped_lock lock(sCallbacksLock);
+    sIncrementalStateClearedCallbacks.emplace(owner, std::move(callback));
+}
+
+void PerfettoBackend::deregisterIncrementalStateClearedCallback(void* owner) {
+    std::scoped_lock lock(sCallbacksLock);
+    sIncrementalStateClearedCallbacks.erase(owner);
 }
 
 void PerfettoBackend::traceMotionEvent(const TracedMotionEvent& event,
@@ -383,6 +415,29 @@ void PerfettoBackend::traceEvdevDeviceRemoval(RawDeviceId deviceId,
                         tracePacket.get())
                         ->set_evdev_event();
         ProtoConverter::toProtoEvdevDeviceRemovalEvent(deviceId, *evdevEvent);
+    });
+}
+
+void PerfettoBackend::traceEvdevDevicesSnapshot(
+        std::unique_ptr<const std::vector<TracedEvdevDevice>> devices,
+        const TracedEventMetadata& metadata) {
+    InputEventDataSource::Trace([&](InputEventDataSource::TraceContext ctx) {
+        auto dataSource = ctx.GetDataSourceLocked();
+        if (!dataSource.valid() || !dataSource->getFlags().test(TraceFlag::TRACE_EVDEV_EVENTS)) {
+            return;
+        }
+        dataSource->initializeUidMap();
+        if (dataSource->resolveTraceLevel(metadata) != TraceLevel::TRACE_LEVEL_COMPLETE) {
+            return;
+        }
+        auto tracePacket = ctx.NewTracePacket();
+        tracePacket->set_timestamp(metadata.processingTimestamp);
+        tracePacket->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
+        com::android::internal::pbzero::EvdevEvent* evdevEvent =
+                static_cast<com::android::internal::pbzero::FrameworksNativeTracePacket*>(
+                        tracePacket.get())
+                        ->set_evdev_event();
+        ProtoConverter::toProtoEvdevDevicesSnapshotEvent(*devices, *evdevEvent);
     });
 }
 

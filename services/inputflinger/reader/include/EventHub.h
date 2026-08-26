@@ -513,7 +513,7 @@ class EventHub : public EventHubInterface {
 public:
     EventHub();
 
-    void setTracer(std::shared_ptr<InputReaderTracer> tracer) override final { mTracer = tracer; }
+    void setTracer(std::shared_ptr<InputReaderTracer> tracer) override final;
 
     ftl::Flags<InputDeviceClass> getDeviceClasses(RawDeviceId deviceId) const override final;
 
@@ -804,6 +804,8 @@ private:
     void handleSysfsNodeChangeNotificationsLocked() REQUIRES(mLock);
 
     void handleDeviceChangesLocked(std::vector<RawEvent>& events, nsecs_t now) REQUIRES(mLock);
+
+    void onTraceIncrementalStateCleared();
 
     // Protect all internal state.
     mutable std::mutex mLock;

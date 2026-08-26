@@ -111,6 +111,12 @@ private:
                                   const TracedEventMetadata& metadata) override {}
     void traceEvdevDeviceRemoval(RawDeviceId deviceId,
                                  const TracedEventMetadata& metadata) override {}
+    void traceEvdevDevicesSnapshot(std::unique_ptr<const std::vector<TracedEvdevDevice>> devices,
+                                   const TracedEventMetadata& metadata) override {}
+
+    void registerIncrementalStateClearedCallback(
+            void* owner, IncrementalStateClearedCallback callback) override {}
+    void deregisterIncrementalStateClearedCallback(void* owner) override {}
 };
 
 } // namespace android::input_trace
