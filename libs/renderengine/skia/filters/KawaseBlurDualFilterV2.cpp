@@ -306,7 +306,7 @@ sk_sp<SkImage> KawaseBlurDualFilterV2::generateTemporaryImage(
     // Pipeline (async off-critical-path rendering) only if the flag is enabled
     // and not in scratch mode
     const bool usesPipelinedRendering = usesPreallocatedTextures && !swapChain->mScratchModeOnly &&
-            !display.skipBlurTracking && FlagManager::getInstance().kawase2_off_critical_path();
+            !display.skipBlurTracking && supportsPipelining();
     SFTRACE_INT("KawaseBlur_Pipelined", usesPipelinedRendering ? 1 : 0);
 
     // Render into surfaces downscaled by 1x, 2x, 4x and 8x from the initial downscale.

@@ -743,20 +743,27 @@ void LayerSnapshot::merge(const RequestedLayerState& requested, bool forceUpdate
 
     // Mark changed requested fields for tracking
     if (forceUpdate ||
-        requested.what & (layer_state_t::eLayerChanged | layer_state_t::eRelativeLayerChanged)) {
+        requested.what &
+                (layer_state_t::eLayerChanged | layer_state_t::eRelativeLayerChanged |
+                 layer_state_t::eReparent)) {
         mark(TrackedField::kZ);
         mark(TrackedField::kIsRelativeOf);
     }
-    if (forceUpdate || requested.what & layer_state_t::ePositionChanged) {
-        mark(TrackedField::kRequestedPosition);
-    }
-    if (forceUpdate || requested.what & layer_state_t::eMatrixChanged) {
+    const bool requestedTransformChanged = requested.what &
+            (layer_state_t::ePositionChanged | layer_state_t::eMatrixChanged |
+             layer_state_t::eDestinationFrameChanged | layer_state_t::eBufferChanged |
+             layer_state_t::eBufferTransformChanged |
+             layer_state_t::eTransformToDisplayInverseChanged | layer_state_t::eFlagsChanged);
+
+    if (forceUpdate || requestedTransformChanged) {
         mark(TrackedField::kRequestedTransform);
+        mark(TrackedField::kRequestedPosition);
     }
     if (forceUpdate || requested.what & layer_state_t::eDestinationFrameChanged) {
         mark(TrackedField::kDestinationFrame);
     }
-    if (forceUpdate || requested.what & layer_state_t::eColorChanged) {
+    if (forceUpdate ||
+        requested.what & (layer_state_t::eColorChanged | layer_state_t::eAlphaChanged)) {
         mark(TrackedField::kRequestedColor);
     }
     if (forceUpdate || requested.what & layer_state_t::eCornerRadiusChanged) {

@@ -35,6 +35,7 @@ std::shared_ptr<DynamicLibrary> DiscoveredLayerLibrary::Open(
         // Don't use app namespace for system/debug paths
         bool is_system_path =
             android::base::StartsWith(path_, kSystemPlatformLayerLibraryDir) ||
+            android::base::StartsWith(path_, kSystemSoCLayerLibraryDir) ||
             android::base::StartsWith(path_, kSystemOEMLayerLibraryDir) ||
             android::base::StartsWith(path_, kSystemDebugLayerLibraryDir);
 

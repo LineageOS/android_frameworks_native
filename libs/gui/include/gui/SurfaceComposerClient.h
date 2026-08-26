@@ -19,15 +19,14 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#include <set>
+#include <ftl/small_map.h>
+#include <ftl/small_set.h>
+#include <span>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <ftl/small_map.h>
-#include <ftl/small_vector.h>
-#include <span>
 
 #include <android-base/result.h>
 #include <binder/IBinder.h>
@@ -487,10 +486,10 @@ public:
     struct CallbackInfo {
         // All the callbacks that have been requested for a TransactionCompletedListener in the
         // Transaction
-        ftl::SmallVector<CallbackId, 2> callbackIds;
+        ftl::SmallSet<CallbackId, 2> callbackIds;
         // All the SurfaceControls that have been modified in this TransactionCompletedListener's
         // process that require a callback if there is one or more callbackIds set.
-        ftl::SmallVector<sp<SurfaceControl>, 2> surfaceControls;
+        ftl::SmallSet<sp<SurfaceControl>, 2> surfaceControls;
     };
 
     struct PresentationCallbackRAII : public RefBase {

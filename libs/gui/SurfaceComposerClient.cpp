@@ -103,7 +103,6 @@ int64_t generateId() {
 constexpr int64_t INVALID_VSYNC = -1;
 const constexpr char* LOG_SURFACE_CONTROL_REGISTRY = "SurfaceControlRegistry";
 
-
 } // namespace
 
 const std::string SurfaceComposerClient::kEmpty{};
@@ -433,8 +432,7 @@ void TransactionCompletedListener::startListeningLocked() {
 
 CallbackId TransactionCompletedListener::addCallbackFunction(
         const TransactionCompletedCallback& callbackFunction,
-        std::span<const sp<SurfaceControl>> surfaceControls,
-        CallbackId::Type callbackType) {
+        std::span<const sp<SurfaceControl>> surfaceControls, CallbackId::Type callbackType) {
     std::lock_guard<std::mutex> lock(mMutex);
     startListeningLocked();
 
@@ -477,15 +475,14 @@ void TransactionCompletedListener::removeSurfaceStatsListener(void* context, voi
 }
 
 void TransactionCompletedListener::addSurfaceControlToCallbacks(
-        const sp<SurfaceControl>& surfaceControl,
-        std::span<const CallbackId> callbackIds) {
+        const sp<SurfaceControl>& surfaceControl, std::span<const CallbackId> callbackIds) {
     std::lock_guard<std::mutex> lock(mMutex);
 
     for (const auto& callbackId : callbackIds) {
-         mCallbacks[callbackId].surfaceControls.emplace(std::piecewise_construct,
-                                                        std::forward_as_tuple(
-                                                                surfaceControl->getHandle()),
-                                                        std::forward_as_tuple(surfaceControl));
+        mCallbacks[callbackId].surfaceControls.emplace(std::piecewise_construct,
+                                                       std::forward_as_tuple(
+                                                               surfaceControl->getHandle()),
+                                                       std::forward_as_tuple(surfaceControl));
     }
 }
 
@@ -907,18 +904,7 @@ status_t SurfaceComposerClient::Transaction::readFromParcelWithoutPresence(const
         for (size_t j = 0; j < numCallbackIds; j++) {
             CallbackId id;
             parcel->readParcelable(&id);
-            callbackInfo.callbackIds.push_back(id);
-        }
-        if (callbackInfo.callbackIds.size() > 1) {
-            std::sort(callbackInfo.callbackIds.begin(), callbackInfo.callbackIds.end(),
-                      [](const CallbackId& a, const CallbackId& b) {
-                          return std::tie(a.id, a.type) < std::tie(b.id, b.type);
-                      });
-            auto newEnd = std::unique(callbackInfo.callbackIds.begin(),
-                                      callbackInfo.callbackIds.end());
-            while (callbackInfo.callbackIds.end() != newEnd) {
-                callbackInfo.callbackIds.pop_back();
-            }
+            callbackInfo.callbackIds.insert(id);
         }
 
         size_t numSurfaces = parcel->readUint32();
@@ -931,15 +917,7 @@ status_t SurfaceComposerClient::Transaction::readFromParcelWithoutPresence(const
             if (surface == nullptr) {
                 continue;
             }
-            callbackInfo.surfaceControls.push_back(surface);
-        }
-        if (callbackInfo.surfaceControls.size() > 1) {
-            std::sort(callbackInfo.surfaceControls.begin(), callbackInfo.surfaceControls.end());
-            auto newEnd = std::unique(callbackInfo.surfaceControls.begin(),
-                                      callbackInfo.surfaceControls.end());
-            while (callbackInfo.surfaceControls.end() != newEnd) {
-                callbackInfo.surfaceControls.pop_back();
-            }
+            callbackInfo.surfaceControls.insert(surface);
         }
     }
 
@@ -1061,13 +1039,8 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::merge(Tr
                         .first->second;
         for (const auto& [listener, callbackInfo] : other.mListenerCallbacks) {
             if (listener != TransactionCompletedListener::getIInstance()) {
-                for (const auto& sc : callbackInfo.surfaceControls) {
-                    if (std::find(defaultInfo.surfaceControls.begin(),
-                                  defaultInfo.surfaceControls.end(), sc) ==
-                        defaultInfo.surfaceControls.end()) {
-                        defaultInfo.surfaceControls.push_back(sc);
-                    }
-                }
+                defaultInfo.surfaceControls.insert(callbackInfo.surfaceControls.begin(),
+                                                   callbackInfo.surfaceControls.end());
             }
         }
     }
@@ -1078,23 +1051,15 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::merge(Tr
         if (!inserted) {
             auto& target = it->second;
             for (const auto& id : callbackInfo.callbackIds) {
-                if (std::find(target.callbackIds.begin(), target.callbackIds.end(), id) ==
-                    target.callbackIds.end()) {
-                    target.callbackIds.push_back(id);
-                }
+                target.callbackIds.insert(id);
             }
-            for (auto& sc : callbackInfo.surfaceControls) {
-                if (std::find(target.surfaceControls.begin(), target.surfaceControls.end(), sc) ==
-                    target.surfaceControls.end()) {
-                    target.surfaceControls.push_back(std::move(sc));
-                }
-            }
+            target.surfaceControls.insert(callbackInfo.surfaceControls.begin(),
+                                          callbackInfo.surfaceControls.end());
         }
     }
 
     // Unconditionally register all surface controls for the current process listener.
-    auto defaultListenerIt =
-            mListenerCallbacks.find(TransactionCompletedListener::getIInstance());
+    auto defaultListenerIt = mListenerCallbacks.find(TransactionCompletedListener::getIInstance());
     if (defaultListenerIt != mListenerCallbacks.end()) {
         auto& currentProcessCallbackInfo = defaultListenerIt->second;
         if (!currentProcessCallbackInfo.callbackIds.empty()) {
@@ -1463,11 +1428,7 @@ void SurfaceComposerClient::Transaction::registerSurfaceControlForCallback(
     auto& callbackInfo =
             mListenerCallbacks.try_emplace(TransactionCompletedListener::getIInstance())
                     .first->second;
-    if (std::find(callbackInfo.surfaceControls.begin(), callbackInfo.surfaceControls.end(), sc) ==
-        callbackInfo.surfaceControls.end()) {
-        callbackInfo.surfaceControls.push_back(sc);
-    }
-
+    callbackInfo.surfaceControls.insert(sc);
     mTransactionCompletedListener->addSurfaceControlToCallbacks(sc, callbackInfo.callbackIds);
 }
 
@@ -2144,7 +2105,7 @@ SurfaceComposerClient::Transaction& SurfaceComposerClient::Transaction::addTrans
             mTransactionCompletedListener->addCallbackFunction(callbackWithContext, surfaceControls,
                                                                callbackType);
 
-    callbackInfo.callbackIds.push_back(callbackId);
+    callbackInfo.callbackIds.insert(callbackId);
     return *this;
 }
 
@@ -2933,8 +2894,8 @@ sp<SurfaceControl> SurfaceComposerClient::mirrorSurface(SurfaceControl* mirrorFr
 
     gui::CreateSurfaceResult result;
 
-    const binder::Status status = mClient->mirrorSurface(mirrorFromHandle, stopAtHandle,
-        cropByHandle, &result);
+    const binder::Status status =
+            mClient->mirrorSurface(mirrorFromHandle, stopAtHandle, cropByHandle, &result);
     const status_t err = statusTFromBinderStatus(status);
     if (err == NO_ERROR) {
         return sp<SurfaceControl>::make(sp<SurfaceComposerClient>::fromExisting(this),
@@ -2984,7 +2945,7 @@ status_t SurfaceComposerClient::clearLayerFrameStats(const sp<IBinder>& token) c
 }
 
 status_t SurfaceComposerClient::getLayerFrameStats(const sp<IBinder>& token,
-    FrameStats* outStats) const {
+                                                   FrameStats* outStats) const {
     Mutex::Autolock _lm(mLock);
     if (mStatus != NO_ERROR) {
         return mStatus;
