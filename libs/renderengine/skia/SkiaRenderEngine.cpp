@@ -587,22 +587,11 @@ void SkiaRenderEngine::ensureContextsCreated() {
 }
 
 void SkiaRenderEngine::mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer,
-                                                  bool isRenderable) {
+                                                bool isRenderable) {
     // Only run this if RE is running on its own thread. This
     // way the access to GL/VK operations is guaranteed to be happening on the
     // same thread.
-    if (!isThreaded()) {
-        return;
-    }
-    // We don't attempt to map a buffer if the buffer contains protected content. In GL this is
-    // important because GPU resources for protected buffers are much more limited. (In Vk we
-    // simply match the existing behavior for protected buffers.)  We also never cache any
-    // buffers while in a protected context.
-    const bool isProtectedBuffer = buffer->getUsage() & GRALLOC_USAGE_PROTECTED;
-    // Don't attempt to map buffers if we're not gpu sampleable. Callers shouldn't send a buffer
-    // over to RenderEngine.
-    const bool isGpuSampleable = buffer->getUsage() & GRALLOC_USAGE_HW_TEXTURE;
-    if (isProtectedBuffer || isProtected() || !isGpuSampleable) {
+    if (!isThreaded() || !isBufferCacheable(*buffer, isRenderable)) {
         return;
     }
     SFTRACE_CALL();
@@ -675,8 +664,7 @@ void SkiaRenderEngine::unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) {
 
 std::shared_ptr<AutoBackendTexture::LocalRef> SkiaRenderEngine::getOrCreateBackendTexture(
         const sp<GraphicBuffer>& buffer, bool isOutputBuffer) {
-    // Do not lookup the buffer in the cache for protected contexts
-    if (!isProtected()) {
+    if (isBufferCacheable(*buffer, isOutputBuffer)) {
         if (const auto& it = mTextureCache.find(buffer->getId()); it != mTextureCache.end()) {
             return it->second;
         }
@@ -686,6 +674,22 @@ std::shared_ptr<AutoBackendTexture::LocalRef> SkiaRenderEngine::getOrCreateBacke
     return std::make_shared<AutoBackendTexture::LocalRef>(std::move(backendTexture),
                                                           mTextureCleanupMgr);
 }
+
+bool SkiaRenderEngine::isBufferCacheable(const GraphicBuffer& buffer, bool isOutputBuffer) {
+    // Don't attempt to cache buffers if we're not gpu sampleable. Callers shouldn't send a buffer
+    // over to RenderEngine.
+    const bool isGpuSampleable = buffer.getUsage() & GRALLOC_USAGE_HW_TEXTURE;
+    // We don't attempt to cache a buffer if the buffer contains protected content. In GL this is
+    // important because GPU resources for protected buffers are much more limited. In Vk we
+    // simply match the existing behavior for protected buffers.
+    const bool isProtectedBuffer = buffer.getUsage() & GRALLOC_USAGE_PROTECTED;
+    // We don't cache unprotected output buffers in protected contexts since rendering to an
+    // unprotected buffer within a protected context is not allowed.
+    const bool passesProtectedContextRestrictions
+            = !isProtected() || (!isOutputBuffer && this->supportsProtectedContextCaching());
+    return !isProtectedBuffer && isGpuSampleable && passesProtectedContextRestrictions;
+}
+
 
 bool SkiaRenderEngine::canSkipPostRenderCleanup() const {
     std::lock_guard<std::mutex> lock(mRenderingMutex);

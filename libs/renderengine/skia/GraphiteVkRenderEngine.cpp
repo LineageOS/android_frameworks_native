@@ -464,4 +464,11 @@ void GraphiteVkRenderEngine::appendBackendSpecificInfoToDump(
     }
 }
 
+bool GraphiteVkRenderEngine::supportsProtectedContextCaching() const {
+    // Assert that we use the same VulkanDevice for unprotected and protected contexts, allowing
+    // us to share Vulkan handles between the contexts since they are on the same device.
+    return &this->getVulkanDevice(/*protectedContext=*/false)
+                == &this->getVulkanDevice(/*protectedContext=*/true);
+};
+
 } // namespace android::renderengine::skia
