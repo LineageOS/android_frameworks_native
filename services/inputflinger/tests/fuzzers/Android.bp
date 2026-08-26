@@ -29,9 +29,6 @@ cc_defaults {
         "libinputflinger_defaults",
     ],
     host_supported: true,
-    include_dirs: [
-        "frameworks/native/services/inputflinger",
-    ],
     shared_libs: [
         "libinputflinger",
     ],
