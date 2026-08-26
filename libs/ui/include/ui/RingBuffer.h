@@ -32,6 +32,7 @@ public:
 
     constexpr size_t capacity() const { return SIZE; }
     size_t size() const { return mCount; }
+    bool empty() const { return size() == 0; }
     bool isFull() const { return size() == capacity(); }
 
     T& next() {

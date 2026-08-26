@@ -16,92 +16,118 @@
 
 #include "SessionLayerMap.h"
 
+#include <algorithm>
+
 namespace android::adpf {
 
-void SessionLayerMap::notifySessionsDied(std::vector<int32_t>& sessions) {
-    for (int session : sessions) {
-        mSessions.entries.erase(session);
-        // We don't create update entries for dying elements
-        mSessions.updates.erase(session);
+void SessionLayerMap::unbindSessionFromLayer(const int32_t layerId, const int32_t sessionId) {
+    const auto layerIt = mLayerToSessions.find(layerId);
+    if (layerIt == mLayerToSessions.end()) {
+        return;
+    }
+    if (std::erase(layerIt->second, sessionId) > 0) {
+        if (std::find(mUpdatedLayers.begin(), mUpdatedLayers.end(), layerId) ==
+            mUpdatedLayers.end()) {
+            mUpdatedLayers.push_back(layerId);
+        }
+    }
+    if (layerIt->second.empty()) {
+        mLayerToSessions.erase(layerIt);
     }
 }
 
-void SessionLayerMap::notifyLayersDied(std::vector<int32_t>& layers) {
-    for (auto&& layer : layers) {
-        mLayers.entries.erase(layer);
-        // We don't create update entries for dying elements
-        mLayers.updates.erase(layer);
+void SessionLayerMap::unbindLayerFromSession(const int32_t layerId, const int32_t sessionId) {
+    const auto sessionIt = mSessionToLayers.find(sessionId);
+    if (sessionIt == mSessionToLayers.end()) {
+        return;
+    }
+    std::erase(sessionIt->second, layerId);
+    if (sessionIt->second.empty()) {
+        mSessionToLayers.erase(sessionIt);
     }
 }
 
-bool SessionLayerMap::bindSessionIDToLayers(int sessionId, const std::vector<int32_t>& layerIds) {
-    // If there is no association, just drop from map
+void SessionLayerMap::notifySessionsDied(const std::vector<int32_t>& sessions) {
+    for (const int32_t sessionId : sessions) {
+        if (const auto it = mSessionToLayers.find(sessionId); it != mSessionToLayers.end()) {
+            for (const int32_t layerId : it->second) {
+                unbindSessionFromLayer(layerId, sessionId);
+            }
+            mSessionToLayers.erase(it);
+        }
+    }
+}
+
+void SessionLayerMap::notifyLayersDied(const std::vector<int32_t>& layers) {
+    for (const int32_t layerId : layers) {
+        if (const auto it = mLayerToSessions.find(layerId); it != mLayerToSessions.end()) {
+            for (const int32_t sessionId : it->second) {
+                unbindLayerFromSession(layerId, sessionId);
+            }
+            mLayerToSessions.erase(it);
+            std::erase(mUpdatedLayers, layerId);
+        }
+    }
+}
+
+bool SessionLayerMap::bindSessionIDToLayers(const int32_t sessionId,
+                                            std::vector<int32_t> layerIds) {
     if (layerIds.empty()) {
-        mSessions.entries.erase(sessionId);
+        notifySessionsDied({sessionId});
         return false;
     }
 
-    // Ensure session exists
-    if (!mSessions.entries.contains(sessionId)) {
-        mSessions.entries.emplace(sessionId, MappedType(sessionId, mSessions, mLayers));
+    std::sort(layerIds.begin(), layerIds.end());
+    layerIds.erase(std::unique(layerIds.begin(), layerIds.end()), layerIds.end());
+
+    auto& currentLayers = mSessionToLayers[sessionId];
+    if (currentLayers == layerIds) {
+        return true;
     }
 
-    MappedType& session = mSessions.entries.at(sessionId);
-    std::set<int32_t> newLinks;
-
-    // For each incoming link
-    for (auto&& layerId : layerIds) {
-        auto&& iter = mLayers.entries.find(layerId);
-
-        // If it's not in the map, add it
-        if (iter == mLayers.entries.end()) {
-            mLayers.entries.emplace(layerId, MappedType(layerId, mLayers, mSessions));
+    for (const int32_t oldLayer : currentLayers) {
+        if (std::find(layerIds.begin(), layerIds.end(), oldLayer) == layerIds.end()) {
+            unbindSessionFromLayer(oldLayer, sessionId);
         }
-
-        // Make a ref to it in the session's new association map
-        newLinks.insert(layerId);
     }
 
-    session.swapLinks(std::move(newLinks));
+    for (const int32_t newLayer : layerIds) {
+        if (std::find(currentLayers.begin(), currentLayers.end(), newLayer) ==
+            currentLayers.end()) {
+            auto& sessions = mLayerToSessions[newLayer];
+            if (std::find(sessions.begin(), sessions.end(), sessionId) == sessions.end()) {
+                sessions.push_back(sessionId);
+            }
+            if (std::find(mUpdatedLayers.begin(), mUpdatedLayers.end(), newLayer) ==
+                mUpdatedLayers.end()) {
+                mUpdatedLayers.push_back(newLayer);
+            }
+        }
+    }
+
+    currentLayers = std::move(layerIds);
     return true;
 }
 
-void SessionLayerMap::getAssociatedSessions(int32_t layerId, std::vector<int32_t>& sessionIdsOut) {
-    sessionIdsOut.clear();
-    auto&& iter = mLayers.entries.find(layerId);
-
-    if (iter == mLayers.entries.end()) {
-        return;
+std::vector<int32_t> SessionLayerMap::getAssociatedSessions(const int32_t layerId) const {
+    if (const auto it = mLayerToSessions.find(layerId); it != mLayerToSessions.end()) {
+        return it->second;
     }
-
-    // Dump the internal association set into this vector
-    sessionIdsOut.insert(sessionIdsOut.begin(), iter->second.mLinks.begin(),
-                         iter->second.mLinks.end());
+    return {};
 }
 
-bool SessionLayerMap::isLayerRelevant(int32_t layer) {
-    return mLayers.entries.contains(layer);
+bool SessionLayerMap::isLayerRelevant(const int32_t layerId) const {
+    return mLayerToSessions.contains(layerId);
 }
 
-void SessionLayerMap::getCurrentlyRelevantLayers(
-        std::unordered_set<int32_t>& currentlyRelevantLayers) {
-    currentlyRelevantLayers.clear();
-    for (auto&& layer : mLayers.entries) {
-        currentlyRelevantLayers.insert(layer.first);
-    }
+std::vector<int32_t> SessionLayerMap::extractUpdatedLayers() {
+    std::vector<int32_t> updated = std::move(mUpdatedLayers);
+    mUpdatedLayers.clear();
+    return updated;
 }
 
-void SessionLayerMap::getUpdatedItems(std::set<int32_t>& updatedLayers,
-                                      std::set<int32_t>& updatedSessions) {
-    updatedLayers.swap(mLayers.updates);
-    updatedSessions.swap(mSessions.updates);
-    mLayers.updates.clear();
-    mSessions.updates.clear();
-};
-
-bool SessionLayerMap::isIdle() {
-    return mLayers.entries.empty() && mLayers.updates.empty() && mSessions.entries.empty() &&
-            mSessions.updates.empty();
+bool SessionLayerMap::isIdle() const {
+    return mLayerToSessions.empty() && mUpdatedLayers.empty() && mSessionToLayers.empty();
 }
 
 } // namespace android::adpf

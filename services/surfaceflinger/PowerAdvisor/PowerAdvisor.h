@@ -17,19 +17,25 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <future>
+#include <mutex>
 #include <span>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
+#include <binder/IBinder.h>
 #include <common/trace.h>
 #include <ftl/flags.h>
 #include <ftl/small_vector.h>
 #include <scheduler/Time.h>
+#include <scheduler/interface/ICompositor.h>
 #include <ui/DisplayId.h>
 #include <ui/FenceTime.h>
 #include <ui/RingBuffer.h>
 #include <utils/Mutex.h>
+#include <utils/StrongPointer.h>
 
 // FMQ library in IPower does questionable conversions
 #pragma clang diagnostic push
@@ -39,12 +45,17 @@
 #pragma clang diagnostic pop
 
 #include "../Scheduler/OneShotTimer.h"
+#include "../ThreadContext.h"
 #include "SessionManager.h"
 #include "Workload.h"
 
 using namespace std::chrono_literals;
 
 namespace android {
+
+namespace scheduler {
+class FrameTimeline;
+}
 
 namespace power {
 class PowerHalController;
@@ -109,7 +120,14 @@ public:
     // Sets the target duration for the entire pipeline including the gpu
     virtual void setTotalFrameTargetWorkDuration(Duration targetDuration) = 0;
     // Get the session manager, if it exists
-    virtual std::shared_ptr<SessionManager> getSessionManager() = 0;
+    virtual std::shared_ptr<SessionManager> getSessionManager() REQUIRES(kMainThreadContext) = 0;
+    // Pass frame timing information from SF to the PowerAdvisor for Timeline tracking
+    virtual void passFrameTimingInfo(const scheduler::FrameTargets& targets,
+                                     const std::unique_ptr<scheduler::FrameTimeline>& frameTimeline)
+            REQUIRES(kMainThreadContext) = 0;
+    // Update whether the session manager is currently active. This should only get called
+    // at the start of frame, and affects whether "getSessionManager" calls succeed.
+    virtual void updateSessionManagerActive() REQUIRES(kMainThreadContext) = 0;
 
     // --- Track per frame workloads to use for load up hint heuristics
     // Track queued workload from transactions as they are queued from the binder thread.
@@ -136,10 +154,6 @@ public:
     virtual void notifyCpuLoadUp() = 0;
     // Send a hint about the imminent start of a new CPU workload
     virtual void notifyDisplayUpdateImminentAndCpuReset() = 0;
-
-    // --- The following methods specifically run on binder threads ---
-    // Retrieve  a SessionManager for HintManagerService to call
-    virtual sp<IBinder> getOrCreateSessionManagerForBinder(uid_t uid) = 0;
 };
 
 namespace impl {
@@ -148,13 +162,14 @@ namespace impl {
 // full state of the system when sending out power hints to things like the GPU.
 class PowerAdvisor final : public adpf::PowerAdvisor {
 public:
-    PowerAdvisor(std::function<void()>&& function, std::chrono::milliseconds timeout);
+    PowerAdvisor(std::function<void()>&& function, std::function<int32_t(int32_t)>&& getParentIdFn,
+                 std::chrono::milliseconds timeout);
     ~PowerAdvisor() override;
 
     void init() override;
     void onBootFinished() override;
     void setExpensiveRenderingExpected(DisplayId displayId, bool expected) override;
-    bool isUsingExpensiveRendering() override { return mNotifiedExpensiveRendering; };
+    bool isUsingExpensiveRendering() override { return mNotifiedExpensiveRendering.load(); };
     bool usePowerHintSession() override;
     bool supportsPowerHintSession() override;
     void setOptimizeForPerformance(bool enabled) override;
@@ -178,7 +193,11 @@ public:
     void setCompositeEnd(TimePoint compositeEndTime) override;
     void setDisplays(std::span<const DisplayId> displayIds) override;
     void setTotalFrameTargetWorkDuration(Duration targetDuration) override;
-    std::shared_ptr<SessionManager> getSessionManager() override;
+    std::shared_ptr<SessionManager> getSessionManager() override REQUIRES(kMainThreadContext);
+    void passFrameTimingInfo(const scheduler::FrameTargets& targets,
+                             const std::unique_ptr<scheduler::FrameTimeline>& frameTimeline)
+            override REQUIRES(kMainThreadContext);
+    void updateSessionManagerActive() override REQUIRES(kMainThreadContext);
 
     void setQueuedWorkload(ftl::Flags<Workload> workload) override;
     void setScreenshotWorkload() override;
@@ -189,21 +208,21 @@ public:
     void notifyCpuLoadUp() override;
     void notifyDisplayUpdateImminentAndCpuReset() override;
 
-    // --- The following methods specifically run on binder threads ---
-    sp<IBinder> getOrCreateSessionManagerForBinder(uid_t uid) override;
-
 private:
     friend class PowerAdvisorTest;
 
     void sendDisplayUpdateImminentBoostAndCpuReset();
     void updateExpensiveRendering();
+    void initSessionManager();
+    void submitCompositionDataToHal(SessionManager& sessionManager) REQUIRES(kMainThreadContext);
 
     std::unique_ptr<power::PowerHalController> mPowerHal;
     std::atomic_bool mBootFinished = false;
     std::atomic_bool mOptimizeForPerformance = true;
 
     std::unordered_set<DisplayId> mExpensiveDisplays;
-    bool mNotifiedExpensiveRendering = false;
+    std::mutex mExpensiveDisplaysMutex;
+    std::atomic_bool mNotifiedExpensiveRendering = false;
 
     const std::chrono::nanoseconds mPowerIdleTimeoutNs;
     std::atomic_bool mSendUpdateImminent = true;
@@ -298,7 +317,7 @@ private:
             nullptr;
 
     // Initialize to true so we try to call, to check if it's supported
-    bool mHasExpensiveRendering = true;
+    std::atomic_bool mHasExpensiveRendering = true;
     bool mHasDisplayUpdateImminent = true;
     // Queue of actual durations saved to report
     std::vector<aidl::android::hardware::power::WorkDuration> mHintSessionQueue;
@@ -357,7 +376,17 @@ private:
               class In>
     bool writeHintSessionMessage(In* elements, size_t count) REQUIRES(mHintSessionMutex);
 
-    std::shared_ptr<SessionManager> mSessionManager;
+    static constexpr int64_t kSurfaceFlingerProducerId = 1LL;
+    static constexpr double kDefaultFps = 60.0;
+
+    std::mutex mSessionManagerMutex;
+    std::once_flag mSessionManagerFlag;
+    std::thread mSessionManagerInitThread;
+    std::shared_ptr<SessionManager> mSessionManager GUARDED_BY(mSessionManagerMutex);
+    std::function<int32_t(int32_t)> mGetParentIdFn = nullptr;
+
+    // Setting to send only when the FPS changes
+    static const bool sOnlySendCompositionDataOnFPSChange;
 };
 
 } // namespace impl

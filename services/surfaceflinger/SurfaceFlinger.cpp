@@ -503,6 +503,21 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory, SkipInitializationTag)
                 getDensityFromProperty("ro.sf.lcd_density", !mEmulatedDisplayDensity)),
         mPowerAdvisor(std::make_unique<
                       adpf::impl::PowerAdvisor>([this] { disableExpensiveRendering(); },
+                                                [this](int32_t id) REQUIRES(
+                                                        kMainThreadContext) -> int32_t {
+                                                    if (const auto* state =
+                                                                mLayerLifecycleManager
+                                                                        .getLayerFromId(static_cast<
+                                                                                        uint32_t>(
+                                                                                id))) {
+                                                        return static_cast<int32_t>(
+                                                                state->parentId !=
+                                                                                UNASSIGNED_LAYER_ID
+                                                                        ? state->parentId
+                                                                        : state->relativeParentId);
+                                                    }
+                                                    return -1;
+                                                },
                                                 std::chrono::milliseconds(
                                                         sysprop::display_update_imminent_timeout_ms(
                                                                 80)))),
@@ -3091,8 +3106,15 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
     SFTRACE_NAME("DisplayCallbackAndStatsUpdates");
     mustComposite |= applyTransactionsLocked(update.transactions);
     traverseLegacyLayers([&](Layer* layer) { layer->commitTransaction(); });
-    const nsecs_t latchTime = systemTime();
+    const nsecs_t latchTime = frameTimeNs;
     bool unused = false;
+
+    mPowerAdvisor->updateSessionManagerActive();
+    auto sessionManager = mPowerAdvisor->getSessionManager();
+    if (sessionManager) {
+        // Inform the session <-> layer map about dead handles and latch time
+        sessionManager->updateTrackingState(update.destroyedHandles, latchTime);
+    }
 
     for (auto& layer : mLayerLifecycleManager.getLayers()) {
         if (layer->changes.test(frontend::RequestedLayerState::Changes::Created) &&
@@ -3263,6 +3285,9 @@ bool SurfaceFlinger::commit(DisplayIdVariant pacesetterId,
     SFTRACE_NAME_FOR_TRACK(WorkloadTracer::TRACK_NAME, "Commit");
     const Period vsyncPeriod = mScheduler->getVsyncSchedule()->period();
 
+    // This must be called here once before any interaction with SessionManager per-frame to ensure
+    // it's running if it needs to be.
+    mPowerAdvisor->updateSessionManagerActive();
     // Determine if any displays, either physical or virtual, are on so that
     // power hints may be reported for performance boosts.
     bool shouldEnablePowerHintSession = true;
@@ -3331,6 +3356,8 @@ bool SurfaceFlinger::commit(DisplayIdVariant pacesetterId,
                 updateLayerSnapshots(vsyncId, pacesetterFrameTargetPtr->frameBeginTime().ns(),
                                      pacesetterFrameTargetPtr->expectedPresentTime().ns(),
                                      flushTransactions, transactionsAreEmpty);
+
+        mPowerAdvisor->passFrameTimingInfo(frameTargets, mFrameTimeline);
 
         // A display transaction for hotplug reconnect may have just destroyed the original.
         pacesetterFrameTargetPtr = mScheduler->pacesetterFrameTarget();
@@ -5779,6 +5806,8 @@ TransactionHandler::TransactionReadiness SurfaceFlinger::transactionReadyBufferC
         const TransactionHandler::TransactionFlushState& flushState) {
     using TransactionReadiness = TransactionHandler::TransactionReadiness;
     auto ready = TransactionReadiness::Ready;
+    std::vector<int32_t> layersWithUnsignaledFences;
+
     flushState.transaction->traverseStatesWithBuffersWhileTrue(
             [&](const ResolvedComposerState& resolvedState) FTL_FAKE_GUARD(
                     kMainThreadContext) -> bool {
@@ -5879,6 +5908,7 @@ TransactionHandler::TransactionReadiness SurfaceFlinger::transactionReadyBufferC
                 const bool fenceSignaled = !acquireFenceAvailable ||
                         s.bufferData->acquireFence->getStatus() != Fence::Status::Unsignaled;
                 if (!fenceSignaled) {
+                    layersWithUnsignaledFences.push_back(layer->id);
                     // check fence status
                     const bool allowLatchUnsignaled =
                             shouldLatchUnsignaled(s, transaction.states.size(),
@@ -5909,6 +5939,14 @@ TransactionHandler::TransactionReadiness SurfaceFlinger::transactionReadyBufferC
                 }
                 return TraverseBuffersReturnValues::CONTINUE_TRAVERSAL;
             });
+
+    auto sessionManager = mPowerAdvisor->getSessionManager();
+    if (sessionManager != nullptr && !layersWithUnsignaledFences.empty()) {
+        // SessionManager tracks which layers have unsignaled fences to help determine which
+        // layers tried to present but missed their deadline
+        sessionManager->setLayersWithUnsignaledFences(std::move(layersWithUnsignaledFences));
+    }
+
     return ready;
 }
 

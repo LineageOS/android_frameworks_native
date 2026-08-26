@@ -18,10 +18,11 @@
 #define LOG_TAG "SessionLayerMapTest"
 
 #include "PowerAdvisor/SessionLayerMap.h"
-#include "SessionManagerTestUtils.h"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+
+#include "SessionManagerTestUtils.h"
 
 namespace android::adpf {
 
@@ -49,8 +50,8 @@ void SessionLayerMapTest::SetUp() {
 void SessionLayerMapTest::checkAssociations() {
     auto remapped = invertAssociations(mSessionAssociations);
     for (auto&& layerEntry : remapped) {
-        std::vector<int32_t> out;
-        mSessionLayerMap->getAssociatedSessions(static_cast<int32_t>(layerEntry.first), out);
+        std::vector<int32_t> out =
+                mSessionLayerMap->getAssociatedSessions(static_cast<int32_t>(layerEntry.first));
         EXPECT_EQ(layerEntry.second, out);
     }
 }
@@ -84,14 +85,10 @@ TEST_F(SessionLayerMapTest, testRelevancyMakesSense) {
         mSessionAssociations[items.first] = items.second;
     }
 
-    std::unordered_set<int32_t> startingRelevance;
-    mSessionLayerMap->getCurrentlyRelevantLayers(startingRelevance);
     std::set<int> uniqueLayerSet = getUniqueLayers(mSessionAssociations);
-    std::set<int> relevantLayerSet;
-    relevantLayerSet.insert(startingRelevance.begin(), startingRelevance.end());
-
-    // All unique layers should appear exactly once in the relevance set
-    EXPECT_EQ(uniqueLayerSet, relevantLayerSet);
+    for (int layerId : uniqueLayerSet) {
+        EXPECT_TRUE(mSessionLayerMap->isLayerRelevant(layerId));
+    }
 
     std::vector<int32_t> sessionsToDrop{83, 84};
     std::vector<int32_t> layersToDrop{1, 2};
@@ -102,38 +99,31 @@ TEST_F(SessionLayerMapTest, testRelevancyMakesSense) {
     mSessionLayerMap->notifyLayersDied(layersToDrop);
     mSessionLayerMap->notifySessionsDied(sessionsToDrop);
 
-    std::unordered_set<int32_t> updatedRelevance;
-    mSessionLayerMap->getCurrentlyRelevantLayers(updatedRelevance);
     std::set<int> updatedUniqueLayerSet = getUniqueLayers(mSessionAssociations);
-    std::set<int> updatedRelevantLayerSet;
-    updatedRelevantLayerSet.insert(updatedRelevance.begin(), updatedRelevance.end());
-
-    EXPECT_EQ(updatedUniqueLayerSet, updatedRelevantLayerSet);
+    for (int layerId : uniqueLayerSet) {
+        EXPECT_EQ(mSessionLayerMap->isLayerRelevant(layerId),
+                  updatedUniqueLayerSet.contains(layerId));
+    }
 
     // Verify that we actually dumped four layers
-    EXPECT_EQ(updatedRelevantLayerSet.size(), relevantLayerSet.size() - 4);
+    EXPECT_EQ(updatedUniqueLayerSet.size(), uniqueLayerSet.size() - 4);
 }
 
 TEST_F(SessionLayerMapTest, testDiffsMakeSense) {
-    std::set<int32_t> gotLayers, gotSessions;
-
-    std::set<int32_t> expectedSessions{0, 1, 2, 3, 4, 5, 6};
     std::set<int32_t> expectedLayers{0, 1, 2, 3, 4, 5};
 
-    mSessionLayerMap->getUpdatedItems(gotLayers, gotSessions);
-
+    const auto updatedVec1 = mSessionLayerMap->extractUpdatedLayers();
+    std::set<int32_t> gotLayers(updatedVec1.begin(), updatedVec1.end());
     EXPECT_EQ(expectedLayers, gotLayers);
-    EXPECT_EQ(expectedSessions, gotSessions);
 
-    expectedSessions = std::set<int32_t>{2};
     expectedLayers = std::set<int32_t>{4};
 
     // Add an arbitrary binding
     mSessionLayerMap->bindSessionIDToLayers(2, {2, 3, 4});
-    mSessionLayerMap->getUpdatedItems(gotLayers, gotSessions);
+    const auto updatedVec2 = mSessionLayerMap->extractUpdatedLayers();
+    gotLayers = std::set<int32_t>(updatedVec2.begin(), updatedVec2.end());
 
     EXPECT_EQ(expectedLayers, gotLayers);
-    EXPECT_EQ(expectedSessions, gotSessions);
 
     std::vector<int32_t> sessionsToDrop{4, 6};
     std::vector<int32_t> layersToDrop{3};
@@ -145,13 +135,11 @@ TEST_F(SessionLayerMapTest, testDiffsMakeSense) {
 
     // This should only contain updates for things associated with layers or sessions that dropped
     // Dropped layers are not included, because we don't create updates for dead objects
-    expectedSessions = std::set<int32_t>{0, 2, 3};
     expectedLayers = std::set<int32_t>{4, 5};
 
-    mSessionLayerMap->getUpdatedItems(gotLayers, gotSessions);
-
+    const auto updatedVec3 = mSessionLayerMap->extractUpdatedLayers();
+    gotLayers = std::set<int32_t>(updatedVec3.begin(), updatedVec3.end());
     EXPECT_EQ(expectedLayers, gotLayers);
-    EXPECT_EQ(expectedSessions, gotSessions);
 }
 
 } // namespace android::adpf
