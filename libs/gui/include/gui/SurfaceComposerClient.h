@@ -644,6 +644,9 @@ public:
         /// Reparents the current layer to the new parent handle. The new parent must not be null.
         Transaction& reparent(const sp<SurfaceControl>& sc, const sp<SurfaceControl>& newParent);
 
+        // Reparents to null if the process dies
+        Transaction& reparentOnBinderDeath(const sp<SurfaceControl>& sc, sp<IBinder> token);
+
         Transaction& setColor(const sp<SurfaceControl>& sc, const half3& color);
 
         // Sets the background color of a layer with the specified color, alpha, and dataspace
