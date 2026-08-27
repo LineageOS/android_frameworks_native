@@ -40,9 +40,6 @@ struct TransactionCodeData {
     uint32_t count;
 
     // Add fields below and check the totalSize before reading them
-
-    // Parcel format schemas
-    const char* const* schemas;
 };
 
 class BBinder : public IBinder {
