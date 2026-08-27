@@ -23,9 +23,11 @@
 #include <math/mat4.h>
 #include <renderengine/ExternalTexture.h>
 #include <ui/DebugUtils.h>
+#include <ui/DisplayMap.h>
 #include <ui/Rect.h>
 #include <ui/Region.h>
 #include <ui/Transform.h>
+#include "DisplayDevice.h"
 #include "FrontEnd/LayerSnapshot.h"
 #include "FrontEnd/RequestedLayerState.h"
 #include "Tracing/LayerTracing.h"
@@ -135,6 +137,40 @@ inline void writeInputWindowProto(com::android::internal::pbzero::InputWindowInf
     sub->set_focusable(!info.inputConfig.test(gui::WindowInfo::InputConfig::NOT_FOCUSABLE));
     sub->set_has_wallpaper(
             info.inputConfig.test(gui::WindowInfo::InputConfig::DUPLICATE_TOUCH_TO_WALLPAPER));
+}
+
+inline void writeDisplaysToProto(
+        com::android::internal::pbzero::LayersPatchProto* msg,
+        const ui::DisplayMap<wp<IBinder>, const sp<DisplayDevice>>& displays) {
+    for (const auto& [_, display] : displays) {
+        auto* displayProto = msg->add_displays();
+        displayProto->set_id(display->getId().value);
+        displayProto->set_name(display->getDisplayName());
+        displayProto->set_layer_stack(display->getLayerStack().id);
+
+        auto* sizeProto =
+                displayProto->BeginNestedMessage<com::android::internal::pbzero::SizeProto>(
+                        com::android::internal::pbzero::DisplayProto::kSizeFieldNumber);
+        sizeProto->set_w(display->getWidth());
+        sizeProto->set_h(display->getHeight());
+
+        auto* rectProto = displayProto->BeginNestedMessage<
+                com::android::internal::pbzero::RectProto>(
+                com::android::internal::pbzero::DisplayProto::kLayerStackSpaceRectFieldNumber);
+        writeRectProto(rectProto, display->getLayerStackSpaceRect());
+
+        auto* transformProto =
+                displayProto->BeginNestedMessage<com::android::internal::pbzero::TransformProto>(
+                        com::android::internal::pbzero::DisplayProto::kTransformFieldNumber);
+        writeTransformProto(transformProto, display->getTransform());
+
+        displayProto->set_is_virtual(display->isVirtual());
+        if (!display->isVirtual()) {
+            const auto dpi = display->refreshRateSelector().getActiveMode().modePtr->getDpi();
+            displayProto->set_dpi_x(static_cast<double>(dpi.x));
+            displayProto->set_dpi_y(static_cast<double>(dpi.y));
+        }
+    }
 }
 
 inline void writeSnapshotToPatch(com::android::internal::pbzero::LayersPatchProto* root,

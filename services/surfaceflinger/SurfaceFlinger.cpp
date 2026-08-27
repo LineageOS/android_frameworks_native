@@ -172,6 +172,7 @@
 #include "ScreenCaptureOutput.h"
 #include "SurfaceFlingerProperties.h"
 #include "TimeStats/TimeStats.h"
+#include "Tracking/ProtozeroWriters.h"
 #include "TunnelModeEnabledReporter.h"
 #include "Utils/Dumper.h"
 #include "WindowInfosListenerInvoker.h"
@@ -3440,6 +3441,9 @@ bool SurfaceFlinger::commit(DisplayIdVariant pacesetterId,
 
         mLayerSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get(), mLayerLifecycleManager,
                                                     mLayerTracing.getProtoVmTracingFlags());
+        if (mFrontEndDisplayInfosChanged) {
+            frontend::writeDisplaysToProto(patchMsg.get(), FTL_FAKE_GUARD(mStateLock, mDisplays));
+        }
         const auto serializedData = patchMsg.SerializeAsArray();
         if (!serializedData.empty()) {
             mLayerTracing.writePatchBytesToPerfetto(serializedData.data(), serializedData.size(),
@@ -10523,9 +10527,7 @@ com::android::internal::LayersPatchProto SurfaceFlinger::takeInitialLayersPatchP
         layersProto.withOffscreenLayers(mLayerHierarchyBuilder.getOffscreenHierarchy());
     }
     patch.mutable_layers()->Swap(layersProto.generate().mutable_layers());
-
-    auto displayProtos = LayerProtoHelper::writeDisplayInfoToProto(mFrontEndDisplayInfos);
-    *patch.mutable_displays() = std::move(displayProtos);
+    *patch.mutable_displays() = dumpDisplayProto();
     return patch;
 }
 
