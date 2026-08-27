@@ -22,10 +22,13 @@
 
 #include <android/tracing/frameworks_native_trace_packet.pbzero.h>
 #include <android/tracing/winscope/android_input_event.pbzero.h>
+#include <input/InputDevice.h>
 #include <perfetto/protozero/scattered_heap_buffer.h>
 
 #include <frameworks/native/tracing/frameworks_native_trace_packet.pb.h>
 #include <frameworks/native/tracing/winscope/android_input_event.pb.h>
+
+#include <vector>
 
 #include "InputTracingBackendInterface.h"
 
@@ -570,6 +573,7 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoEvdevDeviceAdditionEvent) {
     ASSERT_TRUE(addEvent.has_device());
     const com::android::internal::EvdevDevice& evdevDevice = addEvent.device();
 
+    EXPECT_EQ(evdevDevice.device_id(), 1u);
     EXPECT_EQ(evdevDevice.device_num(), 2u);
     EXPECT_EQ(evdevDevice.name(), "test name");
     EXPECT_EQ(evdevDevice.phys(), "test location");
@@ -616,6 +620,36 @@ TEST(AndroidInputEventProtoConverterTest, ToProtoEvdevDeviceAdditionEvent) {
             slotValuesMapIt = evdevDevice.abs_mt_states().find(ABS_MT_POSITION_X);
     ASSERT_NE(slotValuesMapIt, evdevDevice.abs_mt_states().end());
     ASSERT_THAT(slotValuesMapIt->second.slot_values(), ElementsAre(Pair(0u, 15)));
+}
+
+TEST(AndroidInputEventProtoConverterTest, ToProtoEvdevDevicesSnapshotEvent) {
+    // ToProtoEvdevDeviceAdditionEvent already tests the TracedEvdevDevice to proto conversion, so
+    // here we just need minimal TracedEvdevDevice structs.
+    const std::vector<input_trace::TracedEvdevDevice> devices = {
+            input_trace::TracedEvdevDevice{
+                    .eventHubId = 1,
+                    .evdevNodeNumber = 2,
+                    .identifier = InputDeviceIdentifier(),
+            },
+            input_trace::TracedEvdevDevice{
+                    .eventHubId = 2,
+                    .evdevNodeNumber = 3,
+                    .identifier = InputDeviceIdentifier(),
+            },
+    };
+
+    protozero::HeapBuffered<com::android::internal::pbzero::EvdevEvent> message;
+    TestProtoConverter::toProtoEvdevDevicesSnapshotEvent(devices, *message.get());
+    com::android::internal::EvdevEvent proto =
+            convertToLiteProto<com::android::internal::EvdevEvent>(message);
+
+    EXPECT_FALSE(proto.has_device_id());
+    ASSERT_TRUE(proto.has_snapshot());
+    const auto& snapshot = proto.snapshot();
+
+    ASSERT_EQ(snapshot.devices().size(), 2);
+    ASSERT_EQ(snapshot.devices()[0].device_id(), 1u);
+    ASSERT_EQ(snapshot.devices()[1].device_id(), 2u);
 }
 
 } // namespace

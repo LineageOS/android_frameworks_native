@@ -142,7 +142,8 @@ public:
 class BinderStatsCollector {
 public:
     /**
-     * @brief Consumes all data across registered queues in chronological order of endTimeNanos.
+     * @brief Consumes all data across registered queues grouped by 1-second windows of
+     * endTimeNanos.
      *
      * Must be called while holding BinderObserver::mFlushLock (or in a single-consumer thread
      * context) to ensure exclusive access to the SPSC queues and mQueuesToProcess.
@@ -174,10 +175,43 @@ public:
             return;
         }
 
-        // 2. K-way merge processing loop using tryPeek() and pop()
-        while (std::optional<size_t> bestIdx = findEarliestQueueIndex()) {
-            std::shared_ptr<BinderStatsSpscQueue>& bestQueue = mQueuesToProcess[*bestIdx];
-            consumerFn(bestQueue->pop());
+        // 2. Second-bucket batching loop: drain all items of the earliest second per queue
+        constexpr int64_t kNanoSecondsPerSec = 1000'000'000LL;
+
+        // Find the initial minSec across all queues
+        int64_t currentSec = std::numeric_limits<int64_t>::max();
+        for (size_t i = 0; i < mQueuesToProcess.size(); ++i) {
+            const BinderCallData* head = mQueuesToProcess[i]->tryPeek();
+            if (head != nullptr) {
+                const int64_t sec = head->endTimeNanos / kNanoSecondsPerSec;
+                if (sec < currentSec) {
+                    currentSec = sec;
+                }
+            }
+        }
+
+        while (currentSec != std::numeric_limits<int64_t>::max()) {
+            int64_t nextSec = std::numeric_limits<int64_t>::max();
+
+            for (size_t i = 0; i < mQueuesToProcess.size(); ++i) {
+                const std::shared_ptr<BinderStatsSpscQueue>& queue = mQueuesToProcess[i];
+                while (const BinderCallData* head = queue->tryPeek()) {
+                    const int64_t sec = head->endTimeNanos / kNanoSecondsPerSec;
+                    if (sec <= currentSec) {
+                        // Deliver items from currentSec
+                        // any delayed items < currentSec may be dropped.
+                        consumerFn(queue->pop());
+                    } else {
+                        // Future item: track earliest next second
+                        if (sec < nextSec) {
+                            nextSec = sec;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            currentSec = nextSec;
         }
 
         mQueuesToProcess.clear();
@@ -210,21 +244,6 @@ public:
     }
 
 private:
-    // Finds the index of the queue with the earliest endTimeNanos, or nullopt if all empty
-    inline std::optional<size_t> findEarliestQueueIndex() const {
-        std::optional<size_t> bestIdx = std::nullopt;
-        int64_t minEndTime = std::numeric_limits<int64_t>::max();
-
-        for (size_t i = 0; i < mQueuesToProcess.size(); ++i) {
-            const BinderCallData* head = mQueuesToProcess[i]->tryPeek();
-            if (head != nullptr && head->endTimeNanos < minEndTime) {
-                minEndTime = head->endTimeNanos;
-                bestIdx = i;
-            }
-        }
-        return bestIdx;
-    }
-
     // Reusable vector to avoid heap allocations on recurring flush cycles.
     std::vector<std::shared_ptr<BinderStatsSpscQueue>> mQueuesToProcess;
     std::vector<std::shared_ptr<BinderStatsSpscQueue>> mQueues;

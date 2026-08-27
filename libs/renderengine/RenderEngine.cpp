@@ -70,7 +70,9 @@ std::unique_ptr<RenderEngine> RenderEngine::create(const RenderEngineCreationArg
               "remove " PROPERTY_DEBUG_RENDERENGINE_BACKEND " to use a supported backend");
     }
 
-    return renderengine::threaded::RenderEngineThreaded::create(createInstanceFactory);
+    const bool mayCreateInstanceOffRenderingThread = args.graphicsApi == GraphicsApi::Vk;
+    return renderengine::threaded::RenderEngineThreaded::
+            create(createInstanceFactory, mayCreateInstanceOffRenderingThread);
 }
 
 RenderEngine::~RenderEngine() = default;

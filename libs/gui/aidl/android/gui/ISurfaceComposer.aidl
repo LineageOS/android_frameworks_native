@@ -368,6 +368,11 @@ interface ISurfaceComposer {
     boolean getProtectedContentSupport();
 
     /**
+     * Gets whether SurfaceFlinger has Graphite rendering enabled.
+     */
+    boolean isGraphiteEnabled();
+
+    /**
      * Queries whether the given display is a wide color display.
      * Requires the ACCESS_SURFACE_FLINGER permission.
      */

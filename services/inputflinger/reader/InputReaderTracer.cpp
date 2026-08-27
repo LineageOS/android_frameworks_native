@@ -36,31 +36,25 @@ InputReaderTracer::InputReaderTracer(
       : mBackend(backend) {}
 
 void InputReaderTracer::traceRawEvent(const RawEvent& event) {
-    input_trace::TracedEventMetadata metadata;
-    {
-        std::scoped_lock lock(mLock);
-        metadata.isSecure = mSecureWindowVisible;
-        metadata.isImeConnectionActive = mImeConnectionActive;
-        metadata.targets = mInputWindowUids;
-    }
-    metadata.processingTimestamp = event.readTime;
-    mBackend->traceRawEvent(event, metadata);
+    mBackend->traceRawEvent(event, makeMetadata(event.readTime));
 }
 
 void InputReaderTracer::traceDeviceAddition(nsecs_t timestamp,
                                             const input_trace::TracedEvdevDevice& device) {
-    input_trace::TracedEventMetadata metadata;
-    {
-        std::scoped_lock lock(mLock);
-        metadata.isSecure = mSecureWindowVisible;
-        metadata.isImeConnectionActive = mImeConnectionActive;
-        metadata.targets = mInputWindowUids;
-    }
-    metadata.processingTimestamp = timestamp;
-    mBackend->traceEvdevDeviceAddition(device, metadata);
+    mBackend->traceEvdevDeviceAddition(device, makeMetadata(timestamp));
 }
 
 void InputReaderTracer::traceDeviceRemoval(nsecs_t timestamp, RawDeviceId deviceId) {
+    mBackend->traceEvdevDeviceRemoval(deviceId, makeMetadata(timestamp));
+}
+
+void InputReaderTracer::traceDevicesSnapshot(
+        nsecs_t timestamp,
+        std::unique_ptr<const std::vector<input_trace::TracedEvdevDevice>> devices) {
+    mBackend->traceEvdevDevicesSnapshot(std::move(devices), makeMetadata(timestamp));
+}
+
+input_trace::TracedEventMetadata InputReaderTracer::makeMetadata(nsecs_t timestamp) {
     input_trace::TracedEventMetadata metadata;
     {
         std::scoped_lock lock(mLock);
@@ -69,7 +63,7 @@ void InputReaderTracer::traceDeviceRemoval(nsecs_t timestamp, RawDeviceId device
         metadata.targets = mInputWindowUids;
     }
     metadata.processingTimestamp = timestamp;
-    mBackend->traceEvdevDeviceRemoval(deviceId, metadata);
+    return metadata;
 }
 
 void InputReaderTracer::onWindowInfosChanged(const gui::WindowInfosUpdate& update) {
@@ -100,6 +94,15 @@ void InputReaderTracer::onWindowInfosChanged(const gui::WindowInfosUpdate& updat
 void InputReaderTracer::setImeConnectionActive(bool active) {
     std::scoped_lock lock(mLock);
     mImeConnectionActive = active;
+}
+
+void InputReaderTracer::registerIncrementalStateClearedCallback(
+        void* owner, IncrementalStateClearedCallback callback) {
+    mBackend->registerIncrementalStateClearedCallback(owner, std::move(callback));
+}
+
+void InputReaderTracer::deregisterIncrementalStateClearedCallback(void* owner) {
+    mBackend->deregisterIncrementalStateClearedCallback(owner);
 }
 
 } // namespace android

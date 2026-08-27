@@ -21,10 +21,16 @@
 #include "InputTracingPerfettoBackendConfig.h"
 #include "reader/include/RawEvent.h"
 
+#include <android-base/thread_annotations.h>
 #include <android/content/pm/IPackageManagerNative.h>
 #include <ftl/flags.h>
 #include <input/Input.h>
 #include <perfetto/tracing.h>
+#include <perfetto/tracing/data_source.h>
+
+#include <flat_map>
+#include <map>
+#include <memory>
 #include <mutex>
 
 namespace android::input_trace::impl {
@@ -65,6 +71,11 @@ public:
                                   const TracedEventMetadata& metadata) override;
     void traceEvdevDeviceRemoval(RawDeviceId deviceId,
                                  const TracedEventMetadata& metadata) override;
+    void traceEvdevDevicesSnapshot(std::unique_ptr<const std::vector<TracedEvdevDevice>> devices,
+                                   const TracedEventMetadata& metadata) override;
+    void registerIncrementalStateClearedCallback(void* owner,
+                                                 IncrementalStateClearedCallback callback) override;
+    void deregisterIncrementalStateClearedCallback(void* owner) override;
 
 private:
     // Implementation of the perfetto data source.
@@ -77,6 +88,8 @@ private:
         void OnSetup(const SetupArgs&) override;
         void OnStart(const StartArgs&) override;
         void OnStop(const StopArgs&) override;
+
+        void WillClearIncrementalState(const ClearIncrementalStateArgs&) override;
 
         void initializeUidMap();
         bool shouldIgnoreTracedInputEvent(const EventType&) const;
@@ -94,6 +107,15 @@ private:
 
     static std::once_flag sDataSourceRegistrationFlag;
     static std::atomic<int32_t> sNextInstanceId;
+
+    // The callbacks have to be stored statically, since they're called from InputEventDataSource
+    // objects that are constructed and owned by Perfetto, and so don't have a reference to any
+    // InputTracingPerfettoBackend objects.
+    static std::mutex sCallbacksLock;
+    // A map of callbacks to be notified when the incremental state is cleared. The keys should be
+    // pointers to the object that owns the callback, to be used to identify it when deregistering.
+    static std::flat_map<void* /*owner*/, IncrementalStateClearedCallback>
+            sIncrementalStateClearedCallbacks GUARDED_BY(sCallbacksLock);
 };
 
 } // namespace android::input_trace::impl

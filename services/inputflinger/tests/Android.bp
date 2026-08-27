@@ -69,6 +69,7 @@ cc_test {
         "InputReader_test.cpp",
         "InputReaderTracer_test.cpp",
         "InputTraceSession.cpp",
+        "InputTracingPerfettoBackend_test.cpp",
         "InputTracingTest.cpp",
         "InstrumentedInputReader.cpp",
         "InteractionReporter_test.cpp",

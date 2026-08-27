@@ -172,6 +172,7 @@
 #include "ScreenCaptureOutput.h"
 #include "SurfaceFlingerProperties.h"
 #include "TimeStats/TimeStats.h"
+#include "Tracking/ProtozeroWriters.h"
 #include "TunnelModeEnabledReporter.h"
 #include "Utils/Dumper.h"
 #include "WindowInfosListenerInvoker.h"
@@ -503,6 +504,21 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory, SkipInitializationTag)
                 getDensityFromProperty("ro.sf.lcd_density", !mEmulatedDisplayDensity)),
         mPowerAdvisor(std::make_unique<
                       adpf::impl::PowerAdvisor>([this] { disableExpensiveRendering(); },
+                                                [this](int32_t id) REQUIRES(
+                                                        kMainThreadContext) -> int32_t {
+                                                    if (const auto* state =
+                                                                mLayerLifecycleManager
+                                                                        .getLayerFromId(static_cast<
+                                                                                        uint32_t>(
+                                                                                id))) {
+                                                        return static_cast<int32_t>(
+                                                                state->parentId !=
+                                                                                UNASSIGNED_LAYER_ID
+                                                                        ? state->parentId
+                                                                        : state->relativeParentId);
+                                                    }
+                                                    return -1;
+                                                },
                                                 std::chrono::milliseconds(
                                                         sysprop::display_update_imminent_timeout_ms(
                                                                 80)))),
@@ -675,10 +691,6 @@ sp<IBinder> SurfaceFlinger::createVirtualDisplay(
     const int pid = IPCThreadState::self()->getCallingPid();
     const uid_t uid = IPCThreadState::self()->getCallingUid();
     const bool isPrivileged = uid == AID_ROOT || uid == AID_GRAPHICS || uid == AID_SYSTEM;
-    const bool hasCapturePermission =
-            PermissionCache::checkPermission(sReadFramebuffer, pid, uid) ||
-            PermissionCache::checkPermission(sCaptureVideoOutput, pid, uid) ||
-            PermissionCache::checkPermission(sCaptureSecureVideoOutput, pid, uid);
 
     if (FlagManager::getInstance().virtual_display_content_filtering()) {
         // SurfaceComposerAIDL checks for some permissions, but adding an additional check here.
@@ -696,6 +708,10 @@ sp<IBinder> SurfaceFlinger::createVirtualDisplay(
                 ownerUid = uid;
             }
 
+            const bool hasCapturePermission =
+                    PermissionCache::checkPermission(sReadFramebuffer, pid, uid) ||
+                    PermissionCache::checkPermission(sCaptureVideoOutput, pid, uid) ||
+                    PermissionCache::checkPermission(sCaptureSecureVideoOutput, pid, uid);
             if (!hasCapturePermission &&
                 contentAccessPolicy == gui::ISurfaceComposer::ContentAccessPolicy::AllUids) {
                 ALOGE("Only privileged processes can create a virtual display that includes "
@@ -1025,21 +1041,27 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
     // Get a RenderEngine for the given display / config (can't fail)
     // TODO(b/77156734): We need to stop casting and use HAL types when possible.
     // Sending maxFrameBufferAcquiredBuffers as the cache size is tightly tuned to single-display.
-    auto builder =
-            renderengine::RenderEngineCreationArgs::Builder()
-                    .setPixelFormat(static_cast<int32_t>(defaultCompositionPixelFormat))
-                    .setImageCacheSize(maxFrameBufferAcquiredBuffers)
-                    .setEnableProtectedContext(enable_protected_contents(false))
-                    .setEnableProtectedContextRecovery(supportsProtectedContextRecovery)
-                    .setPrecacheToneMapperShaderOnly(false)
-                    .setAllowExternalFormatsInPrecompilation(allowExternalFormatsInPrecompilation)
-                    .setBlurAlgorithm(chooseBlurAlgorithm())
-                    .setContextPriority(
-                            useContextPriority
-                                    ? renderengine::RenderEngine::ContextPriority::Realtime
-                                    : renderengine::RenderEngine::ContextPriority::Medium);
-    chooseRenderEngineType(builder);
-    mRenderEngine = renderengine::RenderEngine::create(builder.build());
+    {
+        auto builder =
+                renderengine::RenderEngineCreationArgs::Builder()
+                        .setPixelFormat(static_cast<int32_t>(defaultCompositionPixelFormat))
+                        .setImageCacheSize(maxFrameBufferAcquiredBuffers)
+                        .setEnableProtectedContext(enable_protected_contents(false))
+                        .setEnableProtectedContextRecovery(supportsProtectedContextRecovery)
+                        .setPrecacheToneMapperShaderOnly(false)
+                        .setAllowExternalFormatsInPrecompilation(
+                                allowExternalFormatsInPrecompilation)
+                        .setBlurAlgorithm(chooseBlurAlgorithm())
+                        .setContextPriority(
+                                useContextPriority
+                                        ? renderengine::RenderEngine::ContextPriority::Realtime
+                                        : renderengine::RenderEngine::ContextPriority::Medium);
+        chooseRenderEngineType(builder);
+        const auto creationArgs = builder.build();
+        mGraphiteEnabled =
+                creationArgs.skiaBackend == renderengine::RenderEngine::SkiaBackend::Graphite;
+        mRenderEngine = renderengine::RenderEngine::create(creationArgs);
+    }
     mCompositionEngine->setRenderEngine(mRenderEngine.get());
     mOffloadedCompositionEngine->setRenderEngine(mRenderEngine.get());
     mMaxRenderTargetSize =
@@ -2355,6 +2377,14 @@ status_t SurfaceFlinger::getProtectedContentSupport(bool* outSupported) const {
     return NO_ERROR;
 }
 
+status_t SurfaceFlinger::isGraphiteEnabled(bool* outEnabled) const {
+    if (!outEnabled) {
+        return BAD_VALUE;
+    }
+    *outEnabled = mGraphiteEnabled.load(std::memory_order_relaxed);
+    return NO_ERROR;
+}
+
 status_t SurfaceFlinger::isWideColorDisplay(const sp<IBinder>& displayToken,
                                             bool* outIsWideColorDisplay) const {
     if (!displayToken || !outIsWideColorDisplay) {
@@ -3091,8 +3121,15 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
     SFTRACE_NAME("DisplayCallbackAndStatsUpdates");
     mustComposite |= applyTransactionsLocked(update.transactions);
     traverseLegacyLayers([&](Layer* layer) { layer->commitTransaction(); });
-    const nsecs_t latchTime = systemTime();
+    const nsecs_t latchTime = frameTimeNs;
     bool unused = false;
+
+    mPowerAdvisor->updateSessionManagerActive();
+    auto sessionManager = mPowerAdvisor->getSessionManager();
+    if (sessionManager) {
+        // Inform the session <-> layer map about dead handles and latch time
+        sessionManager->updateTrackingState(update.destroyedHandles, latchTime);
+    }
 
     for (auto& layer : mLayerLifecycleManager.getLayers()) {
         if (layer->changes.test(frontend::RequestedLayerState::Changes::Created) &&
@@ -3263,6 +3300,9 @@ bool SurfaceFlinger::commit(DisplayIdVariant pacesetterId,
     SFTRACE_NAME_FOR_TRACK(WorkloadTracer::TRACK_NAME, "Commit");
     const Period vsyncPeriod = mScheduler->getVsyncSchedule()->period();
 
+    // This must be called here once before any interaction with SessionManager per-frame to ensure
+    // it's running if it needs to be.
+    mPowerAdvisor->updateSessionManagerActive();
     // Determine if any displays, either physical or virtual, are on so that
     // power hints may be reported for performance boosts.
     bool shouldEnablePowerHintSession = true;
@@ -3332,6 +3372,8 @@ bool SurfaceFlinger::commit(DisplayIdVariant pacesetterId,
                                      pacesetterFrameTargetPtr->expectedPresentTime().ns(),
                                      flushTransactions, transactionsAreEmpty);
 
+        mPowerAdvisor->passFrameTimingInfo(frameTargets, mFrameTimeline);
+
         // A display transaction for hotplug reconnect may have just destroyed the original.
         pacesetterFrameTargetPtr = mScheduler->pacesetterFrameTarget();
 
@@ -3399,6 +3441,9 @@ bool SurfaceFlinger::commit(DisplayIdVariant pacesetterId,
 
         mLayerSnapshotBuilder.writeSnapshotsToPatch(patchMsg.get(), mLayerLifecycleManager,
                                                     mLayerTracing.getProtoVmTracingFlags());
+        if (mFrontEndDisplayInfosChanged) {
+            frontend::writeDisplaysToProto(patchMsg.get(), FTL_FAKE_GUARD(mStateLock, mDisplays));
+        }
         const auto serializedData = patchMsg.SerializeAsArray();
         if (!serializedData.empty()) {
             mLayerTracing.writePatchBytesToPerfetto(serializedData.data(), serializedData.size(),
@@ -5779,6 +5824,8 @@ TransactionHandler::TransactionReadiness SurfaceFlinger::transactionReadyBufferC
         const TransactionHandler::TransactionFlushState& flushState) {
     using TransactionReadiness = TransactionHandler::TransactionReadiness;
     auto ready = TransactionReadiness::Ready;
+    std::vector<int32_t> layersWithUnsignaledFences;
+
     flushState.transaction->traverseStatesWithBuffersWhileTrue(
             [&](const ResolvedComposerState& resolvedState) FTL_FAKE_GUARD(
                     kMainThreadContext) -> bool {
@@ -5879,6 +5926,7 @@ TransactionHandler::TransactionReadiness SurfaceFlinger::transactionReadyBufferC
                 const bool fenceSignaled = !acquireFenceAvailable ||
                         s.bufferData->acquireFence->getStatus() != Fence::Status::Unsignaled;
                 if (!fenceSignaled) {
+                    layersWithUnsignaledFences.push_back(layer->id);
                     // check fence status
                     const bool allowLatchUnsignaled =
                             shouldLatchUnsignaled(s, transaction.states.size(),
@@ -5909,6 +5957,14 @@ TransactionHandler::TransactionReadiness SurfaceFlinger::transactionReadyBufferC
                 }
                 return TraverseBuffersReturnValues::CONTINUE_TRAVERSAL;
             });
+
+    auto sessionManager = mPowerAdvisor->getSessionManager();
+    if (sessionManager != nullptr && !layersWithUnsignaledFences.empty()) {
+        // SessionManager tracks which layers have unsignaled fences to help determine which
+        // layers tried to present but missed their deadline
+        sessionManager->setLayersWithUnsignaledFences(std::move(layersWithUnsignaledFences));
+    }
+
     return ready;
 }
 
@@ -10471,9 +10527,7 @@ com::android::internal::LayersPatchProto SurfaceFlinger::takeInitialLayersPatchP
         layersProto.withOffscreenLayers(mLayerHierarchyBuilder.getOffscreenHierarchy());
     }
     patch.mutable_layers()->Swap(layersProto.generate().mutable_layers());
-
-    auto displayProtos = LayerProtoHelper::writeDisplayInfoToProto(mFrontEndDisplayInfos);
-    *patch.mutable_displays() = std::move(displayProtos);
+    *patch.mutable_displays() = dumpDisplayProto();
     return patch;
 }
 
@@ -11103,6 +11157,11 @@ binder::Status SurfaceComposerAIDL::getDisplayedContentSample(const sp<IBinder>&
 
 binder::Status SurfaceComposerAIDL::getProtectedContentSupport(bool* outSupported) {
     status_t status = mFlinger->getProtectedContentSupport(outSupported);
+    return binderStatusFromStatusT(status);
+}
+
+binder::Status SurfaceComposerAIDL::isGraphiteEnabled(bool* outEnabled) {
+    status_t status = mFlinger->isGraphiteEnabled(outEnabled);
     return binderStatusFromStatusT(status);
 }
 

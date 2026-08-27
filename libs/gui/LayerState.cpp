@@ -120,6 +120,7 @@ layer_state_t::layer_state_t()
 status_t layer_state_t::write(Parcel& output) const
 {
     SAFE_PARCEL(output.writeStrongBinder, surface);
+    SAFE_PARCEL(output.writeStrongBinder, parentToken);
     SAFE_PARCEL(output.writeInt32, layerId);
     SAFE_PARCEL(output.write, what.data(), what.dataSize());
     SAFE_PARCEL(output.writeFloat, x);
@@ -287,6 +288,7 @@ status_t layer_state_t::write(Parcel& output) const
 status_t layer_state_t::read(const Parcel& input)
 {
     SAFE_PARCEL(input.readNullableStrongBinder, &surface);
+    SAFE_PARCEL(input.readNullableStrongBinder, &parentToken);
     SAFE_PARCEL(input.readInt32, &layerId);
     SAFE_PARCEL(input.read, what.data(), what.dataSize());
     SAFE_PARCEL(input.readFloat, &x);
@@ -1005,6 +1007,10 @@ void layer_state_t::merge(const layer_state_t& other) {
         what |= eFocusGroupChanged;
         focusGroup = other.focusGroup;
     }
+    if (other.what & eParentTokenChanged) {
+        what |= eParentTokenChanged;
+        parentToken = other.parentToken;
+    }
     if ((other.what & what) != other.what) {
         ALOGE("Unmerged SurfaceComposer Transaction properties. LayerState::merge needs updating? "
               "unmerged flags=%s",
@@ -1113,6 +1119,7 @@ layer_state_t::LayerChangedSet layer_state_t::diff(const layer_state_t& other) c
     CHECK_DIFF(diff, eCompositionFilterFlagChanged, other, compositionFilterFlag);
     if (other.what & ePostProcessChanged) diff |= ePostProcessChanged;
     CHECK_DIFF(diff, eFocusGroupChanged, other, focusGroup);
+    CHECK_DIFF(diff, eParentTokenChanged, other, parentToken);
 
     return diff;
 }

@@ -125,6 +125,7 @@ auto DisplayModeController::setDesiredMode(PhysicalDisplayId displayId,
                 // A mode transition was already scheduled, so just override the desired mode.
                 const bool emitEvent = desiredModeOpt->emitEvent;
                 const bool force = desiredModeOpt->force;
+                const bool seamless = desiredModeOpt->seamless;
                 const auto displaySynchronizationToken = desiredModeOpt->displaySynchronizationToken
                         ? desiredModeOpt->displaySynchronizationToken
                         : desiredMode.displaySynchronizationToken;
@@ -132,6 +133,7 @@ auto DisplayModeController::setDesiredMode(PhysicalDisplayId displayId,
                 desiredModeOpt->emitEvent |= emitEvent;
                 desiredModeOpt->force |= force;
                 desiredModeOpt->displaySynchronizationToken = displaySynchronizationToken;
+                desiredModeOpt->seamless &= seamless;
                 return DesiredModeAction::MergeDisplayModeSwitch;
             }
         }

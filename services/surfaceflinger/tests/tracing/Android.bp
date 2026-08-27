@@ -39,4 +39,39 @@ cc_test {
         "libsurfaceflinger_mocks_headers",
     ],
     data: ["testdata/*"],
+    test_config: "TransactionTraceTestSuite.xml",
+}
+
+cc_binary {
+    name: "surfaceflinger_protovm_workload",
+    host_supported: false,
+    defaults: [
+        "libsurfaceflinger_mocks_defaults",
+        "skia_renderengine_deps",
+        "surfaceflinger_defaults",
+    ],
+    srcs: [
+        "SurfaceFlingerProtoVmWorkload.cpp",
+        ":surfaceflinger_test_buffer_generator",
+    ],
+}
+
+python_test_host {
+    name: "surfaceflinger_protovm_test",
+    main: "SurfaceFlingerProtoVmTest.py",
+    srcs: [
+        "SurfaceFlingerProtoVmTest.py",
+        "VmTestUtils.py",
+    ],
+    test_config: "SurfaceFlingerProtoVmTest.xml",
+    test_suites: ["device-tests"],
+    data: [
+        ":trace_processor_shell",
+    ],
+    device_first_data: [
+        ":surfaceflinger_protovm_workload",
+    ],
+    test_options: {
+        unit_test: false,
+    },
 }

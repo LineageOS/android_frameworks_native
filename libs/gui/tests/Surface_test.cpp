@@ -1001,6 +1001,10 @@ public:
         return binder::Status::ok();
     }
 
+    binder::Status isGraphiteEnabled(bool* /*outEnabled*/) override {
+        return binder::Status::ok();
+    }
+
     binder::Status getDisplayedContentSample(const sp<IBinder>& /*display*/, int64_t /*maxFrames*/,
                                              int64_t /*timestamp*/,
                                              gui::DisplayedFrameStats* /*outStats*/) override {

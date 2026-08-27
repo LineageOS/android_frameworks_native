@@ -269,6 +269,11 @@ public:
     static bool getProtectedContentSupport();
 
     /*
+     * Gets whether SurfaceFlinger has Graphite rendering enabled.
+     */
+    static bool isGraphiteEnabled();
+
+    /*
      * Gets whether the device supports atomic multi-display mode sets.
      * If this returns false, the clients should send only single display mode specs at a time.
      * @see setDesiredDisplayModeSpecs
@@ -643,6 +648,9 @@ public:
 
         /// Reparents the current layer to the new parent handle. The new parent must not be null.
         Transaction& reparent(const sp<SurfaceControl>& sc, const sp<SurfaceControl>& newParent);
+
+        // Reparents to null if the process dies
+        Transaction& reparentOnBinderDeath(const sp<SurfaceControl>& sc, sp<IBinder> token);
 
         Transaction& setColor(const sp<SurfaceControl>& sc, const half3& color);
 
