@@ -166,6 +166,8 @@ public:
     void setSecure(PhysicalDisplayId displayId, bool secure) REQUIRES(kMainThreadContext)
             EXCLUDES(mDisplayLock);
 
+    bool supportsHdcp() const;
+
     void startHdcpNegotiation(PhysicalDisplayId displayId) REQUIRES(kMainThreadContext);
 
 private:
