@@ -44,6 +44,17 @@ struct Visitor : V... {
 template <typename... V>
 Visitor(V...) -> Visitor<V...>;
 
+gui::WindowInfosUpdate createWindowInfosUpdate(std::vector<gui::WindowInfo> windowInfos,
+                                               std::vector<gui::DisplayInfo> displayInfos = {},
+                                               int64_t vsyncId = 0, int64_t timestamp = 0) {
+    gui::WindowInfosUpdate update;
+    update.windowInfos = std::move(windowInfos);
+    update.displayInfos = std::move(displayInfos);
+    update.vsyncId = vsyncId;
+    update.timestamp = timestamp;
+    return update;
+}
+
 // An arbitrary display-topology id.
 static constexpr int32_t ARBITRARY_DISPLAY_TOPOLOGY_ID = 1;
 
@@ -2156,8 +2167,9 @@ TEST_P(SkipPointerScreenshotForPrivacySensitiveDisplaysTestFixture,
     // from screenshots on that display.
     gui::DisplayInfo displayInfo;
     displayInfo.displayId = DISPLAY_ID;
-    mChoreographer.notifyWindowInfos(
-            {0, {{windowInfo}, {displayInfo}, /*vsyncId=*/0, /*timestamp=*/0}});
+    mChoreographer.notifyWindowInfos({0,
+                                      createWindowInfosUpdate({windowInfo}, {displayInfo},
+                                                              /*vsyncId=*/0, /*timestamp=*/0)});
 
     // Pointer indicators should be hidden based on the initial display info.
     auto pc = assertPointerControllerCreated(controllerType);
@@ -2166,8 +2178,9 @@ TEST_P(SkipPointerScreenshotForPrivacySensitiveDisplaysTestFixture,
 
     // Removing the privacy sensitive window from the display should reset the state.
     windowInfo.inputConfig.clear();
-    mChoreographer.notifyWindowInfos(
-            {0, {{windowInfo}, {displayInfo}, /*vsyncId=*/0, /*timestamp=*/0}});
+    mChoreographer.notifyWindowInfos({0,
+                                      createWindowInfosUpdate({windowInfo}, {displayInfo},
+                                                              /*vsyncId=*/0, /*timestamp=*/0)});
 
     pc->assertIsSkipScreenshotFlagNotSet(DISPLAY_ID);
     pc->assertIsSkipScreenshotFlagNotSet(ANOTHER_DISPLAY_ID);
@@ -2191,16 +2204,18 @@ TEST_P(SkipPointerScreenshotForPrivacySensitiveDisplaysTestFixture,
     windowInfo.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
     gui::DisplayInfo displayInfo;
     displayInfo.displayId = DISPLAY_ID;
-    mChoreographer.notifyWindowInfos(
-            {0, {{windowInfo}, {displayInfo}, /*vsyncId=*/0, /*timestamp=*/0}});
+    mChoreographer.notifyWindowInfos({0,
+                                      createWindowInfosUpdate({windowInfo}, {displayInfo},
+                                                              /*vsyncId=*/0, /*timestamp=*/0)});
 
     pc->assertIsSkipScreenshotFlagSet(DISPLAY_ID);
     pc->assertIsSkipScreenshotFlagNotSet(ANOTHER_DISPLAY_ID);
 
     // un-marking the privacy sensitive display should reset the state
     windowInfo.inputConfig.clear();
-    mChoreographer.notifyWindowInfos(
-            {0, {{windowInfo}, {displayInfo}, /*vsyncId=*/0, /*timestamp=*/0}});
+    mChoreographer.notifyWindowInfos({0,
+                                      createWindowInfosUpdate({windowInfo}, {displayInfo},
+                                                              /*vsyncId=*/0, /*timestamp=*/0)});
 
     pc->assertIsSkipScreenshotFlagNotSet(DISPLAY_ID);
     pc->assertIsSkipScreenshotFlagNotSet(ANOTHER_DISPLAY_ID);
@@ -2223,8 +2238,9 @@ TEST_P(SkipPointerScreenshotForPrivacySensitiveDisplaysTestFixture,
     windowInfo.inputConfig |= gui::WindowInfo::InputConfig::NOT_VISIBLE;
     gui::DisplayInfo displayInfo;
     displayInfo.displayId = DISPLAY_ID;
-    mChoreographer.notifyWindowInfos(
-            {0, {{windowInfo}, {displayInfo}, /*vsyncId=*/0, /*timestamp=*/0}});
+    mChoreographer.notifyWindowInfos({0,
+                                      createWindowInfosUpdate({windowInfo}, {displayInfo},
+                                                              /*vsyncId=*/0, /*timestamp=*/0)});
 
     pc->assertIsSkipScreenshotFlagNotSet(DISPLAY_ID);
     pc->assertIsSkipScreenshotFlagNotSet(ANOTHER_DISPLAY_ID);
@@ -2242,8 +2258,9 @@ TEST_P(SkipPointerScreenshotForPrivacySensitiveDisplaysTestFixture,
     windowInfo.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
     gui::DisplayInfo displayInfo;
     displayInfo.displayId = DISPLAY_ID;
-    mChoreographer.notifyWindowInfos(
-            {0, {{windowInfo}, {displayInfo}, /*vsyncId=*/0, /*timestamp=*/0}});
+    mChoreographer.notifyWindowInfos({0,
+                                      createWindowInfosUpdate({windowInfo}, {displayInfo},
+                                                              /*vsyncId=*/0, /*timestamp=*/0)});
 
     gui::WindowInfo windowInfo2 = windowInfo;
     windowInfo2.inputConfig.clear();
@@ -2251,7 +2268,9 @@ TEST_P(SkipPointerScreenshotForPrivacySensitiveDisplaysTestFixture,
 
     // controller should not be updated if there are no changes in privacy sensitive windows
     mChoreographer.notifyWindowInfos(
-            {0, {{windowInfo, windowInfo2}, {displayInfo}, 0, /*timestamp=*/0}});
+            {0,
+             createWindowInfosUpdate({windowInfo, windowInfo2}, {displayInfo}, 0,
+                                     /*timestamp=*/0)});
     pc->assertSkipScreenshotFlagNotChanged();
 }
 
@@ -2273,8 +2292,9 @@ TEST_F(PointerChoreographerTest, HidesPointerScreenshotForExistingPrivacySensiti
     windowInfo.inputConfig |= gui::WindowInfo::InputConfig::SENSITIVE_FOR_PRIVACY;
     gui::DisplayInfo displayInfo;
     displayInfo.displayId = DISPLAY_ID;
-    mChoreographer.notifyWindowInfos(
-            {0, {{windowInfo}, {displayInfo}, /*vsyncId=*/0, /*timestamp=*/0}});
+    mChoreographer.notifyWindowInfos({0,
+                                      createWindowInfosUpdate({windowInfo}, {displayInfo},
+                                                              /*vsyncId=*/0, /*timestamp=*/0)});
 
     auto pc = assertPointerControllerCreated(ControllerType::MOUSE);
     pc->assertIsSkipScreenshotFlagSet(DISPLAY_ID);
@@ -2298,8 +2318,9 @@ TEST_F(PointerChoreographerTest, HidesPointerScreenshotForExistingPrivacySensiti
 
     // un-marking the privacy sensitive display should reset the state
     windowInfo.inputConfig.clear();
-    mChoreographer.notifyWindowInfos(
-            {0, {{windowInfo}, {displayInfo}, /*vsyncId=*/0, /*timestamp=*/0}});
+    mChoreographer.notifyWindowInfos({0,
+                                      createWindowInfosUpdate({windowInfo}, {displayInfo},
+                                                              /*vsyncId=*/0, /*timestamp=*/0)});
 
     pc->assertIsSkipScreenshotFlagNotSet(DISPLAY_ID);
     pc->assertIsSkipScreenshotFlagNotSet(ANOTHER_DISPLAY_ID);

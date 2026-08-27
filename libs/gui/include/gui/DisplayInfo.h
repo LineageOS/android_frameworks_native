@@ -20,6 +20,8 @@
 #include <binder/Parcelable.h>
 #include <ui/LogicalDisplayId.h>
 #include <ui/Transform.h>
+#include <string>
+#include <tuple>
 
 namespace android::gui {
 
@@ -49,6 +51,16 @@ struct DisplayInfo : public Parcelable {
                 logicalHeight == other.logicalHeight && transform == other.transform;
     }
     bool operator!=(const DisplayInfo& other) const { return !(*this == other); }
+    bool operator<(const DisplayInfo& other) const {
+        return std::tie(displayId, logicalWidth, logicalHeight) <
+                std::tie(other.displayId, other.logicalWidth, other.logicalHeight);
+    }
+
+    std::string toString() const {
+        std::string result;
+        dump(result);
+        return result;
+    }
 };
 
 } // namespace android::gui

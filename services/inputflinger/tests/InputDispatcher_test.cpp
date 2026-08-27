@@ -267,6 +267,24 @@ protected:
         request.direction = FocusDirection::BACKWARD;
         mDispatcher->setFocusedWindow(request);
     }
+
+    void onWindowInfosChanged(const std::vector<gui::WindowInfo>& windowInfos,
+                              const std::vector<gui::DisplayInfo>& displayInfos = {},
+                              int64_t vsyncId = 0, int64_t timestamp = 0) {
+        mDispatcher->onWindowInfosChanged(
+                createWindowInfosUpdate(windowInfos, displayInfos, vsyncId, timestamp));
+    }
+
+    void onWindowInfosChanged(const std::vector<sp<WindowInfoHandle>>& handles,
+                              const std::vector<gui::DisplayInfo>& displayInfos = {},
+                              int64_t vsyncId = 0, int64_t timestamp = 0) {
+        std::vector<gui::WindowInfo> windowInfos;
+        windowInfos.reserve(handles.size());
+        for (const auto& handle : handles) {
+            windowInfos.push_back(*handle->getInfo());
+        }
+        onWindowInfosChanged(windowInfos, displayInfos, vsyncId, timestamp);
+    }
 };
 
 TEST_F(InputDispatcherTest, InjectInputEvent_ValidatesKeyEvents) {
@@ -696,7 +714,7 @@ TEST_F(InputDispatcherTest, WhenInputChannelBreaks_PolicyIsNotified) {
                                                              "Window that breaks its input channel",
                                                              ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Window closes its channel, but the window remains.
     window->destroyReceiver();
@@ -762,7 +780,7 @@ TEST_F(InputDispatcherTest, SetInputWindow_SingleWindowTouch) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
                                        ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
                                ui::LogicalDisplayId::DEFAULT))
@@ -787,7 +805,8 @@ TEST_F(InputDispatcherDeathTest, DuplicateWindowInfosAbortDispatcher) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
                                        ui::LogicalDisplayId::DEFAULT);
     ASSERT_DEATH(mDispatcher->onWindowInfosChanged(
-                         {{*window->getInfo(), *window->getInfo()}, {}, 0, 0}),
+                         createWindowInfosUpdate({*window->getInfo(), *window->getInfo()}, {}, 0,
+                                                 0)),
                  "Incorrect WindowInfosUpdate provided");
 }
 
@@ -805,7 +824,8 @@ TEST_F(InputDispatcherDeathTest, DoNotPilferFlagRequiresTrustedOverlay) {
     window->setDoNotPilfer(true);
     window->setTrustedOverlay(true);
     ASSERT_DEATH(mDispatcher->onWindowInfosChanged(
-                         {{*window->getInfo(), *window->getInfo()}, {}, 0, 0}),
+                         createWindowInfosUpdate({*window->getInfo(), *window->getInfo()}, {}, 0,
+                                                 0)),
                  "Incorrect WindowInfosUpdate provided");
 }
 
@@ -830,7 +850,7 @@ TEST_F(InputDispatcherTest, WhenDisplayNotSpecified_InjectMotionToDefaultDisplay
             sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
                                        ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     // Inject a MotionEvent to an unknown display.
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -853,7 +873,7 @@ TEST_F(InputDispatcherTest, SetInputWindowOnceWithSingleTouchWindow) {
                                        ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
                                ui::LogicalDisplayId::DEFAULT, {50, 50}))
@@ -873,8 +893,8 @@ TEST_F(InputDispatcherTest, SetInputWindowTwice_SingleWindowTouch) {
                                        ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
                                ui::LogicalDisplayId::DEFAULT, {50, 50}))
@@ -894,7 +914,7 @@ TEST_F(InputDispatcherTest, SetInputWindow_MultiWindowsTouch) {
                                        ui::LogicalDisplayId::DEFAULT);
 
     mDispatcher->onWindowInfosChanged(
-            {{*windowTop->getInfo(), *windowSecond->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*windowTop->getInfo(), *windowSecond->getInfo()}, {}, 0, 0));
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
                                ui::LogicalDisplayId::DEFAULT))
@@ -924,7 +944,8 @@ TEST_F(InputDispatcherTest, WhenForegroundWindowDisappears_WallpaperTouchIsCance
     wallpaperWindow->setIsWallpaper(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*foregroundWindow->getInfo(), *wallpaperWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*foregroundWindow->getInfo(), *wallpaperWindow->getInfo()}, {},
+                                    0, 0));
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionEvent(*mDispatcher,
                                 MotionEventBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -947,7 +968,8 @@ TEST_F(InputDispatcherTest, WhenForegroundWindowDisappears_WallpaperTouchIsCance
     wallpaperWindow->consumeMotionMove(ui::LogicalDisplayId::DEFAULT, EXPECTED_WALLPAPER_FLAGS);
 
     // Now the foreground window goes away, but the wallpaper stays
-    mDispatcher->onWindowInfosChanged({{*wallpaperWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*wallpaperWindow->getInfo()}, {}, 0, 0));
     foregroundWindow->consumeMotionCancel();
     // Since the "parent" window of the wallpaper is gone, wallpaper should receive cancel, too.
     wallpaperWindow->consumeMotionCancel(ui::LogicalDisplayId::DEFAULT, EXPECTED_WALLPAPER_FLAGS);
@@ -963,7 +985,7 @@ TEST_F(InputDispatcherTest, CancelAfterPointer0Up) {
     sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
                                                              ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     // First touch pointer down on right window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
                                       .pointer(PointerBuilder(0, ToolType::FINGER).x(100).y(100))
@@ -983,7 +1005,7 @@ TEST_F(InputDispatcherTest, CancelAfterPointer0Up) {
     window->consumeMotionEvent(WithMotionAction(POINTER_0_UP));
 
     // Remove the window. The gesture should be canceled
-    mDispatcher->onWindowInfosChanged({{}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({}, {}, 0, 0));
     const std::map<int32_t, PointF> expectedPointers{{1, PointF{110, 100}}};
     window->consumeMotionEvent(
             AllOf(WithMotionAction(ACTION_CANCEL), WithPointers(expectedPointers)));
@@ -1009,7 +1031,8 @@ TEST_F(InputDispatcherTest, WhenWallpaperDisappears_NoCrash) {
     wallpaperWindow->setIsWallpaper(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*foregroundWindow->getInfo(), *wallpaperWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*foregroundWindow->getInfo(), *wallpaperWindow->getInfo()}, {},
+                                    0, 0));
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
                                ui::LogicalDisplayId::DEFAULT, {100, 200}))
@@ -1033,7 +1056,8 @@ TEST_F(InputDispatcherTest, WhenWallpaperDisappears_NoCrash) {
 
     // Now the foreground window goes away, but the wallpaper stays, even though its channel
     // is no longer valid.
-    mDispatcher->onWindowInfosChanged({{*wallpaperWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*wallpaperWindow->getInfo()}, {}, 0, 0));
     foregroundWindow->consumeMotionCancel();
 }
 
@@ -1067,12 +1091,11 @@ TEST_F(InputDispatcherTest, MultiDeviceDisappearingWindowWithWallpaperWindows) {
     rightWallpaperWindow->setFrame(Rect(100, 0, 200, 100));
     rightWallpaperWindow->setIsWallpaper(true);
 
-    mDispatcher->onWindowInfosChanged(
-            {{*leftForegroundWindow->getInfo(), *leftWallpaperWindow->getInfo(),
-              *rightForegroundWindow->getInfo(), *rightWallpaperWindow->getInfo()},
-             {},
-             0,
-             0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*leftForegroundWindow->getInfo(),
+                                                               *leftWallpaperWindow->getInfo(),
+                                                               *rightForegroundWindow->getInfo(),
+                                                               *rightWallpaperWindow->getInfo()},
+                                                              {}, 0, 0));
 
     const DeviceId deviceA = 9;
     const DeviceId deviceB = 3;
@@ -1097,12 +1120,10 @@ TEST_F(InputDispatcherTest, MultiDeviceDisappearingWindowWithWallpaperWindows) {
                                                    WithFlags(EXPECTED_WALLPAPER_FLAGS)));
 
     // Now right foreground window disappears, but right wallpaper window remains.
-    mDispatcher->onWindowInfosChanged(
-            {{*leftForegroundWindow->getInfo(), *leftWallpaperWindow->getInfo(),
-              *rightWallpaperWindow->getInfo()},
-             {},
-             0,
-             0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*leftForegroundWindow->getInfo(),
+                                                               *leftWallpaperWindow->getInfo(),
+                                                               *rightWallpaperWindow->getInfo()},
+                                                              {}, 0, 0));
 
     // Left foreground window and left wallpaper window still exist, and should not receive any
     // events.
@@ -1163,13 +1184,13 @@ TEST_F(InputDispatcherTest, MultiDeviceSlipperyTouchWithWallpaperWindow) {
     rightWallpaperWindow->setFrame(Rect(200, 0, 300, 100));
     rightWallpaperWindow->setIsWallpaper(true);
 
-    mDispatcher->onWindowInfosChanged(
-            {{*leftForegroundWindow->getInfo(), *leftWallpaperWindow->getInfo(),
-              *middleForegroundWindow->getInfo(), *middleWallpaperWindow->getInfo(),
-              *rightForegroundWindow->getInfo(), *rightWallpaperWindow->getInfo()},
-             {},
-             0,
-             0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*leftForegroundWindow->getInfo(),
+                                                               *leftWallpaperWindow->getInfo(),
+                                                               *middleForegroundWindow->getInfo(),
+                                                               *middleWallpaperWindow->getInfo(),
+                                                               *rightForegroundWindow->getInfo(),
+                                                               *rightWallpaperWindow->getInfo()},
+                                                              {}, 0, 0));
 
     const DeviceId deviceA = 9;
     const DeviceId deviceB = 3;
@@ -1268,13 +1289,13 @@ TEST_F(InputDispatcherTest, MultiDeviceTouchTransferWithWallpaperWindows) {
     rightWallpaperWindow->setFrame(Rect(200, 0, 300, 100));
     rightWallpaperWindow->setIsWallpaper(true);
 
-    mDispatcher->onWindowInfosChanged(
-            {{*leftForegroundWindow->getInfo(), *leftWallpaperWindow->getInfo(),
-              *middleForegroundWindow->getInfo(), *middleWallpaperWindow->getInfo(),
-              *rightForegroundWindow->getInfo(), *rightWallpaperWindow->getInfo()},
-             {},
-             0,
-             0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*leftForegroundWindow->getInfo(),
+                                                               *leftWallpaperWindow->getInfo(),
+                                                               *middleForegroundWindow->getInfo(),
+                                                               *middleWallpaperWindow->getInfo(),
+                                                               *rightForegroundWindow->getInfo(),
+                                                               *rightWallpaperWindow->getInfo()},
+                                                              {}, 0, 0));
 
     const DeviceId deviceA = 9;
     const DeviceId deviceB = 3;
@@ -1351,7 +1372,7 @@ TEST_F(InputDispatcherTest, TouchTransferDoesNotSendEntireGesture) {
                                        ui::LogicalDisplayId::DEFAULT);
 
     mDispatcher->onWindowInfosChanged(
-            {{*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
                                       .pointer(PointerBuilder(0, ToolType::FINGER).x(50).y(50))
@@ -1400,7 +1421,7 @@ TEST_F(InputDispatcherTest, TouchTransferSendsEntireGesture) {
                                        ui::LogicalDisplayId::DEFAULT);
 
     mDispatcher->onWindowInfosChanged(
-            {{*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
                                       .pointer(PointerBuilder(0, ToolType::FINGER).x(50).y(50))
@@ -1448,7 +1469,7 @@ TEST_F(InputDispatcherTest, TouchTransferWithEntireGestureTransfersManyPointers)
                                        ui::LogicalDisplayId::DEFAULT);
 
     mDispatcher->onWindowInfosChanged(
-            {{*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
                                       .pointer(PointerBuilder(0, ToolType::FINGER).x(50).y(50))
@@ -1502,7 +1523,7 @@ TEST_F(InputDispatcherTest, TouchTransferAfterTwoPointers) {
     sp<FakeWindowHandle> bottomWindow =
             sp<FakeWindowHandle>::make(application, mDispatcher, "Bottom window", DISPLAY_ID);
     mDispatcher->onWindowInfosChanged(
-            {{*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0));
 
     // First pointer down, on top window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -1555,7 +1576,7 @@ TEST_F(InputDispatcherTest, TouchTransferBackAndForthTwoPointers) {
     sp<FakeWindowHandle> bottomWindow =
             sp<FakeWindowHandle>::make(application, mDispatcher, "Bottom", DISPLAY_ID);
     mDispatcher->onWindowInfosChanged(
-            {{*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0));
 
     // First pointer down on topWindow
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -1597,7 +1618,7 @@ TEST_F(InputDispatcherTest, TouchTransferBackAndForthThreePointers) {
     sp<FakeWindowHandle> bottomWindow =
             sp<FakeWindowHandle>::make(application, mDispatcher, "Bottom", DISPLAY_ID);
     mDispatcher->onWindowInfosChanged(
-            {{*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0));
 
     // First pointer down on topWindow
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -1653,7 +1674,8 @@ TEST_F(InputDispatcherTest, TouchTransferWithEntireGesture_ChainedTransfer) {
     sp<FakeWindowHandle> bottom =
             sp<FakeWindowHandle>::make(application, mDispatcher, "Bottom", DISPLAY_ID);
     mDispatcher->onWindowInfosChanged(
-            {{*top->getInfo(), *middle->getInfo(), *bottom->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*top->getInfo(), *middle->getInfo(), *bottom->getInfo()}, {},
+                                    0, 0));
 
     // First pointer down on top
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -1717,10 +1739,9 @@ TEST_F(InputDispatcherTest, TouchTransferWithEntireGesture_SplitTouch) {
     nearbyWindow->setFrame(Rect(200, 0, 300, 100));
 
     mDispatcher->onWindowInfosChanged(
-            {{*topWindow->getInfo(), *bottomWindow->getInfo(), *nearbyWindow->getInfo()},
-             {},
-             0,
-             0});
+            createWindowInfosUpdate({*topWindow->getInfo(), *bottomWindow->getInfo(),
+                                     *nearbyWindow->getInfo()},
+                                    {}, 0, 0));
 
     // First pointer down on topWindow
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -1769,7 +1790,7 @@ TEST_F(InputDispatcherTest, TouchTransferWithEntireGesture_OverlappingWindows) {
     bottomWindow->setFrame(Rect(0, 0, 200, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*topWindow->getInfo(), *bottomWindow->getInfo()}, {}, 0, 0));
 
     // First pointer down on topWindow
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -1821,7 +1842,8 @@ TEST_F(InputDispatcherTest, WallpaperWindowReceivesMultiTouch) {
     wallpaperWindow->setIsWallpaper(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*foregroundWindow->getInfo(), *wallpaperWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*foregroundWindow->getInfo(), *wallpaperWindow->getInfo()}, {},
+                                    0, 0));
 
     // Touch down on top window
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -1908,10 +1930,9 @@ TEST_F(InputDispatcherTest, TwoWindows_SplitWallpaperTouch) {
     wallpaperWindow->setIsWallpaper(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo(), *wallpaperWindow->getInfo()},
-             {},
-             0,
-             0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo(),
+                                     *wallpaperWindow->getInfo()},
+                                    {}, 0, 0));
 
     // Touch down on left window
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -1943,7 +1964,8 @@ TEST_F(InputDispatcherTest, TwoWindows_SplitWallpaperTouch) {
 
     // Now, leftWindow, which received the first finger, disappears.
     mDispatcher->onWindowInfosChanged(
-            {{*rightWindow->getInfo(), *wallpaperWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*rightWindow->getInfo(), *wallpaperWindow->getInfo()}, {}, 0,
+                                    0));
     leftWindow->consumeMotionCancel();
     // Since a "parent" window of the wallpaper is gone, wallpaper should receive cancel, too.
     wallpaperWindow->consumeMotionCancel(ui::LogicalDisplayId::DEFAULT, EXPECTED_WALLPAPER_FLAGS);
@@ -1989,10 +2011,9 @@ TEST_F(InputDispatcherTest, WallpaperWindowWhenSlippery) {
     wallpaperWindow->setIsWallpaper(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo(), *wallpaperWindow->getInfo()},
-             {},
-             0,
-             0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo(),
+                                     *wallpaperWindow->getInfo()},
+                                    {}, 0, 0));
 
     // Touch down on left window
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -2043,7 +2064,8 @@ TEST_F(InputDispatcherTest, TwoPointerCancelInconsistentPolicy) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
     const int32_t touchDeviceId = 4;
 
     // Two pointers down
@@ -2115,7 +2137,7 @@ TEST_F(InputDispatcherTest, HoverEventInconsistentPolicy) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 300, 300));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_STYLUS)
                                       .policyFlags(DEFAULT_POLICY_FLAGS)
@@ -2173,7 +2195,8 @@ TEST_F(InputDispatcherTest, AlwaysDispatchInjectMotionEventWhenAlreadyDownForWin
                                        ui::LogicalDisplayId::DEFAULT);
     window2->setFrame(Rect(50, 50, 100, 100));
     window2->setWatchOutsideTouch(true);
-    mDispatcher->onWindowInfosChanged({{*window2->getInfo(), *window1->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*window2->getInfo(), *window1->getInfo()}, {}, 0, 0));
 
     std::chrono::milliseconds injectionTimeout = INJECT_EVENT_TIMEOUT;
     InputEventInjectionSync injectionMode = InputEventInjectionSync::WAIT_FOR_RESULT;
@@ -2236,7 +2259,7 @@ TEST_F(InputDispatcherTest, HoverFromLeftToRightAndTap_legacy) {
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0));
     // All times need to start at the current time, otherwise the dispatcher will drop the events as
     // stale.
     const nsecs_t baseTime = systemTime(SYSTEM_TIME_MONOTONIC);
@@ -2344,7 +2367,7 @@ TEST_F(InputDispatcherTest, HoverFromLeftToRightAndTap) {
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0));
     // All times need to start at the current time, otherwise the dispatcher will drop the events as
     // stale.
     const nsecs_t baseTime = systemTime(SYSTEM_TIME_MONOTONIC);
@@ -2429,7 +2452,7 @@ TEST_F(InputDispatcherTest, HoverWhileWindowAppears) {
     window->setFrame(Rect(0, 0, 200, 200));
 
     // Only a single window is present at first
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Start hovering in the window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_STYLUS)
@@ -2449,7 +2472,7 @@ TEST_F(InputDispatcherTest, HoverWhileWindowAppears) {
     obscuringWindow->setFocusable(false);
     obscuringWindow->setAlpha(1.0);
     mDispatcher->onWindowInfosChanged(
-            {{*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Window should receive hover-exit due to obscuring being on top.
     window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
@@ -2460,7 +2483,7 @@ TEST_F(InputDispatcherTest, HoverWhileWindowAppears) {
                                       .build());
 
     // Now the obscuring window goes away.
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     window->assertNoEvents();
 
     // And a new hover gesture starts.
@@ -2481,7 +2504,7 @@ TEST_F(InputDispatcherTest, HoverMoveWhileWindowAppears) {
     window->setFrame(Rect(0, 0, 200, 200));
 
     // Only a single window is present at first
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Start hovering in the window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_STYLUS)
@@ -2501,7 +2524,7 @@ TEST_F(InputDispatcherTest, HoverMoveWhileWindowAppears) {
     obscuringWindow->setFocusable(false);
     obscuringWindow->setAlpha(1.0);
     mDispatcher->onWindowInfosChanged(
-            {{*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // While this new obscuring window is present, the hovering continues. The event can't go to the
     // bottom window due to obstructed touches, so it should generate HOVER_EXIT for that window.
@@ -2512,7 +2535,7 @@ TEST_F(InputDispatcherTest, HoverMoveWhileWindowAppears) {
     window->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
 
     // Now the obscuring window goes away.
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Hovering continues in the same position. The hovering pointer re-enters the bottom window,
     // so it should generate a HOVER_ENTER
@@ -2544,7 +2567,8 @@ TEST_F(InputDispatcherTest, HoverSynthesizedOnWindowChange) {
             sp<FakeWindowHandle>::make(app, mDispatcher, "Window 2", ui::LogicalDisplayId::DEFAULT);
     window2->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window1->getInfo(), *window2->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*window1->getInfo(), *window2->getInfo()}, {}, 0, 0));
 
     // Hover mouse over Window 1
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
@@ -2557,7 +2581,7 @@ TEST_F(InputDispatcherTest, HoverSynthesizedOnWindowChange) {
     // Now remove Window 1 from the display so that Window 2 becomes the topmost window under the
     // mouse pointer. This should cause Window 1 to receive HOVER_EXIT and Window 2 to receive
     // HOVER_ENTER.
-    mDispatcher->onWindowInfosChanged({{*window2->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window2->getInfo()}, {}, 0, 0));
 
     window1->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT));
     window2->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER));
@@ -2576,7 +2600,7 @@ TEST_F(InputDispatcherTest, NoSyntheticHoverForInjectedEvents) {
             sp<FakeWindowHandle>::make(app, mDispatcher, "Window", ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Inject a HOVER_MOVE event.
     MotionEvent event = MotionEventBuilder(AMOTION_EVENT_ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
@@ -2588,7 +2612,7 @@ TEST_F(InputDispatcherTest, NoSyntheticHoverForInjectedEvents) {
     window->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER));
 
     // Trigger window info change.
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Verify NO synthetic event was enqueued.
     window->assertNoEvents();
@@ -2603,7 +2627,7 @@ TEST_F(InputDispatcherTest, HoverMoveAndScroll) {
     sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Start hovering in the window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_MOUSE)
@@ -2649,7 +2673,8 @@ TEST_F(InputDispatcherTest, MouseClickUnderShrinkingTrustedOverlay) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*overlay->getInfo(), *window->getInfo()}, {}, 0, 0));
     // Hover the mouse into the overlay
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
                                       .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(110))
@@ -2659,7 +2684,8 @@ TEST_F(InputDispatcherTest, MouseClickUnderShrinkingTrustedOverlay) {
     // Now, shrink the touchable region of the overlay! This will cause the cursor to suddenly have
     // the regular window as the touch target
     overlay->setTouchableRegion(Region({0, 0, 0, 0}));
-    mDispatcher->onWindowInfosChanged({{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*overlay->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // The layout change caused HOVER_EXIT for the overlay and HOVER_ENTER for the regular window.
     overlay->consumeMotionEvent(WithMotionAction(ACTION_HOVER_EXIT));
@@ -2698,7 +2724,9 @@ TEST_F(InputDispatcherTest, MouseClickUnderShrinkingTrustedOverlayWithSpy) {
     window->setFrame(Rect(0, 0, 200, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*spyWindow->getInfo(), *overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spyWindow->getInfo(), *overlay->getInfo(),
+                                     *window->getInfo()},
+                                    {}, 0, 0));
     // Hover the mouse into the overlay
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
                                       .pointer(PointerBuilder(0, ToolType::MOUSE).x(100).y(110))
@@ -2710,7 +2738,9 @@ TEST_F(InputDispatcherTest, MouseClickUnderShrinkingTrustedOverlayWithSpy) {
     // the regular window as the touch target
     overlay->setTouchableRegion(Region({0, 0, 0, 0}));
     mDispatcher->onWindowInfosChanged(
-            {{*spyWindow->getInfo(), *overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spyWindow->getInfo(), *overlay->getInfo(),
+                                     *window->getInfo()},
+                                    {}, 0, 0));
 
     // Now we can click with the mouse. The click should go into the regular window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
@@ -2731,7 +2761,7 @@ TEST_F(InputDispatcherTest, HoverExitOnMovingOut) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // 1. Move mouse to hover inside the window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
@@ -2760,7 +2790,7 @@ TEST_F(InputDispatcherMultiDeviceTest, StylusDownBlocksTouchDown) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t touchDeviceId = 4;
     constexpr int32_t stylusDeviceId = 2;
@@ -2807,7 +2837,7 @@ TEST_F(InputDispatcherMultiDeviceTest, StylusDownDoesNotBlockTouchDown) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t touchDeviceId = 4;
     constexpr int32_t stylusDeviceId = 2;
@@ -2861,7 +2891,8 @@ TEST_F(InputDispatcherMultiDeviceTest, StylusDownWithSpyBlocksTouchDown) {
     spyWindow->setSpy(true);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t touchDeviceId = 4;
     constexpr int32_t stylusDeviceId = 2;
@@ -2920,7 +2951,8 @@ TEST_F(InputDispatcherMultiDeviceTest, StylusDownWithSpyDoesNotBlockTouchDown) {
     spyWindow->setSpy(true);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t touchDeviceId = 4;
     constexpr int32_t stylusDeviceId = 2;
@@ -2977,7 +3009,7 @@ TEST_F(InputDispatcherMultiDeviceTest, StylusHoverBlocksTouchDown) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t touchDeviceId = 4;
     constexpr int32_t stylusDeviceId = 2;
@@ -3029,7 +3061,7 @@ TEST_F(InputDispatcherMultiDeviceTest, StylusHoverDoesNotBlockTouchDown) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t touchDeviceId = 4;
     constexpr int32_t stylusDeviceId = 2;
@@ -3083,7 +3115,7 @@ TEST_F(InputDispatcherMultiDeviceTest, TouchIsCanceledByStylusHover) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t touchDeviceId = 4;
     constexpr int32_t stylusDeviceId = 2;
@@ -3137,7 +3169,7 @@ TEST_F(InputDispatcherMultiDeviceTest, TouchIsNotCanceledByStylusHover) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t touchDeviceId = 4;
     constexpr int32_t stylusDeviceId = 2;
@@ -3192,7 +3224,7 @@ TEST_F(InputDispatcherMultiDeviceTest, LatestStylusWins) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t stylusDeviceId1 = 3;
     constexpr int32_t stylusDeviceId2 = 5;
@@ -3244,7 +3276,7 @@ TEST_F(InputDispatcherMultiDeviceTest, TwoStylusDevicesActiveAtTheSameTime) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t stylusDeviceId1 = 3;
     constexpr int32_t stylusDeviceId2 = 5;
@@ -3292,7 +3324,7 @@ TEST_F(InputDispatcherMultiDeviceTest, TouchIsCanceledByStylusDown) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t touchDeviceId = 4;
     constexpr int32_t stylusDeviceId = 2;
@@ -3337,7 +3369,7 @@ TEST_F(InputDispatcherMultiDeviceTest, TouchIsNotCanceledByStylusDown) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     constexpr int32_t touchDeviceId = 4;
     constexpr int32_t stylusDeviceId = 2;
@@ -3396,7 +3428,7 @@ TEST_F(InputDispatcherMultiDeviceTest, MultiDeviceSplitTouch_legacy) {
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0));
 
     const int32_t touchDeviceId = 4;
     const int32_t mouseDeviceId = 6;
@@ -3481,7 +3513,7 @@ TEST_F(InputDispatcherMultiDeviceTest, MultiDeviceSplitTouch) {
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0));
 
     const int32_t touchDeviceId = 4;
     const int32_t mouseDeviceId = 6;
@@ -3559,7 +3591,7 @@ TEST_F(InputDispatcherMultiDeviceTest, MultiDeviceHover) {
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0));
 
     const int32_t stylusDeviceId = 3;
     const int32_t mouseDeviceId = 6;
@@ -3625,7 +3657,9 @@ TEST_F(InputDispatcherMultiDeviceTest, MultiDeviceWithSpy_legacy) {
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*spyWindow->getInfo(), *leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spyWindow->getInfo(), *leftWindow->getInfo(),
+                                     *rightWindow->getInfo()},
+                                    {}, 0, 0));
 
     const int32_t stylusDeviceId = 1;
     const int32_t touchDeviceId = 2;
@@ -3701,7 +3735,9 @@ TEST_F(InputDispatcherMultiDeviceTest, MultiDeviceWithSpy) {
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*spyWindow->getInfo(), *leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spyWindow->getInfo(), *leftWindow->getInfo(),
+                                     *rightWindow->getInfo()},
+                                    {}, 0, 0));
 
     const int32_t stylusDeviceId = 1;
     const int32_t touchDeviceId = 2;
@@ -3779,7 +3815,9 @@ TEST_F(InputDispatcherMultiDeviceTest, MultiDeviceHoverBlocksTouchWithSpy) {
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*spyWindow->getInfo(), *leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spyWindow->getInfo(), *leftWindow->getInfo(),
+                                     *rightWindow->getInfo()},
+                                    {}, 0, 0));
 
     const int32_t stylusDeviceId = 1;
     const int32_t touchDeviceId = 2;
@@ -3855,7 +3893,9 @@ TEST_F(InputDispatcherMultiDeviceTest, MultiDeviceHoverDoesNotBlockTouchWithSpy)
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*spyWindow->getInfo(), *leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spyWindow->getInfo(), *leftWindow->getInfo(),
+                                     *rightWindow->getInfo()},
+                                    {}, 0, 0));
 
     const int32_t stylusDeviceId = 1;
     const int32_t touchDeviceId = 2;
@@ -3921,7 +3961,7 @@ TEST_F(InputDispatcherMultiDeviceTest, MixedTouchAndMouseWithPointerDown_legacy)
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 400, 400));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const int32_t touchDeviceId = 4;
     const int32_t mouseDeviceId = 6;
@@ -4001,7 +4041,7 @@ TEST_F(InputDispatcherMultiDeviceTest, MixedTouchAndMouseWithPointerDown) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 400, 400));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const int32_t touchDeviceId = 4;
     const int32_t mouseDeviceId = 6;
@@ -4076,7 +4116,7 @@ TEST_F(InputDispatcherMultiDeviceTest, UnfinishedInjectedEvent_legacy) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 400, 400));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const int32_t touchDeviceId = 4;
     // Pretend a test injects an ACTION_DOWN mouse event, but forgets to lift up the touch after
@@ -4113,7 +4153,7 @@ TEST_F(InputDispatcherMultiDeviceTest, UnfinishedInjectedEvent) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 400, 400));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const int32_t touchDeviceId = 4;
     // Pretend a test injects an ACTION_DOWN mouse event, but forgets to lift up the touch after
@@ -4162,7 +4202,7 @@ TEST_F(InputDispatcherMultiDeviceTest, HoverTapAndSplitTouch_legacy) {
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0));
 
     const int32_t mouseDeviceId = 6;
     const int32_t touchDeviceId = 4;
@@ -4248,7 +4288,7 @@ TEST_F(InputDispatcherMultiDeviceTest, HoverTapAndSplitTouch) {
     rightWindow->setFrame(Rect(200, 0, 400, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0));
 
     const int32_t mouseDeviceId = 6;
     const int32_t touchDeviceId = 4;
@@ -4310,7 +4350,7 @@ TEST_F(InputDispatcherMultiDeviceTest, StylusHoverIgnoresTouchTap) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const int32_t stylusDeviceId = 5;
     const int32_t touchDeviceId = 4;
@@ -4377,7 +4417,7 @@ TEST_F(InputDispatcherMultiDeviceTest, StylusHoverWithTouchTap) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const int32_t stylusDeviceId = 5;
     const int32_t touchDeviceId = 4;
@@ -4444,7 +4484,8 @@ TEST_F(InputDispatcherMultiDeviceTest, GlobalStylusDownBlocksTouch) {
     sbtRightWindow->setGlobalStylusBlocksTouch(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *sbtRightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *sbtRightWindow->getInfo()}, {}, 0,
+                                    0));
 
     const int32_t stylusDeviceId = 5;
     const int32_t touchDeviceId = 4;
@@ -4517,7 +4558,8 @@ TEST_F(InputDispatcherMultiDeviceTest, GlobalStylusHoverBlocksTouch) {
     sbtRightWindow->setGlobalStylusBlocksTouch(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *sbtRightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *sbtRightWindow->getInfo()}, {}, 0,
+                                    0));
 
     const int32_t stylusDeviceId = 5;
     const int32_t touchDeviceId = 4;
@@ -4583,7 +4625,8 @@ TEST_F(InputDispatcherTest, StylusHoverAndDownNoInputChannel) {
     window->setNoInputChannel(true);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Start hovering with stylus
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_STYLUS)
@@ -4636,7 +4679,7 @@ TEST_F(InputDispatcherTest, StaleStylusHoverGestureIsComplete) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Start hovering with stylus
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_STYLUS)
@@ -4680,7 +4723,8 @@ TEST_F(InputDispatcherTest, TouchPilferAndMouseMove_legacy) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     const int32_t mouseDeviceId = 7;
     const int32_t touchDeviceId = 4;
@@ -4783,7 +4827,8 @@ TEST_F(InputDispatcherTest, TouchPilferAndMouseMove) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     const int32_t mouseDeviceId = 7;
     const int32_t touchDeviceId = 4;
@@ -4883,7 +4928,7 @@ TEST_F(InputDispatcherTest, SplitWorksWhenEmptyAreaIsTouched) {
     sp<FakeWindowHandle> window =
             sp<FakeWindowHandle>::make(application, mDispatcher, "Window", DISPLAY_ID);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Touch down on the empty space
     mDispatcher->notifyMotion(generateTouchArgs(AMOTION_EVENT_ACTION_DOWN, {{-1, -1}}));
@@ -4911,7 +4956,8 @@ TEST_F(InputDispatcherTest, SplitWorksWhenNonTouchableWindowIsTouched) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Window2", DISPLAY_ID);
     window2->setTouchableRegion(Region{{100, 0, 200, 100}});
 
-    mDispatcher->onWindowInfosChanged({{*window1->getInfo(), *window2->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*window1->getInfo(), *window2->getInfo()}, {}, 0, 0));
 
     // Touch down on the non-touchable window
     mDispatcher->notifyMotion(generateTouchArgs(AMOTION_EVENT_ACTION_DOWN, {{50, 50}}));
@@ -4939,7 +4985,8 @@ TEST_F(InputDispatcherTest, SplitTouchesSendCorrectActionDownTime) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Window2", DISPLAY_ID);
     window2->setTouchableRegion(Region{{100, 0, 200, 100}});
 
-    mDispatcher->onWindowInfosChanged({{*window1->getInfo(), *window2->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*window1->getInfo(), *window2->getInfo()}, {}, 0, 0));
 
     // Touch down on the first window
     mDispatcher->notifyMotion(generateTouchArgs(AMOTION_EVENT_ACTION_DOWN, {{50, 50}}));
@@ -5011,7 +5058,7 @@ TEST_F(InputDispatcherTest, SplitTouchesSendCorrectActionDownTimeForNewWindow) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Window2", DISPLAY_ID);
     window2->setTouchableRegion(Region{{100, 0, 200, 100}});
 
-    mDispatcher->onWindowInfosChanged({{*window1->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window1->getInfo()}, {}, 0, 0));
 
     // Touch down on the first window
     NotifyMotionArgs downArgs = MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -5023,7 +5070,8 @@ TEST_F(InputDispatcherTest, SplitTouchesSendCorrectActionDownTimeForNewWindow) {
             AllOf(WithMotionAction(ACTION_DOWN), WithDownTime(downArgs.downTime)));
 
     // Second window is added
-    mDispatcher->onWindowInfosChanged({{*window1->getInfo(), *window2->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*window1->getInfo(), *window2->getInfo()}, {}, 0, 0));
 
     // Now touch down on the new window with another pointer
     NotifyMotionArgs pointerDownArgs =
@@ -5077,7 +5125,7 @@ TEST_F(InputDispatcherTest, SplitTouchesWhenWindowIsAdded) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Window2", DISPLAY_ID);
     window2->setTouchableRegion(Region{{100, 0, 200, 100}});
 
-    mDispatcher->onWindowInfosChanged({{*window1->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window1->getInfo()}, {}, 0, 0));
 
     // Touch down on the first window
     NotifyMotionArgs downArgs = MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -5089,7 +5137,8 @@ TEST_F(InputDispatcherTest, SplitTouchesWhenWindowIsAdded) {
             AllOf(WithMotionAction(ACTION_DOWN), WithDownTime(downArgs.downTime)));
 
     // Second window is added
-    mDispatcher->onWindowInfosChanged({{*window1->getInfo(), *window2->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*window1->getInfo(), *window2->getInfo()}, {}, 0, 0));
 
     // Now touch down on the new window with another pointer
     mDispatcher->notifyMotion(MotionArgsBuilder(POINTER_1_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -5134,7 +5183,7 @@ TEST_F(InputDispatcherTest, HoverMoveEnterMouseClickAndHoverMoveExit) {
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
 
     mDispatcher->onWindowInfosChanged(
-            {{*windowLeft->getInfo(), *windowRight->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*windowLeft->getInfo(), *windowRight->getInfo()}, {}, 0, 0));
 
     // Start cursor position in right window so that we can move the cursor to left window.
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -5219,7 +5268,7 @@ TEST_F(InputDispatcherTest, TwoPointersDownMouseClick_legacy) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 600, 800));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const int32_t touchDeviceId = 4;
     const int32_t mouseDeviceId = 6;
@@ -5279,7 +5328,7 @@ TEST_F(InputDispatcherTest, TwoPointersDownMouseClick) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 600, 800));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const int32_t touchDeviceId = 4;
     const int32_t mouseDeviceId = 6;
@@ -5347,7 +5396,8 @@ TEST_F(InputDispatcherTest, SpyAboveNoInputChannelWindowSinglePointer) {
     inputSinkWindow->setNoInputChannel(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*spyWindow->getInfo(), *inputSinkWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spyWindow->getInfo(), *inputSinkWindow->getInfo()}, {}, 0,
+                                    0));
 
     // Tap the spy window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -5385,7 +5435,8 @@ TEST_F(InputDispatcherTest, SpyAboveNoInputChannelWindowTwoPointers) {
     inputSinkWindow->setNoInputChannel(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*spyWindow->getInfo(), *inputSinkWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spyWindow->getInfo(), *inputSinkWindow->getInfo()}, {}, 0,
+                                    0));
 
     // Both fingers land into the spy window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -5457,10 +5508,9 @@ TEST_F(InputDispatcherTest, SpyThatPilfersAfterFirstPointerWithTwoOtherWindows) 
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
     mDispatcher->onWindowInfosChanged(
-            {{*spyWindow->getInfo(), *inputSinkWindow->getInfo(), *appWindow->getInfo()},
-             {},
-             0,
-             0});
+            createWindowInfosUpdate({*spyWindow->getInfo(), *inputSinkWindow->getInfo(),
+                                     *appWindow->getInfo()},
+                                    {}, 0, 0));
 
     // First finger lands outside of the appWindow, but inside of the spy window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -5519,7 +5569,8 @@ TEST_F(InputDispatcherTest, HoverWithSpyWindows) {
     window->setFrame(Rect(0, 0, 600, 800));
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Send mouse cursor to the window
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -5552,7 +5603,8 @@ TEST_F(InputDispatcherTest, MouseAndTouchWithSpyWindows_legacy) {
     window->setFrame(Rect(0, 0, 600, 800));
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Send mouse cursor to the window
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -5659,7 +5711,8 @@ TEST_F(InputDispatcherTest, MouseAndTouchWithSpyWindows) {
     window->setFrame(Rect(0, 0, 600, 800));
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Send mouse cursor to the window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_MOUSE)
@@ -5751,7 +5804,7 @@ TEST_F(InputDispatcherTest, HoverEnterMouseClickAndHoverExit) {
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionEvent(*mDispatcher,
@@ -5821,7 +5874,7 @@ TEST_F(InputDispatcherTest, HoverExitIsSentToRemovedWindow) {
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionEvent(*mDispatcher,
@@ -5832,7 +5885,7 @@ TEST_F(InputDispatcherTest, HoverExitIsSentToRemovedWindow) {
     window->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER));
 
     // Remove the window, but keep the channel.
-    mDispatcher->onWindowInfosChanged({{}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({}, {}, 0, 0));
     window->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT));
 }
 
@@ -5847,7 +5900,7 @@ TEST_F(InputDispatcherTest, InvalidA11yHoverStreamDoesNotCrash) {
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     MotionEventBuilder hoverEnterBuilder =
             MotionEventBuilder(AMOTION_EVENT_ACTION_HOVER_ENTER, AINPUT_SOURCE_MOUSE)
@@ -5876,7 +5929,8 @@ TEST_F(InputDispatcherTest, TargetedInjectionWithSpyWindow) {
     spyWindow->setSpy(true);
     spyWindow->setOwnerInfo(gui::Pid{222}, gui::Uid{1000});
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     MotionEvent event = MotionEventBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
                                 .pointer(PointerBuilder(0, ToolType::FINGER).x(100).y(100))
@@ -5903,7 +5957,8 @@ TEST_F(InputDispatcherTest, NonInjectedEventWithSpyWindow) {
     spyWindow->setSpy(true);
     spyWindow->setOwnerInfo(gui::Pid{222}, gui::Uid{1000});
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
                                       .deviceId(4)
@@ -5928,7 +5983,8 @@ TEST_F(InputDispatcherTest, TargetedInjectionMismatchWithSpyWindowGetsRejected) 
     spyWindow->setSpy(true);
     spyWindow->setOwnerInfo(gui::Pid{222}, gui::Uid{1000});
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     MotionEvent event = MotionEventBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
                                 .pointer(PointerBuilder(0, ToolType::FINGER).x(100).y(100))
@@ -5963,7 +6019,8 @@ TEST_F(InputDispatcherTest, TargetedInjectionMoveAfterUntargetedDownWithSpyWindo
     spyWindow->setSpy(true);
     spyWindow->setOwnerInfo(gui::Pid{222}, gui::Uid{1000});
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Untargeted non-injected ACTION_DOWN (e.g. from virtual touchscreen uinput).
     // Because this is untargeted (not injected), spyWindow passes validation and is added
@@ -6002,7 +6059,7 @@ TEST_F(InputDispatcherTest, InvalidA11yEventsGetRejected) {
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // a11y sets 'PolicyFlag::INJECTED_FROM_ACCESSIBILITY' policy flag during injection, so define
     // a custom injection function here for convenience.
@@ -6050,7 +6107,7 @@ TEST_F(InputDispatcherTest, TouchDownAfterMouseHover_legacy) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const int32_t mouseDeviceId = 7;
     const int32_t touchDeviceId = 4;
@@ -6084,7 +6141,7 @@ TEST_F(InputDispatcherTest, TouchDownAfterMouseHover) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const int32_t mouseDeviceId = 7;
     const int32_t touchDeviceId = 4;
@@ -6117,7 +6174,7 @@ TEST_F(InputDispatcherTest, MouseHoverAndTouchTap_legacy) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
                                       .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
                                       .build());
@@ -6157,7 +6214,7 @@ TEST_F(InputDispatcherTest, MouseHoverAndTouchTap) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
                                       .pointer(PointerBuilder(0, ToolType::MOUSE).x(50).y(50))
                                       .build());
@@ -6195,8 +6252,9 @@ TEST_F(InputDispatcherTest, HoverEnterMoveRemoveWindowsInSecondDisplay) {
                                        SECOND_DISPLAY_ID);
     windowSecondDisplay->setFrame(Rect(0, 0, 600, 800));
 
-    mDispatcher->onWindowInfosChanged(
-            {{*windowDefaultDisplay->getInfo(), *windowSecondDisplay->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*windowDefaultDisplay->getInfo(),
+                                                               *windowSecondDisplay->getInfo()},
+                                                              {}, 0, 0));
 
     // Set cursor position in window in default display and check that hover enter and move
     // events are generated.
@@ -6211,14 +6269,16 @@ TEST_F(InputDispatcherTest, HoverEnterMoveRemoveWindowsInSecondDisplay) {
 
     // Remove all windows in secondary display and check that no event happens on window in
     // primary display.
-    mDispatcher->onWindowInfosChanged({{*windowDefaultDisplay->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*windowDefaultDisplay->getInfo()}, {}, 0, 0));
 
     windowDefaultDisplay->assertNoEvents();
 
     // Move cursor position in window in default display and check that only hover move
     // event is generated and not hover enter event.
-    mDispatcher->onWindowInfosChanged(
-            {{*windowDefaultDisplay->getInfo(), *windowSecondDisplay->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*windowDefaultDisplay->getInfo(),
+                                                               *windowSecondDisplay->getInfo()},
+                                                              {}, 0, 0));
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionEvent(*mDispatcher,
                                 MotionEventBuilder(AMOTION_EVENT_ACTION_HOVER_MOVE,
@@ -6245,7 +6305,7 @@ TEST_F(InputDispatcherTest, DispatchMouseEventsUnderCursor) {
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
 
     mDispatcher->onWindowInfosChanged(
-            {{*windowLeft->getInfo(), *windowRight->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*windowLeft->getInfo(), *windowRight->getInfo()}, {}, 0, 0));
 
     // Inject an event with coordinate in the area of right window, with mouse cursor in the area of
     // left window. This event should be dispatched to the left window.
@@ -6263,7 +6323,7 @@ TEST_F(InputDispatcherTest, NotifyDeviceReset_CancelsKeyStream) {
                                        ui::LogicalDisplayId::DEFAULT);
     window->setFocusable(true);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(true);
@@ -6285,7 +6345,7 @@ TEST_F(InputDispatcherTest, NotifyDeviceReset_CancelsMotionStream) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
                                        ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyMotion(generateMotionArgs(AMOTION_EVENT_ACTION_DOWN,
                                                  AINPUT_SOURCE_TOUCHSCREEN,
@@ -6307,7 +6367,7 @@ TEST_F(InputDispatcherTest, NotifyDeviceResetCancelsHoveringStream) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
                                        ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_STYLUS)
                                       .pointer(PointerBuilder(0, ToolType::STYLUS).x(10).y(10))
@@ -6333,7 +6393,7 @@ TEST_F(InputDispatcherTest, InterceptKeyByPolicy) {
                                        ui::LogicalDisplayId::DEFAULT);
     window->setFocusable(true);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(true);
@@ -6361,7 +6421,7 @@ TEST_F(InputDispatcherTest, InterceptKeyIfKeyUp) {
                                        ui::LogicalDisplayId::DEFAULT);
     window->setFocusable(true);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(true);
@@ -6387,7 +6447,7 @@ TEST_F(InputDispatcherTest, InterceptKeyBeforeDispatchingPolicy_getsCorrectDispl
                                        ui::LogicalDisplayId(2));
     window->setFocusable(true);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     mDispatcher->setFocusedDisplay(ui::LogicalDisplayId(2));
     setFocusedWindow(window);
 
@@ -6423,7 +6483,8 @@ TEST_F(InputDispatcherTest, ActionOutsideForOwnedWindowHasValidCoordinates) {
     outsideWindow->setFrame(Rect{100, 100, 200, 200});
     outsideWindow->setWatchOutsideTouch(true);
     // outsideWindow must be above 'window' to receive ACTION_OUTSIDE events when 'window' is tapped
-    mDispatcher->onWindowInfosChanged({{*outsideWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*outsideWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Tap on first window.
     mDispatcher->notifyMotion(generateMotionArgs(AMOTION_EVENT_ACTION_DOWN,
@@ -6483,10 +6544,9 @@ TEST_F(InputDispatcherTest, ActionOutsideForOwnedWindowHasValidCoordinatesWhenMu
     // OutsideWindow must be above left window and right window to receive ACTION_OUTSIDE events
     // when left window or right window is tapped
     mDispatcher->onWindowInfosChanged(
-            {{*outsideWindow->getInfo(), *leftWindow->getInfo(), *rightWindow->getInfo()},
-             {},
-             0,
-             0});
+            createWindowInfosUpdate({*outsideWindow->getInfo(), *leftWindow->getInfo(),
+                                     *rightWindow->getInfo()},
+                                    {}, 0, 0));
 
     const DeviceId deviceA = 9;
     const DeviceId deviceB = 3;
@@ -6552,7 +6612,8 @@ TEST_F(InputDispatcherTest, ActionOutsideZeroCoordsForPointerDown) {
     outsideWindow->setWatchOutsideTouch(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*outsideWindow->getInfo(), *foregroundWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*outsideWindow->getInfo(), *foregroundWindow->getInfo()}, {},
+                                    0, 0));
 
     // First pointer lands outside all windows, so no window is touched, and no touch state is
     // saved.
@@ -6601,7 +6662,7 @@ TEST_F(InputDispatcherTest, ActionOutsideForDifferentOwnerWindowRedactsCursorPos
     outsideWindow->setWatchOutsideTouch(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*outsideWindow->getInfo(), *leftWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*outsideWindow->getInfo(), *leftWindow->getInfo()}, {}, 0, 0));
 
     // Click on Left Window with a mouse event.
     mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_MOUSE)
@@ -6641,7 +6702,9 @@ TEST_F(InputDispatcherTest, ActionOutsideSentOnlyWhenAWindowIsTouched) {
                                        ui::LogicalDisplayId::DEFAULT);
     thirdWindow->setFrame(Rect{200, 200, 300, 300});
     mDispatcher->onWindowInfosChanged(
-            {{*window->getInfo(), *secondWindow->getInfo(), *thirdWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*window->getInfo(), *secondWindow->getInfo(),
+                                     *thirdWindow->getInfo()},
+                                    {}, 0, 0));
 
     // First pointer lands outside all windows. `window` does not get ACTION_OUTSIDE.
     mDispatcher->notifyMotion(
@@ -6679,7 +6742,7 @@ TEST_F(InputDispatcherTest, OnWindowInfosChanged_RemoveAllWindowsOnDisplay) {
                                        ui::LogicalDisplayId::DEFAULT);
     window->setFocusable(true);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(true);
@@ -6695,7 +6758,7 @@ TEST_F(InputDispatcherTest, OnWindowInfosChanged_RemoveAllWindowsOnDisplay) {
     window->consumeKeyUp(ui::LogicalDisplayId::DEFAULT);
 
     // All windows are removed from the display. Ensure that we can no longer dispatch to it.
-    mDispatcher->onWindowInfosChanged({{}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({}, {}, 0, 0));
 
     window->consumeFocusEvent(false);
 
@@ -6711,7 +6774,7 @@ TEST_F(InputDispatcherTest, WindowDoesNotReceiveSecondPointerOutsideOfItsBounds)
                                        ui::LogicalDisplayId::DEFAULT);
     // Ensure window has a non-trivial transform.
     window->setWindowOffset(20, 40);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -6752,7 +6815,7 @@ TEST_F(InputDispatcherTest, TwoWindowsTwoPointers) {
                                        ui::LogicalDisplayId::DEFAULT);
     rightWindow->setFrame(Rect(100, 100, 200, 200));
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0));
 
     // Touch down on left window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -6805,7 +6868,9 @@ TEST_F(InputDispatcherTest, WallpaperWindowWhenSlipperyAndMultiWindowMultiTouch)
     rightWindow->setTrustedOverlay(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*rightWindow->getInfo(), *leftWindow->getInfo(), *wallpaper->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*rightWindow->getInfo(), *leftWindow->getInfo(),
+                                     *wallpaper->getInfo()},
+                                    {}, 0, 0));
 
     const DeviceId deviceA = 3;
     const DeviceId deviceB = 9;
@@ -6938,7 +7003,9 @@ TEST_F(InputDispatcherTest, WallpaperWindowWhenSlipperyAndMultiWindowMultiTouch_
     rightWindow->setTrustedOverlay(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*rightWindow->getInfo(), *leftWindow->getInfo(), *wallpaper->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*rightWindow->getInfo(), *leftWindow->getInfo(),
+                                     *wallpaper->getInfo()},
+                                    {}, 0, 0));
 
     const DeviceId deviceA = 3;
     const DeviceId deviceB = 9;
@@ -7054,7 +7121,7 @@ TEST_F(InputDispatcherTest, MultiDeviceTwoWindowsTwoPointers) {
     rightWindow->setFrame(Rect(100, 0, 200, 100));
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0));
 
     const DeviceId deviceA = 9;
     const DeviceId deviceB = 3;
@@ -7111,7 +7178,8 @@ TEST_F(InputDispatcherTest, TouchpadThreeFingerSwipeOnlySentToTrustedOverlays) {
     trustedOverlay->setSpy(true);
     trustedOverlay->setTrustedOverlay(true);
 
-    mDispatcher->onWindowInfosChanged({{*trustedOverlay->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*trustedOverlay->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Start a three-finger touchpad swipe
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_MOUSE)
@@ -7173,7 +7241,7 @@ TEST_F(InputDispatcherTest, TouchpadThreeFingerSwipeNotSentToSingleWindow) {
     sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 400, 400));
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Start a three-finger touchpad swipe
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_MOUSE)
@@ -7230,7 +7298,7 @@ TEST_F(InputDispatcherTest, MultiplePointersWithRotatingWindow) {
     sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 400, 400));
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const nsecs_t baseTime = systemTime(SYSTEM_TIME_MONOTONIC);
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -7244,7 +7312,7 @@ TEST_F(InputDispatcherTest, MultiplePointersWithRotatingWindow) {
     // Change the transform so that the orientation is now different from original.
     window->setWindowTransform(0, -1, 1, 0);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyMotion(MotionArgsBuilder(POINTER_1_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
                                       .downTime(baseTime + 10)
@@ -7307,12 +7375,10 @@ TEST_F(InputDispatcherTest, WhenMultiDisplayWindowSameToken_DispatchCancelToTarg
     windowSecondDisplay->setWindowTransform(2, 0, 0, 2);
 
     // Add the windows to the dispatcher
-    mDispatcher->onWindowInfosChanged(
-            {{*spyWindowDefaultDisplay->getInfo(), *windowDefaultDisplay->getInfo(),
-              *windowSecondDisplay->getInfo()},
-             {},
-             0,
-             0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*spyWindowDefaultDisplay->getInfo(),
+                                                               *windowDefaultDisplay->getInfo(),
+                                                               *windowSecondDisplay->getInfo()},
+                                                              {}, 0, 0));
 
     // Send down to ui::LogicalDisplayId::DEFAULT
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -7357,12 +7423,14 @@ public:
         info.displayId = displayId;
         info.transform = transform;
         mDisplayInfos.push_back(std::move(info));
-        mDispatcher->onWindowInfosChanged({mWindowInfos, mDisplayInfos, 0, 0});
+        mDispatcher->onWindowInfosChanged(
+                createWindowInfosUpdate(mWindowInfos, mDisplayInfos, 0, 0));
     }
 
     void addWindow(const sp<WindowInfoHandle>& windowHandle) {
         mWindowInfos.push_back(*windowHandle->getInfo());
-        mDispatcher->onWindowInfosChanged({mWindowInfos, mDisplayInfos, 0, 0});
+        mDispatcher->onWindowInfosChanged(
+                createWindowInfosUpdate(mWindowInfos, mDisplayInfos, 0, 0));
     }
 
     void removeAllWindowsAndDisplays() {
@@ -7838,7 +7906,9 @@ TEST_P(TransferTouchFixture, TransferTouch_OnePointer) {
     wallpaper->setIsWallpaper(true);
     // Add the windows to the dispatcher, and ensure the first window is focused
     mDispatcher->onWindowInfosChanged(
-            {{*firstWindow->getInfo(), *secondWindow->getInfo(), *wallpaper->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*firstWindow->getInfo(), *secondWindow->getInfo(),
+                                     *wallpaper->getInfo()},
+                                    {}, 0, 0));
     setFocusedWindow(firstWindow);
     firstWindow->consumeFocusEvent(true);
 
@@ -7902,7 +7972,9 @@ TEST_P(TransferTouchFixture, TransferTouch_MultipleWindowsWithSpy) {
 
     // Add the windows to the dispatcher
     mDispatcher->onWindowInfosChanged(
-            {{*spyWindow->getInfo(), *firstWindow->getInfo(), *secondWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spyWindow->getInfo(), *firstWindow->getInfo(),
+                                     *secondWindow->getInfo()},
+                                    {}, 0, 0));
 
     // Send down to the first window
     mDispatcher->notifyMotion(generateMotionArgs(AMOTION_EVENT_ACTION_DOWN,
@@ -7945,7 +8017,7 @@ TEST_P(TransferTouchFixture, TransferTouch_TwoPointers) {
 
     // Add the windows to the dispatcher
     mDispatcher->onWindowInfosChanged(
-            {{*firstWindow->getInfo(), *secondWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*firstWindow->getInfo(), *secondWindow->getInfo()}, {}, 0, 0));
 
     // Send down to the first window
     mDispatcher->notifyMotion(generateMotionArgs(AMOTION_EVENT_ACTION_DOWN,
@@ -8015,11 +8087,10 @@ TEST_P(TransferTouchFixture, TransferTouch_MultipleWallpapers) {
                                        ui::LogicalDisplayId::DEFAULT);
     wallpaper2->setIsWallpaper(true);
     // Add the windows to the dispatcher
-    mDispatcher->onWindowInfosChanged({{*firstWindow->getInfo(), *wallpaper1->getInfo(),
-                                        *secondWindow->getInfo(), *wallpaper2->getInfo()},
-                                       {},
-                                       0,
-                                       0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*firstWindow->getInfo(), *wallpaper1->getInfo(),
+                                     *secondWindow->getInfo(), *wallpaper2->getInfo()},
+                                    {}, 0, 0));
 
     // Send down to the first window
     mDispatcher->notifyMotion(generateMotionArgs(AMOTION_EVENT_ACTION_DOWN,
@@ -8088,7 +8159,7 @@ TEST_F(InputDispatcherTest, TransferTouch_TwoPointersSplitTouch) {
 
     // Add the windows to the dispatcher
     mDispatcher->onWindowInfosChanged(
-            {{*firstWindow->getInfo(), *secondWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*firstWindow->getInfo(), *secondWindow->getInfo()}, {}, 0, 0));
 
     PointF pointInFirst = {300, 200};
     PointF pointInSecond = {300, 600};
@@ -8155,7 +8226,7 @@ TEST_F(InputDispatcherTest, TransferTouchOnDisplay_TwoPointersSplitTouch) {
 
     // Add the windows to the dispatcher
     mDispatcher->onWindowInfosChanged(
-            {{*firstWindow->getInfo(), *secondWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*firstWindow->getInfo(), *secondWindow->getInfo()}, {}, 0, 0));
 
     PointF pointInFirst = {300, 200};
     PointF pointInSecond = {300, 600};
@@ -8226,13 +8297,12 @@ TEST_F(InputDispatcherTest, TransferTouch_CloneSurface) {
     secondWindowInPrimary->setFrame(Rect(100, 0, 200, 100));
 
     // Update window info, let it find window handle of second display first.
-    mDispatcher->onWindowInfosChanged(
-            {{*firstWindowInSecondary->getInfo(), *secondWindowInSecondary->getInfo(),
-              *mirrorWindowInPrimary->getInfo(), *firstWindowInPrimary->getInfo(),
-              *secondWindowInPrimary->getInfo()},
-             {},
-             0,
-             0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*firstWindowInSecondary->getInfo(),
+                                                               *secondWindowInSecondary->getInfo(),
+                                                               *mirrorWindowInPrimary->getInfo(),
+                                                               *firstWindowInPrimary->getInfo(),
+                                                               *secondWindowInPrimary->getInfo()},
+                                                              {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -8293,13 +8363,12 @@ TEST_F(InputDispatcherTest, TransferTouchOnDisplay_CloneSurface) {
     secondWindowInPrimary->setFrame(Rect(100, 0, 200, 100));
 
     // Update window info, let it find window handle of second display first.
-    mDispatcher->onWindowInfosChanged(
-            {{*firstWindowInSecondary->getInfo(), *secondWindowInSecondary->getInfo(),
-              *mirrorWindowInPrimary->getInfo(), *firstWindowInPrimary->getInfo(),
-              *secondWindowInPrimary->getInfo()},
-             {},
-             0,
-             0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*firstWindowInSecondary->getInfo(),
+                                                               *secondWindowInSecondary->getInfo(),
+                                                               *mirrorWindowInPrimary->getInfo(),
+                                                               *firstWindowInPrimary->getInfo(),
+                                                               *secondWindowInPrimary->getInfo()},
+                                                              {}, 0, 0));
 
     // Touch on second display.
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -8391,7 +8460,7 @@ TEST_P(InputDispatcherWindowMoveFocusTest,
     mDispatcher->setFocusedApplication(startDisplay, application);
     mDispatcher->setFocusedDisplay(startDisplay);
     mDispatcher->onWindowInfosChanged(
-            {{*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Window initially gets focus on the start display.
     setFocusedWindow(window);
@@ -8414,7 +8483,7 @@ TEST_P(InputDispatcherWindowMoveFocusTest,
     setFocusedWindow(window);
 
     mDispatcher->onWindowInfosChanged(
-            {{*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Window first loses focus on the old display, and then gains it on the new one.
     ASSERT_NO_FATAL_FAILURE(window->consumeFocusEvent(false));
@@ -8454,7 +8523,7 @@ TEST_P(InputDispatcherWindowMoveFocusTest,
     mDispatcher->setFocusedApplication(startDisplay, application);
     mDispatcher->setFocusedDisplay(startDisplay);
     mDispatcher->onWindowInfosChanged(
-            {{*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Window initially gets focus on the start display.
     setFocusedWindow(window);
@@ -8472,7 +8541,7 @@ TEST_P(InputDispatcherWindowMoveFocusTest,
 
     // First call onWindowInfosChanged and then setFocusedWindow.
     mDispatcher->onWindowInfosChanged(
-            {{*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*unrelatedWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
     ASSERT_NO_FATAL_FAILURE(window->consumeFocusEvent(false));
 
     mDispatcher->setFocusedApplication(endDisplay, application);
@@ -8494,7 +8563,7 @@ TEST_F(InputDispatcherTest, FocusedWindow_ReceivesFocusEventAndKeyEvent) {
                                        ui::LogicalDisplayId::DEFAULT);
 
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(true);
@@ -8517,7 +8586,7 @@ TEST_F(InputDispatcherTest, FocusedWindow_DisableUserActivity) {
 
     window->setDisableUserActivity(true);
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(true);
@@ -8540,7 +8609,7 @@ TEST_F(InputDispatcherTest, FocusedWindow_DoesNotReceivePolicyConsumedKey) {
                                        ui::LogicalDisplayId::DEFAULT);
 
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(true);
@@ -8567,7 +8636,7 @@ TEST_F(InputDispatcherTest, FocusedWindow_PolicyConsumedKeyIgnoresDisableUserAct
 
     window->setDisableUserActivity(true);
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(true);
@@ -8601,7 +8670,7 @@ TEST_F(InputDispatcherTest, FocusedWindow_DoesNotReceivePolicyFallbackKey) {
                                        ui::LogicalDisplayId::DEFAULT);
 
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(true);
@@ -8639,7 +8708,7 @@ TEST_P(DisableUserActivityInputDispatcherTest, NotPassedToUserUserActivity) {
     window->setDisableUserActivity(GetParam());
 
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(true);
@@ -8666,7 +8735,7 @@ TEST_F(InputDispatcherTest, InjectedTouchesPokeUserActivity) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
                                        ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionEvent(*mDispatcher, AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN,
@@ -8687,7 +8756,7 @@ TEST_F(InputDispatcherTest, UnfocusedWindow_DoesNotReceiveFocusEventOrKeyEvent) 
             sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
                                        ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyKey(generateKeyArgs(AKEY_EVENT_ACTION_DOWN, ui::LogicalDisplayId::DEFAULT));
     mDispatcher->waitForIdle();
@@ -8702,7 +8771,7 @@ TEST_F(InputDispatcherTest, UnfocusedWindow_ReceivesMotionsButNotKeys) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
                                        ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Send key
     mDispatcher->notifyKey(generateKeyArgs(AKEY_EVENT_ACTION_DOWN, ui::LogicalDisplayId::DEFAULT));
@@ -8731,7 +8800,7 @@ TEST_F(InputDispatcherTest, PointerCancel_SendCancelWhenSplitTouch) {
 
     // Add the windows to the dispatcher
     mDispatcher->onWindowInfosChanged(
-            {{*firstWindow->getInfo(), *secondWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*firstWindow->getInfo(), *secondWindow->getInfo()}, {}, 0, 0));
 
     PointF pointInFirst = {300, 200};
     PointF pointInSecond = {300, 600};
@@ -8775,7 +8844,7 @@ TEST_F(InputDispatcherTest, SendTimeline_DoesNotCrashDispatcher) {
 
     sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
                                                              ui::LogicalDisplayId::DEFAULT);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     std::array<nsecs_t, GraphicsTimeline::SIZE> graphicsTimeline;
     graphicsTimeline[GraphicsTimeline::GPU_COMPLETED_TIME] = 2;
     graphicsTimeline[GraphicsTimeline::PRESENT_TIME] = 3;
@@ -8796,7 +8865,7 @@ TEST_F(InputDispatcherMonitorTest, MonitorCannotPilferPointers) {
     sp<FakeWindowHandle> window =
             sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
                                        ui::LogicalDisplayId::DEFAULT);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -8835,7 +8904,7 @@ TEST_F(InputDispatcherTest, TestMoveEvent) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Fake Window",
                                        ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     NotifyMotionArgs motionArgs =
             generateMotionArgs(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN,
@@ -8872,13 +8941,13 @@ TEST_F(InputDispatcherTest, TouchModeState_IsSentToApps) {
     window->setFocusable(true);
 
     SCOPED_TRACE("Check default value of touch mode");
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(/*hasFocus=*/true, /*inTouchMode=*/true);
 
     SCOPED_TRACE("Remove the window to trigger focus loss");
     window->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     window->consumeFocusEvent(/*hasFocus=*/false, /*inTouchMode=*/true);
 
     SCOPED_TRACE("Disable touch mode");
@@ -8886,13 +8955,13 @@ TEST_F(InputDispatcherTest, TouchModeState_IsSentToApps) {
                                 /*hasPermission=*/true, ui::LogicalDisplayId::DEFAULT);
     window->consumeTouchModeEvent(false);
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(/*hasFocus=*/true, /*inTouchMode=*/false);
 
     SCOPED_TRACE("Remove the window to trigger focus loss");
     window->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     window->consumeFocusEvent(/*hasFocus=*/false, /*inTouchMode=*/false);
 
     SCOPED_TRACE("Enable touch mode again");
@@ -8900,7 +8969,7 @@ TEST_F(InputDispatcherTest, TouchModeState_IsSentToApps) {
                                 /*hasPermission=*/true, ui::LogicalDisplayId::DEFAULT);
     window->consumeTouchModeEvent(true);
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(/*hasFocus=*/true, /*inTouchMode=*/true);
 
@@ -8916,7 +8985,7 @@ TEST_F(InputDispatcherTest, VerifyInputEvent_KeyEvent) {
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
     window->setFocusable(true);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     window->consumeFocusEvent(/*hasFocus=*/true, /*inTouchMode=*/true);
@@ -8972,7 +9041,8 @@ TEST_F(InputDispatcherTest, VerifyInputEvent_MotionEvent) {
     displayInfo.displayId = ui::LogicalDisplayId::DEFAULT;
     displayInfo.transform = transform;
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {displayInfo}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*window->getInfo()}, {displayInfo}, 0, 0));
 
     const NotifyMotionArgs motionArgs =
             generateMotionArgs(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN,
@@ -9078,7 +9148,7 @@ TEST_F(InputDispatcherTest, SetFocusedWindow) {
     windowTop->setFocusable(true);
     windowSecond->setFocusable(true);
     mDispatcher->onWindowInfosChanged(
-            {{*windowTop->getInfo(), *windowSecond->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*windowTop->getInfo(), *windowSecond->getInfo()}, {}, 0, 0));
     setFocusedWindow(windowSecond);
 
     windowSecond->consumeFocusEvent(true);
@@ -9095,7 +9165,7 @@ TEST_F(InputDispatcherTest, SetFocusedWindow_ReceivesFocusEventWithDirection) {
     sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
                                                              ui::LogicalDisplayId::DEFAULT);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     FocusRequest request;
     request.token = window->getToken();
@@ -9116,7 +9186,7 @@ TEST_F(InputDispatcherTest, SetFocusedWindow_DropRequestInvalidChannel) {
     window->setFocusable(true);
     // Release channel for window is no longer valid.
     window->releaseChannel();
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     // Test inject a key down, should timeout.
@@ -9133,7 +9203,7 @@ TEST_F(InputDispatcherTest, SetFocusedWindow_DropRequestNoFocusableWindow) {
     window->setFocusable(false);
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
 
     // Test inject a key down, should timeout.
@@ -9155,13 +9225,13 @@ TEST_F(InputDispatcherTest, SetFocusedWindow_CheckFocusedToken) {
     windowTop->setFocusable(true);
     windowSecond->setFocusable(true);
     mDispatcher->onWindowInfosChanged(
-            {{*windowTop->getInfo(), *windowSecond->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*windowTop->getInfo(), *windowSecond->getInfo()}, {}, 0, 0));
     setFocusedWindow(windowTop);
     windowTop->consumeFocusEvent(true);
 
     windowTop->editInfo()->focusTransferTarget = windowSecond->getToken();
     mDispatcher->onWindowInfosChanged(
-            {{*windowTop->getInfo(), *windowSecond->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*windowTop->getInfo(), *windowSecond->getInfo()}, {}, 0, 0));
     windowSecond->consumeFocusEvent(true);
     windowTop->consumeFocusEvent(false);
 
@@ -9185,7 +9255,7 @@ TEST_F(InputDispatcherTest, SetFocusedWindow_TransferFocusTokenNotFocusable) {
     windowSecond->setFocusable(false);
     windowTop->editInfo()->focusTransferTarget = windowSecond->getToken();
     mDispatcher->onWindowInfosChanged(
-            {{*windowTop->getInfo(), *windowSecond->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*windowTop->getInfo(), *windowSecond->getInfo()}, {}, 0, 0));
     setFocusedWindow(windowTop);
     windowTop->consumeFocusEvent(true);
 
@@ -9210,7 +9280,8 @@ TEST_F(InputDispatcherTest, SetFocusedWindow_DeferInvisibleWindow) {
     previousFocusedWindow->setFocusable(true);
     window->setVisible(false);
     mDispatcher->onWindowInfosChanged(
-            {{*window->getInfo(), *previousFocusedWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*window->getInfo(), *previousFocusedWindow->getInfo()}, {}, 0,
+                                    0));
     setFocusedWindow(previousFocusedWindow);
     previousFocusedWindow->consumeFocusEvent(true);
 
@@ -9228,7 +9299,7 @@ TEST_F(InputDispatcherTest, SetFocusedWindow_DeferInvisibleWindow) {
 
     // Window becomes visible.
     window->setVisible(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Window receives focus event.
     window->consumeFocusEvent(true);
@@ -9244,7 +9315,7 @@ TEST_F(InputDispatcherTest, DisplayRemoved) {
 
     // window is granted focus.
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
@@ -9263,7 +9334,7 @@ TEST_F(InputDispatcherTest, RemoveDisplayWhileGestureIsActive) {
     constexpr ui::LogicalDisplayId SECOND_DISPLAY{1};
     sp<FakeWindowHandle> window =
             sp<FakeWindowHandle>::make(application, mDispatcher, "window", SECOND_DISPLAY);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Start a gesture on the second display.
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -9328,8 +9399,9 @@ TEST_F(InputDispatcherTest, SlipperyWindow_SetsFlagPartiallyObscured) {
                                        ui::LogicalDisplayId::DEFAULT);
     slipperyExitWindow->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged(
-            {{*slipperyExitWindow->getInfo(), *slipperyEnterWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*slipperyExitWindow->getInfo(),
+                                                               *slipperyEnterWindow->getInfo()},
+                                                              {}, 0, 0));
 
     // Use notifyMotion instead of injecting to avoid dealing with injection permissions
     mDispatcher->notifyMotion(generateMotionArgs(AMOTION_EVENT_ACTION_DOWN,
@@ -9337,8 +9409,9 @@ TEST_F(InputDispatcherTest, SlipperyWindow_SetsFlagPartiallyObscured) {
                                                  ui::LogicalDisplayId::DEFAULT, {{50, 50}}));
     slipperyExitWindow->consumeMotionDown();
     slipperyExitWindow->setFrame(Rect(70, 70, 100, 100));
-    mDispatcher->onWindowInfosChanged(
-            {{*slipperyExitWindow->getInfo(), *slipperyEnterWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*slipperyExitWindow->getInfo(),
+                                                               *slipperyEnterWindow->getInfo()},
+                                                              {}, 0, 0));
 
     mDispatcher->notifyMotion(generateMotionArgs(AMOTION_EVENT_ACTION_MOVE,
                                                  AINPUT_SOURCE_TOUCHSCREEN,
@@ -9372,8 +9445,9 @@ TEST_F(InputDispatcherTest, TouchSlippingIntoWindowThatDropsTouches) {
     rightDropTouchesWindow->setFrame(Rect(100, 0, 200, 100));
     rightDropTouchesWindow->setDropInput(true);
 
-    mDispatcher->onWindowInfosChanged(
-            {{*leftSlipperyWindow->getInfo(), *rightDropTouchesWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*leftSlipperyWindow->getInfo(),
+                                                               *rightDropTouchesWindow->getInfo()},
+                                                              {}, 0, 0));
 
     // Start touch in the left window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -9409,7 +9483,8 @@ TEST_F(InputDispatcherTest, InjectedTouchSlips) {
                                        ui::LogicalDisplayId::DEFAULT);
     appearingWindow->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*originalWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*originalWindow->getInfo()}, {}, 0, 0));
 
     // Touch down on the original window
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -9422,7 +9497,8 @@ TEST_F(InputDispatcherTest, InjectedTouchSlips) {
     // Now, a new window appears. This could be, for example, a notification shade that appears
     // after user starts to drag down on the launcher window.
     mDispatcher->onWindowInfosChanged(
-            {{*appearingWindow->getInfo(), *originalWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*appearingWindow->getInfo(), *originalWindow->getInfo()}, {},
+                                    0, 0));
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionEvent(*mDispatcher,
                                 MotionEventBuilder(ACTION_MOVE, AINPUT_SOURCE_TOUCHSCREEN)
@@ -9477,7 +9553,9 @@ TEST_F(InputDispatcherTest, MultiDeviceSpyWindowSlipTest) {
     spyWindow->setTrustedOverlay(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *rightWindow->getInfo(), *spyWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *rightWindow->getInfo(),
+                                     *spyWindow->getInfo()},
+                                    {}, 0, 0));
 
     const DeviceId deviceA = 9;
     const DeviceId deviceB = 3;
@@ -9541,10 +9619,9 @@ TEST_F(InputDispatcherTest, MultiDeviceSlipperyWindowTest) {
     rightWindow->setSlippery(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*leftWindow->getInfo(), *middleWindow->getInfo(), *rightWindow->getInfo()},
-             {},
-             0,
-             0});
+            createWindowInfosUpdate({*leftWindow->getInfo(), *middleWindow->getInfo(),
+                                     *rightWindow->getInfo()},
+                                    {}, 0, 0));
 
     const DeviceId deviceA = 9;
     const DeviceId deviceB = 3;
@@ -9614,7 +9691,9 @@ TEST_F(InputDispatcherTest, NotifiesDeviceInteractionsWithMotions) {
     rightWindow->setOwnerInfo(gui::Pid{3}, Uid{103});
 
     mDispatcher->onWindowInfosChanged(
-            {{*rightSpy->getInfo(), *rightWindow->getInfo(), *leftWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*rightSpy->getInfo(), *rightWindow->getInfo(),
+                                     *leftWindow->getInfo()},
+                                    {}, 0, 0));
 
     // Touch in the left window
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -9679,7 +9758,7 @@ TEST_F(InputDispatcherTest, NotifiesDeviceInteractionsWithKeys) {
     window->setFrame(Rect(0, 0, 100, 100));
     window->setOwnerInfo(gui::Pid{1}, gui::Uid{101});
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     ASSERT_NO_FATAL_FAILURE(window->consumeFocusEvent(true));
 
@@ -9713,7 +9792,8 @@ TEST_F(InputDispatcherTest, HoverEnterExitSynthesisUsesNewEventId) {
     spy->setSpy(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*spy->getInfo(), *left->getInfo(), *right->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spy->getInfo(), *left->getInfo(), *right->getInfo()}, {}, 0,
+                                    0));
 
     // Send hover move to the left window, and ensure hover enter is synthesized with a new eventId.
     NotifyMotionArgs notifyArgs =
@@ -9756,7 +9836,7 @@ TEST_F(InputDispatcherMultiDeviceTest, SingleDevicePointerDownEventRetentionWith
     sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
                                       .pointer(PointerBuilder(0, ToolType::FINGER).x(50).y(50))
@@ -9782,7 +9862,7 @@ TEST_F(InputDispatcherMultiDeviceTest, SecondDeviceDownEventDroppedWithoutWindow
     sp<FakeWindowHandle> window = sp<FakeWindowHandle>::make(application, mDispatcher, "Window",
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     const DeviceId deviceA = 9;
     const DeviceId deviceB = 3;
@@ -9814,7 +9894,7 @@ protected:
                                              ui::LogicalDisplayId::DEFAULT);
         mWindow->setFrame(Rect(0, 0, 100, 100));
 
-        mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
         setFocusedWindow(mWindow);
         ASSERT_NO_FATAL_FAILURE(mWindow->consumeFocusEvent(/*hasFocus=*/true));
     }
@@ -10056,7 +10136,7 @@ TEST_F(InputDispatcherFallbackKeyTest, WindowRemovedDuringPolicyCall) {
 
     mFakePolicy->setUnhandledKeyHandler([&](const KeyEvent& event) {
         // When the unhandled key is reported to the policy next, remove the window.
-        mDispatcher->onWindowInfosChanged({{}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({}, {}, 0, 0));
         return KeyEventBuilder(event).keyCode(AKEYCODE_B).build();
     });
     // Release the original key, which the app will not handle. When this unhandled key is reported
@@ -10092,7 +10172,7 @@ TEST_F(InputDispatcherFallbackKeyTest, WindowRemovedWhileAwaitingFinishedSignal)
                       WithFlags(AKEY_EVENT_FLAG_FALLBACK)));
 
     // Remove the window now, which should generate a cancellations and make the window lose focus.
-    mDispatcher->onWindowInfosChanged({{}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({}, {}, 0, 0));
     consumeKey(/*handled=*/true,
                AllOf(WithKeyAction(ACTION_UP), WithKeyCode(AKEYCODE_A),
                      WithFlags(AKEY_EVENT_FLAG_CANCELED)));
@@ -10132,7 +10212,7 @@ protected:
                                              ui::LogicalDisplayId::DEFAULT);
 
         mWindow->setFocusable(true);
-        mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
         setFocusedWindow(mWindow);
         mWindow->consumeFocusEvent(true);
     }
@@ -10205,7 +10285,8 @@ TEST_F(InputDispatcherKeyRepeatTest, FocusedWindow_StopsKeyRepeatAfterFocusedWin
             sp<FakeWindowHandle>::make(mApp, mDispatcher, "AnotherWindow",
                                        ui::LogicalDisplayId::DEFAULT);
     anotherWindow->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *anotherWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *anotherWindow->getInfo()}, {}, 0, 0));
 
     sendAndConsumeKeyDown(/*deviceId=*/1);
     expectKeyRepeatOnce(/*repeatCount=*/1);
@@ -10325,7 +10406,8 @@ public:
         // Set focus window for primary display, but focused display would be second one.
         mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application1);
         windowInPrimary->setFocusable(true);
-        mDispatcher->onWindowInfosChanged({{*windowInPrimary->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(
+                createWindowInfosUpdate({*windowInPrimary->getInfo()}, {}, 0, 0));
 
         setFocusedWindow(windowInPrimary);
         windowInPrimary->consumeFocusEvent(true);
@@ -10341,8 +10423,9 @@ public:
         // Set focus window for second display.
         mDispatcher->setFocusedApplication(SECOND_DISPLAY_ID, application2);
         windowInSecondary->setFocusable(true);
-        mDispatcher->onWindowInfosChanged(
-                {{*windowInPrimary->getInfo(), *windowInSecondary->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*windowInPrimary->getInfo(),
+                                                                   *windowInSecondary->getInfo()},
+                                                                  {}, 0, 0));
         setFocusedWindow(windowInSecondary);
         windowInSecondary->consumeFocusEvent(true);
     }
@@ -10395,7 +10478,8 @@ TEST_F(InputDispatcherFocusOnTwoDisplaysTest, SetInputWindow_MultiDisplayFocus) 
     windowInSecondary->consumeKeyDown(ui::LogicalDisplayId::INVALID);
 
     // Remove all windows in secondary display.
-    mDispatcher->onWindowInfosChanged({{*windowInPrimary->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*windowInPrimary->getInfo()}, {}, 0, 0));
 
     // Old focus should receive a cancel event.
     windowInSecondary->consumeKeyUp(ui::LogicalDisplayId::INVALID, AKEY_EVENT_FLAG_CANCELED);
@@ -10431,11 +10515,9 @@ TEST_F(InputDispatcherFocusOnTwoDisplaysTest, CanFocusWindowOnUnfocusedDisplay) 
                                        ui::LogicalDisplayId::DEFAULT);
     secondWindowInPrimary->setFocusable(true);
     mDispatcher->onWindowInfosChanged(
-            {{*windowInPrimary->getInfo(), *secondWindowInPrimary->getInfo(),
-              *windowInSecondary->getInfo()},
-             {},
-             0,
-             0});
+            createWindowInfosUpdate({*windowInPrimary->getInfo(), *secondWindowInPrimary->getInfo(),
+                                     *windowInSecondary->getInfo()},
+                                    {}, 0, 0));
     setFocusedWindow(secondWindowInPrimary);
     windowInPrimary->consumeFocusEvent(false);
     secondWindowInPrimary->consumeFocusEvent(true);
@@ -10624,7 +10706,7 @@ TEST_F(InputFilterTest, MotionEvent_UsesLogicalDisplayCoordinates_notifyMotion) 
     displayInfos[1].displayId = SECOND_DISPLAY_ID;
     displayInfos[1].transform = secondDisplayTransform;
 
-    mDispatcher->onWindowInfosChanged({{}, displayInfos, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({}, displayInfos, 0, 0));
 
     // Enable InputFilter
     mDispatcher->setInputFilterEnabled(true);
@@ -10654,7 +10736,7 @@ protected:
 
         mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
         mWindow->setFocusable(true);
-        mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
         setFocusedWindow(mWindow);
         mWindow->consumeFocusEvent(true);
     }
@@ -10766,7 +10848,7 @@ protected:
         // Set focused application.
         mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
 
-        mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
         setFocusedWindow(mWindow);
         mWindow->consumeFocusEvent(true);
     }
@@ -10879,7 +10961,8 @@ class InputDispatcherOnPointerDownOutsideFocus : public InputDispatcherTest {
 
         // Expect one focus window exist in display.
         mDispatcher->onWindowInfosChanged(
-                {{*mUnfocusedWindow->getInfo(), *mFocusedWindow->getInfo()}, {}, 0, 0});
+                createWindowInfosUpdate({*mUnfocusedWindow->getInfo(), *mFocusedWindow->getInfo()},
+                                        {}, 0, 0));
         setFocusedWindow(mFocusedWindow);
         mFocusedWindow->consumeFocusEvent(true);
     }
@@ -10989,7 +11072,7 @@ class InputDispatcherMultiWindowSameTokenTests : public InputDispatcherTest {
         mWindowClone->setFrame(Rect(100, 100, 200, 200));
 
         mDispatcher->onWindowInfosChanged(
-                {{*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0});
+                createWindowInfosUpdate({*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0));
     }
 
 protected:
@@ -11052,7 +11135,8 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, SingleTouchSameScale) {
 TEST_F(InputDispatcherMultiWindowSameTokenTests, SingleTouchDifferentTransform) {
     // Set scale value for cloned window
     mWindowClone->setWindowScale(0.5f, 0.5f);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0));
 
     // Touch Window
     PointF touchedPoint = {10, 10};
@@ -11070,7 +11154,8 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, SingleTouchDifferentTransform) 
 
     // Update the transform so rotation is set
     mWindowClone->setWindowTransform(0, -1, 1, 0);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0));
     expectedPoint = getPointInWindow(mWindowClone->getInfo(), touchedPoint);
     touchAndAssertPositions(mWindowClone, AMOTION_EVENT_ACTION_DOWN, {touchedPoint},
                             {expectedPoint});
@@ -11078,7 +11163,8 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, SingleTouchDifferentTransform) 
 
 TEST_F(InputDispatcherMultiWindowSameTokenTests, MultipleTouchDifferentTransform) {
     mWindowClone->setWindowScale(0.5f, 0.5f);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0));
 
     // Touch mWindow
     std::vector<PointF> touchedPoints = {PointF{10, 10}};
@@ -11099,14 +11185,16 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, MultipleTouchDifferentTransform
 
     // Update the transform so rotation is set for mWindowClone
     mWindowClone->setWindowTransform(0, -1, 1, 0);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0));
     expectedPoints.push_back(getPointInWindow(mWindowClone->getInfo(), touchedPoints[1]));
     touchAndAssertPositions(mWindow, POINTER_1_DOWN, touchedPoints, expectedPoints);
 }
 
 TEST_F(InputDispatcherMultiWindowSameTokenTests, MultipleTouchMoveDifferentTransform) {
     mWindowClone->setWindowScale(0.5f, 0.5f);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0));
 
     // Touch mWindow
     std::vector<PointF> touchedPoints = {PointF{10, 10}};
@@ -11132,7 +11220,8 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, MultipleTouchMoveDifferentTrans
 
     // Touch mWindowClone
     mWindowClone->setWindowTransform(0, -1, 1, 0);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0));
     expectedPoints.push_back(getPointInWindow(mWindowClone->getInfo(), touchedPoints[1]));
     touchAndAssertPositions(mWindow, POINTER_1_DOWN, touchedPoints, expectedPoints);
 
@@ -11146,7 +11235,8 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, MultipleTouchMoveDifferentTrans
 
 TEST_F(InputDispatcherMultiWindowSameTokenTests, MultipleWindowsFirstTouchWithScale) {
     mWindow->setWindowScale(0.5f, 0.5f);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0));
 
     // Touch mWindow
     std::vector<PointF> touchedPoints = {PointF{10, 10}};
@@ -11173,7 +11263,8 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, MultipleWindowsFirstTouchWithSc
  */
 TEST_F(InputDispatcherMultiWindowSameTokenTests, TouchDoesNotSlipEvenIfSlippery) {
     mWindow->setSlippery(true);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0));
 
     // Touch down in mWindow
     mDispatcher->notifyMotion(generateMotionArgs(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN,
@@ -11195,7 +11286,8 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, TouchDoesNotSlipEvenIfSlippery)
  * that the pointer is hovering over may have a different transform.
  */
 TEST_F(InputDispatcherMultiWindowSameTokenTests, HoverIntoClone) {
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mWindowClone->getInfo()}, {}, 0, 0));
 
     // Start hover in mWindow
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_TOUCHSCREEN)
@@ -11232,7 +11324,8 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, TapClonedSpyAndSpyWindow) {
     mWindowClone->setSpy(true);
     mWindowClone->setTrustedOverlay(true);
     mWindowClone->setFrame(Rect(10, 10, 50, 50));
-    mDispatcher->onWindowInfosChanged({{*mWindowClone->getInfo(), *mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindowClone->getInfo(), *mWindow->getInfo()}, {}, 0, 0));
 
     // Test tap on Spy window.
     // Since mWindowClone is a clone of mWindow, either one can be used to consume the event.
@@ -11257,7 +11350,9 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, TapClonedSpyAndSpyWindow) {
     regular->setFrame(Rect(10, 10, 70, 70));
 
     mDispatcher->onWindowInfosChanged(
-            {{*mWindowClone->getInfo(), *mWindow->getInfo(), *regular->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mWindowClone->getInfo(), *mWindow->getInfo(),
+                                     *regular->getInfo()},
+                                    {}, 0, 0));
 
     // Test tap on Spy window and normal window.
     NotifyMotionArgs down2 = MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -11320,7 +11415,9 @@ TEST_F(InputDispatcherMultiWindowSameTokenTests, TapOnlyClonedSpyWindow) {
     regular->setFrame(Rect(0, 0, 50, 50));
 
     mDispatcher->onWindowInfosChanged(
-            {{*mWindowClone->getInfo(), *mWindow->getInfo(), *regular->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mWindowClone->getInfo(), *mWindow->getInfo(),
+                                     *regular->getInfo()},
+                                    {}, 0, 0));
 
     // Test tap on Spy window and normal window.
     NotifyMotionArgs down = MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -11354,7 +11451,7 @@ class InputDispatcherSingleWindowAnr : public InputDispatcherTest {
         // Set focused application.
         mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, mApplication);
 
-        mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
         setFocusedWindow(mWindow);
         mWindow->consumeFocusEvent(true);
     }
@@ -11390,7 +11487,8 @@ protected:
         spy->setFocusable(false);
         spy->setSpy(true);
         spy->setDispatchingTimeout(SPY_TIMEOUT);
-        mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *mWindow->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(
+                createWindowInfosUpdate({*spy->getInfo(), *mWindow->getInfo()}, {}, 0, 0));
         return spy;
     }
 };
@@ -11414,7 +11512,7 @@ TEST_F(InputDispatcherSingleWindowAnr, WhenKeyIsConsumed_NoAnr) {
 
 TEST_F(InputDispatcherSingleWindowAnr, WhenFocusedApplicationChanges_NoAnr) {
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     InputEventInjectionResult result =
@@ -11468,7 +11566,7 @@ TEST_F(InputDispatcherSingleWindowAnr, OnKeyDown_BasicAnr) {
 // We have a focused application, but no focused window
 TEST_F(InputDispatcherSingleWindowAnr, FocusedApplication_NoFocusedWindow) {
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     // taps on the window work as normal
@@ -11495,7 +11593,7 @@ TEST_F(InputDispatcherSingleWindowAnr, FocusedApplication_NoFocusedWindow) {
 // We have a focused application, but no focused window, ANR warning flag is enabled
 TEST_F(InputDispatcherSingleWindowAnr, FocusedApplication_NoFocusedWindow_AnrWarningTriggered) {
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     // taps on the window work as normal
@@ -11534,7 +11632,7 @@ TEST_F(InputDispatcherSingleWindowAnr, NoFocusedWindow_PreAnrFiresAtHalfTimeout)
     const auto preAnrDelay = anrTimeout - preAnrWindow;
 
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     mDispatcher->notifyKey(generateKeyArgs(AKEY_EVENT_ACTION_DOWN, ui::LogicalDisplayId::DEFAULT));
@@ -11560,13 +11658,13 @@ TEST_F(InputDispatcherSingleWindowAnr,
     const auto preAnrDelay = anrTimeout - preAnrWindow;
 
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     mDispatcher->notifyKey(generateKeyArgs(AKEY_EVENT_ACTION_DOWN, ui::LogicalDisplayId::DEFAULT));
     // Resolve focus immediately.
     mWindow->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(true);
 
     // Wait past the would-have-been pre-ANR time, confirm no pre-ANR.
@@ -11581,7 +11679,7 @@ TEST_F(InputDispatcherSingleWindowAnr, NoFocusedWindow_DoesNotSendDuplicateAnr_A
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, mApplication);
 
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     // Once a focused event arrives, we get an ANR for this application
@@ -11613,7 +11711,7 @@ TEST_F(InputDispatcherSingleWindowAnr, NoFocusedWindow_DoesNotSendDuplicateAnr_A
 // We have a focused application, but no focused window
 TEST_F(InputDispatcherSingleWindowAnr, NoFocusedWindow_DropsFocusedEvents_AnrWarningEnabled) {
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     // Once a focused event arrives, we get an ANR for this application
@@ -11634,7 +11732,7 @@ TEST_F(InputDispatcherSingleWindowAnr, NoFocusedWindow_DropsFocusedEvents_AnrWar
  */
 TEST_F(InputDispatcherSingleWindowAnr, StaleKeyEventDoesNotAnr) {
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     KeyEvent event;
@@ -11672,7 +11770,7 @@ TEST_F(InputDispatcherSingleWindowAnr, NoFocusedWindow_DoesNotSendDuplicateAnr) 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, mApplication);
 
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     // Once a focused event arrives, we get an ANR for this application
@@ -11704,7 +11802,7 @@ TEST_F(InputDispatcherSingleWindowAnr, NoFocusedWindow_DoesNotSendDuplicateAnr) 
 // We have a focused application, but no focused window
 TEST_F(InputDispatcherSingleWindowAnr, NoFocusedWindow_DropsFocusedEvents) {
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     // Once a focused event arrives, we get an ANR for this application
@@ -11903,7 +12001,7 @@ TEST_F(InputDispatcherSingleWindowAnr, Key_StaysPendingWhileMotionIsProcessed) {
     // events timeout" is equal to 500ms.
     ASSERT_EQ(mFakePolicy->getKeyWaitingForEventsTimeout(), 500ms);
     mWindow->setDispatchingTimeout(2s); // Set a long ANR timeout to prevent it from triggering
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
 
     tapOnWindow();
     const auto& [downSequenceNum, downEvent] = mWindow->receiveEvent();
@@ -11941,7 +12039,7 @@ TEST_F(InputDispatcherSingleWindowAnr,
     // events timeout" is equal to 500ms.
     ASSERT_EQ(mFakePolicy->getKeyWaitingForEventsTimeout(), 500ms);
     mWindow->setDispatchingTimeout(2s); // Set a long ANR timeout to prevent it from triggering
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
 
     tapOnWindow();
     const auto& [downSequenceNum, _] = mWindow->receiveEvent();
@@ -12035,7 +12133,7 @@ TEST_F(InputDispatcherSingleWindowAnr, AnrAfterWindowRemoval) {
     ASSERT_TRUE(sequenceNum);
 
     // Remove the window, but the input channel should remain alive.
-    mDispatcher->onWindowInfosChanged({{}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({}, {}, 0, 0));
 
     const std::chrono::duration timeout = mWindow->getDispatchingTimeout(DISPATCHING_TIMEOUT);
     // Since the window was removed, Dispatcher does not know the PID associated with the window
@@ -12065,7 +12163,7 @@ TEST_F(InputDispatcherSingleWindowAnr, AnrFollowedByWindowRemoval) {
     mFakePolicy->assertNotifyWindowUnresponsiveWasCalled(timeout, mWindow);
 
     // Remove the window, but the input channel should remain alive.
-    mDispatcher->onWindowInfosChanged({{}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({}, {}, 0, 0));
 
     mWindow->finishEvent(*sequenceNum);
     // The cancellation was generated during the ANR, and the window lost focus when it was removed.
@@ -12094,7 +12192,7 @@ class InputDispatcherSingleWindowAnrFlagsDisabled : public InputDispatcherTest {
         // Set focused application.
         mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, mApplication);
 
-        mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
         setFocusedWindow(mWindow);
         mWindow->consumeFocusEvent(true);
     }
@@ -12130,7 +12228,8 @@ protected:
         spy->setFocusable(false);
         spy->setSpy(true);
         spy->setDispatchingTimeout(SPY_TIMEOUT);
-        mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *mWindow->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(
+                createWindowInfosUpdate({*spy->getInfo(), *mWindow->getInfo()}, {}, 0, 0));
         return spy;
     }
 };
@@ -12139,7 +12238,7 @@ protected:
 TEST_F(InputDispatcherSingleWindowAnrFlagsDisabled,
        FocusedApplication_NoFocusedWindow_AnrWarningDisabled) {
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     // taps on the window work as normal
@@ -12185,7 +12284,8 @@ class InputDispatcherMultiWindowAnr : public InputDispatcherTest {
 
         // Expect one focus window exist in display.
         mDispatcher->onWindowInfosChanged(
-                {{*mUnfocusedWindow->getInfo(), *mFocusedWindow->getInfo()}, {}, 0, 0});
+                createWindowInfosUpdate({*mUnfocusedWindow->getInfo(), *mFocusedWindow->getInfo()},
+                                        {}, 0, 0));
         setFocusedWindow(mFocusedWindow);
         mFocusedWindow->consumeFocusEvent(true);
     }
@@ -12281,7 +12381,8 @@ TEST_F(InputDispatcherMultiWindowAnr, TwoWindows_BothUnresponsiveWithSameTimeout
     mUnfocusedWindow->setDispatchingTimeout(
             mFocusedWindow->getDispatchingTimeout(DISPATCHING_TIMEOUT));
     mDispatcher->onWindowInfosChanged(
-            {{*mUnfocusedWindow->getInfo(), *mFocusedWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mUnfocusedWindow->getInfo(), *mFocusedWindow->getInfo()}, {},
+                                    0, 0));
 
     tapOnFocusedWindow();
     // we should have ACTION_DOWN/ACTION_UP on focused window and ACTION_OUTSIDE on unfocused window
@@ -12364,7 +12465,8 @@ TEST_F(InputDispatcherMultiWindowAnr, TapOutsideAllWindows_DoesNotAnr) {
 TEST_F(InputDispatcherMultiWindowAnr, Window_CanBePaused) {
     mFocusedWindow->setPaused(true);
     mDispatcher->onWindowInfosChanged(
-            {{*mUnfocusedWindow->getInfo(), *mFocusedWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mUnfocusedWindow->getInfo(), *mFocusedWindow->getInfo()}, {},
+                                    0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::FAILED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -12396,7 +12498,8 @@ TEST_F(InputDispatcherMultiWindowAnr, PendingKey_GoesToNewlyFocusedWindow) {
     // Set a long ANR timeout to prevent it from triggering
     mFocusedWindow->setDispatchingTimeout(2s);
     mDispatcher->onWindowInfosChanged(
-            {{*mFocusedWindow->getInfo(), *mUnfocusedWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mFocusedWindow->getInfo(), *mUnfocusedWindow->getInfo()}, {},
+                                    0, 0));
 
     tapOnUnfocusedWindow();
     const auto [downSequenceNum, downEvent] = mUnfocusedWindow->receiveEvent();
@@ -12423,7 +12526,8 @@ TEST_F(InputDispatcherMultiWindowAnr, PendingKey_GoesToNewlyFocusedWindow) {
     mFocusedWindow->setFocusable(false);
     mUnfocusedWindow->setFocusable(true);
     mDispatcher->onWindowInfosChanged(
-            {{*mFocusedWindow->getInfo(), *mUnfocusedWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mFocusedWindow->getInfo(), *mUnfocusedWindow->getInfo()}, {},
+                                    0, 0));
     setFocusedWindow(mUnfocusedWindow);
 
     // Focus events should precede the key events
@@ -12506,7 +12610,8 @@ TEST_F(InputDispatcherMultiWindowAnr, FocusedWindowWithoutSetFocusedApplication_
     mFocusedWindow->setFocusable(false);
 
     mDispatcher->onWindowInfosChanged(
-            {{*mFocusedWindow->getInfo(), *mUnfocusedWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mFocusedWindow->getInfo(), *mUnfocusedWindow->getInfo()}, {},
+                                    0, 0));
     mFocusedWindow->consumeFocusEvent(false);
 
     // Send a key. The ANR timer should start because there is no focused window.
@@ -12538,7 +12643,8 @@ TEST_F(InputDispatcherMultiWindowAnr, FocusedWindowWithoutSetFocusedApplication_
     // Set the focused window first.
     mFocusedWindow->setFocusable(true);
     mDispatcher->onWindowInfosChanged(
-            {{*mFocusedWindow->getInfo(), *mUnfocusedWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mFocusedWindow->getInfo(), *mUnfocusedWindow->getInfo()}, {},
+                                    0, 0));
     setFocusedWindow(mFocusedWindow);
     mFocusedWindow->consumeFocusEvent(true);
     // We do not call "setFocusedApplication" here, even though the newly focused window belongs
@@ -12602,7 +12708,7 @@ TEST_F(InputDispatcherMultiWindowAnr, PruningInputQueueShouldNotDropPointerEvent
     appWindow->setFrame(Rect(100, 100, 200, 200));
 
     mDispatcher->onWindowInfosChanged(
-            {{*navigationBar->getInfo(), *appWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*navigationBar->getInfo(), *appWindow->getInfo()}, {}, 0, 0));
     // 'mFocusedWindow' is no longer in the dispatcher window list, and therefore loses focus
     mFocusedWindow->consumeFocusEvent(false);
 
@@ -12676,7 +12782,8 @@ class InputDispatcherMultiWindowOcclusionTests : public InputDispatcherTest {
         mBottomWindow->setFrame(Rect(0, 0, 100, 100));
 
         mDispatcher->onWindowInfosChanged(
-                {{*mNoInputWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0, 0});
+                createWindowInfosUpdate({*mNoInputWindow->getInfo(), *mBottomWindow->getInfo()}, {},
+                                        0, 0));
     }
 
 protected:
@@ -12712,7 +12819,8 @@ TEST_F(InputDispatcherMultiWindowOcclusionTests,
     mNoInputWindow->setNoInputChannel(true);
     mNoInputWindow->setFrame(Rect(0, 0, 100, 100));
     mDispatcher->onWindowInfosChanged(
-            {{*mNoInputWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mNoInputWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0,
+                                    0));
 
     PointF touchedPoint = {10, 10};
 
@@ -12739,7 +12847,8 @@ protected:
         mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, mApp);
         mWindow->setFocusable(true);
         mMirror->setFocusable(true);
-        mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(
+                createWindowInfosUpdate({*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0));
     }
 };
 
@@ -12769,7 +12878,8 @@ TEST_F(InputDispatcherMirrorWindowFocusTests, FocusedIfAllWindowsFocusable) {
     mWindow->consumeKeyUp(ui::LogicalDisplayId::INVALID);
 
     mMirror->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0));
 
     // window loses focus since one of the windows associated with the token in not focusable
     mWindow->consumeFocusEvent(false);
@@ -12794,7 +12904,8 @@ TEST_F(InputDispatcherMirrorWindowFocusTests, FocusedIfAnyWindowVisible) {
     mWindow->consumeKeyUp(ui::LogicalDisplayId::INVALID);
 
     mMirror->setVisible(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED, injectKeyDown(*mDispatcher))
             << "Inject key event should return InputEventInjectionResult::SUCCEEDED";
@@ -12804,7 +12915,8 @@ TEST_F(InputDispatcherMirrorWindowFocusTests, FocusedIfAnyWindowVisible) {
     mWindow->consumeKeyUp(ui::LogicalDisplayId::INVALID);
 
     mWindow->setVisible(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0));
 
     // window loses focus only after all windows associated with the token become invisible.
     mWindow->consumeFocusEvent(false);
@@ -12828,7 +12940,7 @@ TEST_F(InputDispatcherMirrorWindowFocusTests, FocusedWhileWindowsAlive) {
     mWindow->consumeKeyUp(ui::LogicalDisplayId::INVALID);
 
     // single window is removed but the window token remains focused
-    mDispatcher->onWindowInfosChanged({{*mMirror->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mMirror->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED, injectKeyDown(*mDispatcher))
             << "Inject key event should return InputEventInjectionResult::SUCCEEDED";
@@ -12838,7 +12950,7 @@ TEST_F(InputDispatcherMirrorWindowFocusTests, FocusedWhileWindowsAlive) {
     mMirror->consumeKeyUp(ui::LogicalDisplayId::INVALID);
 
     // Both windows are removed
-    mDispatcher->onWindowInfosChanged({{}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({}, {}, 0, 0));
     mWindow->consumeFocusEvent(false);
 
     ASSERT_EQ(InputEventInjectionResult::TIMED_OUT, injectKeyDown(*mDispatcher))
@@ -12851,7 +12963,8 @@ TEST_F(InputDispatcherMirrorWindowFocusTests, DeferFocusWhenInvisible) {
     // Request focus on an invisible mirror.
     mWindow->setVisible(false);
     mMirror->setVisible(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0));
     setFocusedWindow(mMirror);
 
     // Injected key goes to pending queue.
@@ -12860,7 +12973,8 @@ TEST_F(InputDispatcherMirrorWindowFocusTests, DeferFocusWhenInvisible) {
                         ui::LogicalDisplayId::DEFAULT, InputEventInjectionSync::NONE));
 
     mMirror->setVisible(true);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mMirror->getInfo()}, {}, 0, 0));
 
     // window gets focused
     mWindow->consumeFocusEvent(true);
@@ -12886,7 +13000,8 @@ protected:
 
         mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, mApp);
         mDispatcher->onWindowInfosChanged(
-                {{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+                createWindowInfosUpdate({*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0,
+                                        0));
 
         setFocusedWindow(mWindow);
         mWindow->consumeFocusEvent(true);
@@ -13068,7 +13183,8 @@ TEST_F(InputDispatcherPointerCaptureTests, MultiDisplayPointerCapture) {
 
     // Move the second window to a second display, make it the focused window on that display.
     mSecondWindow->editInfo()->displayId = SECOND_DISPLAY_ID;
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0));
     setFocusedWindow(mSecondWindow);
     mSecondWindow->consumeFocusEvent(true);
 
@@ -13179,7 +13295,8 @@ protected:
 TEST_F(InputDispatcherUntrustedTouchesTest, WindowWithBlockUntrustedOcclusionMode_BlocksTouch) {
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::BLOCK_UNTRUSTED);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13190,7 +13307,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, WindowWithDeadConnection_BlocksTouch
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::BLOCK_UNTRUSTED);
     w->releaseChannel();
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13201,7 +13319,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, WindowWithDeadConnectionAndOpacity_B
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::USE_OPACITY, 0.9f);
     w->releaseChannel();
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13212,7 +13331,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
        WindowWithBlockUntrustedOcclusionModeWithOpacityBelowThreshold_BlocksTouch) {
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::BLOCK_UNTRUSTED, 0.7f);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13223,7 +13343,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
        WindowWithBlockUntrustedOcclusionMode_DoesNotReceiveTouch) {
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::BLOCK_UNTRUSTED);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13233,7 +13354,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
 TEST_F(InputDispatcherUntrustedTouchesTest, WindowWithAllowOcclusionMode_AllowsTouch) {
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::ALLOW);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13244,7 +13366,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, TouchOutsideOccludingWindow_AllowsTo
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::BLOCK_UNTRUSTED);
     w->setFrame(Rect(0, 0, 50, 50));
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch({PointF{100, 100}});
 
@@ -13254,7 +13377,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, TouchOutsideOccludingWindow_AllowsTo
 TEST_F(InputDispatcherUntrustedTouchesTest, WindowFromSameUid_AllowsTouch) {
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(TOUCHED_APP_UID, "A", TouchOcclusionMode::BLOCK_UNTRUSTED);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13264,7 +13388,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, WindowFromSameUid_AllowsTouch) {
 TEST_F(InputDispatcherUntrustedTouchesTest, WindowWithZeroOpacity_AllowsTouch) {
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::BLOCK_UNTRUSTED, 0.0f);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13274,7 +13399,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, WindowWithZeroOpacity_AllowsTouch) {
 TEST_F(InputDispatcherUntrustedTouchesTest, WindowWithZeroOpacity_DoesNotReceiveTouch) {
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::BLOCK_UNTRUSTED, 0.0f);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13291,7 +13417,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::BLOCK_UNTRUSTED, 0.0f);
     w->setWatchOutsideTouch(true);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13302,7 +13429,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, OutsideEvent_HasZeroCoordinates) {
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::BLOCK_UNTRUSTED, 0.0f);
     w->setWatchOutsideTouch(true);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13313,7 +13441,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, WindowWithOpacityBelowThreshold_Allo
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_BELOW_THRESHOLD);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13324,7 +13453,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, WindowWithOpacityAtThreshold_AllowsT
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::USE_OPACITY,
                                   MAXIMUM_OBSCURING_OPACITY);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13335,7 +13465,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, WindowWithOpacityAboveThreshold_Bloc
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_ABOVE_THRESHOLD);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13351,7 +13482,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, WindowsWithCombinedOpacityAboveThres
             createOccludingWindow(APP_B_UID, "B2", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_BELOW_THRESHOLD);
     mDispatcher->onWindowInfosChanged(
-            {{*w1->getInfo(), *w2->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*w1->getInfo(), *w2->getInfo(), *mTouchWindow->getInfo()}, {},
+                                    0, 0));
 
     touch();
 
@@ -13367,7 +13499,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, WindowsWithCombinedOpacityBelowThres
             createOccludingWindow(APP_B_UID, "B2", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_FAR_BELOW_THRESHOLD);
     mDispatcher->onWindowInfosChanged(
-            {{*w1->getInfo(), *w2->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*w1->getInfo(), *w2->getInfo(), *mTouchWindow->getInfo()}, {},
+                                    0, 0));
 
     touch();
 
@@ -13383,7 +13516,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
             createOccludingWindow(APP_C_UID, "C", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_BELOW_THRESHOLD);
     mDispatcher->onWindowInfosChanged(
-            {{*wB->getInfo(), *wC->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*wB->getInfo(), *wC->getInfo(), *mTouchWindow->getInfo()}, {},
+                                    0, 0));
 
     touch();
 
@@ -13398,7 +13532,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, WindowsFromDifferentAppsOneAboveThre
             createOccludingWindow(APP_C_UID, "C", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_ABOVE_THRESHOLD);
     mDispatcher->onWindowInfosChanged(
-            {{*wB->getInfo(), *wC->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*wB->getInfo(), *wC->getInfo(), *mTouchWindow->getInfo()}, {},
+                                    0, 0));
 
     touch();
 
@@ -13414,7 +13549,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_ABOVE_THRESHOLD);
     mDispatcher->onWindowInfosChanged(
-            {{*wA->getInfo(), *wB->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*wA->getInfo(), *wB->getInfo(), *mTouchWindow->getInfo()}, {},
+                                    0, 0));
 
     touch();
 
@@ -13430,7 +13566,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_BELOW_THRESHOLD);
     mDispatcher->onWindowInfosChanged(
-            {{*wA->getInfo(), *wB->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*wA->getInfo(), *wB->getInfo(), *mTouchWindow->getInfo()}, {},
+                                    0, 0));
 
     touch();
 
@@ -13441,7 +13578,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, SelfWindowWithOpacityAboveThreshold_
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(TOUCHED_APP_UID, "T", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_ABOVE_THRESHOLD);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13451,7 +13589,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, SelfWindowWithOpacityAboveThreshold_
 TEST_F(InputDispatcherUntrustedTouchesTest, SelfWindowWithBlockUntrustedMode_AllowsTouch) {
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(TOUCHED_APP_UID, "T", TouchOcclusionMode::BLOCK_UNTRUSTED);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13463,7 +13602,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
     mDispatcher->setMaximumObscuringOpacityForTouch(0.0f);
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::USE_OPACITY, 0.1f);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13474,7 +13614,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, OpacityThresholdIs0AndWindowAtThresh
     mDispatcher->setMaximumObscuringOpacityForTouch(0.0f);
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::USE_OPACITY, 0.0f);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13487,7 +13628,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_ABOVE_THRESHOLD);
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13503,7 +13645,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_BELOW_THRESHOLD);
     mDispatcher->onWindowInfosChanged(
-            {{*w1->getInfo(), *w2->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*w1->getInfo(), *w2->getInfo(), *mTouchWindow->getInfo()}, {},
+                                    0, 0));
 
     touch();
 
@@ -13524,7 +13667,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
             createOccludingWindow(APP_C_UID, "C", TouchOcclusionMode::USE_OPACITY,
                                   OPACITY_BELOW_THRESHOLD);
     mDispatcher->onWindowInfosChanged(
-            {{*wB->getInfo(), *wC->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*wB->getInfo(), *wC->getInfo(), *mTouchWindow->getInfo()}, {},
+                                    0, 0));
 
     touch();
 
@@ -13540,7 +13684,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest,
     const sp<FakeWindowHandle>& w =
             createOccludingWindow(APP_B_UID, "B", TouchOcclusionMode::BLOCK_UNTRUSTED);
     w->setApplicationToken(mTouchWindow->getApplicationToken());
-    mDispatcher->onWindowInfosChanged({{*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*w->getInfo(), *mTouchWindow->getInfo()}, {}, 0, 0));
 
     touch();
 
@@ -13555,7 +13700,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, UseOpacity_BlocksWhenAlphaIsLow) {
     mTouchWindow->editInfo()->touchOcclusionMode = TouchOcclusionMode::USE_OPACITY;
     mTouchWindow->editInfo()->alpha = 0.4f; // Less than 0.5
     mDispatcher->onWindowInfosChanged(
-            {{*mTouchWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mTouchWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0,
+                                    0));
 
     touch();
 
@@ -13571,7 +13717,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, UseOpacity_AllowsWhenAlphaIsSufficie
     mTouchWindow->editInfo()->touchOcclusionMode = TouchOcclusionMode::USE_OPACITY;
     mTouchWindow->editInfo()->alpha = 0.6f; // Greater than 0.5
     mDispatcher->onWindowInfosChanged(
-            {{*mTouchWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mTouchWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0,
+                                    0));
 
     touch();
 
@@ -13587,7 +13734,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, UseOpacity_AllowsWhenAlphaIsAtThresh
     mTouchWindow->editInfo()->touchOcclusionMode = TouchOcclusionMode::USE_OPACITY;
     mTouchWindow->editInfo()->alpha = 0.5f; // Exactly at the threshold
     mDispatcher->onWindowInfosChanged(
-            {{*mTouchWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mTouchWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0,
+                                    0));
 
     touch();
 
@@ -13603,7 +13751,8 @@ TEST_F(InputDispatcherUntrustedTouchesTest, OtherOcclusionMode_AllowsWhenAlphaIs
     mTouchWindow->editInfo()->touchOcclusionMode = TouchOcclusionMode::BLOCK_UNTRUSTED;
     mTouchWindow->editInfo()->alpha = 0.4f; // Less than 0.5, but mode is not USE_OPACITY
     mDispatcher->onWindowInfosChanged(
-            {{*mTouchWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mTouchWindow->getInfo(), *mBottomWindow->getInfo()}, {}, 0,
+                                    0));
 
     touch();
 
@@ -13655,11 +13804,10 @@ protected:
 
     void updateWindowInfos() {
         mDispatcher->onWindowInfosChanged(
-                {{*mSpyWindow->getInfo(), *mWindow->getInfo(), *mSecondWindow->getInfo(),
-                  *mWindowOnSecondDisplay->getInfo()},
-                 mDisplayInfos,
-                 0,
-                 0});
+                createWindowInfosUpdate({*mSpyWindow->getInfo(), *mWindow->getInfo(),
+                                         *mSecondWindow->getInfo(),
+                                         *mWindowOnSecondDisplay->getInfo()},
+                                        mDisplayInfos, 0, 0));
     }
 
     void injectDown(int fromSource, ui::LogicalDisplayId displayId) {
@@ -13746,11 +13894,10 @@ protected:
         mDragWindow->setTouchableRegion(Region{{0, 0, 0, 0}});
         mDragWindow->setDisplayTopologyAware(true);
         mDispatcher->onWindowInfosChanged(
-                {{*mDragWindow->getInfo(), *mSpyWindow->getInfo(), *mWindow->getInfo(),
-                  *mSecondWindow->getInfo(), *mWindowOnSecondDisplay->getInfo()},
-                 mDisplayInfos,
-                 0,
-                 0});
+                createWindowInfosUpdate({*mDragWindow->getInfo(), *mSpyWindow->getInfo(),
+                                         *mWindow->getInfo(), *mSecondWindow->getInfo(),
+                                         *mWindowOnSecondDisplay->getInfo()},
+                                        mDisplayInfos, 0, 0));
 
         sp<FakeWindowHandle>& targetWindow = dragStartDisplay == ui::LogicalDisplayId::DEFAULT
                 ? mWindow
@@ -13993,7 +14140,9 @@ TEST_F(InputDispatcherDragTests, DragAndDropOnInvalidWindow) {
     // Set second window invisible.
     mSecondWindow->setVisible(false);
     mDispatcher->onWindowInfosChanged(
-            {{*mDragWindow->getInfo(), *mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mDragWindow->getInfo(), *mWindow->getInfo(),
+                                     *mSecondWindow->getInfo()},
+                                    {}, 0, 0));
 
     // Move on window.
     mDispatcher->notifyMotion(
@@ -14165,11 +14314,10 @@ TEST_F(InputDispatcherDragTests, DragAndDropWhenMultiDisplays) {
     sp<FakeWindowHandle> windowInSecondary =
             sp<FakeWindowHandle>::make(mApp, mDispatcher, "D_2", SECOND_DISPLAY_ID);
     mDispatcher->onWindowInfosChanged(
-            {{*mDragWindow->getInfo(), *mSpyWindow->getInfo(), *mWindow->getInfo(),
-              *mSecondWindow->getInfo(), *windowInSecondary->getInfo()},
-             {},
-             0,
-             0});
+            createWindowInfosUpdate({*mDragWindow->getInfo(), *mSpyWindow->getInfo(),
+                                     *mWindow->getInfo(), *mSecondWindow->getInfo(),
+                                     *windowInSecondary->getInfo()},
+                                    {}, 0, 0));
 
     // Let second display has a touch state.
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TOUCHSCREEN)
@@ -14179,11 +14327,10 @@ TEST_F(InputDispatcherDragTests, DragAndDropWhenMultiDisplays) {
     windowInSecondary->consumeMotionDown(SECOND_DISPLAY_ID, /*expectedFlag=*/{});
     // Update window again.
     mDispatcher->onWindowInfosChanged(
-            {{*mDragWindow->getInfo(), *mSpyWindow->getInfo(), *mWindow->getInfo(),
-              *mSecondWindow->getInfo(), *windowInSecondary->getInfo()},
-             {},
-             0,
-             0});
+            createWindowInfosUpdate({*mDragWindow->getInfo(), *mSpyWindow->getInfo(),
+                                     *mWindow->getInfo(), *mSecondWindow->getInfo(),
+                                     *windowInSecondary->getInfo()},
+                                    {}, 0, 0));
 
     // Move on window.
     mDispatcher->notifyMotion(MotionArgsBuilder(ACTION_MOVE, AINPUT_SOURCE_TOUCHSCREEN)
@@ -14304,7 +14451,8 @@ TEST_F(InputDispatcherDragTests, DragAndDropFinishedWhenCancelCurrentTouch) {
                                                  /*rawLocation=*/{0, 0}, AMETA_NONE);
 
     // Remove drag window
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0));
 
     // Complete the first event stream, even though the injection will fail because there aren't any
     // valid targets to dispatch this event to. This is still needed to make the input stream
@@ -14512,7 +14660,7 @@ TEST_F(InputDispatcherDropInputFeatureTest, WindowDropsInput) {
     window->setDropInput(true);
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(/*hasFocus=*/true, /*inTouchMode=*/true);
 
@@ -14530,7 +14678,7 @@ TEST_F(InputDispatcherDropInputFeatureTest, WindowDropsInput) {
 
     // With the flag cleared, the window should get input
     window->setDropInput(false);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyKey(generateKeyArgs(AKEY_EVENT_ACTION_UP, ui::LogicalDisplayId::DEFAULT));
     window->consumeKeyUp(ui::LogicalDisplayId::DEFAULT);
@@ -14560,7 +14708,7 @@ TEST_F(InputDispatcherDropInputFeatureTest, ObscuredWindowDropsInput) {
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
     window->setFocusable(true);
     mDispatcher->onWindowInfosChanged(
-            {{*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(/*hasFocus=*/true, /*inTouchMode=*/true);
 
@@ -14578,7 +14726,7 @@ TEST_F(InputDispatcherDropInputFeatureTest, ObscuredWindowDropsInput) {
     // With the flag cleared, the window should get input
     window->setDropInputIfObscured(false);
     mDispatcher->onWindowInfosChanged(
-            {{*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyKey(generateKeyArgs(AKEY_EVENT_ACTION_UP, ui::LogicalDisplayId::DEFAULT));
     window->consumeKeyUp(ui::LogicalDisplayId::DEFAULT);
@@ -14609,7 +14757,7 @@ TEST_F(InputDispatcherDropInputFeatureTest, UnobscuredWindowGetsInput) {
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
     window->setFocusable(true);
     mDispatcher->onWindowInfosChanged(
-            {{*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*obscuringWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(/*hasFocus=*/true, /*inTouchMode=*/true);
 
@@ -14626,7 +14774,7 @@ TEST_F(InputDispatcherDropInputFeatureTest, UnobscuredWindowGetsInput) {
 
     // When the window is no longer obscured because it went on top, it should get input
     mDispatcher->onWindowInfosChanged(
-            {{*window->getInfo(), *obscuringWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*window->getInfo(), *obscuringWindow->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyKey(generateKeyArgs(AKEY_EVENT_ACTION_UP, ui::LogicalDisplayId::DEFAULT));
     window->consumeKeyUp(ui::LogicalDisplayId::DEFAULT);
@@ -14665,10 +14813,9 @@ protected:
 
         mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, mApp);
         mDispatcher->onWindowInfosChanged(
-                {{*mWindow->getInfo(), *mSecondWindow->getInfo(), *mThirdWindow->getInfo()},
-                 {},
-                 0,
-                 0});
+                createWindowInfosUpdate({*mWindow->getInfo(), *mSecondWindow->getInfo(),
+                                         *mThirdWindow->getInfo()},
+                                        {}, 0, 0));
         mThirdWindow->setOwnerInfo(SECONDARY_WINDOW_PID, SECONDARY_WINDOW_UID);
         mWindow->consumeFocusEvent(true);
 
@@ -14758,7 +14905,7 @@ TEST_F(InputDispatcherTouchModeChangedTests, CanChangeTouchModeWhenOwningLastInt
 
     // Then remove focus.
     mWindow->setFocusable(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*mWindow->getInfo()}, {}, 0, 0));
 
     // Assert that caller can switch touch mode by owning one of the last interacted window.
     const WindowInfo& windowInfo = *mWindow->getInfo();
@@ -14792,7 +14939,8 @@ protected:
         mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, mApp);
 
         mDispatcher->onWindowInfosChanged(
-                {{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+                createWindowInfosUpdate({*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0,
+                                        0));
 
         mWindow->consumeFocusEvent(true);
     }
@@ -14800,7 +14948,8 @@ protected:
 
 TEST_F(InputDispatcherTouchModeVisibleWindowsTests, WindowReceivesTouchModeWhenBecomingVisible) {
     mSecondWindow->setVisible(false);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0));
 
     // Change touch mode
     ASSERT_TRUE(mDispatcher->setInTouchMode(!InputDispatcher::kDefaultInTouchMode, WINDOW_PID,
@@ -14812,7 +14961,8 @@ TEST_F(InputDispatcherTouchModeVisibleWindowsTests, WindowReceivesTouchModeWhenB
 
     // Make second window visible
     mSecondWindow->setVisible(true);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0));
 
     // Second window should receive the current touch mode event
     mSecondWindow->consumeTouchModeEvent(!InputDispatcher::kDefaultInTouchMode);
@@ -14821,7 +14971,8 @@ TEST_F(InputDispatcherTouchModeVisibleWindowsTests, WindowReceivesTouchModeWhenB
 TEST_F(InputDispatcherTouchModeVisibleWindowsTests, WindowReceivesTouchModeBeforeFocusEvent) {
     mSecondWindow->setVisible(false);
     mSecondWindow->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0));
 
     // Change touch mode
     ASSERT_TRUE(mDispatcher->setInTouchMode(!InputDispatcher::kDefaultInTouchMode, WINDOW_PID,
@@ -14835,7 +14986,8 @@ TEST_F(InputDispatcherTouchModeVisibleWindowsTests, WindowReceivesTouchModeBefor
 
     // Make it visible
     mSecondWindow->setVisible(true);
-    mDispatcher->onWindowInfosChanged({{*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*mWindow->getInfo(), *mSecondWindow->getInfo()}, {}, 0, 0));
 
     // It should receive touch mode event first, then focus event.
     mSecondWindow->consumeTouchModeEvent(!InputDispatcher::kDefaultInTouchMode);
@@ -14881,7 +15033,8 @@ TEST_F(InputDispatcherSpyWindowDeathTest, UntrustedSpy_AbortsDispatcher) {
 
     auto spy = createSpy();
     spy->setTrustedOverlay(false);
-    ASSERT_DEATH(mDispatcher->onWindowInfosChanged({{*spy->getInfo()}, {}, 0, 0}),
+    ASSERT_DEATH(mDispatcher->onWindowInfosChanged(
+                         createWindowInfosUpdate({*spy->getInfo()}, {}, 0, 0)),
                  ".* not a trusted overlay");
 }
 
@@ -14890,7 +15043,7 @@ TEST_F(InputDispatcherSpyWindowDeathTest, UntrustedSpy_AbortsDispatcher) {
  */
 TEST_F(InputDispatcherSpyWindowTest, NoForegroundWindow) {
     auto spy = createSpy();
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*spy->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -14917,7 +15070,9 @@ TEST_F(InputDispatcherSpyWindowTest, ReceivesInputInOrder) {
     auto spy2 = createSpy();
     auto spy3 = createSpy();
     mDispatcher->onWindowInfosChanged(
-            {{*spy1->getInfo(), *spy2->getInfo(), *window->getInfo(), *spy3->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spy1->getInfo(), *spy2->getInfo(), *window->getInfo(),
+                                     *spy3->getInfo()},
+                                    {}, 0, 0));
     const std::vector<sp<FakeWindowHandle>> channels{spy1, spy2, window, spy3};
     const size_t numChannels = channels.size();
 
@@ -14970,7 +15125,8 @@ TEST_F(InputDispatcherSpyWindowTest, NotTouchable) {
     auto window = createForeground();
     auto spy = createSpy();
     spy->setTouchable(false);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -14989,7 +15145,8 @@ TEST_F(InputDispatcherSpyWindowTest, TouchableRegion) {
     auto window = createForeground();
     auto spy = createSpy();
     spy->setTouchableRegion(Region{{0, 0, 20, 20}});
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Inject an event outside the spy window's touchable region.
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -15025,7 +15182,8 @@ TEST_F(InputDispatcherSpyWindowTest, WatchOutsideTouches) {
     spy->setWatchOutsideTouch(true);
     spy->setOwnerInfo(gui::Pid{56}, gui::Uid{78});
     spy->setFrame(Rect{0, 0, 20, 20});
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Inject an event outside the spy window's frame and touchable region.
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -15048,7 +15206,9 @@ TEST_F(InputDispatcherSpyWindowTest, ReceivesMultiplePointers) {
     auto spy = createSpy();
     spy->setFrame({0, 0, 200, 200});
     mDispatcher->onWindowInfosChanged(
-            {{*spy->getInfo(), *windowLeft->getInfo(), *windowRight->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spy->getInfo(), *windowLeft->getInfo(),
+                                     *windowRight->getInfo()},
+                                    {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -15080,7 +15240,8 @@ TEST_F(InputDispatcherSpyWindowTest, ReceivesSecondPointerAsDown) {
     window->setFrame({0, 0, 200, 200});
     auto spyRight = createSpy();
     spyRight->setFrame({100, 0, 200, 200});
-    mDispatcher->onWindowInfosChanged({{*spyRight->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyRight->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -15112,7 +15273,8 @@ TEST_F(InputDispatcherSpyWindowTest, SplitIfNoForegroundWindowTouched) {
     auto window = createForeground();
     window->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // First finger down, no window touched.
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -15148,7 +15310,8 @@ TEST_F(InputDispatcherSpyWindowTest, UnfocusableSpyDoesNotReceiveKeyEvents) {
     spy->setFocusable(false);
 
     auto window = createForeground();
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
@@ -15174,7 +15337,8 @@ TEST_F(InputDispatcherPilferPointersTest, PilferPointers) {
     auto spy1 = createSpy();
     auto spy2 = createSpy();
     mDispatcher->onWindowInfosChanged(
-            {{*spy1->getInfo(), *spy2->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spy1->getInfo(), *spy2->getInfo(), *window->getInfo()}, {}, 0,
+                                    0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -15207,7 +15371,8 @@ TEST_F(InputDispatcherPilferPointersTest, PilferPointers) {
 TEST_F(InputDispatcherPilferPointersTest, CanPilferAfterWindowIsRemovedMidStream) {
     auto window = createForeground();
     auto spy = createSpy();
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
               injectMotionDown(*mDispatcher, AINPUT_SOURCE_TOUCHSCREEN,
@@ -15235,7 +15400,8 @@ TEST_F(InputDispatcherPilferPointersTest, ContinuesToReceiveGestureAfterPilfer) 
     auto spy = createSpy();
     auto window = createForeground();
 
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // First finger down on the window and the spy.
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -15291,7 +15457,8 @@ TEST_F(InputDispatcherPilferPointersTest, PartiallyPilferRequiredPointers) {
     auto window = createForeground();
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // First finger down on the window only
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -15355,7 +15522,8 @@ TEST_F(InputDispatcherPilferPointersTest, PilferAllRequiredPointers) {
     auto window = createForeground();
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // First finger down on both spy and window
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -15398,7 +15566,8 @@ TEST_F(InputDispatcherPilferPointersTest, CanReceivePointersAfterPilfer) {
     auto window = createForeground();
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // First finger down on both window and spy
     ASSERT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -15454,7 +15623,9 @@ TEST_F(InputDispatcherPilferPointersTest, MultiDevicePilfer_legacy) {
     constexpr int32_t touchDeviceId = 2;
 
     mDispatcher->onWindowInfosChanged(
-            {{*spy->getInfo(), *leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spy->getInfo(), *leftWindow->getInfo(),
+                                     *rightWindow->getInfo()},
+                                    {}, 0, 0));
 
     // Stylus down on left window and spy
     mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_STYLUS)
@@ -15522,7 +15693,9 @@ TEST_F(InputDispatcherPilferPointersTest, MultiDevicePilfer) {
     constexpr int32_t touchDeviceId = 2;
 
     mDispatcher->onWindowInfosChanged(
-            {{*spy->getInfo(), *leftWindow->getInfo(), *rightWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spy->getInfo(), *leftWindow->getInfo(),
+                                     *rightWindow->getInfo()},
+                                    {}, 0, 0));
 
     // Stylus down on left window and spy
     mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_STYLUS)
@@ -15579,7 +15752,8 @@ TEST_F(InputDispatcherPilferPointersTest, MultiDevicePilfer) {
 TEST_F(InputDispatcherPilferPointersTest, NoPilferingWithHoveringPointers) {
     auto window = createForeground();
     auto spy = createSpy();
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     mDispatcher->notifyMotion(
             MotionArgsBuilder(ACTION_HOVER_ENTER, AINPUT_SOURCE_MOUSE)
@@ -15605,7 +15779,9 @@ TEST_F(InputDispatcherPilferPointersTest, DoNotPilfer) {
     auto spy3 = createSpy();
     spy3->setDoNotPilfer(true);
     mDispatcher->onWindowInfosChanged(
-            {{*spy1->getInfo(), *spy2->getInfo(), *spy3->getInfo(), *window->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spy1->getInfo(), *spy2->getInfo(), *spy3->getInfo(),
+                                     *window->getInfo()},
+                                    {}, 0, 0));
 
     // All windows receive the first pointer.
     mDispatcher->notifyMotion(
@@ -15658,7 +15834,8 @@ public:
         window->setOwnerInfo(gui::Pid{222}, gui::Uid{222});
 
         mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
-        mDispatcher->onWindowInfosChanged({{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
+        mDispatcher->onWindowInfosChanged(
+                createWindowInfosUpdate({*overlay->getInfo(), *window->getInfo()}, {}, 0, 0));
         setFocusedWindow(window);
         window->consumeFocusEvent(/*hasFocus=*/true, /*inTouchMode=*/true);
         return {std::move(overlay), std::move(window)};
@@ -15689,13 +15866,15 @@ TEST_F(InputDispatcherStylusInterceptorDeathTest, UntrustedOverlay_AbortsDispatc
     overlay->setTrustedOverlay(false);
     // Configuring an untrusted overlay as a stylus interceptor should cause Dispatcher to abort.
     ASSERT_DEATH(mDispatcher->onWindowInfosChanged(
-                         {{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0}),
+                         createWindowInfosUpdate({*overlay->getInfo(), *window->getInfo()}, {}, 0,
+                                                 0)),
                  ".* not a trusted overlay");
 }
 
 TEST_F(InputDispatcherStylusInterceptorTest, ConsmesOnlyStylusEvents) {
     auto [overlay, window] = setupStylusOverlayScenario();
-    mDispatcher->onWindowInfosChanged({{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*overlay->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     sendStylusEvent(AMOTION_EVENT_ACTION_DOWN);
     overlay->consumeMotionDown();
@@ -15714,7 +15893,8 @@ TEST_F(InputDispatcherStylusInterceptorTest, ConsmesOnlyStylusEvents) {
 TEST_F(InputDispatcherStylusInterceptorTest, SpyWindowStylusInterceptor) {
     auto [overlay, window] = setupStylusOverlayScenario();
     overlay->setSpy(true);
-    mDispatcher->onWindowInfosChanged({{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*overlay->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     sendStylusEvent(AMOTION_EVENT_ACTION_DOWN);
     overlay->consumeMotionDown();
@@ -15743,7 +15923,8 @@ TEST_F(InputDispatcherStylusInterceptorTest, SpyWindowStylusInterceptor) {
 TEST_F(InputDispatcherStylusInterceptorTest, StylusHandwritingScenario) {
     auto [overlay, window] = setupStylusOverlayScenario();
     overlay->setSpy(true);
-    mDispatcher->onWindowInfosChanged({{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*overlay->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     sendStylusEvent(AMOTION_EVENT_ACTION_DOWN);
     overlay->consumeMotionDown();
@@ -15755,7 +15936,8 @@ TEST_F(InputDispatcherStylusInterceptorTest, StylusHandwritingScenario) {
 
     // The interceptor configures itself so that it is no longer a spy.
     overlay->setSpy(false);
-    mDispatcher->onWindowInfosChanged({{*overlay->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*overlay->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // It continues to receive the rest of the stylus gesture.
     sendStylusEvent(AMOTION_EVENT_ACTION_MOVE);
@@ -15808,7 +15990,7 @@ using InputDispatcherTargetedInjectionTest = InputDispatcherTest;
 TEST_F(InputDispatcherTargetedInjectionTest, CanInjectIntoOwnedWindow) {
     auto owner = User(mDispatcher, gui::Pid{10}, gui::Uid{11});
     auto window = owner.createWindow("Owned window");
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     EXPECT_EQ(InputEventInjectionResult::SUCCEEDED,
               owner.injectTargetedMotion(AMOTION_EVENT_ACTION_DOWN));
@@ -15825,7 +16007,7 @@ TEST_F(InputDispatcherTargetedInjectionTest, CanInjectIntoOwnedWindow) {
 TEST_F(InputDispatcherTargetedInjectionTest, CannotInjectIntoUnownedWindow) {
     auto owner = User(mDispatcher, gui::Pid{10}, gui::Uid{11});
     auto window = owner.createWindow("Owned window");
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     auto rando = User(mDispatcher, gui::Pid{20}, gui::Uid{21});
     EXPECT_EQ(InputEventInjectionResult::TARGET_MISMATCH,
@@ -15845,7 +16027,8 @@ TEST_F(InputDispatcherTargetedInjectionTest, CanInjectIntoOwnedSpyWindow) {
     auto spy = owner.createWindow("Owned spy");
     spy->setSpy(true);
     spy->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     EXPECT_EQ(InputEventInjectionResult::SUCCEEDED,
               owner.injectTargetedMotion(AMOTION_EVENT_ACTION_DOWN));
@@ -15861,7 +16044,8 @@ TEST_F(InputDispatcherTargetedInjectionTest, CannotInjectIntoUnownedSpyWindow) {
     auto randosSpy = rando.createWindow("Rando's spy");
     randosSpy->setSpy(true);
     randosSpy->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged({{*randosSpy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*randosSpy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // The event is targeted at owner's window, so injection should succeed, but the spy should
     // not receive the event.
@@ -15879,7 +16063,8 @@ TEST_F(InputDispatcherTargetedInjectionTest, CanInjectIntoAnyWindowWhenNotTarget
     auto randosSpy = rando.createWindow("Rando's spy");
     randosSpy->setSpy(true);
     randosSpy->setTrustedOverlay(true);
-    mDispatcher->onWindowInfosChanged({{*randosSpy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*randosSpy->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // A user that has injection permission can inject into any window.
     EXPECT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -15904,7 +16089,8 @@ TEST_F(InputDispatcherTargetedInjectionTest, CannotGenerateActionOutsideToOtherU
     auto randosWindow = rando.createWindow("Rando's window");
     randosWindow->setFrame(Rect{-10, -10, -5, -5});
     randosWindow->setWatchOutsideTouch(true);
-    mDispatcher->onWindowInfosChanged({{*randosWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*randosWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     // Do not allow generation of ACTION_OUTSIDE events into windows owned by different uids.
     EXPECT_EQ(InputEventInjectionResult::SUCCEEDED,
@@ -15932,7 +16118,8 @@ TEST_F(InputDispatcherPointerInWindowTest, PointerInWindowWhenHovering) {
     spy->setSpy(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*spy->getInfo(), *left->getInfo(), *right->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spy->getInfo(), *left->getInfo(), *right->getInfo()}, {}, 0,
+                                    0));
 
     // Hover into the left window.
     mDispatcher->notifyMotion(
@@ -16010,7 +16197,8 @@ TEST_F(InputDispatcherPointerInWindowTest, PointerInWindowWithSplitTouch) {
     spy->setSpy(true);
 
     mDispatcher->onWindowInfosChanged(
-            {{*spy->getInfo(), *left->getInfo(), *right->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spy->getInfo(), *left->getInfo(), *right->getInfo()}, {}, 0,
+                                    0));
 
     // First pointer down on left window.
     mDispatcher->notifyMotion(
@@ -16123,7 +16311,8 @@ TEST_F(InputDispatcherPointerInWindowTest, MultipleDevicesControllingOneMouse_le
                                        ui::LogicalDisplayId::DEFAULT);
     right->setFrame(Rect(100, 0, 200, 100));
 
-    mDispatcher->onWindowInfosChanged({{*left->getInfo(), *right->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*left->getInfo(), *right->getInfo()}, {}, 0, 0));
 
     ASSERT_FALSE(mDispatcher->isPointerInWindow(left->getToken(), ui::LogicalDisplayId::DEFAULT,
                                                 DEVICE_ID,
@@ -16204,7 +16393,8 @@ TEST_F(InputDispatcherPointerInWindowTest, MultipleDevicesControllingOneMouse) {
                                        ui::LogicalDisplayId::DEFAULT);
     right->setFrame(Rect(100, 0, 200, 100));
 
-    mDispatcher->onWindowInfosChanged({{*left->getInfo(), *right->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*left->getInfo(), *right->getInfo()}, {}, 0, 0));
 
     ASSERT_FALSE(mDispatcher->isPointerInWindow(left->getToken(), ui::LogicalDisplayId::DEFAULT,
                                                 DEVICE_ID,
@@ -16298,7 +16488,8 @@ TEST_F(InputDispatcherTest, DispatchSimultaneousActionOutsideAndHoverExit) {
     spy->setSpy(true);
     spy->setWatchOutsideTouch(true);
     mDispatcher->onWindowInfosChanged(
-            {{*spy->getInfo(), *left->getInfo(), *right->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*spy->getInfo(), *left->getInfo(), *right->getInfo()}, {}, 0,
+                                    0));
 
     // Hover move into the left window.
     mDispatcher->notifyMotion(
@@ -16355,7 +16546,7 @@ TEST_F(InputDispatcherPreWindowAnrTest, PreWindowUnresponsive_FiredBeforeAnr) {
     window->setFocusable(true);
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, app);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
     ASSERT_TRUE(mDispatcher->waitForIdle());
@@ -16393,7 +16584,8 @@ TEST_F(InputDispatcherPreWindowAnrTest,
     unfocused->setDispatchingTimeout(200ms);
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, app);
-    mDispatcher->onWindowInfosChanged({{*unfocused->getInfo(), *focused->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*unfocused->getInfo(), *focused->getInfo()}, {}, 0, 0));
     setFocusedWindow(focused);
     focused->consumeFocusEvent(true);
     ASSERT_TRUE(mDispatcher->waitForIdle());
@@ -16422,7 +16614,7 @@ TEST_F(InputDispatcherPreWindowAnrTest, PreWindowUnresponsive_NotFiredWhenWindow
     window->setFocusable(true);
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, app);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
     ASSERT_TRUE(mDispatcher->waitForIdle());
@@ -16461,7 +16653,8 @@ TEST_F(InputDispatcherPreWindowAnrTest, PreWindowUnresponsive_ShortTimeoutWindow
     spy->setDispatchingTimeout(200ms);
 
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, app);
-    mDispatcher->onWindowInfosChanged({{*spy->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spy->getInfo(), *window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
     ASSERT_TRUE(mDispatcher->waitForIdle());
@@ -16512,7 +16705,7 @@ TEST_F(InputDispatcherObscuredFlagTest, TouchObscuredTest) {
     mOcclusionWindow->setFrame({0, 0, 100, 50});
 
     mDispatcher->onWindowInfosChanged(
-            {{*mOcclusionWindow->getInfo(), *mWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mOcclusionWindow->getInfo(), *mWindow->getInfo()}, {}, 0, 0));
 
     // If the finger touch goes down in the region that is obscured.
     // Expect the entire stream to use FLAG_WINDOW_IS_OBSCURED.
@@ -16555,7 +16748,7 @@ TEST_F(InputDispatcherObscuredFlagTest, TouchPartiallyObscuredTest) {
     mOcclusionWindow->setFrame({0, 0, 100, 50});
 
     mDispatcher->onWindowInfosChanged(
-            {{*mOcclusionWindow->getInfo(), *mWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mOcclusionWindow->getInfo(), *mWindow->getInfo()}, {}, 0, 0));
 
     // If the finger touch goes down in the region that is not directly obscured by the overlay.
     // Expect the entire stream to use MotionFlag::WINDOW_IS_PARTIALLY_OBSCURED.
@@ -16600,7 +16793,7 @@ TEST_F(InputDispatcherObscuredFlagTest, MouseHoverObscuredTest) {
     mOcclusionWindow->setFrame({0, 0, 100, 40});
 
     mDispatcher->onWindowInfosChanged(
-            {{*mOcclusionWindow->getInfo(), *mWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mOcclusionWindow->getInfo(), *mWindow->getInfo()}, {}, 0, 0));
 
     // The window should receive a motion event with the MotionFlag::WINDOW_IS_OBSCURED flag.
     mDispatcher->notifyMotion(
@@ -16656,7 +16849,7 @@ TEST_F(InputDispatcherObscuredFlagTest, StylusHoverObscuredTest) {
     mOcclusionWindow->setFrame({0, 0, 100, 40});
 
     mDispatcher->onWindowInfosChanged(
-            {{*mOcclusionWindow->getInfo(), *mWindow->getInfo()}, {}, 0, 0});
+            createWindowInfosUpdate({*mOcclusionWindow->getInfo(), *mWindow->getInfo()}, {}, 0, 0));
 
     // The window should receive a motion event with the FLAG_WINDOW_IS_OBSCURED flag.
     mDispatcher->notifyMotion(
@@ -16710,7 +16903,8 @@ public:
                 sp<FakeWindowHandle>::make(app, mDispatcher, "To", ui::LogicalDisplayId::DEFAULT);
 
         mDispatcher->onWindowInfosChanged(
-                {{*mFromWindow->getInfo(), *mToWindow->getInfo()}, {}, 0, 0});
+                createWindowInfosUpdate({*mFromWindow->getInfo(), *mToWindow->getInfo()}, {}, 0,
+                                        0));
     }
 
 protected:
@@ -17025,7 +17219,8 @@ TEST_F(InputDispatcherConnectedDisplayTest, MousePilferOnSecondaryDisplay) {
             sp<FakeWindowHandle>::make(application, mDispatcher, "Window", SECOND_DISPLAY_ID);
     window->setFrame(Rect(0, 0, 200, 200));
 
-    mDispatcher->onWindowInfosChanged({{*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*spyWindow->getInfo(), *window->getInfo()}, {}, 0, 0));
 
     const int32_t mouseDeviceId = 7;
 
@@ -17259,7 +17454,8 @@ TEST_F(InputDispatcherConnectedDisplayTest,
             sp<FakeWindowHandle>::make(std::make_shared<FakeApplicationHandle>(), mDispatcher,
                                        "TestWindowOnNonPrimaryDisplay", SECOND_DISPLAY_ID);
     window1->setFrame(Rect(0, 0, 500, 500));
-    mDispatcher->onWindowInfosChanged({{*window0->getInfo(), *window1->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*window0->getInfo(), *window1->getInfo()}, {}, 0, 0));
 
     // Add hover state to window on display 1.
     mDispatcher->notifyMotion(
@@ -17270,11 +17466,12 @@ TEST_F(InputDispatcherConnectedDisplayTest,
     window1->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_ENTER));
 
     // Sending same window info should not generate any events.
-    mDispatcher->onWindowInfosChanged({{*window0->getInfo(), *window1->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(
+            createWindowInfosUpdate({*window0->getInfo(), *window1->getInfo()}, {}, 0, 0));
     window1->assertNoEvents();
 
     // Remove the window now, it should receive hover_exit as usual.
-    mDispatcher->onWindowInfosChanged({{}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({}, {}, 0, 0));
     window1->consumeMotionEvent(WithMotionAction(AMOTION_EVENT_ACTION_HOVER_EXIT));
 
     window0->assertNoEvents();
@@ -17372,7 +17569,8 @@ protected:
     }
 
     void updateWindowInfos() {
-        mDispatcher->onWindowInfosChanged({mWindowInfos, mDisplayInfos, 0, 0});
+        mDispatcher->onWindowInfosChanged(
+                createWindowInfosUpdate(mWindowInfos, mDisplayInfos, 0, 0));
     }
 
     float pxToDp(int px, int dpi) {
@@ -17618,7 +17816,7 @@ TEST_F(WaitForWindowTests, WaitForWindow_UnblocksWhenWindowAppears) {
     ASSERT_EQ(std::future_status::timeout, future.wait_for(100ms));
 
     // Update dispatcher with the window.
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Now waitForWindow should return true.
     ASSERT_EQ(std::future_status::ready, future.wait_for(500ms));
@@ -17639,7 +17837,7 @@ TEST_F(WaitForWindowTests, WaitForWindow_ReturnsImmediatelyIfWindowExists) {
                                        ui::LogicalDisplayId::DEFAULT);
 
     // Update dispatcher with the window.
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // waitForWindow should return true immediately.
     ASSERT_TRUE(mDispatcher->waitForWindow(window->getToken(), 0ms));
@@ -17659,7 +17857,7 @@ TEST_F(InputDispatcherTest, MouseButtonFolding) {
                                        ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // Notify ACTION_DOWN
     mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_MOUSE)
@@ -17707,7 +17905,7 @@ TEST_F(InputDispatcherTest, MouseWithDuplicateBackButtons) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFocusable(true);
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
@@ -17798,7 +17996,7 @@ TEST_F(InputDispatcherTest, TaskButtonDropped) {
                                                              ui::LogicalDisplayId::DEFAULT);
     window->setFrame(Rect(0, 0, 100, 100));
 
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     // 1. Notify ACTION_DOWN
     mDispatcher->notifyMotion(MotionArgsBuilder(AMOTION_EVENT_ACTION_DOWN, AINPUT_SOURCE_MOUSE)
@@ -17846,7 +18044,7 @@ TEST_F(InputDispatcherTest, FlushSensor_EraseTailElement) {
                                        ui::LogicalDisplayId::DEFAULT);
     mDispatcher->setFocusedApplication(ui::LogicalDisplayId::DEFAULT, application);
     window->setFocusable(true);
-    mDispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    mDispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
     setFocusedWindow(window);
     window->consumeFocusEvent(true);
 
