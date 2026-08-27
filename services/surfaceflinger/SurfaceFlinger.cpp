@@ -1040,21 +1040,27 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
     // Get a RenderEngine for the given display / config (can't fail)
     // TODO(b/77156734): We need to stop casting and use HAL types when possible.
     // Sending maxFrameBufferAcquiredBuffers as the cache size is tightly tuned to single-display.
-    auto builder =
-            renderengine::RenderEngineCreationArgs::Builder()
-                    .setPixelFormat(static_cast<int32_t>(defaultCompositionPixelFormat))
-                    .setImageCacheSize(maxFrameBufferAcquiredBuffers)
-                    .setEnableProtectedContext(enable_protected_contents(false))
-                    .setEnableProtectedContextRecovery(supportsProtectedContextRecovery)
-                    .setPrecacheToneMapperShaderOnly(false)
-                    .setAllowExternalFormatsInPrecompilation(allowExternalFormatsInPrecompilation)
-                    .setBlurAlgorithm(chooseBlurAlgorithm())
-                    .setContextPriority(
-                            useContextPriority
-                                    ? renderengine::RenderEngine::ContextPriority::Realtime
-                                    : renderengine::RenderEngine::ContextPriority::Medium);
-    chooseRenderEngineType(builder);
-    mRenderEngine = renderengine::RenderEngine::create(builder.build());
+    {
+        auto builder =
+                renderengine::RenderEngineCreationArgs::Builder()
+                        .setPixelFormat(static_cast<int32_t>(defaultCompositionPixelFormat))
+                        .setImageCacheSize(maxFrameBufferAcquiredBuffers)
+                        .setEnableProtectedContext(enable_protected_contents(false))
+                        .setEnableProtectedContextRecovery(supportsProtectedContextRecovery)
+                        .setPrecacheToneMapperShaderOnly(false)
+                        .setAllowExternalFormatsInPrecompilation(
+                                allowExternalFormatsInPrecompilation)
+                        .setBlurAlgorithm(chooseBlurAlgorithm())
+                        .setContextPriority(
+                                useContextPriority
+                                        ? renderengine::RenderEngine::ContextPriority::Realtime
+                                        : renderengine::RenderEngine::ContextPriority::Medium);
+        chooseRenderEngineType(builder);
+        const auto creationArgs = builder.build();
+        mGraphiteEnabled =
+                creationArgs.skiaBackend == renderengine::RenderEngine::SkiaBackend::Graphite;
+        mRenderEngine = renderengine::RenderEngine::create(creationArgs);
+    }
     mCompositionEngine->setRenderEngine(mRenderEngine.get());
     mOffloadedCompositionEngine->setRenderEngine(mRenderEngine.get());
     mMaxRenderTargetSize =
@@ -2367,6 +2373,14 @@ status_t SurfaceFlinger::getProtectedContentSupport(bool* outSupported) const {
         return BAD_VALUE;
     }
     *outSupported = getRenderEngine().supportsProtectedContent();
+    return NO_ERROR;
+}
+
+status_t SurfaceFlinger::isGraphiteEnabled(bool* outEnabled) const {
+    if (!outEnabled) {
+        return BAD_VALUE;
+    }
+    *outEnabled = mGraphiteEnabled.load(std::memory_order_relaxed);
     return NO_ERROR;
 }
 
@@ -11141,6 +11155,11 @@ binder::Status SurfaceComposerAIDL::getDisplayedContentSample(const sp<IBinder>&
 
 binder::Status SurfaceComposerAIDL::getProtectedContentSupport(bool* outSupported) {
     status_t status = mFlinger->getProtectedContentSupport(outSupported);
+    return binderStatusFromStatusT(status);
+}
+
+binder::Status SurfaceComposerAIDL::isGraphiteEnabled(bool* outEnabled) {
+    status_t status = mFlinger->isGraphiteEnabled(outEnabled);
     return binderStatusFromStatusT(status);
 }
 

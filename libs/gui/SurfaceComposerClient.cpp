@@ -3325,6 +3325,12 @@ bool SurfaceComposerClient::getProtectedContentSupport() {
     return supported;
 }
 
+bool SurfaceComposerClient::isGraphiteEnabled() {
+    bool enabled = false;
+    ComposerServiceAIDL::getComposerService()->isGraphiteEnabled(&enabled);
+    return enabled;
+}
+
 bool SurfaceComposerClient::getMultiDisplayModeSetSupport() {
     bool supported = false;
     ComposerServiceAIDL::getComposerService()->getMultiDisplayModeSetSupport(&supported);

@@ -269,6 +269,11 @@ public:
     static bool getProtectedContentSupport();
 
     /*
+     * Gets whether SurfaceFlinger has Graphite rendering enabled.
+     */
+    static bool isGraphiteEnabled();
+
+    /*
      * Gets whether the device supports atomic multi-display mode sets.
      * If this returns false, the clients should send only single display mode specs at a time.
      * @see setDesiredDisplayModeSpecs

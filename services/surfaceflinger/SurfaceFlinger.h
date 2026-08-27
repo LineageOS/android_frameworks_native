@@ -596,6 +596,7 @@ private:
     status_t getDisplayedContentSample(const sp<IBinder>& displayToken, uint64_t maxFrames,
                                        uint64_t timestamp, DisplayedFrameStats* outStats) const;
     status_t getProtectedContentSupport(bool* outSupported) const;
+    status_t isGraphiteEnabled(bool* outEnabled) const;
     status_t isWideColorDisplay(const sp<IBinder>& displayToken, bool* outIsWideColorDisplay) const;
     status_t addRegionSamplingListener(const Rect& samplingArea, const sp<IBinder>& stopLayerHandle,
                                        const sp<IRegionSamplingListener>& listener);
@@ -1599,6 +1600,7 @@ private:
     // different threads without a lock and could trigger unsynchronized writes to
     // to mWindowManager or mInputFlinger
     std::atomic<bool> mBootFinished = false;
+    std::atomic<bool> mGraphiteEnabled = false;
 
     std::thread::id mMainThreadId = std::this_thread::get_id();
 
@@ -1899,6 +1901,7 @@ public:
                                              int64_t timestamp,
                                              gui::DisplayedFrameStats* outStats) override;
     binder::Status getProtectedContentSupport(bool* outSupporte) override;
+    binder::Status isGraphiteEnabled(bool* outEnabled) override;
     binder::Status isWideColorDisplay(const sp<IBinder>& token,
                                       bool* outIsWideColorDisplay) override;
     binder::Status addRegionSamplingListener(
