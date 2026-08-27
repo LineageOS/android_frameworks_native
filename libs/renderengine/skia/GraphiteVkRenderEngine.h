@@ -49,6 +49,8 @@ protected:
     void appendBackendSpecificInfoToDump(std::string& result,
                                          ftl::Flags<DumpOptions> options) override;
 
+    bool supportsProtectedContextCaching() const override;
+
 private:
     friend class GraphiteVkRenderEngineTestUtils;
 

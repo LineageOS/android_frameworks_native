@@ -177,6 +177,7 @@ protected:
     using Contexts = std::pair<unique_ptr<SkiaGpuContext>, unique_ptr<SkiaGpuContext>>;
     virtual Contexts createContexts() = 0;
     virtual bool supportsProtectedContentImpl() const = 0;
+    virtual bool supportsProtectedContextCaching() const { return false; }
     virtual bool supportsForwardPixelKill() const { return false; }
     virtual bool supportsFastRotatedClipRRectAA() const { return true; }
     virtual bool useProtectedContextImpl(GrProtected isProtected) = 0;
@@ -271,6 +272,7 @@ private:
                                   bool isRenderable) override final;
     void unmapExternalTextureBufferLocked(sp<GraphicBuffer>&& buffer) REQUIRES(mRenderingMutex);
     void unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) override final;
+    bool isBufferCacheable(const GraphicBuffer& buffer, bool isOutputBuffer);
     bool canSkipPostRenderCleanup() const override final;
 
     std::shared_ptr<AutoBackendTexture::LocalRef> getOrCreateBackendTexture(
