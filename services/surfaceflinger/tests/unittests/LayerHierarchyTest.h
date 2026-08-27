@@ -21,8 +21,6 @@
 #include <renderengine/mock/FakeExternalTexture.h>
 #include <ui/ShadowSettings.h>
 
-#include "Client.h" // temporarily needed for LayerCreationArgs
-#include "FrontEnd/LayerCreationArgs.h"
 #include "FrontEnd/LayerHierarchy.h"
 #include "FrontEnd/LayerLifecycleManager.h"
 #include "LayerLifecycleManagerHelper.h"
@@ -101,20 +99,58 @@ class LayerSnapshotTestBase : public LayerHierarchyTestBase {
 protected:
     LayerSnapshotTestBase(uint32_t rootFlags = 0) : LayerHierarchyTestBase(rootFlags) {}
 
-    void update(LayerSnapshotBuilder& snapshotBuilder) {
-        mHierarchyBuilder.update(mLifecycleManager);
+    void update(LayerSnapshotBuilder& actualBuilder, LayerSnapshotBuilder::Args& args) {
+        if (mLifecycleManager.getGlobalChanges().test(RequestedLayerState::Changes::Hierarchy)) {
+            mHierarchyBuilder.update(mLifecycleManager);
+        }
+        args.root = mHierarchyBuilder.getHierarchy();
+        args.isProtoVmTracingActive = mIsProtoVmTracingActive;
+        if (mIsProtoVmTracingActive) {
+            args.offscreenRoot = mHierarchyBuilder.getOffscreenHierarchy();
+        }
+        actualBuilder.update(args);
+    }
+
+    void update(LayerSnapshotBuilder& actualBuilder, bool commit) {
         LayerSnapshotBuilder::Args args{.root = mHierarchyBuilder.getHierarchy(),
                                         .layerLifecycleManager = mLifecycleManager,
                                         .includeMetadata = false,
                                         .displays = mFrontEndDisplayInfos,
-                                        .displayChanges = mHasDisplayChanges,
                                         .globalShadowSettings = globalShadowSettings,
                                         .supportedLayerGenericMetadata = {},
-                                        .genericLayerMetadataKeyMap = {},
-                                        .isProtoVmTracingActive = mIsProtoVmTracingActive};
-        snapshotBuilder.update(args);
+                                        .genericLayerMetadataKeyMap = {}};
+        update(actualBuilder, args);
+        if (commit) {
+            mLifecycleManager.commitChanges();
+        }
+    }
 
+    void update(LayerSnapshotBuilder& snapshotBuilder) { update(snapshotBuilder, /*commit=*/true); }
+
+    void updateAndVerify(LayerSnapshotBuilder& actualBuilder, bool hasDisplayChanges,
+                         const std::vector<uint32_t>& expectedVisibleLayerIdsInZOrder) {
+        LayerSnapshotBuilder::Args args{.root = mHierarchyBuilder.getHierarchy(),
+                                        .layerLifecycleManager = mLifecycleManager,
+                                        .includeMetadata = false,
+                                        .displays = mFrontEndDisplayInfos,
+                                        .displayChanges = hasDisplayChanges,
+                                        .globalShadowSettings = globalShadowSettings,
+                                        .supportedLayerGenericMetadata = {},
+                                        .genericLayerMetadataKeyMap = {}};
+        update(actualBuilder, args);
+
+        // rebuild layer snapshots from scratch and verify that it matches the updated state.
+        LayerSnapshotBuilder expectedBuilder(args);
         mLifecycleManager.commitChanges();
+        ASSERT_GT(expectedBuilder.getSnapshots().size(), 0u);
+        ASSERT_GT(actualBuilder.getSnapshots().size(), 0u);
+
+        std::vector<uint32_t> actualVisibleLayerIdsInZOrder;
+        actualBuilder.forEachVisibleSnapshot(
+                [&actualVisibleLayerIdsInZOrder](const LayerSnapshot& snapshot) {
+                    actualVisibleLayerIdsInZOrder.push_back(snapshot.path.id);
+                });
+        EXPECT_EQ(expectedVisibleLayerIdsInZOrder, actualVisibleLayerIdsInZOrder);
     }
 
     LayerHierarchyBuilder mHierarchyBuilder;

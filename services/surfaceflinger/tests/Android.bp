@@ -23,6 +23,13 @@ package {
 }
 
 filegroup {
+    name: "surfaceflinger_test_buffer_generator",
+    srcs: [
+        "BufferGenerator.cpp",
+    ],
+}
+
+filegroup {
     name: "SurfaceFlinger_test_srcs",
     srcs: [
         "BootDisplayMode_test.cpp",
