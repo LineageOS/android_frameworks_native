@@ -200,9 +200,7 @@ impl FocusTracker {
 
     /// Increments the active client count. Registers listener on 0 -> 1.
     pub fn client_started(&self) {
-        if !android_hardware_input_flags::enable_hid_api_input_reports()
-            || !android_hardware_input_flags::enable_hid_service_focus_monitoring()
-        {
+        if !android_hardware_input_flags::enable_hid_api_input_reports() {
             return;
         }
 
@@ -225,9 +223,7 @@ impl FocusTracker {
 
     /// Decrements the active client count. Unregisters listener on 1 -> 0.
     pub fn client_stopped(&self) {
-        if !android_hardware_input_flags::enable_hid_api_input_reports()
-            || !android_hardware_input_flags::enable_hid_service_focus_monitoring()
-        {
+        if !android_hardware_input_flags::enable_hid_api_input_reports() {
             return;
         }
 
@@ -315,9 +311,6 @@ impl IFocusListener for FocusListenerImpl {
 impl FocusTracker {
     /// Returns true if the provided UID is currently focused on the globally focused display.
     pub fn is_uid_focused(&self, uid: i32) -> bool {
-        if !android_hardware_input_flags::enable_hid_service_focus_monitoring() {
-            return true;
-        }
         let lock = self.state.lock().unwrap();
         lock.focused_uids.get(&lock.globally_focused_display) == Some(&uid)
     }
@@ -345,9 +338,6 @@ mod tests {
 
     #[test]
     fn test_is_uid_focused_fail_secure() {
-        if !android_hardware_input_flags::enable_hid_service_focus_monitoring() {
-            return;
-        }
         let tracker = FocusTracker::new_for_test();
         // Listener is not registered (focus cache is empty)
         // Ensure that without explicit focus state from WMS, we default to deny.
@@ -357,9 +347,6 @@ mod tests {
 
     #[test]
     fn test_is_uid_focused_globally() {
-        if !android_hardware_input_flags::enable_hid_service_focus_monitoring() {
-            return;
-        }
         let tracker = FocusTracker::new_for_test();
         {
             let mut state = tracker.state.lock().unwrap();
@@ -373,9 +360,6 @@ mod tests {
 
     #[test]
     fn test_is_uid_focused_drops_secondary_displays() {
-        if !android_hardware_input_flags::enable_hid_service_focus_monitoring() {
-            return;
-        }
         let tracker = FocusTracker::new_for_test();
         {
             let mut state = tracker.state.lock().unwrap();
@@ -420,9 +404,6 @@ mod tests {
 
     #[test]
     fn test_client_lazy_registration_cycle() {
-        if !android_hardware_input_flags::enable_hid_service_focus_monitoring() {
-            return;
-        }
         let is_registered = Arc::new(Mutex::new(false));
         let is_unregistered = Arc::new(Mutex::new(false));
         let mock_registrar =
@@ -458,9 +439,6 @@ mod tests {
 
     #[test]
     fn test_input_dropping_based_on_focus() {
-        if !android_hardware_input_flags::enable_hid_service_focus_monitoring() {
-            return;
-        }
         let focus_tracker = FocusTracker::new_for_test();
 
         // Simulate WMS granting focus to an unexpected UID on Display 0
@@ -480,9 +458,6 @@ mod tests {
 
     #[test]
     fn test_is_uid_focused_when_flag_disabled() {
-        if android_hardware_input_flags::enable_hid_service_focus_monitoring() {
-            return;
-        }
         let tracker = FocusTracker::new_for_test();
         assert!(tracker.is_uid_focused(1000));
         assert!(tracker.is_uid_focused(2000));
