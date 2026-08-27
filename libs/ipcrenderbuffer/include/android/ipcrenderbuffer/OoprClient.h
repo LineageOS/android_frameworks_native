@@ -20,15 +20,37 @@
 
 namespace android {
 
+struct OoprFilterResult {
+    sk_sp<SkImage> snapshot;
+    SkIRect outSubset = SkIRect::MakeEmpty();
+    SkIPoint outOffset = SkIPoint::Make(0, 0);
+};
+
 class OoprClient : public OoprClientCache {
 public:
     static OoprClient* getInstance();
-    bool isEnabled();
+    static void enableOutOfProcessRendering();
+    bool isEnabled() const;
     sp<IBinder> getDefaultRenderResourceToken();
-    void enableOutOfProcessRendering();
+
+    // Bitmap convenience methods
+    void createBitmap(uint64_t bitmapId);
+    void destroyBitmap(uint64_t bitmapId);
+    void registerHardwareBitmap(uint64_t bitmapId, const sk_sp<SkImage>& image,
+                                const sp<GraphicBuffer>& buffer);
+    sk_sp<SkImage> registerHeapBitmap(uint64_t bitmapId, const SkBitmap& skBitmap);
+
+    // Node convenience methods
+    void createNode(uint64_t nodeId);
+    void destroyNode(uint64_t nodeId);
+    void bindNodeSurface(uint64_t nodeId, SkSurface* layerSurface);
+    OoprFilterResult setNodeFilter(uint64_t nodeId, SkSurface* layerSurface,
+                                   const SkImageFilter* filter,
+                                   const SkIRect& subset,
+                                   const SkIRect& clipBounds);
 
 private:
-    bool mEnableOOPR = false;
+    static bool sEnableOOPR;
     OoprClient();
     virtual ~OoprClient();
 };

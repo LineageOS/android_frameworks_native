@@ -151,23 +151,6 @@ enum OoprOpType {
 
 std::string to_string(OoprBitmapHandle handle);
 
-enum OoprNodeImageIndex : uint32_t {
-    kOoprNodeImageIndex_Raw,
-    kOoprNodeImageIndex_Filter,
-    kOoprNodeImageIndex_Count
-};
-
-// This is used to bind an SkImage on the client
-// to a particular node's image on the server
-struct OoprNodeImageHandle {
-    OoprNodeHandle handle;
-    OoprNodeImageIndex index;
-
-    bool operator==(const OoprNodeImageHandle& other) const {
-        return handle == other.handle && index == other.index;
-    }
-};
-
 // Client side representation of an OoprNode
 
 struct OoprBitmapProxy {
@@ -194,7 +177,7 @@ enum class OoprImageRefKind : uint32_t {
 
 struct OoprImageRef {
     OoprImageRefKind kind = OoprImageRefKind::NodeImage;
-    OoprNodeImageHandle nodeImage{};
+    OoprNodeHandle nodeImage{};
     OoprBitmapHandle bitmap{};
 
     bool operator==(const OoprImageRef& other) const {
@@ -205,7 +188,7 @@ struct OoprImageRef {
 };
 
 struct OoprNodeProxy {
-    uint32_t boundImages[kOoprNodeImageIndex_Count] = {};
+    uint32_t boundImage = 0;
 
     sk_sp<SkSurface> mSurface;
 
@@ -238,7 +221,7 @@ struct OoprClientCache {
                               const SkIRect& clipBounds, const SkPaint& paint);
     void createNode(OoprNodeHandle handle);
     void destroyNode(OoprNodeHandle handle);
-    void bindSkImage(sk_sp<SkImage> from, OoprNodeImageHandle to);
+    void bindSkImage(sk_sp<SkImage> from, OoprNodeHandle to);
 
     void createBitmap(OoprBitmapHandle bitmap);
     void destroyBitmap(OoprBitmapHandle bitmap);
@@ -278,7 +261,7 @@ struct OoprNodeFilter {
 // Server side representation of an OOPR node.
 struct OoprNode {
     uint64_t graphicBufferId = 0;
-    sk_sp<SkImage> images[kOoprNodeImageIndex_Count];
+    sk_sp<SkImage> image;
     sk_sp<SkSurface> surface;
 
     std::optional<OoprNodeFilter> filter;
