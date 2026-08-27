@@ -16,10 +16,11 @@
 
 #pragma once
 
-#include <android-base/thread_annotations.h>
 #include <InputListener.h>
 #include <MotionButtonInterceptorPolicyInterface.h>
 #include <NotifyArgs.h>
+#include <android-base/thread_annotations.h>
+#include <input/MotionEventButton.h>
 
 #include <flat_map>
 #include <flat_set>
@@ -94,9 +95,9 @@ private:
     mutable std::mutex mLock;
 
     // The bitmask of customized buttons configured by policy to be intercepted.
-    std::flat_map<DeviceId, int32_t> mInterceptedButtons GUARDED_BY(mLock);
+    std::flat_map<DeviceId, ftl::Flags<MotionEventButton>> mInterceptedButtons GUARDED_BY(mLock);
     // The bitmask of customized buttons currently held down.
-    std::flat_map<DeviceId, int32_t> mActiveInterceptions GUARDED_BY(mLock);
+    std::flat_map<DeviceId, ftl::Flags<MotionEventButton>> mActiveInterceptions GUARDED_BY(mLock);
     // Tracks if an UP action should be suppressed for a device after releasing the
     // last custom button.
     std::flat_set<DeviceId> mPendingUpSuppression GUARDED_BY(mLock);

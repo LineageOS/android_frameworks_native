@@ -30,6 +30,8 @@ namespace android {
 // Type-safe wrapper for Android key codes, also known as AKEYCODE_* values.
 enum class KeyCode : int32_t {
     UNKNOWN = AKEYCODE_UNKNOWN,
+    BACK = AKEYCODE_BACK,
+    FORWARD = AKEYCODE_FORWARD,
     BUTTON_A = AKEYCODE_BUTTON_A,
     BUTTON_B = AKEYCODE_BUTTON_B,
     BUTTON_L1 = AKEYCODE_BUTTON_L1,
