@@ -510,8 +510,7 @@ template <typename T>
 T* allocOpHelper(RenderCommandBuffer& region, RList<IPCRenderBufferOp>* list) {
     T* op = region.alloc<T>();
     if (!op) {
-        ALOGE("command buffer full: failed to allocate %zu bytes. ", sizeof(T));
-        return nullptr;
+        LOG_ALWAYS_FATAL("Failed to allocate %zu bytes for op in command buffer", sizeof(T));
     }
     setOpType(op);
     list->pushBack(op);
@@ -1200,15 +1199,14 @@ struct UploadTypefaceOp : IPCRenderBufferOp {
                 std::string(" size=") + std::to_string(data.size);
     }
 };
-UploadTypefaceOp* createUploadTypefaceOp(RenderCommandBuffer& region, uint32_t fontId,
-                                         const SkData* data) {
-    ATRACE_FORMAT("OOPR_expensive_client_UploadTypeface id=%u (%zu bytes)", fontId,
-                  data ? data->size() : 0);
+void createUploadTypefaceOp(RenderCommandBuffer& region, uint32_t fontId, const SkData* data) {
+    ATRACE_FORMAT("OOPR_expensive_client_UploadTypeface id=%u (%zu bytes)", fontId, data->size());
     UploadTypefaceOp* op = allocSceneOp<UploadTypefaceOp>(region);
-    OP_REQUIRE(op);
     op->fontId = fontId;
-    OP_REQUIRE(SetRSpan(op->data, region, (const uint8_t*)data->data(), data->size()));
-    return op;
+    if (!SetRSpan(op->data, region, (const uint8_t*)data->data(), data->size())) {
+        LOG_ALWAYS_FATAL("Failed to allocate %zu bytes in command buffer for font id %u",
+                         data->size(), fontId);
+    }
 }
 
 struct ShmemTypeface {
@@ -1224,17 +1222,21 @@ struct SerializeTypefaceContext {
 };
 
 SkSerialReturnType serializeTypeFace(SkTypeface* tf, void* ctx) {
+    if (!tf) {
+        return nullptr;
+    }
     SerializeTypefaceContext* stc = reinterpret_cast<SerializeTypefaceContext*>(ctx);
     RenderCommandBuffer& region = stc->region;
     OoprClientCache* cache = stc->cache;
 
     uint32_t id = tf->uniqueID();
     if (cache->typefaces.count(id) == 0) {
-        cache->typefaces.insert(id);
         auto data = tf->serialize(SkTypeface::SerializeBehavior::kDoIncludeData);
-        if (data) {
-            createUploadTypefaceOp(region, id, data.get());
+        if (!data || data->size() == 0) {
+            LOG_ALWAYS_FATAL("Failed to serialize Typeface data for font id %u", id);
         }
+        createUploadTypefaceOp(region, id, data.get());
+        cache->typefaces.insert(id);
     }
 
     return SkData::MakeWithCopy(&id, sizeof(id));
