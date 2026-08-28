@@ -1947,9 +1947,10 @@ auto Scheduler::applyPolicy(S Policy::* statePtr, T&& newState,
     bool frameRateOverridesChanged = false;
     {
         std::scoped_lock lock(mPolicyLock);
-        frameRateOverridesChanged =
-                updateFrameRateOverridesLocked(consideredSignals,
-                                               mPolicy.modeOpt[getPacesetterDisplayId()]->fps);
+        if (const auto modeOpt = mPolicy.modeOpt[getPacesetterDisplayId()]) {
+            frameRateOverridesChanged =
+                    updateFrameRateOverridesLocked(consideredSignals, modeOpt->fps);
+        }
     }
 
     for (auto displayModeRequest : emitModeChangedEvents) {
