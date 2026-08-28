@@ -3797,13 +3797,15 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
     SFTRACE_NAME_FOR_TRACK(WorkloadTracer::TRACK_NAME, "Post Composition");
     SFTRACE_NAME("postComposition");
 
-    for (const auto& [id, _] : frameTargeters) {
-        ftl::FakeGuard guard(mStateLock);
-        if (const auto display = getCompositionDisplayLocked(asDisplayId(id))) {
-            const auto physicalIdOpt = asPhysicalDisplayId(id);
-            if (physicalIdOpt) {
-                if (!display->isSecure() && display->hasSecureLayers()) {
-                    mDisplayModeController.startHdcpNegotiation(*physicalIdOpt);
+    if (mDisplayModeController.supportsHdcp()) {
+        for (const auto& [id, _] : frameTargeters) {
+            ftl::FakeGuard guard(mStateLock);
+            if (const auto display = getCompositionDisplayLocked(asDisplayId(id))) {
+                const auto physicalIdOpt = asPhysicalDisplayId(id);
+                if (physicalIdOpt) {
+                    if (!display->isSecure() && display->hasSecureLayers()) {
+                        mDisplayModeController.startHdcpNegotiation(*physicalIdOpt);
+                    }
                 }
             }
         }
@@ -4753,8 +4755,8 @@ std::optional<DisplayModeId> SurfaceFlinger::processHotplugConnect(
 
     DisplayDeviceState state = DisplayDeviceState::createPhysical(displayId, hwcDisplayId,
                                                                   info.port, std::move(activeMode));
-    // TODO: b/349703362 - Remove first condition when HDCP aidl APIs are enforced
-    state.isSecure = connectionType == ui::DisplayConnectionType::Internal;
+    state.isSecure = !mDisplayModeController.supportsHdcp() ||
+            connectionType == ui::DisplayConnectionType::Internal;
     state.isProtected = true;
     state.displayName = std::move(info.name);
     mCurrentState.displays.emplace_or_replace(token, state);
