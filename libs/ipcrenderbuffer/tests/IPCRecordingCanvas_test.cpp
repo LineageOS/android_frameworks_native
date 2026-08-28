@@ -494,6 +494,59 @@ TEST_F(IPCRecordingCanvasTest, DrawTextBlob) {
     compareRendering(drawTextBlob, "DrawTextBlob");
 }
 
+TEST_F(IPCRecordingCanvasTest, TypefaceUpload_CacheTracking) {
+    std::string fontPath = android::base::GetExecutableDirectory() + "/testdata/Roboto-Regular.ttf";
+    auto fontData = SkStreamAsset::MakeFromFile(fontPath.c_str());
+    auto typeface = SkTypeface_FreeType::MakeFromStream(std::move(fontData), SkFontArguments());
+    ASSERT_NE(typeface, nullptr);
+
+    uint32_t fontId = typeface->uniqueID();
+    {
+        std::lock_guard<std::mutex> lock(mClientCache.mLock);
+        EXPECT_EQ(mClientCache.typefaces.count(fontId), 0u);
+    }
+
+    mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    SkPaint paint;
+    SkFont font;
+    font.setTypeface(typeface);
+    auto blob = SkTextBlob::MakeFromString("Hello", font);
+    mIPCRecordingCanvas.drawTextBlob(blob, 10, 10, paint);
+
+    // Verify font is tracked in client cache after successful upload
+    {
+        std::lock_guard<std::mutex> lock(mClientCache.mLock);
+        EXPECT_EQ(mClientCache.typefaces.count(fontId), 1u);
+    }
+}
+
+TEST_F(IPCRecordingCanvasTest, TypefaceUpload_FailsEarlyWhenBufferExhausted) {
+    std::string fontPath = android::base::GetExecutableDirectory() + "/testdata/Roboto-Regular.ttf";
+    auto fontData = SkStreamAsset::MakeFromFile(fontPath.c_str());
+    auto typeface = SkTypeface_FreeType::MakeFromStream(std::move(fontData), SkFontArguments());
+    ASSERT_NE(typeface, nullptr);
+
+    EXPECT_DEATH(
+            {
+                OoprClientCache cache;
+                IPCRecordingCanvas canvas(cache);
+                canvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+
+                // Exhaust the 64MB frame command buffer so font allocation cannot succeed
+                RenderCommandBuffer& cmdBuf =
+                        canvas.getRenderCommandBufferProducer()->getRenderRegion()->mCmds;
+                void* bigAlloc = cmdBuf.alloc<uint8_t>(RenderCommandBuffer::kMemPerFrame - 128);
+                (void)bigAlloc;
+
+                SkPaint paint;
+                SkFont font;
+                font.setTypeface(typeface);
+                auto blob = SkTextBlob::MakeFromString("WillFail", font);
+                canvas.drawTextBlob(blob, 10, 10, paint);
+            },
+            "Failed to allocate.*command buffer");
+}
+
 TEST_F(IPCRecordingCanvasTest, DrawPath) {
     auto drawPath = [&](SkCanvas* c) {
         SkPaint paint;
