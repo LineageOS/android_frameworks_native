@@ -9,25 +9,53 @@
       ]
     },
     {
-      "name": "libinput_tests"
+      "name": "libinput_tests",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "inputflinger_tests"
+      "name": "inputflinger_tests",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "libchrome-gestures_test"
+      "name": "libchrome-gestures_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "libpalmrejection_test"
+      "name": "libpalmrejection_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "libinputservice_test"
+      "name": "libinputservice_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
       "name": "libgui_test",
       "options": [
         {
           "native-test-flag": "--gtest_filter=\"InputSurfacesTest*:MultiDisplayTests*\""
+        },
+        {
+          "coverage-flush": "false"
         }
       ]
     },
@@ -81,25 +109,48 @@
       "name": "CtsWindowManagerDeviceWindow_window_windowinputtests"
     },
     {
-      "name": "libinput_tests"
+      "name": "libinput_tests",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "inputflinger_tests"
+      "name": "inputflinger_tests",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "libpalmrejection_test"
+      "name": "libpalmrejection_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
       "name": "InputTests"
     },
     {
-      "name": "libinputservice_test"
+      "name": "libinputservice_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
       "name": "libgui_test",
       "options": [
         {
           "native-test-flag": "--gtest_filter=\"InputSurfacesTest*:MultiDisplayTests*\""
+        },
+        {
+          "coverage-flush": "false"
         }
       ]
     },
@@ -158,12 +209,22 @@
   ],
   "platinum-postsubmit": [
     {
-      "name": "inputflinger_tests"
+      "name": "inputflinger_tests",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     }
   ],
   "staged-platinum-postsubmit": [
     {
-      "name": "libinput_tests"
+      "name": "libinput_tests",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     }
   ]
 }
