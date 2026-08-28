@@ -76,8 +76,8 @@ void MotionButtonInterceptor::dump(std::string& dump) const {
     }
     dump += "  Intercepted Buttons:\n";
     for (const auto& [deviceId, buttonMask] : mInterceptedButtons) {
-        // TODO: b/515115579 - Stringify button state instead of hex.
-        dump += android::base::StringPrintf("    Device %d: 0x%08x\n", deviceId, buttonMask);
+        dump += android::base::StringPrintf("    Device %d: %s\n", deviceId,
+                                            buttonMask.string().c_str());
     }
 }
 
@@ -92,7 +92,7 @@ void MotionButtonInterceptor::requestPolicyInterceptionForButtons(DeviceId devic
         if (buttonMask == 0) {
             mInterceptedButtons.erase(deviceId);
         } else {
-            mInterceptedButtons[deviceId] = buttonMask;
+            mInterceptedButtons[deviceId] = ftl::Flags<MotionEventButton>(buttonMask);
         }
     } // release lock
 }
@@ -110,12 +110,12 @@ std::optional<NotifyMotionArgs> MotionButtonInterceptor::processMotionArgs(
     { // acquire lock
         std::scoped_lock lock(mLock);
         if (auto it = mInterceptedButtons.find(args.deviceId); it != mInterceptedButtons.end()) {
-            interceptedMask = it->second;
+            interceptedMask = it->second.get();
         }
 
         if (auto activeIt = mActiveInterceptions.find(args.deviceId);
             activeIt != mActiveInterceptions.end()) {
-            activeInterceptions = activeIt->second;
+            activeInterceptions = activeIt->second.get();
         }
 
         if (interceptedMask == 0 && activeInterceptions == 0 &&
@@ -142,7 +142,7 @@ std::optional<NotifyMotionArgs> MotionButtonInterceptor::processMotionArgs(
             // Intercept button press and notify the policy.
             { // acquire lock
                 std::scoped_lock lock(mLock);
-                mActiveInterceptions[args.deviceId] |= button;
+                mActiveInterceptions[args.deviceId] |= ftl::Flags<MotionEventButton>(button);
             } // release lock
             activeInterceptions |= button;
             mPolicy.notifyButtonIntercepted(args.deviceId, button,
@@ -152,8 +152,8 @@ std::optional<NotifyMotionArgs> MotionButtonInterceptor::processMotionArgs(
             // Intercept button release and notify the policy.
             { // acquire lock
                 std::scoped_lock lock(mLock);
-                mActiveInterceptions[args.deviceId] &= ~button;
-                if (mActiveInterceptions[args.deviceId] == 0) {
+                mActiveInterceptions[args.deviceId].clear(ftl::Flags<MotionEventButton>(button));
+                if (!mActiveInterceptions[args.deviceId].any()) {
                     mActiveInterceptions.erase(args.deviceId);
                     // Suppress subsequent UP action if this released the last intercepted button.
                     if (uninterceptedButtonState == 0 && isPointerDown(button)) {
