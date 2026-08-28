@@ -401,6 +401,43 @@ TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropWithRotationOnCropLayer) {
     EXPECT_EQ(snapshot->mirrorCrop, FloatRect(50, 100, 100, 200));
 }
 
+TEST_F(LayerSnapshotMirrorWithCropTest, mirrorCropWithTouchableRegion) {
+    // Source layer 11 is at (50, 50)
+    setPosition(11, 50, 50);
+
+    // Crop layer 12 is at (100, 100) with size (100, 100)
+    setPosition(12, 100, 100);
+    setCrop(12, Rect(0, 0, 100, 100));
+
+    // Layer 111 is a child of 11. It will be cloned under 21.
+    // Give it a touchable region crop that resolves within the mirror hierarchy, i.e., 11
+    Region touchRegion(Rect(0, 0, 100, 100));
+    setTouchableRegionCrop(111, touchRegion, /*touchCropId=*/11, /*replace=*/true);
+
+    mirrorLayerWithCrop(21, 2, 11, 12);
+
+    update(mSnapshotBuilder);
+
+    // Find the clone snapshot of 111
+    LayerSnapshot* clone111 = nullptr;
+    for (const auto& snap : mSnapshotBuilder.getSnapshots()) {
+        if (snap->path.id == 111 && snap->path.isClone()) {
+            clone111 = snap.get();
+            break;
+        }
+    }
+    ASSERT_NE(clone111, nullptr);
+
+    // Verify touchCropId remains the same reference on the clone
+    EXPECT_EQ(clone111->touchCropId, 11u);
+
+    // clone11 (mirror of 11) has its global crop influenced by layer 12 at (100, 100).
+    // Because it replaces the touchable region with the touchCropId's bounds,
+    // the touchableRegion of clone111 in layer space resolves to Rect(0, 0, 100, 100).
+    const Rect bounds = clone111->inputInfo.get().touchableRegion.getBounds();
+    EXPECT_EQ(bounds, Rect(0, 0, 100, 100));
+}
+
 class LayerSnapshotMirrorWithCropDisabledTest : public LayerSnapshotTestBase {
 protected:
     SET_FLAG_FOR_TEST(flags::mirror_with_crop, false);
@@ -437,3 +474,4 @@ TEST_F(LayerSnapshotMirrorWithCropDisabledTest, flagDisabledEarlyReturn) {
 }
 
 } // namespace android::surfaceflinger::frontend
+
