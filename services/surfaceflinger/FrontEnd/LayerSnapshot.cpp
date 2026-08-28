@@ -137,7 +137,7 @@ LayerSnapshot::LayerSnapshot(const RequestedLayerState& state,
     permissions = state.ownerPermissions;
     changes = RequestedLayerState::Changes::Created;
     clientChanges.reset();
-    mirrorRootPath =
+    clonedRootPath =
             LayerHierarchy::isMirror(path.variant) ? path : LayerHierarchy::TraversalPath::ROOT;
     stopLayerId = state.stopLayerId;
     reachability = LayerSnapshot::Reachability::Unreachable;

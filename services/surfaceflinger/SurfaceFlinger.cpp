@@ -2964,13 +2964,28 @@ void SurfaceFlinger::updateLayerHistory(nsecs_t now) {
 
 namespace {
 std::future<void> drainOOPRBuffers(renderengine::RenderEngine& renderEngine,
-                                   frontend::LayerSnapshotBuilder& snapshotBuilder) {
+                                   const std::vector<QueuedTransactionState>& transactions,
+                                   const frontend::LayerLifecycleManager& layerLifecycleManager,
+                                   OoprServer* ooprServer) {
+    SFTRACE_CALL();
     std::vector<OoprLayer> ooprLayers;
-    for (const auto& snapshot : snapshotBuilder.getSnapshots()) {
-        if (snapshot && snapshot->renderCommandBufferFrameId > 0 &&
-            snapshot->renderCommandBufferConsumer) {
-            ooprLayers.push_back({snapshot->ooprCache, snapshot->renderCommandBufferConsumer,
-                                  snapshot->renderCommandBufferFrameId});
+    for (const auto& transaction : transactions) {
+        for (const auto& resolvedComposerState : transaction.states) {
+            if (resolvedComposerState.state.what &
+                (layer_state_t::eRenderCommandBufferChanged |
+                 layer_state_t::eRenderCommandBufferFrameIdChanged)) {
+                const auto* layer =
+                        layerLifecycleManager.getLayerFromId(resolvedComposerState.layerId);
+                if (layer && layer->renderCommandBufferFrameId > 0 &&
+                    layer->renderCommandBufferConsumer) {
+                    std::shared_ptr<OoprServerCache> ooprCache = nullptr;
+                    if (ooprServer && layer->renderResourceToken) {
+                        ooprCache = ooprServer->getCache(layer->renderResourceToken);
+                    }
+                    ooprLayers.push_back({ooprCache, layer->renderCommandBufferConsumer,
+                                          layer->renderCommandBufferFrameId});
+                }
+            }
         }
     }
     if (!ooprLayers.empty()) {
@@ -3037,6 +3052,8 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
                                                           mFrontEndDisplayInfosChanged);
         }
         mLayerLifecycleManager.applyTransactions(update.transactions);
+        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), update.transactions,
+                                               mLayerLifecycleManager, mOoprServer.get());
         mLayerLifecycleManager.onHandlesDestroyed(update.destroyedHandles);
         for (auto& legacyLayer : update.legacyLayers) {
             mLegacyLayers[legacyLayer->sequence] = legacyLayer;
@@ -3096,7 +3113,6 @@ bool SurfaceFlinger::updateLayerSnapshots(VsyncId vsyncId, nsecs_t frameTimeNs,
     {
         SFTRACE_NAME("LayerSnapshotBuilder:update");
         mLayerSnapshotBuilder.update(args);
-        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
     }
 
     if (mLayerLifecycleManager.getGlobalChanges().any(Changes::Geometry | Changes::Input |
@@ -3781,13 +3797,15 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
     SFTRACE_NAME_FOR_TRACK(WorkloadTracer::TRACK_NAME, "Post Composition");
     SFTRACE_NAME("postComposition");
 
-    for (const auto& [id, _] : frameTargeters) {
-        ftl::FakeGuard guard(mStateLock);
-        if (const auto display = getCompositionDisplayLocked(asDisplayId(id))) {
-            const auto physicalIdOpt = asPhysicalDisplayId(id);
-            if (physicalIdOpt) {
-                if (!display->isSecure() && display->hasSecureLayers()) {
-                    mDisplayModeController.startHdcpNegotiation(*physicalIdOpt);
+    if (mDisplayModeController.supportsHdcp()) {
+        for (const auto& [id, _] : frameTargeters) {
+            ftl::FakeGuard guard(mStateLock);
+            if (const auto display = getCompositionDisplayLocked(asDisplayId(id))) {
+                const auto physicalIdOpt = asPhysicalDisplayId(id);
+                if (physicalIdOpt) {
+                    if (!display->isSecure() && display->hasSecureLayers()) {
+                        mDisplayModeController.startHdcpNegotiation(*physicalIdOpt);
+                    }
                 }
             }
         }
@@ -4737,8 +4755,8 @@ std::optional<DisplayModeId> SurfaceFlinger::processHotplugConnect(
 
     DisplayDeviceState state = DisplayDeviceState::createPhysical(displayId, hwcDisplayId,
                                                                   info.port, std::move(activeMode));
-    // TODO: b/349703362 - Remove first condition when HDCP aidl APIs are enforced
-    state.isSecure = connectionType == ui::DisplayConnectionType::Internal;
+    state.isSecure = !mDisplayModeController.supportsHdcp() ||
+            connectionType == ui::DisplayConnectionType::Internal;
     state.isProtected = true;
     state.displayName = std::move(info.name);
     mCurrentState.displays.emplace_or_replace(token, state);
@@ -5309,8 +5327,11 @@ void SurfaceFlinger::updateInputFlinger(VsyncId vsyncId, TimePoint frameTime) {
               this, visibleWindowsChanged, vsyncId, frameTime]() mutable {
                 SFTRACE_NAME("BackgroundExecutor::updateInputFlinger");
                 if (updateWindowInfo) {
-                    gui::WindowInfosUpdate update{std::move(windowInfos), std::move(displayInfos),
-                                                  ftl::to_underlying(vsyncId), frameTime.ns()};
+                    gui::WindowInfosUpdate update;
+                    update.windowInfos = std::move(windowInfos);
+                    update.displayInfos = std::move(displayInfos);
+                    update.vsyncId = ftl::to_underlying(vsyncId);
+                    update.timestamp = frameTime.ns();
                     mFocusNavigator->onWindowInfosChanged(update);
                     mWindowInfosListenerInvoker
                             ->windowInfosChanged(std::move(update),
@@ -10456,12 +10477,10 @@ SurfaceFlinger::getLayerSnapshotsForScreenshots(const SnapshotRequestArgs& args)
             }
         }
         mLayerSnapshotBuilder.update(builderArgs);
-        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
         layers = snapshotLambda(args);
 
         // Reset LayerSnapshotBuilder args after snapshots are obtained
         mLayerSnapshotBuilder.update(defaultArgs);
-        mPendingDrainFuture = drainOOPRBuffers(getRenderEngine(), mLayerSnapshotBuilder);
 
     } else {
         layers = snapshotLambda(args);

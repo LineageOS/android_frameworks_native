@@ -30,6 +30,9 @@
 #include <ui/Transform.h>
 #include <utils/RefBase.h>
 #include <utils/Timers.h>
+#include <sstream>
+#include <string>
+#include <tuple>
 
 #include "InputApplication.h"
 
@@ -287,6 +290,11 @@ struct WindowInfo : public Parcelable {
 
     bool operator==(const WindowInfo& inputChannel) const;
     bool operator!=(const WindowInfo&) const = default;
+    bool operator<(const WindowInfo& other) const {
+        return std::tie(id, name, displayId) < std::tie(other.id, other.name, other.displayId);
+    }
+
+    std::string toString() const;
 
     status_t writeToParcel(android::Parcel* parcel) const override;
 
@@ -294,6 +302,12 @@ struct WindowInfo : public Parcelable {
 };
 
 std::ostream& operator<<(std::ostream& out, const WindowInfo& window);
+
+inline std::string WindowInfo::toString() const {
+    std::stringstream out;
+    out << *this;
+    return out.str();
+}
 
 /*
  * Handle for a window that can receive input.

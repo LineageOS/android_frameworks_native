@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
+#include <android/gui/WindowInfosUpdate.h>
 #include <gtest/gtest.h>
 #include <gui/SurfaceComposerClient.h>
-#include <gui/WindowInfosUpdate.h>
 #include <private/android_filesystem_config.h>
 #include <cstdint>
 #include <future>

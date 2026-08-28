@@ -171,8 +171,9 @@ extern "C" int LLVMFuzzerTestOneInput(uint8_t* data, size_t size) {
                         }
                     }
 
-                    dispatcher->onWindowInfosChanged(
-                            {windowInfos, {}, /*vsyncId=*/0, /*timestamp=*/0});
+                    dispatcher->onWindowInfosChanged(createWindowInfosUpdate(windowInfos, {},
+                                                                             /*vsyncId=*/0,
+                                                                             /*timestamp=*/0));
                 },
                 // Consume on all the windows
                 [&]() -> void {

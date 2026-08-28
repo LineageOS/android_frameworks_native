@@ -16,9 +16,9 @@
 
 #pragma once
 
+#include <android/gui/WindowInfosUpdate.h>
 #include <android/os/FocusDirection.h>
 #include <gui/WindowInfo.h>
-#include <gui/WindowInfosUpdate.h>
 #include <utils/RefBase.h>
 #include <vector>
 

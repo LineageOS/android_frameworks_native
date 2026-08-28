@@ -494,6 +494,59 @@ TEST_F(IPCRecordingCanvasTest, DrawTextBlob) {
     compareRendering(drawTextBlob, "DrawTextBlob");
 }
 
+TEST_F(IPCRecordingCanvasTest, TypefaceUpload_CacheTracking) {
+    std::string fontPath = android::base::GetExecutableDirectory() + "/testdata/Roboto-Regular.ttf";
+    auto fontData = SkStreamAsset::MakeFromFile(fontPath.c_str());
+    auto typeface = SkTypeface_FreeType::MakeFromStream(std::move(fontData), SkFontArguments());
+    ASSERT_NE(typeface, nullptr);
+
+    uint32_t fontId = typeface->uniqueID();
+    {
+        std::lock_guard<std::mutex> lock(mClientCache.mLock);
+        EXPECT_EQ(mClientCache.typefaces.count(fontId), 0u);
+    }
+
+    mIPCRecordingCanvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+    SkPaint paint;
+    SkFont font;
+    font.setTypeface(typeface);
+    auto blob = SkTextBlob::MakeFromString("Hello", font);
+    mIPCRecordingCanvas.drawTextBlob(blob, 10, 10, paint);
+
+    // Verify font is tracked in client cache after successful upload
+    {
+        std::lock_guard<std::mutex> lock(mClientCache.mLock);
+        EXPECT_EQ(mClientCache.typefaces.count(fontId), 1u);
+    }
+}
+
+TEST_F(IPCRecordingCanvasTest, TypefaceUpload_FailsEarlyWhenBufferExhausted) {
+    std::string fontPath = android::base::GetExecutableDirectory() + "/testdata/Roboto-Regular.ttf";
+    auto fontData = SkStreamAsset::MakeFromFile(fontPath.c_str());
+    auto typeface = SkTypeface_FreeType::MakeFromStream(std::move(fontData), SkFontArguments());
+    ASSERT_NE(typeface, nullptr);
+
+    EXPECT_DEATH(
+            {
+                OoprClientCache cache;
+                IPCRecordingCanvas canvas(cache);
+                canvas.startRecording(CANVAS_TEST_SIZE, CANVAS_TEST_SIZE);
+
+                // Exhaust the 64MB frame command buffer so font allocation cannot succeed
+                RenderCommandBuffer& cmdBuf =
+                        canvas.getRenderCommandBufferProducer()->getRenderRegion()->mCmds;
+                void* bigAlloc = cmdBuf.alloc<uint8_t>(RenderCommandBuffer::kMemPerFrame - 128);
+                (void)bigAlloc;
+
+                SkPaint paint;
+                SkFont font;
+                font.setTypeface(typeface);
+                auto blob = SkTextBlob::MakeFromString("WillFail", font);
+                canvas.drawTextBlob(blob, 10, 10, paint);
+            },
+            "Failed to allocate.*command buffer");
+}
+
 TEST_F(IPCRecordingCanvasTest, DrawPath) {
     auto drawPath = [&](SkCanvas* c) {
         SkPaint paint;
@@ -733,12 +786,12 @@ TEST_F(IPCRecordingCanvasTest, ImageShader) NO_THREAD_SAFETY_ANALYSIS {
     // Register in Server Cache
     OoprNodeHandle nodeHandle{999};
     OoprNode node;
-    node.images[kOoprNodeImageIndex_Raw] = image;
+    node.image = image;
     mServerCache.nodes[nodeHandle] = node;
 
     // Register in Client Cache
     mClientCache.createNode(nodeHandle);
-    mClientCache.bindSkImage(image, {nodeHandle, kOoprNodeImageIndex_Raw});
+    mClientCache.bindSkImage(image, nodeHandle);
 
     auto drawImageShader = [&](SkCanvas* c) {
         SkPaint paint;
@@ -840,8 +893,7 @@ TEST_F(IPCRecordingCanvasTest, FrameSkippingPreservesOffscreen) NO_THREAD_SAFETY
 
     // Register in Client Cache (so canvas can serialize it later if needed)
     mClientCache.createNode(nodeHandle);
-    mClientCache.bindSkImage(offscreenSurface->makeImageSnapshot(),
-                             {nodeHandle, kOoprNodeImageIndex_Raw});
+    mClientCache.bindSkImage(offscreenSurface->makeImageSnapshot(), nodeHandle);
 
     // Frame 1 offscreen
     {
@@ -920,8 +972,7 @@ TEST_F(IPCRecordingCanvasTest, FrameDependenciesResolveCorrectly) NO_THREAD_SAFE
     // Register in Client Cache (so canvas can serialize it)
     sk_sp<SkImage> offscreenSnapshot = offscreenSurface->makeImageSnapshot();
     mClientCache.createNode(offscreenHandle);
-    mClientCache.bindSkImage(offscreenSnapshot,
-                             {offscreenHandle, kOoprNodeImageIndex_Raw});
+    mClientCache.bindSkImage(offscreenSnapshot, offscreenHandle);
 
     // Record frame
     mIPCRecordingCanvas.startRecording(512, 512);
@@ -1028,7 +1079,7 @@ TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) NO_THREAD_SAFETY_ANALYSIS {
     mIPCRecordingCanvas.setNodeSurfaceFilter(nodeHandle, subset, clipBounds, paint);
 
     // Bind the filtered image and draw it on the canvas
-    mClientCache.bindSkImage(expectedFiltered, {nodeHandle, kOoprNodeImageIndex_Filter});
+    mClientCache.bindSkImage(expectedFiltered, nodeHandle);
     gui::OoprTransaction oprTransaction;
     mClientCache.flushToCanvasAndBuildTransaction(&mIPCRecordingCanvas, oprTransaction);
     mIPCRecordingCanvas.clear(SK_ColorBLACK);
@@ -1045,8 +1096,7 @@ TEST_F(IPCRecordingCanvasTest, SetNodeSurfaceFilter) NO_THREAD_SAFETY_ANALYSIS {
     // 3. Verify server state:
     auto& serverNode = mServerCache.nodes[nodeHandle];
     ASSERT_TRUE(serverNode.filter.has_value());
-    ASSERT_NE(serverNode.images[kOoprNodeImageIndex_Raw].get(), nullptr);
-    ASSERT_NE(serverNode.images[kOoprNodeImageIndex_Filter].get(), nullptr);
+    ASSERT_NE(serverNode.image.get(), nullptr);
 
     // 4. Pixel-by-pixel surface comparison:
     compareSurfaces(mDirectCanvas.surface, mIPCCanvasBackend.surface, "SetNodeSurfaceFilter",

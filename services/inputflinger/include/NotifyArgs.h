@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-#include <gui/WindowInfosUpdate.h>
+#include <android/gui/WindowInfosUpdate.h>
 #include <input/DisplayTopologyGraph.h>
 #include <input/Input.h>
 #include <input/InputDevice.h>

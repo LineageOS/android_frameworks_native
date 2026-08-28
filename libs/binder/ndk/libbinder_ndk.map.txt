@@ -242,11 +242,6 @@ LIBBINDER_NDK37 { # introduced=37
     AParcel_setDataCapacity;
 };
 
-LIBBINDER_NDK38 { # introduced=38
-  global:
-    AIBinder_Class_setTransactionCodeToFunctionSchemaMap; # artless
-};
-
 LIBBINDER_NDK_PLATFORM {
   global:
     AParcel_getAllowFds;

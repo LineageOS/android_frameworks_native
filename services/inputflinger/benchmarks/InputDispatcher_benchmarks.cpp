@@ -110,7 +110,7 @@ static void benchmarkNotifyMotion(benchmark::State& state) {
     sp<FakeWindowHandle> window =
             sp<FakeWindowHandle>::make(application, dispatcher, "Fake Window", DISPLAY_ID);
 
-    dispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    dispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     NotifyMotionArgs motionArgs = generateMotionArgs();
 
@@ -145,7 +145,7 @@ static void benchmarkInjectMotion(benchmark::State& state) {
     sp<FakeWindowHandle> window =
             sp<FakeWindowHandle>::make(application, dispatcher, "Fake Window", DISPLAY_ID);
 
-    dispatcher->onWindowInfosChanged({{*window->getInfo()}, {}, 0, 0});
+    dispatcher->onWindowInfosChanged(createWindowInfosUpdate({*window->getInfo()}, {}, 0, 0));
 
     for (auto _ : state) {
         MotionEvent event = generateMotionEvent();
@@ -189,10 +189,11 @@ static void benchmarkOnWindowInfosChanged(benchmark::State& state) {
     std::vector<gui::DisplayInfo> displayInfos{info};
 
     for (auto _ : state) {
-        dispatcher->onWindowInfosChanged(
-                {windowInfos, displayInfos, /*vsyncId=*/0, /*timestamp=*/0});
-        dispatcher->onWindowInfosChanged(
-                {/*windowInfos=*/{}, /*displayInfos=*/{}, /*vsyncId=*/{}, /*timestamp=*/0});
+        dispatcher->onWindowInfosChanged(createWindowInfosUpdate(windowInfos, displayInfos,
+                                                                 /*vsyncId=*/0,
+                                                                 /*timestamp=*/0));
+        dispatcher->onWindowInfosChanged(createWindowInfosUpdate(
+                /*windowInfos=*/{}, /*displayInfos=*/{}, /*vsyncId=*/{}, /*timestamp=*/0));
     }
     dispatcher->stop();
 }

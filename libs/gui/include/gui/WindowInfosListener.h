@@ -16,7 +16,7 @@
 
 #pragma once
 
-#include <gui/WindowInfosUpdate.h>
+#include <android/gui/WindowInfosUpdate.h>
 #include <utils/RefBase.h>
 
 namespace android::gui {

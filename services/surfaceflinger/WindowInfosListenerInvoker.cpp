@@ -17,9 +17,9 @@
 #include <android/gui/BnWindowInfosPublisher.h>
 #include <android/gui/IWindowInfosPublisher.h>
 #include <android/gui/WindowInfosListenerInfo.h>
+#include <android/gui/WindowInfosUpdate.h>
 #include <common/trace.h>
 #include <gui/ISurfaceComposer.h>
-#include <gui/WindowInfosUpdate.h>
 #include <scheduler/Time.h>
 
 #include "BackgroundExecutor.h"

@@ -52,8 +52,9 @@ void DisplayModeController::registerDisplay(PhysicalDisplayId displayId,
                                             RefreshRateSelectorPtr selectorPtr) {
     DisplayPtr displayPtr = std::make_unique<Display>(snapshotRef, selectorPtr);
 
-    displayPtr->setSecure(snapshotRef.get().connectionType() ==
-                            ui::DisplayConnectionType::Internal);
+    displayPtr->setSecure(!supportsHdcp() ||
+                          snapshotRef.get().connectionType() ==
+                                  ui::DisplayConnectionType::Internal);
     std::lock_guard lock(mDisplayLock);
     mDisplays.emplace_or_replace(displayId, std::move(displayPtr));
 }
@@ -66,8 +67,9 @@ void DisplayModeController::registerDisplay(DisplaySnapshotRef snapshotRef,
     DisplayPtr displayPtr =
             std::make_unique<Display>(snapshotRef, snapshot.displayModes(), activeModeId, config);
 
-    displayPtr->setSecure(snapshotRef.get().connectionType() ==
-                            ui::DisplayConnectionType::Internal);
+    displayPtr->setSecure(!supportsHdcp() ||
+                          snapshotRef.get().connectionType() ==
+                                  ui::DisplayConnectionType::Internal);
     std::lock_guard lock(mDisplayLock);
     mDisplays.emplace_or_replace(displayId, std::move(displayPtr));
 }
@@ -524,7 +526,15 @@ auto DisplayModeController::getKernelIdleTimerState(PhysicalDisplayId displayId)
     return {desiredModeIdOpt, displayPtr->isKernelIdleTimerEnabled};
 }
 
+bool DisplayModeController::supportsHdcp() const {
+    static const bool kVendorApiLevelSupportsHdcp =
+            base::GetIntProperty("ro.vendor.api_level", -1) >= 202604;
+    return kVendorApiLevelSupportsHdcp;
+}
+
 void DisplayModeController::startHdcpNegotiation(PhysicalDisplayId displayId) {
+    if (!supportsHdcp()) return;
+
     using aidl::android::hardware::drm::HdcpLevel;
     using aidl::android::hardware::drm::HdcpLevels;
     constexpr HdcpLevels kLevels = {.connectedLevel = HdcpLevel::HDCP_V2_1,

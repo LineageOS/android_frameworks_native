@@ -356,6 +356,40 @@ TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, RenderCommandBufferBackpressure,
     }
 }
 
+TEST_F_WITH_FLAGS(RenderCommandBufferLayerTest, UnattachedLayerDrainsAndDoesNotStall,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(com::android::graphics::libgui::flags,
+                                                      out_of_process_rendering))) {
+    ASSERT_NO_FATAL_FAILURE(mRenderCommandBufferLayer =
+                                    createSurface(mClient, "RenderCommandBufferLayer", 0, 0,
+                                                  PIXEL_FORMAT_UNKNOWN,
+                                                  ISurfaceComposerClient::eFXSurfaceBufferState));
+
+    OoprClientCache clientCache;
+    auto canvas = IPCRecordingCanvas(clientCache);
+    sp<IBinder> resourceToken = sp<BBinder>::make();
+    clientCache.setRenderResourceToken(resourceToken);
+    auto producer = canvas.getRenderCommandBufferProducer();
+    Transaction()
+            .setRenderCommandBuffer(mRenderCommandBufferLayer, producer)
+            .setRenderResourceToken(mRenderCommandBufferLayer, resourceToken)
+            .apply();
+
+    CallbackHelper callback1;
+    canvas.startRecording(mLayerWidth, mLayerHeight);
+    canvas.drawColor(0xFFFF0000, SkBlendMode::kSrc); // Red
+    canvas.endRecording();
+
+    Transaction()
+            .setRenderCommandBufferFrameId(mRenderCommandBufferLayer, 1)
+            .setRenderResourceToken(mRenderCommandBufferLayer, resourceToken)
+            .addTransactionCompletedCallback(callback1.function, callback1.getContext())
+            .apply();
+
+    CallbackData data1;
+    ASSERT_NO_FATAL_FAILURE(callback1.getCallbackData(&data1));
+    EXPECT_EQ(producer->getLastDrainedFrameId(), 1u);
+}
+
 } // namespace android
 
 // TODO(b/129481165): remove the #pragma below and fix conversion issues

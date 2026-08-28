@@ -70,10 +70,6 @@ std::string to_string(OoprBitmapHandle handle) {
     return "Bitmap(" + std::to_string(handle.id) + ")";
 }
 
-std::string to_string(OoprNodeImageHandle image) {
-    return "{handle=" + to_string(image.handle) + ", index=" + std::to_string(image.index) + "}";
-}
-
 std::string to_string(OoprImageRef ref) {
     if (ref.kind == OoprImageRefKind::NodeImage) {
         return to_string(ref.nodeImage);
@@ -274,16 +270,16 @@ void OoprClientCache::destroyNode(OoprNodeHandle handle) {
     }
 };
 
-void OoprClientCache::bindSkImage(sk_sp<SkImage> from, OoprNodeImageHandle to) {
+void OoprClientCache::bindSkImage(sk_sp<SkImage> from, OoprNodeHandle to) {
     ATRACE_CALL();
     std::lock_guard<std::mutex> lock(mLock);
-    OoprNodeProxy& node = nodes[to.handle];
-    uint32_t prevBoundImage = node.boundImages[to.index];
+    OoprNodeProxy& node = nodes[to];
+    uint32_t prevBoundImage = node.boundImage;
     if (prevBoundImage) {
         mappings.erase(prevBoundImage);
     }
     mappings[from->uniqueID()] = OoprImageRef{.kind = OoprImageRefKind::NodeImage, .nodeImage = to};
-    nodes[to.handle].boundImages[to.index] = from->uniqueID();
+    nodes[to].boundImage = from->uniqueID();
     if constexpr (DUMP_OPS) {
         ALOGI("Bound SkImage to node proxy, image.uniqueID=%u  node.handle=%s", from->uniqueID(),
               to_string(to).c_str());
@@ -291,11 +287,8 @@ void OoprClientCache::bindSkImage(sk_sp<SkImage> from, OoprNodeImageHandle to) {
 }
 
 void OoprClientCache::eraseNodeMappings(const OoprNodeProxy& node) {
-    for (uint32_t i = 0; i < kOoprNodeImageIndex_Count; i++) {
-        uint32_t img = node.boundImages[i];
-        if (img) {
-            mappings.erase(img);
-        }
+    if (node.boundImage) {
+        mappings.erase(node.boundImage);
     }
 }
 
@@ -363,10 +356,14 @@ std::string shmemPaintToString(const ShmemPaint& paint);
 std::string opToString(const IPCRenderBufferOp* op);
 std::string opTypeToString(uint32_t type);
 
+struct NodeImageFilterData {
+    SkIRect subset = SkIRect::MakeEmpty();
+    SkIPoint offset = SkIPoint::Make(0, 0);
+};
+
 struct NodeImageResolveResult {
     sk_sp<SkImage> image;
-    SkIRect filterSubset = SkIRect::MakeEmpty(); // Keep for offset tracking
-    SkIPoint filterOffset = SkIPoint::Make(0, 0);
+    std::optional<NodeImageFilterData> filter;
 };
 
 static NodeImageResolveResult resolveImageRef(OoprImageRef ref, OoprServerCache* cache,
@@ -407,26 +404,22 @@ static NodeImageResolveResult resolveImageRef(OoprImageRef ref, OoprServerCache*
                   to_string(ref.bitmap).c_str(), cache, cache->bitmaps.size());
         }
     } else if (ref.kind == OoprImageRefKind::NodeImage) {
-        auto it = cache->nodes.find(ref.nodeImage.handle);
+        auto it = cache->nodes.find(ref.nodeImage);
         if (it != cache->nodes.end()) {
-            if (ref.nodeImage.index < kOoprNodeImageIndex_Count) {
-                result.image = it->second.images[ref.nodeImage.index];
-                if (!result.image) {
-                    ALOGE("resolveImageRef failed: image at index %u is null for %s",
-                          ref.nodeImage.index, to_string(ref.nodeImage.handle).c_str());
-                }
-                if (it->second.filter) {
-                    result.filterSubset = it->second.filter->outSubset;
-                    result.filterOffset = it->second.filter->outOffset;
-                }
-            } else {
-                ALOGE("resolveImageRef failed: index %u out of bounds (max %u) for %s",
-                      ref.nodeImage.index, kOoprNodeImageIndex_Count,
-                      to_string(ref.nodeImage.handle).c_str());
+            result.image = it->second.image;
+            if (!result.image) {
+                ALOGE("resolveImageRef failed: image is null for %s",
+                  to_string(ref.nodeImage).c_str());
+            }
+            if (it->second.filter) {
+                result.filter = NodeImageFilterData{
+                        .subset = it->second.filter->outSubset,
+                        .offset = it->second.filter->outOffset,
+                };
             }
         } else {
             ALOGE("resolveImageRef failed: %s not found in server cache",
-                  to_string(ref.nodeImage.handle).c_str());
+                  to_string(ref.nodeImage).c_str());
         }
     } else {
         ALOGE("resolveImageRef failed: unknown OoprImageRefKind %u",
@@ -510,8 +503,7 @@ template <typename T>
 T* allocOpHelper(RenderCommandBuffer& region, RList<IPCRenderBufferOp>* list) {
     T* op = region.alloc<T>();
     if (!op) {
-        ALOGE("command buffer full: failed to allocate %zu bytes. ", sizeof(T));
-        return nullptr;
+        LOG_ALWAYS_FATAL("Failed to allocate %zu bytes for op in command buffer", sizeof(T));
     }
     setOpType(op);
     list->pushBack(op);
@@ -1075,10 +1067,9 @@ struct DrawImageOp : IPCRenderBufferOp {
         SkScalar drawX = left;
         SkScalar drawY = top;
 
-        if (nodeImage.kind == OoprImageRefKind::NodeImage &&
-            nodeImage.nodeImage.index == kOoprNodeImageIndex_Filter) {
-            drawX = result.filterOffset.x();
-            drawY = result.filterOffset.y();
+        if (result.filter) {
+            drawX = result.filter->offset.x();
+            drawY = result.filter->offset.y();
         }
 
         SkPaint p;
@@ -1140,10 +1131,9 @@ struct DrawImageRectOp : IPCRenderBufferOp {
         SkRect drawSrc = src;
         SkRect drawDst = dst;
 
-        if (nodeImage.kind == OoprImageRefKind::NodeImage &&
-            nodeImage.nodeImage.index == kOoprNodeImageIndex_Filter) {
-            drawSrc = SkRect::Make(result.filterSubset);
-            drawDst = SkRect::MakeXYWH(result.filterOffset.x(), result.filterOffset.y(),
+        if (result.filter) {
+            drawSrc = SkRect::Make(result.filter->subset);
+            drawDst = SkRect::MakeXYWH(result.filter->offset.x(), result.filter->offset.y(),
                                        drawSrc.width(), drawSrc.height());
         }
 
@@ -1200,15 +1190,14 @@ struct UploadTypefaceOp : IPCRenderBufferOp {
                 std::string(" size=") + std::to_string(data.size);
     }
 };
-UploadTypefaceOp* createUploadTypefaceOp(RenderCommandBuffer& region, uint32_t fontId,
-                                         const SkData* data) {
-    ATRACE_FORMAT("OOPR_expensive_client_UploadTypeface id=%u (%zu bytes)", fontId,
-                  data ? data->size() : 0);
+void createUploadTypefaceOp(RenderCommandBuffer& region, uint32_t fontId, const SkData* data) {
+    ATRACE_FORMAT("OOPR_expensive_client_UploadTypeface id=%u (%zu bytes)", fontId, data->size());
     UploadTypefaceOp* op = allocSceneOp<UploadTypefaceOp>(region);
-    OP_REQUIRE(op);
     op->fontId = fontId;
-    OP_REQUIRE(SetRSpan(op->data, region, (const uint8_t*)data->data(), data->size()));
-    return op;
+    if (!SetRSpan(op->data, region, (const uint8_t*)data->data(), data->size())) {
+        LOG_ALWAYS_FATAL("Failed to allocate %zu bytes in command buffer for font id %u",
+                         data->size(), fontId);
+    }
 }
 
 struct ShmemTypeface {
@@ -1224,17 +1213,21 @@ struct SerializeTypefaceContext {
 };
 
 SkSerialReturnType serializeTypeFace(SkTypeface* tf, void* ctx) {
+    if (!tf) {
+        return nullptr;
+    }
     SerializeTypefaceContext* stc = reinterpret_cast<SerializeTypefaceContext*>(ctx);
     RenderCommandBuffer& region = stc->region;
     OoprClientCache* cache = stc->cache;
 
     uint32_t id = tf->uniqueID();
     if (cache->typefaces.count(id) == 0) {
-        cache->typefaces.insert(id);
         auto data = tf->serialize(SkTypeface::SerializeBehavior::kDoIncludeData);
-        if (data) {
-            createUploadTypefaceOp(region, id, data.get());
+        if (!data || data->size() == 0) {
+            LOG_ALWAYS_FATAL("Failed to serialize Typeface data for font id %u", id);
         }
+        createUploadTypefaceOp(region, id, data.get());
+        cache->typefaces.insert(id);
     }
 
     return SkData::MakeWithCopy(&id, sizeof(id));
@@ -1484,8 +1477,7 @@ struct SetNodeSurfaceOp : IPCRenderBufferOp {
         }
 
         node.surface = surface;
-        node.images[kOoprNodeImageIndex_Raw].reset();
-        node.images[kOoprNodeImageIndex_Filter].reset();
+        node.image.reset();
         node.filterDirty = true;
     }
 
@@ -1506,24 +1498,23 @@ SetNodeSurfaceOp* createSetNodeSurfaceOp(RenderCommandBuffer& region, OoprNodeHa
 }
 
 static void updateNodeSnapshotIfRequired(OoprNode& node, OoprServerCache* cache) {
-    if (!node.filter || !node.surface) {
+    if (!node.surface) {
         return;
     }
 
-    if (!node.filterDirty && node.images[kOoprNodeImageIndex_Filter]) {
+    if (!node.filter) {
+        if (!node.image) {
+            node.image = node.surface->makeTemporaryImage();
+        }
+        return;
+    }
+
+    if (!node.filterDirty && node.image) {
         return;
     }
 
     auto& filter = *node.filter;
-    if (!filter.paint.getImageFilter()) {
-        return;
-    }
-
-    sk_sp<SkImage> snapshot = node.images[kOoprNodeImageIndex_Raw];
-    if (!snapshot) {
-        snapshot = node.surface->makeTemporaryImage();
-        node.images[kOoprNodeImageIndex_Raw] = snapshot;
-    }
+    sk_sp<SkImage> snapshot = node.surface->makeTemporaryImage();
     if (!snapshot) {
         return;
     }
@@ -1548,10 +1539,10 @@ static void updateNodeSnapshotIfRequired(OoprNode& node, OoprServerCache* cache)
     // scratch pool recycling in Graphite until MakeWithFilter returns non-budgeted images.
     sk_sp<SkImage> copy = filtered->makeSubset(recorder, filtered->bounds(), {});
     if (copy) {
-        node.images[kOoprNodeImageIndex_Filter] = std::move(copy);
+        node.image = std::move(copy);
     } else {
         ALOGE("updateNodeSnapshotIfRequired: failed to copy filter image");
-        node.images[kOoprNodeImageIndex_Filter] = std::move(filtered);
+        node.image = std::move(filtered);
     }
     node.filterDirty = false;
 }
@@ -1867,7 +1858,7 @@ static void executeOffscreenPass(const OoprOffscreenPass* pass, OoprServerCache*
 
     OoprExecuteContext layerCtx = OoprExecuteContext::forCanvas(cache, node.surface->getCanvas());
     executeOps(&pass->drawingOps, layerCtx);
-    node.images[kOoprNodeImageIndex_Raw] = node.surface->makeTemporaryImage();
+    node.image = node.surface->makeTemporaryImage();
     node.filterDirty = true;
 }
 
