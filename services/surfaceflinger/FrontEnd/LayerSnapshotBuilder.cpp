@@ -760,10 +760,6 @@ void LayerSnapshotBuilder::updateSnapshots(const Args& args) {
         }
     }
 
-    // Update touchable region crops outside the main update pass. This is because a layer could be
-    // cropped by any other layer and it requires both snapshots to be updated.
-    updateTouchableRegionCrop(args);
-
     // The crop for a mirror layer is determined by another layer in the hierarchy.
     // updateMirrorLayerCrops needs to be called after updateSnapshotsInHierarchy because it relies
     // on the global geometry (transforms) of the crop layer and the mirrored layer, which are
@@ -784,6 +780,10 @@ void LayerSnapshotBuilder::updateSnapshots(const Args& args) {
             }
         }
     }
+
+    // Update touchable region crops outside the main update pass. This is because a layer could be
+    // cropped by any other layer and it requires both snapshots to be updated.
+    updateTouchableRegionCrop(args);
 
     // applyStopLayers modifies the snapshot's visibility (isHiddenByPolicyFromParent) based on
     // stop layer configuration. This must run after updateSnapshotsInHierarchy so that all
@@ -973,6 +973,16 @@ LayerSnapshot* LayerSnapshotBuilder::getSnapshot(uint32_t layerId) const {
     return getSnapshot(path);
 }
 
+LayerSnapshot* LayerSnapshotBuilder::getSnapshotFromClonedHierarchy(
+        uint32_t layerId, const LayerHierarchy::TraversalPath& callerPath) const {
+    if (layerId == UNASSIGNED_LAYER_ID || !callerPath.isClone()) {
+        return nullptr;
+    }
+    LayerHierarchy::TraversalPath path = callerPath;
+    path.id = layerId;
+    return getSnapshot(path);
+}
+
 LayerSnapshot* LayerSnapshotBuilder::getSnapshot(const LayerHierarchy::TraversalPath& id) const {
     auto it = mPathToSnapshot.find(id);
     return it == mPathToSnapshot.end() ? nullptr : it->second;
@@ -988,7 +998,7 @@ LayerSnapshot* LayerSnapshotBuilder::createSnapshot(const LayerHierarchy::Traver
     mHasDirtySnapshots = true;
     snapshot->globalZ = static_cast<size_t>(mSnapshots.size()) - 1;
     if (path.isClone() && !LayerHierarchy::isMirror(path.variant)) {
-        snapshot->mirrorRootPath = parentSnapshot.mirrorRootPath;
+        snapshot->clonedRootPath = parentSnapshot.clonedRootPath;
     }
     snapshot->ignoreLocalTransform =
             path.isClone() && path.variant == LayerHierarchy::Variant::Detached_Mirror;
@@ -1651,7 +1661,9 @@ void LayerSnapshotBuilder::updateInput(LayerSnapshot& snapshot,
             mNeedsTouchableRegionCrop.insert(path);
         }
     }
-    auto cropLayerSnapshot = getSnapshot(requested.touchCropId);
+    auto cropLayerSnapshot = path.isClone()
+            ? getSnapshotFromClonedHierarchy(requested.touchCropId, path)
+            : getSnapshot(requested.touchCropId);
     if (!cropLayerSnapshot && snapshot.inputInfo.get().replaceTouchableRegionWithCrop) {
         FloatRect inputBounds = getInputBounds(snapshot, /*fillParentBounds=*/true).first;
         Rect inputBoundsInDisplaySpace =
@@ -1799,10 +1811,13 @@ void LayerSnapshotBuilder::updateTouchableRegionCrop(const Args& args) {
 
         bool needsUpdate =
                 args.forceUpdate == ForceUpdateFlags::ALL || snapshot->changes.any(AFFECTS_INPUT);
-        auto cropLayerSnapshot = getSnapshot(snapshot->touchCropId);
+        auto cropLayerSnapshot = path.isClone()
+                ? getSnapshotFromClonedHierarchy(snapshot->touchCropId, path)
+                : getSnapshot(snapshot->touchCropId);
         needsUpdate =
                 needsUpdate || (cropLayerSnapshot && cropLayerSnapshot->changes.any(AFFECTS_INPUT));
-        auto clonedRootSnapshot = path.isClone() ? getSnapshot(snapshot->mirrorRootPath) : nullptr;
+        auto clonedRootSnapshot =
+                path.isClone() ? getSnapshot(snapshot->clonedRootPath) : nullptr;
         needsUpdate = needsUpdate ||
                 (clonedRootSnapshot && clonedRootSnapshot->changes.any(AFFECTS_INPUT));
 

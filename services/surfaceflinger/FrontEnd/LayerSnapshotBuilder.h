@@ -174,6 +174,8 @@ private:
     bool updateMirrorLayerCrops(const Args& args);
 
     void updateVisibility(LayerSnapshot& snapshot, bool visible);
+    LayerSnapshot* getSnapshotFromClonedHierarchy(
+            uint32_t layerId, const LayerHierarchy::TraversalPath& callerPath) const;
     void applyStopLayers(const LayerHierarchy&, const LayerHierarchy::TraversalPath&);
     void applyStopLayersInternal(const LayerHierarchy&, const LayerHierarchy::TraversalPath&,
                                  ftl::SmallVector<uint32_t, 5>& stopLayers,

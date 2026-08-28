@@ -134,7 +134,7 @@ struct LayerSnapshot : public compositionengine::LayerFECompositionState {
     int32_t blurThrottlingTargetFps = 0;
     int32_t frameRateSelectionPriority = -1;
     float maxDesiredHdrSdrRatio = 0.f;
-    LayerHierarchy::TraversalPath mirrorRootPath;
+    LayerHierarchy::TraversalPath clonedRootPath;
     uint32_t stopLayerId = UNASSIGNED_LAYER_ID;
     uint32_t touchCropId;
     TrackedPrimitive<gui::Uid, TrackedField::kOwnerUid> uid{gui::Uid::INVALID};
