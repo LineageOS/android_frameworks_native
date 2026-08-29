@@ -234,6 +234,9 @@ private:
                                        int64_t* ceDataInode, int64_t* deDataInode,
                                        int64_t* pccCeDataInode, int64_t* pccDeDataInode,
                                        int32_t pccId, int32_t previousPccId);
+    binder::Status clearAppDataLocked(const std::optional<std::string>& uuid,
+                                      const std::string& packageName, int32_t userId, int32_t flags,
+                                      int64_t ceDataInode, int64_t pccCeDataInode);
     binder::Status restoreconAppDataLocked(const std::optional<std::string>& uuid,
                                            const std::string& packageName, int32_t userId,
                                            int32_t flags, int32_t appId, const std::string& seInfo);

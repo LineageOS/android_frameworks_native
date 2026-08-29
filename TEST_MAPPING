@@ -6,6 +6,9 @@
         {
           // TODO(b/305717998): Deflake and re-enable
           "exclude-filter": "*ChildLayerTest*"
+        },
+        {
+          "coverage-flush": "false"
         }
       ]
     },
@@ -20,17 +23,27 @@
   ],
   "hwasan-postsubmit": [
     {
-      "name": "SurfaceFlinger_test"
+      "name": "SurfaceFlinger_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     }
   ],
   "postsubmit": [
     {
       "name": "SurfaceFlinger_test",
-      "keywords": [ "primary-device" ],
+      "keywords": [
+        "primary-device"
+      ],
       "options": [
-	// TODO(b/398306512) Flaky on real device.
         {
+          // TODO(b/398306512) Flaky on real device.
           "exclude-filter": "LayerRenderTypeTransactionTests/LayerRenderTypeTransactionTest#SetRelativeZBasic_BufferQueue/*"
+        },
+        {
+          "coverage-flush": "false"
         }
       ]
     }
