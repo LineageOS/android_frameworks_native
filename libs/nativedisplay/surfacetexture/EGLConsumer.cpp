@@ -568,7 +568,7 @@ void EGLConsumer::onFreeBufferLocked(const SurfaceTexture& st, const sp<GraphicB
     EGC_LOGV("onFreeBufferLocked: buffer %" PRIu64, buffer->getId());
 
     if (!mEglData.contains(buffer)) {
-        EGC_LOGE("onFreeBufferLocked: buffer %" PRIu64 " not found in mEglData", buffer->getId());
+        EGC_LOGV("onFreeBufferLocked: buffer %" PRIu64 " not found in mEglData", buffer->getId());
         return;
     }
 

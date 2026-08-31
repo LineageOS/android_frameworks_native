@@ -522,6 +522,35 @@ TEST_F(BufferItemConsumerTest, Cache_Disconnect_FreesSlot) {
     EXPECT_EQ(nullptr, weakBufferToDelete.promote());
 }
 
+TEST_F(BufferItemConsumerTest, ReleaseUntrackedBuffer) {
+    if (!com::android::graphics::libgui::flags::wb_surfacetexture()) {
+        GTEST_SKIP() << "Test requires wb_surfacetexture flag to be enabled";
+        return;
+    }
+
+    auto [consumer, surface] = BufferItemConsumer::create(kUsage, 3);
+
+    sp<SurfaceListener> listener = sp<StubSurfaceListener>::make();
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, listener));
+
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    ASSERT_EQ(OK, surface->queueBuffer(buffer, fence));
+
+    BufferItem item;
+    ASSERT_EQ(OK, consumer->acquireBuffer(&item, 0));
+    sp<GraphicBuffer> acquiredBuffer = item.mGraphicBuffer;
+
+    ASSERT_EQ(OK, consumer->releaseBuffer(item, item.mFence));
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+
+    // The buffer is no longer tracked in consumer slots.
+    // Releasing an untracked buffer should return OK (no-op), consistent with
+    // ConsumerBase::releaseBufferLocked and BufferItem releaseBuffer.
+    EXPECT_EQ(OK, consumer->releaseBuffer(acquiredBuffer));
+}
+
 TEST_F(BufferItemConsumerTest, SetMaxAcquiredBufferCount_TriggersCallback) {
     auto [consumer, surface] = BufferItemConsumer::create(kUsage, 3);
 
