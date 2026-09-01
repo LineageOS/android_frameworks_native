@@ -610,6 +610,7 @@ prebuilt_etc {
     name: "desktop_core_hardware.prebuilt.xml",
     src: "desktop_core_hardware.xml",
     defaults: ["frameworks_native_data_etc_defaults"],
+    filename_from_src: true,
 }
 
 prebuilt_etc {
