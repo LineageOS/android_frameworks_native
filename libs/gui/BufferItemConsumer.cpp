@@ -315,7 +315,13 @@ status_t BufferItemConsumer::releaseBuffer(const sp<GraphicBuffer>& buffer,
 
     int slotIndex = getSlotForBufferLocked(buffer);
     if (slotIndex == INVALID_BUFFER_SLOT) {
-        return BAD_VALUE;
+        if (com::android::graphics::libgui::flags::wb_surfacetexture()) {
+            // If the buffer is not tracked, it has already been discarded or reallocated.
+            // We can treat releasing an untracked buffer as a benign no-op.
+            return OK;
+        } else {
+            return BAD_VALUE;
+        }
     }
 
     return releaseBufferSlotLocked(slotIndex, buffer, releaseFence, acc.getConsumerCallback());

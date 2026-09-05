@@ -646,4 +646,45 @@ TEST_F(SurfaceTextureTest, MultiThreaded_UpdateTexImage_vs_SwapBuffers) {
         producerThread.join();
     }
 }
+
+TEST_F(SurfaceTextureTest, UpdateTexImage_ReallocatedBufferSlot_ReturnsOk) {
+    if (!wb_surfacetexture()) {
+        GTEST_SKIP();
+        return;
+    }
+
+    GLuint textureId;
+    glGenTextures(1, &textureId);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, textureId);
+
+    sp<SurfaceTextureType> surfaceTexture = createSurfaceTexture(textureId);
+    ASSERT_EQ(OK, surfaceTexture->setDefaultBufferSize(4, 4));
+
+    sp<Surface> surface = surfaceTexture->getSurface();
+    sp<SurfaceListener> listener = sp<StubSurfaceListener>::make();
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, listener));
+    ASSERT_EQ(OK, surface->setUsage(GRALLOC_USAGE_SW_WRITE_OFTEN));
+
+    // Queue 2 frames at 4x4
+    queueColorToSurface(surface, kRed);
+    queueColorToSurface(surface, kGreen);
+
+    // Acquire frame 1 (kRed), then frame 2 (kGreen)
+    ASSERT_EQ(OK, surfaceTexture->updateTexImage());
+    ASSERT_EQ(OK, surfaceTexture->updateTexImage());
+
+    // Producer disconnects and reconnects
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, listener));
+    ASSERT_EQ(OK, surface->setUsage(GRALLOC_USAGE_SW_WRITE_OFTEN));
+
+    // Queue new frame (kBlue)
+    queueColorToSurface(surface, kBlue);
+
+    // Consumer acquires next frame (kBlue) and releases previous frame (kGreen)
+    // whose slot was evicted during disconnect.
+    EXPECT_EQ(OK, surfaceTexture->updateTexImage());
+    EXPECT_TRUE(checkAllPixelsMatch(textureId, kBlue));
+}
+
 } // namespace android
