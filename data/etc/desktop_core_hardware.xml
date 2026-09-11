@@ -24,6 +24,7 @@
 
     <feature name="android.hardware.audio.output" />
     <feature name="android.hardware.bluetooth" />
+    <feature name="android.hardware.camera.any" />
     <feature name="android.hardware.microphone" />
     <feature name="android.hardware.screen.portrait" />
     <feature name="android.hardware.screen.landscape" />
