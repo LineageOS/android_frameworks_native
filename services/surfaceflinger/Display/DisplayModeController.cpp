@@ -33,6 +33,8 @@
 
 namespace android::display {
 
+using namespace std::string_literals;
+
 template <size_t N>
 inline std::string DisplayModeController::Display::concatId(const char (&str)[N]) const {
     return std::string(ftl::Concat(str, ' ', snapshot.get().displayId().value).str());
@@ -529,7 +531,9 @@ auto DisplayModeController::getKernelIdleTimerState(PhysicalDisplayId displayId)
 bool DisplayModeController::supportsHdcp() const {
     static const bool kVendorApiLevelSupportsHdcp =
             base::GetIntProperty("ro.vendor.api_level", -1) >= 202604;
-    return kVendorApiLevelSupportsHdcp;
+    static const bool kVendorSupportsHdcp =
+            base::GetBoolProperty("debug.sf.hdcp_negotiation"s, false);
+    return kVendorApiLevelSupportsHdcp || kVendorSupportsHdcp;
 }
 
 void DisplayModeController::startHdcpNegotiation(PhysicalDisplayId displayId) {
