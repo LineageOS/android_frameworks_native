@@ -635,9 +635,9 @@ int Surface::hook_dequeueBuffer(ANativeWindow* window,
         }
     }
 
-    sp<GraphicBuffer> graphicBuffer;
-    status_t result = c->dequeueBuffer(&graphicBuffer, fenceFd);
-    *buffer = graphicBuffer.get();
+    GraphicBuffer* graphicBuffer = nullptr;
+    status_t result = c->dequeueBufferForANativeWindow(&graphicBuffer, fenceFd);
+    *buffer = graphicBuffer;
     return result;
 }
 
@@ -645,9 +645,9 @@ int Surface::dequeueBufferInternal(ANativeWindow* window, ANativeWindowBuffer** 
                                    int* fenceFd) {
     Surface* c = getSelf(window);
 
-    sp<GraphicBuffer> graphicBuffer;
-    status_t result = c->dequeueBuffer(&graphicBuffer, fenceFd);
-    *buffer = graphicBuffer.get();
+    GraphicBuffer* graphicBuffer = nullptr;
+    status_t result = c->dequeueBufferForANativeWindow(&graphicBuffer, fenceFd);
+    *buffer = graphicBuffer;
     return result;
 }
 
@@ -693,9 +693,9 @@ int Surface::queueBufferInternal(ANativeWindow* window, ANativeWindowBuffer* buf
 int Surface::hook_dequeueBuffer_DEPRECATED(ANativeWindow* window,
         ANativeWindowBuffer** buffer) {
     Surface* c = getSelf(window);
-    sp<GraphicBuffer> buf;
+    GraphicBuffer* buf = nullptr;
     int fenceFd = -1;
-    int result = c->dequeueBuffer(&buf, &fenceFd);
+    int result = c->dequeueBufferForANativeWindow(&buf, &fenceFd);
     if (result != OK) {
         return result;
     }
@@ -704,10 +704,10 @@ int Surface::hook_dequeueBuffer_DEPRECATED(ANativeWindow* window,
     if (waitResult != OK) {
         ALOGE("dequeueBuffer_DEPRECATED: Fence::wait returned an error: %d",
                 waitResult);
-        c->cancelBuffer(std::move(buf), Fence::NO_FENCE);
+        c->cancelBuffer(GraphicBuffer::from(buf), Fence::NO_FENCE);
         return waitResult;
     }
-    *buffer = buf.get();
+    *buffer = buf;
     return result;
 }
 
@@ -809,7 +809,17 @@ void Surface::getDequeueBufferInputLocked(
     dequeueInput->getTimestamps = mEnableFrameTimestamps;
 }
 
-int Surface::dequeueBuffer(sp<GraphicBuffer>* buffer, int* fenceFd) {
+int Surface::dequeueBufferForANativeWindow(GraphicBuffer** outBuffer, int* fenceFd) {
+    sp<GraphicBuffer> buffer;
+    int result = dequeueBufferImpl(&buffer, fenceFd, /*callerOwnsReference=*/false);
+    if (result == NO_ERROR) {
+        // The slot keeps a strong reference until the buffer is returned to the Surface.
+        *outBuffer = buffer.get();
+    }
+    return result;
+}
+
+int Surface::dequeueBufferImpl(sp<GraphicBuffer>* buffer, int* fenceFd, bool callerOwnsReference) {
     {
         std::scoped_lock _dl(mDebugMutex);
         ATRACE_FORMAT("dequeueBuffer - %s", mDebugName.c_str());
@@ -926,6 +936,7 @@ int Surface::dequeueBuffer(sp<GraphicBuffer>* buffer, int* fenceFd) {
 
     mQueueInProgressSlots.erase(buf);
     mDequeuedSlots.insert(buf);
+    mSlots[buf].callerOwnsReference = callerOwnsReference;
 
     return OK;
 }
@@ -937,7 +948,9 @@ status_t Surface::dequeueBuffer(sp<GraphicBuffer>* buffer, sp<Fence>* outFence) 
 
     sp<GraphicBuffer> tmpBuffer;
     int fd = -1;
-    status_t res = dequeueBuffer(&tmpBuffer, &fd);
+    // The caller receives an sp<GraphicBuffer>, so it owns a reference and the Surface does not
+    // need to keep the buffer alive across a disconnect (b/555458155).
+    status_t res = dequeueBufferImpl(&tmpBuffer, &fd, /*callerOwnsReference=*/true);
     if (res != NO_ERROR) {
         SURF_LOGV("dequeueBuffer() returned %d", res);
         return res;
@@ -955,12 +968,14 @@ status_t Surface::detachBuffer(const sp<GraphicBuffer>& buffer) {
 
     Mutex::Autolock lock(mMutex);
 
+    bool outstandingAtDisconnect = takeDisconnectedOwnedBufferLocked(buffer);
     if (mLeakedBuffers.contains(buffer)) {
         SURF_LOGE("Surface::detachBuffer given a leaked buffer! Deleting extra held reference.");
         mLeakedBuffers.erase(buffer);
-        if (!mIsConnected) {
-            return OK;
-        }
+        outstandingAtDisconnect = true;
+    }
+    if (outstandingAtDisconnect && !mIsConnected) {
+        return OK;
     }
 
     uint64_t bufferId = buffer->getId();
@@ -1179,6 +1194,7 @@ int Surface::dequeueBuffers(std::vector<BatchBuffer>* buffers) {
         buffers->at(batchIdx).buffer = gbuf.get();
         mQueueInProgressSlots.erase(slot);
         mDequeuedSlots.insert(slot);
+        mSlots[slot].callerOwnsReference = false;
     }
     return OK;
 }
@@ -1188,12 +1204,14 @@ status_t Surface::cancelBuffer(const sp<GraphicBuffer>& buffer, const sp<Fence>&
     SURF_LOGV("Surface::cancelBuffer");
     Mutex::Autolock lock(mMutex);
 
+    bool outstandingAtDisconnect = takeDisconnectedOwnedBufferLocked(buffer);
     if (mLeakedBuffers.contains(buffer)) {
         SURF_LOGE("Surface::cancelBuffer given a leaked buffer! Deleting extra held reference.");
         mLeakedBuffers.erase(buffer);
-        if (!mIsConnected) {
-            return OK;
-        }
+        outstandingAtDisconnect = true;
+    }
+    if (outstandingAtDisconnect && !mIsConnected) {
+        return OK;
     }
 
     int i = getSlotFromBufferLocked(buffer);
@@ -1233,18 +1251,23 @@ int Surface::cancelBuffers(const std::vector<BatchBuffer>& buffers) {
     {
         Mutex::Autolock _l(mMutex);
 
+        bool outstandingAtDisconnect = false;
         for (auto& batchBuffer : buffers) {
             auto buffer = GraphicBuffer::from(batchBuffer.buffer);
+            if (takeDisconnectedOwnedBufferLocked(buffer)) {
+                outstandingAtDisconnect = true;
+            }
             if (mLeakedBuffers.contains(buffer)) {
                 SURF_LOGE("Surface::cancelBuffers given a leaked buffer! Deleting extra held "
                           "reference.");
                 mLeakedBuffers.erase(buffer);
+                outstandingAtDisconnect = true;
                 // Hold onto one last reference to the buffer until the end of the scope of this
                 // function in the rare case that it still needs to be sent to the client.
                 deletedLeakedBuffers.push_back(std::move(buffer));
             }
         }
-        if (!mIsConnected && !deletedLeakedBuffers.empty()) {
+        if (!mIsConnected && outstandingAtDisconnect) {
             return OK;
         }
 
@@ -1432,12 +1455,14 @@ status_t Surface::queueBufferImpl(const sp<GraphicBuffer>& buffer, const sp<Fenc
     {
         Mutex::Autolock lock(mMutex);
 
+        bool outstandingAtDisconnect = takeDisconnectedOwnedBufferLocked(buffer);
         if (mLeakedBuffers.contains(buffer)) {
             SURF_LOGE("Surface::queueBuffer given a leaked buffer! Deleting extra held reference.");
             mLeakedBuffers.erase(buffer);
-            if (!mIsConnected) {
-                return OK;
-            }
+            outstandingAtDisconnect = true;
+        }
+        if (outstandingAtDisconnect && !mIsConnected) {
+            return OK;
         }
 
         slot = getSlotFromBufferLocked(buffer);
@@ -1616,18 +1641,23 @@ int Surface::queueBuffers(const std::vector<BatchQueuedBuffer>& buffers,
     {
         Mutex::Autolock lock(mMutex);
 
+        bool outstandingAtDisconnect = false;
         for (auto& batchBuffer : buffers) {
             auto buffer = GraphicBuffer::from(batchBuffer.buffer);
+            if (takeDisconnectedOwnedBufferLocked(buffer)) {
+                outstandingAtDisconnect = true;
+            }
             if (mLeakedBuffers.contains(buffer)) {
                 SURF_LOGE("Surface::queueBuffers given a leaked buffer! Deleting extra held "
                           "reference.");
                 mLeakedBuffers.erase(buffer);
+                outstandingAtDisconnect = true;
                 // Hold onto one last reference to the buffer until the end of the scope of this
                 // function in the rare case that it still needs to be sent to the client.
                 deletedLeakedBuffers.push_back(std::move(buffer));
             }
         }
-        if (!mIsConnected && !deletedLeakedBuffers.empty()) {
+        if (!mIsConnected && outstandingAtDisconnect) {
             return OK;
         }
 
@@ -2737,6 +2767,7 @@ int Surface::attachBuffer(const sp<GraphicBuffer>& graphicBuffer) {
         mRemovedBuffers.push_back(mSlots[attachedSlot].buffer);
     }
     mSlots[attachedSlot].buffer = graphicBuffer;
+    mSlots[attachedSlot].callerOwnsReference = false;
     mDequeuedSlots.insert(attachedSlot);
 
     return NO_ERROR;
@@ -3073,16 +3104,27 @@ void Surface::clearBuffersForDisconnectLocked() {
                   __FUNCTION__, mDequeuedSlots.size(), mQueueInProgressSlots.size());
     }
     for (int i = 0; i < (int)mSlots.size(); i++) {
-        // Since we're ANW contractually oblicates us to be responsible for a reference to a
-        // dequeued buffer, hold onto a reference to the buffer even though we're disconnecting.
-        // This is especially important in the case of when some client is using ANW and someone
-        // else, having a reference to the Surface, disconnects it.
         if (mDequeuedSlots.contains(i) || mQueueInProgressSlots.contains(i)) {
-            mLeakedBuffers.insert(mSlots[i].buffer);
+            if (mSlots[i].callerOwnsReference) {
+                // The buffer was handed out as an sp<GraphicBuffer>, so the caller keeps it alive.
+                // Holding another reference here would only leak the buffer if the Surface is
+                // reused and the caller never returns it (b/555458155). Remember its ID so a late
+                // queue/cancel/detach is still accepted, as it is for mLeakedBuffers.
+                if (mSlots[i].buffer != nullptr) {
+                    mDisconnectedOwnedBufferIds.insert(mSlots[i].buffer->getId());
+                }
+            } else {
+                // The ANativeWindow contract obligates us to be responsible for a reference to a
+                // dequeued buffer, so hold onto a reference to the buffer even though we're
+                // disconnecting. This is especially important in the case of when some client is
+                // using ANW and someone else, having a reference to the Surface, disconnects it.
+                mLeakedBuffers.insert(mSlots[i].buffer);
+            }
         }
         mSlots[i].buffer = nullptr;
         mSlots[i].dirtyRegion.clear();
         mSlots[i].requiresFreeOnReturn = false;
+        mSlots[i].callerOwnsReference = false;
     }
     mDequeuedSlots.clear();
     mQueueInProgressSlots.clear();
@@ -3090,6 +3132,13 @@ void Surface::clearBuffersForDisconnectLocked() {
     if (com::android::graphics::libgui::flags::bigger_imagereader()) {
         mSlots.resize(NUM_BUFFER_SLOTS);
     }
+}
+
+bool Surface::takeDisconnectedOwnedBufferLocked(const sp<GraphicBuffer>& buffer) {
+    if (buffer == nullptr || mDisconnectedOwnedBufferIds.empty()) {
+        return false;
+    }
+    return mDisconnectedOwnedBufferIds.erase(buffer->getId()) > 0;
 }
 
 status_t Surface::getAndFlushBuffersFromSlots(const std::vector<int32_t>& slots,
@@ -3222,10 +3271,12 @@ status_t Surface::lock(
     setUsage(GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN |
              (mIsForCursor ? GRALLOC_USAGE_CURSOR : 0));
 
-    sp<GraphicBuffer> backBuffer;
+    GraphicBuffer* rawBackBuffer = nullptr;
     int fenceFd = -1;
-    status_t err = dequeueBuffer(&backBuffer, &fenceFd);
+    status_t err = dequeueBufferForANativeWindow(&rawBackBuffer, &fenceFd);
     SURF_LOGE_IF(err, "dequeueBuffer failed (%s)", strerror(-err));
+    // Safe to re-wrap: the slot holds a strong reference while the buffer is dequeued.
+    sp<GraphicBuffer> backBuffer = GraphicBuffer::from(rawBackBuffer);
     if (err == NO_ERROR) {
         const Rect bounds(backBuffer->width, backBuffer->height);
 

@@ -3219,6 +3219,76 @@ TEST_F(SurfaceTest, DisconnectWhileDequeued_ReconnectDoesNotAffectLeakedBuffers)
     ASSERT_EQ(nullptr, wpBufferA.promote());
 }
 
+TEST_F(SurfaceTest, DisconnectWhileDequeued_SpApiBufferIsNotRetained) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make(), false));
+
+    // Dequeue through the sp<GraphicBuffer> API. The caller owns a reference, so the Surface
+    // must not keep the buffer alive on its behalf once disconnected (b/555458155).
+    sp<GraphicBuffer> buffer;
+    sp<Fence> fence;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&buffer, &fence));
+    wp<GraphicBuffer> wpBuffer = buffer;
+
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+    ASSERT_NE(nullptr, wpBuffer.promote()) << "The caller's reference keeps the buffer alive.";
+
+    buffer.clear();
+    ASSERT_EQ(nullptr, wpBuffer.promote())
+            << "Dropping the caller's reference after a disconnect must free the buffer; the "
+               "Surface must not hold an extra reference to an sp<GraphicBuffer>-API buffer.";
+}
+
+TEST_F(SurfaceTest, DisconnectWhileDequeued_SpApiBufferCanBeReturnedAfterDisconnect) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make(), false));
+    ASSERT_EQ(OK, surface->setMaxDequeuedBufferCount(3));
+
+    sp<GraphicBuffer> buffers[3];
+    sp<Fence> fences[3];
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_EQ(OK, surface->dequeueBuffer(&buffers[i], &fences[i]));
+    }
+
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+
+    // A client that returns its buffers after the disconnect (e.g. an asynchronous codec
+    // release) must see the same result as for a buffer retained in the leaked set: OK.
+    EXPECT_EQ(OK, surface->cancelBuffer(buffers[0], fences[0]));
+    EXPECT_EQ(OK, surface->queueBuffer(buffers[1], fences[1]));
+    EXPECT_EQ(OK, surface->detachBuffer(buffers[2]));
+
+    // Once returned, the buffer is no longer known to the Surface.
+    EXPECT_EQ(BAD_VALUE, surface->cancelBuffer(buffers[0], fences[0]));
+
+    wp<GraphicBuffer> wpBuffer = buffers[0];
+    buffers[0].clear();
+    EXPECT_EQ(nullptr, wpBuffer.promote());
+}
+
+TEST_F(SurfaceTest, DisconnectWhileDequeued_SpApiBufferIsRejectedAfterReconnect) {
+    auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
+
+    // Client A connects, dequeues through the sp API, and disconnects without returning.
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make(), false));
+    sp<GraphicBuffer> bufferA;
+    sp<Fence> fenceA;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&bufferA, &fenceA));
+    ASSERT_EQ(OK, surface->disconnect(NATIVE_WINDOW_API_CPU));
+
+    // Client B connects and dequeues.
+    ASSERT_EQ(OK, surface->connect(NATIVE_WINDOW_API_CPU, sp<StubSurfaceListener>::make(), false));
+    sp<GraphicBuffer> bufferB;
+    sp<Fence> fenceB;
+    ASSERT_EQ(OK, surface->dequeueBuffer(&bufferB, &fenceB));
+    ASSERT_NE(bufferA, bufferB);
+
+    // Same as for ANW-leaked buffers: returning A's buffer on the reconnected Surface is an
+    // invalid operation, and B is unaffected.
+    EXPECT_NE(OK, surface->cancelBuffer(bufferA, fenceA));
+    EXPECT_EQ(OK, surface->cancelBuffer(bufferB, fenceB));
+}
+
 TEST_F(SurfaceTest, Detach_BufferIsNotLeaked) {
     auto [consumer, surface] = BufferItemConsumer::create(GRALLOC_USAGE_SW_READ_OFTEN);
 
