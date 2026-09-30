@@ -501,7 +501,11 @@ private:
     int dispatchIsProducerThrottlingEnabled(va_list args);
 
 protected:
-    virtual int dequeueBuffer(sp<GraphicBuffer>* buffer, int* fenceFd);
+    // ANativeWindow entry point. The caller only receives a raw pointer, so the Surface keeps the
+    // buffer alive (in its slot, or in mLeakedBuffers after a disconnect) until it is queued,
+    // cancelled or detached. Callers that want to own the reference use
+    // dequeueBuffer(sp<GraphicBuffer>*, sp<Fence>*).
+    virtual int dequeueBufferForANativeWindow(GraphicBuffer** outBuffer, int* fenceFd);
     virtual int perform(int operation, va_list args);
     virtual int setSwapInterval(int interval);
 
@@ -689,6 +693,17 @@ protected:
                              const SurfaceQueueBufferInput* maybeInput,
                              SurfaceQueueBufferOutput* output) EXCLUDES(mMutex);
 
+    // Shared implementation of the ANativeWindow and sp<GraphicBuffer> dequeue entry points.
+    // |callerOwnsReference| is recorded on the slot, under mMutex, together with marking the slot
+    // dequeued. See BufferSlot::callerOwnsReference.
+    int dequeueBufferImpl(sp<GraphicBuffer>* buffer, int* fenceFd, bool callerOwnsReference)
+            EXCLUDES(mMutex);
+
+    // Called from the post-disconnect early-out in queue/cancel/detach. Returns true if |buffer|
+    // was dequeued through the sp<GraphicBuffer> API and was still outstanding when the Surface
+    // disconnected, and forgets it.
+    bool takeDisconnectedOwnedBufferLocked(const sp<GraphicBuffer>& buffer) REQUIRES(mMutex);
+
     // For easing in adoption of gralloc4 metadata by vendor components, as well as for supporting
     // the public ANativeWindow api, allow setting relevant metadata when queueing a buffer through
     // a native window
@@ -706,6 +721,10 @@ protected:
         // This buffer/slot was dequeued when the underlying IGBP sent a RELEASE_ALL_BUFFERS flag,
         // and we must release this buffer on detach/cancel/queue.
         bool requiresFreeOnReturn = false;
+        // The buffer was handed out through the sp<GraphicBuffer> API, so the caller owns a strong
+        // reference and the Surface does not need to keep one across a disconnect. False for the
+        // ANativeWindow hooks, batch dequeue and attach, which give the caller a raw pointer.
+        bool callerOwnsReference = false;
     };
 
     // mSurfaceTexture is the interface to the surface texture server. All
@@ -741,6 +760,13 @@ protected:
     // The contract for ANW's dequeue implies that a reference is held onto these until they're
     // given back to the Surface via queue or cancel.
     std::unordered_set<sp<GraphicBuffer>, BufferHash> mLeakedBuffers;
+
+    // IDs of buffers that were dequeued through the sp<GraphicBuffer> API and were still
+    // outstanding at the time of a disconnection. The caller owns a reference to these, so the
+    // Surface does not keep one (see BufferSlot::callerOwnsReference), but it still needs to
+    // recognize them when they are queued/cancelled/detached after the disconnect so that those
+    // calls behave the same way as for mLeakedBuffers.
+    std::unordered_set<uint64_t> mDisconnectedOwnedBufferIds;
 
     // mReqWidth is the buffer width that will be requested at the next dequeue
     // operation. It is initialized to 1.
